@@ -255,7 +255,8 @@ namespace LiteDB.Engine
             _queryPlan.Filters.AddRange(_terms.Where(x => x != selected && (consumed == null || !consumed.Contains(x))));
             // rows changed while the query is open are tested again, first with the conditions the index answered: a
             // filter can fail for rows that these exclude. The vector index tests rows itself, with its own metric.
-            if (_snapshot.Mode == LockMode.Write)
+            // Included documents can change without a write snapshot of this collection.
+            if (_snapshot.Mode == LockMode.Write || _query.Includes.Count > 0)
             {
                 _queryPlan.Where = (_queryPlan.Index is VectorIndexQuery ? Enumerable.Empty<BsonExpression>() : _terms.Except(_queryPlan.Filters))
                     .Concat(_queryPlan.Filters)

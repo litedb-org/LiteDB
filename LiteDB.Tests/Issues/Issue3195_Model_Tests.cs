@@ -49,6 +49,7 @@ namespace LiteDB.Tests.Issues
             ["sort-computed"] = new Shape { Index = "_id", Query = c => c.Query().OrderBy("LENGTH(name) * 100 + free") },
             ["sort-two"] = new Shape { Index = "_id", Query = c => c.Query().OrderBy("n % 3").ThenByDescending("free") },
             ["sort-top"] = new Shape { Index = "n", Query = c => c.Query().Where("n > 2").OrderBy("free"), Matches = x => x["n"] > 2, Limit = 15 },
+            ["sort-top-computed"] = new Shape { Index = "_id", Query = c => c.Query().OrderBy("LENGTH(name) * 100 + free"), Limit = 15 },
             ["include"] = new Shape { Index = "n", Query = c => c.Query().Include("$.other").Where("n > 2"), Matches = x => x["n"] > 2 },
             ["include-filter"] = new Shape { Index = "_id", Query = c => c.Query().Include("$.other").Where("$.other.v < 3"), Matches = x => x["other"]["$id"] < 3 },
             ["include-sort"] = new Shape { Index = "_id", Query = c => c.Query().Include("$.other").OrderBy("$.other.v") },
@@ -247,6 +248,8 @@ namespace LiteDB.Tests.Issues
                     rows.Find(BsonExpression.Create("n = @0", n)).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(_model.Values.Where(x => x["n"] == n).Select(x => x["_id"].AsInt32), _because);
                 for (var tag = 0; tag < 9; tag++)
                     rows.Find(BsonExpression.Create("$.tags[*] ANY = @0", tag)).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(_model.Values.Where(x => x["tags"].AsArray.Contains(tag)).Select(x => x["_id"].AsInt32), _because);
+                foreach (var name in _model.Values.Select(x => x["name"]).Distinct())
+                    rows.Find(BsonExpression.Create("name = @0", name)).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(_model.Values.Where(x => x["name"] == name).Select(x => x["_id"].AsInt32), _because);
                 foreach (var row in _model.Values) rows.FindOne("code = @0", row["code"])["_id"].Should().Be(row["_id"], _because);
             }
         }

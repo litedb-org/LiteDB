@@ -170,7 +170,7 @@
         },
         {
           "test": "LiteDB.Tests/Issues/Issue3195_Storage_Tests.cs#Failure_while_reading_ahead_changes_nothing_and_ends_the_loop",
-          "proves": "A single read failure of any exception type, or damage, that only the read-ahead of an open query meets aborts the change, never lets the loop look complete, and leaves the committed rows after reopen."
+          "proves": "A single read failure of any exception type that only the read-ahead of an open query meets aborts the change, never lets the loop look complete, and leaves the committed rows after reopen."
         }
       ],
       "gaps": [
@@ -298,7 +298,7 @@
         {"fuzz": "mapper", "proves": "The first serialization is compared with an independently constructed BSON tree."},
         {
           "test": "LiteDB.Tests/Issues/Issue3195_Model_Tests.cs#Loop_returns_the_rows_of_its_start",
-          "proves": "Random deletes, inserts and updates inside loops over 27 kinds of query on a write snapshot, with safepoints in between: each row of the start that still exists and matches is returned once. The model decides which rows; the order is that of the same query before the loop, except among equal keys of IN. Documents and indexes equal the model after commit and reopen."
+          "proves": "Random deletes, inserts and updates inside loops over 28 kinds of query on a write snapshot, with safepoints in between: each row of the start that still exists and matches is returned once. The model decides which rows; the order is that of the same query before the loop, except among equal keys of IN. Documents and indexes equal the model after commit and reopen."
         }
       ],
       "gaps": [

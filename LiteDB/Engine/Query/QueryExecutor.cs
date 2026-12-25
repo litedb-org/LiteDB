@@ -126,6 +126,8 @@ namespace LiteDB.Engine
                 // only a write snapshot can change before this query ends
                 var openRows = snapshot.Mode == LockMode.Write && _source == null ? new OpenRows(snapshot, transaction) : null;
 
+                if (openRows != null) nodes = ReadFailure.MarkAll(nodes);
+
                 IEnumerable<BsonDocument> documents;
 
                 if (openRows != null && queryPlan.IsComputed)

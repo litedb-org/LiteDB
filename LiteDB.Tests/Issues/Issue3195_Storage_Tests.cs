@@ -57,9 +57,18 @@ namespace LiteDB.Tests.Issues
             using (var rows = col.FindAll().GetEnumerator())
             {
                 rows.MoveNext().Should().BeTrue();
+                var transaction = engine.GetMonitor().GetThreadTransaction();
+                var most = 0;
+                var reads = 0;
+                engine.SimulateDiskReadFail = page =>
+                {
+                    reads++;
+                    most = Math.Max(most, transaction.Snapshots.Sum(x => x.LocalPages.Count));
+                };
                 col.Delete(5000);
-                // the primary key alone fills more than 40 pages
-                engine.GetMonitor().GetThreadTransaction().Snapshots.Sum(x => x.LocalPages.Count).Should().BeLessThan(20);
+                engine.SimulateDiskReadFail = null;
+                reads.Should().BeGreaterThan(40, "the primary key alone fills more pages");
+                most.Should().BeLessThan(20);
             }
             db.Rollback();
         }
@@ -108,7 +117,7 @@ namespace LiteDB.Tests.Issues
                 () => LiteException.InvalidDatafileState("injected"),
                 () => new UnauthorizedAccessException("injected"), // from a caller's stream
                 () => new ObjectDisposedException("injected"),
-                () => new NullReferenceException("injected"), // from damaged bytes
+                () => new NotSupportedException("injected"),
             }
             from grouped in new[] { false, true }
             from leave in new[] { false, true }
@@ -149,6 +158,85 @@ namespace LiteDB.Tests.Issues
 
             using var reopened = new LiteDatabase(file.Filename);
             reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(Enumerable.Range(1, 200));
+        }
+
+        public enum Damage { Document, FilteredDocument, IndexNode }
+
+        [Theory]
+        [InlineData(Damage.Document)]
+        [InlineData(Damage.FilteredDocument)]
+        [InlineData(Damage.IndexNode)]
+        public void Damage_met_while_reading_ahead_prevents_the_change(Damage damage)
+        {
+            using var data = new MemoryStream();
+            using var engine = new LiteEngine(new EngineSettings { DataStream = data, TransactionPageLimit = 8 });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var col = Fill(db, 3000, 100);
+            db.Checkpoint();
+
+            db.BeginTrans();
+            col.Update(col.FindById(3000));
+            var query = col.Query();
+            if (damage == Damage.Document) query.Where("LENGTH(UPPER(payload) + n) > 0");
+            if (damage == Damage.FilteredDocument) query.Where("n > 0");
+            using var rows = query.ToEnumerable().GetEnumerator();
+            rows.MoveNext().Should().BeTrue();
+
+            var damaged = 0;
+            engine.SimulateDiskReadFail = buffer =>
+            {
+                var type = (PageType)buffer[BasePage.P_PAGE_TYPE];
+                if (damaged > 0 || type != (damage == Damage.IndexNode ? PageType.Index : PageType.Data)) return;
+                // bytes that a file without checksums, or a fault in memory, would show only while decoding
+                if (damage == Damage.IndexNode)
+                {
+                    var page = new IndexPage(buffer);
+                    foreach (var index in page.GetUsedIndexs()) page.Get(index)[1] = 0; // the levels of the node
+                }
+                else
+                {
+                    for (var i = 33; i < 8000; i++)
+                        if (buffer[i] == 'n' && buffer[i + 1] == 0 && buffer[i - 1] == 0x10) buffer[i - 1] = 0x7E; // the type of the field
+                }
+                damaged++;
+            };
+            Action delete = () => col.Delete(1500);
+            delete.Should().Throw<Exception>();
+            engine.SimulateDiskReadFail = null;
+            damaged.Should().Be(1);
+
+            Action next = () => rows.MoveNext();
+            next.Should().Throw<Exception>();
+        }
+
+        private sealed class FailingStream : MemoryStream
+        {
+            public bool Fail;
+
+            public override int Read(byte[] buffer, int offset, int count) =>
+                Fail ? throw new UnauthorizedAccessException("injected") : base.Read(buffer, offset, count);
+        }
+
+        [Fact]
+        public void Failure_of_the_sort_file_while_reading_ahead_prevents_the_change()
+        {
+            using var sort = new FailingStream();
+            using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), TempStream = sort });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var col = Fill(db, 6000, 400);
+
+            db.BeginTrans();
+            col.Update(col.FindById(6000));
+            using var rows = col.Query().GroupBy("payload + STRING(n)").Select("{ k: @key }").ToEnumerable().GetEnumerator();
+            rows.MoveNext().Should().BeTrue();
+            sort.Length.Should().BeGreaterThan(0, "the sort must need its file");
+
+            sort.Fail = true;
+            Action delete = () => col.Delete(150);
+            delete.Should().Throw<UnauthorizedAccessException>();
+            sort.Fail = false;
+
+            col.Count().Should().Be(6000);
         }
     }
 }

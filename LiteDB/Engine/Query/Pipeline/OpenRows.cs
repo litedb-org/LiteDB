@@ -69,9 +69,9 @@ namespace LiteDB.Engine
         /// <param name="load">Result of a source row</param>
         /// <param name="reload">Result of a document address, once the source was read to its end</param>
         /// <param name="matches">Tests a changed document against the query's conditions</param>
-        /// <param name="matchAll">Test every row that was read ahead, not only changed ones</param>
+        /// <param name="matchAll">True to test every row that was read ahead, not only changed ones. Asked after reading.</param>
         public IEnumerable<TResult> Follow<TSource, TResult>(IEnumerable<TSource> source, Func<TSource, PageAddress> getAddress,
-            Func<TSource, TResult> load, Func<PageAddress, TResult> reload, Func<PageAddress, bool> matches, bool matchAll)
+            Func<TSource, TResult> load, Func<PageAddress, TResult> reload, Func<PageAddress, bool> matches, Func<bool> matchAll)
         {
             List<PageAddress> rest = null;
             ExceptionDispatchInfo error = null;
@@ -91,13 +91,11 @@ namespace LiteDB.Engine
                     yield return load(rows.Current);
                     _transaction.Safepoint();
                 }
-
-                _readRest = null;
             }
 
             if (rest == null) yield break;
 
-            foreach (var row in this.FollowAddresses(rest, reload, matches, matchAll)) yield return row;
+            foreach (var row in this.FollowAddresses(rest, reload, matches, matchAll())) yield return row;
 
             error?.Throw();
         }
@@ -125,8 +123,6 @@ namespace LiteDB.Engine
                 yield return load(address);
                 _transaction.Safepoint();
             }
-
-            _followsChanges = false;
         }
 
         /// <summary>
@@ -146,8 +142,6 @@ namespace LiteDB.Engine
                 };
 
                 while (rest == null && results.MoveNext()) yield return results.Current;
-
-                _readRest = null;
             }
 
             if (rest == null) yield break;

@@ -110,15 +110,19 @@ namespace LiteDB.Engine
                 return false;
             }
 
-            var key = _reader.ReadIndexKey();
-
-            if (_orders.Length > 1)
+            try
             {
-                key = SortKey.FromBsonValue(key, _orders);
-            }
-            var value = _reader.ReadPageAddress();
+                var key = _reader.ReadIndexKey();
 
-            this.Current = new KeyValuePair<BsonValue, PageAddress>(key, value);
+                if (_orders.Length > 1)
+                {
+                    key = SortKey.FromBsonValue(key, _orders);
+                }
+                var value = _reader.ReadPageAddress();
+
+                this.Current = new KeyValuePair<BsonValue, PageAddress>(key, value);
+            }
+            catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
 
             _remaining--;
 

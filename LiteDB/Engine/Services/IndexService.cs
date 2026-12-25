@@ -233,13 +233,9 @@ namespace LiteDB.Engine
         {
             if (address.PageID == uint.MaxValue) return null;
 
-            try
-            {
-                var indexPage = _snapshot.GetPage<IndexPage>(address.PageID);
+            var indexPage = _snapshot.GetPage<IndexPage>(address.PageID);
 
-                return indexPage.GetIndexNode(address.Index);
-            }
-            catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
+            return indexPage.GetIndexNode(address.Index);
         }
 
         /// <summary>

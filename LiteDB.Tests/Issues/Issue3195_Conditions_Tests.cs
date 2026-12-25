@@ -50,6 +50,30 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Condition_that_builds_a_too_long_text_fails_the_loop_and_not_the_change()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var col = db.GetCollection("rows");
+            var seen = new List<int>();
+            db.BeginTrans();
+            for (var i = 1; i <= 10; i++) col.Insert(new BsonDocument { ["_id"] = i, ["w"] = i == 9 ? int.MaxValue : 5 });
+
+            Action loop = () =>
+            {
+                foreach (var row in col.Find("LENGTH(LPAD('a', w, 'x')) > 0"))
+                {
+                    seen.Add(row["_id"]);
+                    if (seen.Count == 2) col.Delete(5).Should().BeTrue();
+                }
+            };
+
+            // the text has too many characters for .NET; the process has memory left
+            loop.Should().Throw<OutOfMemoryException>();
+            seen.Should().Equal(1, 2, 3, 4, 6, 7, 8);
+            db.Commit().Should().BeTrue();
+        }
+
+        [Fact]
         public void Loop_that_ends_before_a_failing_row_succeeds()
         {
             using var db = new LiteDatabase(":memory:");
@@ -136,6 +160,38 @@ namespace LiteDB.Tests.Issues
             seen.Should().Equal(before == 1 ? new[] { 1, 2, 3, 4, 5, 6 } : new[] { 1, 2, 3, 5, 6 });
         }
 
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void Sorted_rows_match_a_condition_on_an_included_collection_written_before(bool rowsWritten, bool limited)
+        {
+            using var db = new LiteDatabase(":memory:");
+            var others = db.GetCollection("others");
+            var col = db.GetCollection("rows");
+            for (var i = 1; i <= 4; i++)
+            {
+                others.Insert(new BsonDocument { ["_id"] = i, ["v"] = 0 });
+                col.Insert(new BsonDocument { ["_id"] = i, ["o"] = new BsonDocument { ["$id"] = i, ["$ref"] = "others" } });
+            }
+            var seen = new List<int>();
+
+            db.BeginTrans();
+            others.Insert(new BsonDocument { ["_id"] = 9 });
+            if (rowsWritten) col.Update(col.FindById(1));
+            var query = col.Query().Include("$.o").Where("$.o.v = 0").OrderBy("_id + 0");
+            foreach (var row in (limited ? query.Limit(100) : query).ToEnumerable())
+            {
+                row["o"]["v"].AsInt32.Should().Be(0);
+                seen.Add(row["_id"]);
+                if (seen.Count == 1) others.Update(new BsonDocument { ["_id"] = 3, ["v"] = 5 });
+            }
+            db.Commit();
+
+            seen.Should().Equal(1, 2, 4);
+        }
+
         [Fact]
         public void Changed_row_outside_the_index_range_is_not_tested_with_the_filter()
         {
@@ -183,6 +239,27 @@ namespace LiteDB.Tests.Issues
             db.Commit();
 
             seen.Should().Equal(1, 3, 4, 5, 6, 7, 8);
+        }
+
+        [Fact]
+        public void Document_parameter_changed_in_the_loop_does_not_change_the_open_result()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var col = db.GetCollection("rows");
+            col.Insert(Enumerable.Range(1, 6).Select(i => new BsonDocument { ["_id"] = i, ["sub"] = new BsonDocument { ["a"] = 1 } }));
+            var parameter = new BsonDocument { ["a"] = 1 };
+            var seen = new List<int>();
+
+            db.BeginTrans();
+            col.Update(col.FindById(1));
+            foreach (var row in col.Find(BsonExpression.Create("sub = @0", new BsonValue[] { parameter })))
+            {
+                seen.Add(row["_id"]);
+                parameter["a"] = 2;
+            }
+            db.Commit();
+
+            seen.Should().Equal(1, 2, 3, 4, 5, 6);
         }
 
         [Theory]

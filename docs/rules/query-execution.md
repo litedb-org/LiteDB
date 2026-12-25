@@ -55,11 +55,12 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   or `BeforeInsertOrDropIndex`. Unless only the returned row changes, each open query of that write
   snapshot then reads the rest of its result as data-block addresses, after its filters, offset and
   limit (a sorted one has them already). Errors of the query wait for the loop; storage failures
-  prevent the change. Exception types do not tell them apart: code that reads or decodes the file marks
+  prevent the change. Exception types do not tell them apart: code that reads or decodes a file marks
   what it throws with `ReadFailure`. So membership, order and window are those of the start; a deleted row is left out
   (its address may belong to a new row), and an updated one is tested again with
   `QueryPlan.Where`: the conditions of the index, then the filters, with a copy of the parameters and
-  the same view of included collections. Groups and aggregates are computed to the end instead. A new way to change rows or
+  the same view of included collections. A sorted query also tests its rows again when an included
+  collection has a write snapshot, on a read snapshot of its own too. Groups and aggregates are computed to the end instead. A new way to change rows or
   indexes needs this call, before it holds a page; a new query stage that keeps addresses or
   loads rows late needs `OpenRows`. See `Issue3195_Model_Tests`.
 - Deduplication and range rewinding must agree with the active collation.

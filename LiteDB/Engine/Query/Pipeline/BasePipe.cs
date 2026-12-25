@@ -94,15 +94,25 @@ namespace LiteDB.Engine
                 {
                     last = refCol.AsString;
 
-                    (index, indexer, lookup) = this.OpenIncluded(last);
+                    var snapshot = this.OpenIncluded(last);
+                    indexer = new IndexService(snapshot, _pragmas.Collation, _maxItemsCount);
+                    lookup = new DatafileLookup(new DataService(snapshot, _maxItemsCount), _pragmas.UtcDate, null);
+
+                    index = snapshot.CollectionPage?.PK;
                 }
 
                 // fill only if index and ref node exists
                 if (index != null)
                 {
-                    var refDoc = _pragmas.IndexesOrdered
-                        ? LoadNode(lookup, indexer.Find(index, refId, false, Query.Ascending))
-                        : this.ScanPrimaryKey(indexer, index, lookup, refId);
+                    BsonDocument refDoc;
+
+                    try
+                    {
+                        refDoc = _pragmas.IndexesOrdered
+                            ? LoadNode(lookup, indexer.Find(index, refId, false, Query.Ascending))
+                            : this.ScanPrimaryKey(indexer, index, lookup, refId);
+                    }
+                    catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
 
                     if (refDoc != null)
                     {

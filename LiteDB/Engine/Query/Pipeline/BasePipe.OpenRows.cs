@@ -8,7 +8,7 @@ namespace LiteDB.Engine
     {
         protected QueryPlan _plan;
 
-        private Dictionary<string, (CollectionIndex, IndexService, IDocumentLookup)> _included;
+        private Dictionary<string, Snapshot> _included;
 
         /// <summary>
         /// Set when the query reads a write snapshot and returns its rows one by one
@@ -20,15 +20,17 @@ namespace LiteDB.Engine
         /// </summary>
         protected IEnumerable<BsonDocument> LoadSorted(IEnumerable<PageAddress> addresses)
         {
-            if (this.OpenRows != null) return this.OpenRows.FollowAddresses(addresses, _lookup.Load, this.StillMatches, this.TestsIncluded);
+            if (this.OpenRows != null) return this.OpenRows.FollowAddresses(addresses, _lookup.Load, this.StillMatches, this.TestsIncluded());
 
             return Load();
 
             IEnumerable<BsonDocument> Load()
             {
+                var matchAll = this.TestsIncluded();
+
                 foreach (var address in addresses)
                 {
-                    yield return _lookup.Load(address);
+                    if (!matchAll || this.StillMatches(address)) yield return _lookup.Load(address);
                     _transaction.Safepoint();
                 }
             }
@@ -46,31 +48,29 @@ namespace LiteDB.Engine
             documents :
             this.OpenRows.Follow(documents, x => x.RawId, x => x, address => this.LoadIncluded(address).Single(), this.StillMatches, this.TestsIncluded);
 
-        // a condition on an included document can change without a change of the row
-        private bool TestsIncluded => _plan.IncludeBefore.Count > 0 && _plan.Where.Count > 0;
+        // an included document can change without a change of the row, but only in a write snapshot
+        private bool TestsIncluded() => _included != null && _plan.Where.Count > 0 && _included.Values.Any(x => x.Mode == LockMode.Write);
 
         // the node of a vector search is no index node: its key is the document
         private static PageAddress GetAddress(IndexNode node) => node.DataBlock.IsEmpty ? node.Key.AsDocument.RawId : node.DataBlock;
 
         /// <summary>
-        /// Open an included collection. The whole query reads the same view of it, also when the transaction first writes
-        /// to it later: a row is tested and returned with the same included document.
+        /// Get the snapshot of an included collection. A query that tests or sorts by included documents keeps the one it
+        /// read first, also when the transaction first writes to that collection later: a row is tested and returned with
+        /// the same included document. Other queries see that write once they come back to the collection.
         /// </summary>
-        private (CollectionIndex, IndexService, IDocumentLookup) OpenIncluded(string collection)
+        private Snapshot OpenIncluded(string collection)
         {
-            _included ??= new Dictionary<string, (CollectionIndex, IndexService, IDocumentLookup)>(StringComparer.OrdinalIgnoreCase);
+            if (_plan.IncludeBefore.Count == 0) return _transaction.CreateSnapshot(LockMode.Read, collection, false);
 
-            if (!_included.TryGetValue(collection, out var included))
+            _included ??= new Dictionary<string, Snapshot>(StringComparer.OrdinalIgnoreCase);
+
+            if (!_included.TryGetValue(collection, out var snapshot))
             {
-                var snapshot = _transaction.CreateSnapshot(LockMode.Read, collection, false);
-                var data = new DataService(snapshot, _maxItemsCount);
-
-                _included[collection] = included = (snapshot.CollectionPage?.PK,
-                    new IndexService(snapshot, _pragmas.Collation, _maxItemsCount),
-                    new DatafileLookup(data, _pragmas.UtcDate, null));
+                _included[collection] = snapshot = _transaction.CreateSnapshot(LockMode.Read, collection, false);
             }
 
-            return included;
+            return snapshot;
         }
 
         private IEnumerable<BsonDocument> LoadIncluded(PageAddress address)

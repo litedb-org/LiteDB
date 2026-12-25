@@ -43,8 +43,12 @@ start, so such a loop can return fewer rows than its limit. Groups and aggregate
 from the rows of the start.
 
 A condition on an included document is tested when the row is reached, so a loop that changes
-included documents can add or leave out rows that it did not change itself. If the transaction first
-writes to the included collection inside the loop, the loop keeps the earlier view of it.
+included documents can add or leave out rows that it did not change itself. A query that tests or
+sorts by included documents keeps the view of an included collection that it read first: if it has read
+one before the transaction first writes there, it does not see the changes.
+
+Conditions keep the parameter values of the start when the query reads the current rows. Otherwise do not
+change the parameters of a query while a loop reads it.
 
 A loop that changes only the row it just received streams. The first other change reads
 the rest of the result ahead, also when the loop ends right after it. It keeps an address (about

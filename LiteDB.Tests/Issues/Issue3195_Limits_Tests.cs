@@ -199,7 +199,7 @@ namespace LiteDB.Tests.Issues
 
             var open = new OpenRows(snapshot, engine.GetMonitor().GetThreadTransaction());
             open.Open();
-            using var rows = open.Follow(Source(), x => x, x => x, x => x, x => true, false).GetEnumerator();
+            using var rows = open.Follow(Source(), x => x, x => x, x => x, x => true, () => false).GetEnumerator();
             rows.MoveNext().Should().BeTrue();
 
             var endedAtClose = false;

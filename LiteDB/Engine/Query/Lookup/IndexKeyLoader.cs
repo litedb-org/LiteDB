@@ -46,7 +46,6 @@ namespace LiteDB.Engine
             };
 
             // Sort and aggregate replay return this address to this same lookup.
-            // It loads index nodes, so retain their positions rather than data blocks.
             doc.RawId = this.GetRawId(node);
 
             return doc;
