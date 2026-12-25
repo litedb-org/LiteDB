@@ -16,7 +16,7 @@ namespace LiteDB.Client.Shared
         internal static Action<string, string> CreationStage;
 #endif
 
-        internal static void Publish(string path, byte[] content)
+        internal static void Publish(string path, byte[] content, string database = null)
         {
             // Same-directory rename publishes complete contents without replacing
             // an unknown destination. A killed process can leave an ignored temp
@@ -31,6 +31,8 @@ namespace LiteDB.Client.Shared
                 using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.Delete))
                 {
                     created = true;
+                    // Every account that uses the database needs it, also after this process was killed.
+                    if (database != null) DatabaseFileRights.Copy(temporary, database);
                     Observe(path, "created");
                     file.Write(content, 0, content.Length);
                     Observe(path, "written");

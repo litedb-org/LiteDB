@@ -39,7 +39,7 @@ namespace LiteDB.Client.Shared
         internal static void Revoke(string filename)
         {
             if (File.Exists(DisabledPath(filename))) return;
-            SharedCoordinationFile.Publish(DisabledPath(filename), BitConverter.GetBytes(Magic));
+            SharedCoordinationFile.Publish(DisabledPath(filename), BitConverter.GetBytes(Magic), filename);
         }
 
         /// <summary>Caller owns the database mutex and has closed its participation handle.</summary>
