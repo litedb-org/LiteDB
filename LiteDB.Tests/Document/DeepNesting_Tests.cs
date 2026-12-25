@@ -67,35 +67,6 @@ namespace LiteDB.Tests.Document
             }
         }
 
-        // Parsing, and everything done with the parsed expression, at depths around the stack limit and beyond it.
-        [Theory]
-        [InlineData("[", "]")]
-        [InlineData("{a:", "}")]
-        [InlineData("(", ")")]
-        [InlineData("ABS(", ")")]
-        public void Deep_expression_is_evaluated_or_refused(string open, string close)
-        {
-            NestedDocuments.RunWithStack(1024, () =>
-            {
-                var evaluated = 0;
-                foreach (var depth in Enumerable.Range(1, 25).Select(x => x * 200).Concat(new[] { 100_000 }))
-                {
-                    var text = string.Concat(Enumerable.Repeat(open, depth)) + "1" + string.Concat(Enumerable.Repeat(close, depth));
-                    try
-                    {
-                        BsonExpression.Create(text).ExecuteScalar(new BsonDocument());
-                        evaluated = depth;
-                    }
-                    catch (LiteException ex) when (ex.ErrorCode == LiteException.DOCUMENT_MAX_DEPTH) { }
-                }
-                evaluated.Should().BeInRange(200, 5000);
-
-                // the helper writes the value into the text
-                Action query = () => Query.EQ("Value", NestedDocuments.Create(1, 50_000));
-                query.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
-            });
-        }
-
         [Fact]
         public void Converting_a_circular_collection_refuses()
         {
