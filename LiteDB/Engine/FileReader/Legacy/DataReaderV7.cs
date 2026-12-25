@@ -110,15 +110,17 @@ namespace LiteDB.Engine
 
                     if (previous == uint.MaxValue)
                     {
-                        result.Length = page.Data.Length < 4 ? 0 : BitConverter.ToInt32(page.Data, 0);
+                        result.Length = BitConverter.ToInt32(page.Data, 0);
 
                         if (result.Length < 5) throw PageV7.Damaged($"extend page {pageID} does not start with a valid length");
                     }
 
-                    // a document over the limit is only checked: it cannot be stored, so it needs no memory
-                    if (result.Length <= MAX_DOCUMENT_SIZE) buffer.Write(page.Data, 0, page.Data.Length);
+                    var count = GetCount(page, previous, result.Length - read, result);
 
-                    read += page.Data.Length;
+                    // a document over the limit is only checked: it cannot be stored, so it needs no memory
+                    if (result.Length <= MAX_DOCUMENT_SIZE) buffer.Write(page.Data, 0, count);
+
+                    read += count;
 
                     if (read >= result.Length)
                     {
@@ -132,13 +134,35 @@ namespace LiteDB.Engine
                         return;
                     }
 
-                    if (page.Data.Length != PageV7.EXTEND_DATA_SIZE) throw PageV7.Damaged($"extend page {pageID} is not full, but {result.Length - read} bytes are missing");
+                    if (count != PageV7.EXTEND_DATA_SIZE) throw PageV7.Damaged($"extend page {pageID} is not full, but {result.Length - read} bytes are missing");
                     if (page.NextPageID == uint.MaxValue) throw PageV7.Damaged($"the chain of extend pages ends at page {pageID}, but {result.Length - read} bytes are missing");
 
                     previous = pageID;
                     pageID = page.NextPageID;
                 }
             }
+        }
+
+        /// <summary>
+        /// Get the number of bytes in an extend page. All pages but the last are full, and the document names its length, so a
+        /// damaged number loses nothing.
+        /// </summary>
+        private static int GetCount(PageV7 page, uint previous, long missing, DocumentBytesV7 result)
+        {
+            var isLast = page.NextPageID == uint.MaxValue;
+            var expected = (int)Math.Min(missing, PageV7.EXTEND_DATA_SIZE);
+
+            // more than the document needs is no damage of the number: v4 has the length of the document
+            if (page.ItemCount == expected) return expected;
+
+            var isRight = page.IsMisnamed == false && page.PrevPageID == previous &&
+                isLast == (missing <= PageV7.EXTEND_DATA_SIZE) && page.Data.Skip(expected).All(x => x == 0);
+
+            if (isRight == false) return Math.Min(page.ItemCount, page.Data.Length);
+
+            result.Warnings.Add($"its extend page {page.PageID} counts {page.ItemCount} instead of {expected} bytes");
+
+            return expected;
         }
 
         /// <summary>

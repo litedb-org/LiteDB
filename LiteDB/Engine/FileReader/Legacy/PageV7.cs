@@ -75,9 +75,9 @@ namespace LiteDB.Engine
         public string Damage { get; private set; }
 
         /// <summary>
-        /// A damaged value of the page that was repaired, so that the content is complete
+        /// The page that the header names exists, so the content can belong there
         /// </summary>
-        public string Repair { get; }
+        public bool IsAmbiguous { get; }
 
         // header page
         public uint LastPageID { get; private set; }
@@ -98,11 +98,15 @@ namespace LiteDB.Engine
         public List<DataBlockV7> Blocks { get; } = new List<DataBlockV7>();
 
         // extend page
+
+        /// <summary>
+        /// All bytes behind the page header of an extend page. The number of items can be damaged.
+        /// </summary>
         public byte[] Data { get; private set; }
 
-        public PageV7(uint pageID, byte[] buffer, string repair = null)
+        public PageV7(uint pageID, byte[] buffer, PageRepairV7 repair = null, bool isAmbiguous = false)
         {
-            this.Repair = repair;
+            this.IsAmbiguous = isAmbiguous;
 
             var reader = new ByteReader(buffer);
 
@@ -113,6 +117,9 @@ namespace LiteDB.Engine
             this.NextPageID = reader.ReadUInt32();
             this.ItemCount = reader.ReadUInt16();
 
+            // the header can count more items than there are
+            var items = repair != null && repair.Items >= 0 ? repair.Items : this.ItemCount;
+
             // skip freeByte + reserved
             reader.Skip(2 + 8);
 
@@ -121,11 +128,13 @@ namespace LiteDB.Engine
                 switch (this.PageType)
                 {
                     case TYPE_HEADER: this.ReadHeader(reader, buffer); break;
-                    case TYPE_COLLECTION: this.ReadCollection(reader); break;
-                    case TYPE_INDEX: this.ReadNodes(reader, buffer); CheckRest(reader, buffer, buffer.Length); break;
-                    case TYPE_DATA: this.ReadBlocks(reader); CheckRest(reader, buffer, buffer.Length); break;
-                    case TYPE_EXTEND: this.Data = reader.ReadBytes(this.ItemCount); break;
+                    case TYPE_COLLECTION: this.ReadCollection(reader, buffer); break;
+                    case TYPE_INDEX: this.ReadNodes(reader, buffer, items); CheckRest(reader, buffer, buffer.Length); break;
+                    case TYPE_DATA: this.ReadBlocks(reader, items); CheckRest(reader, buffer, buffer.Length); break;
+                    case TYPE_EXTEND: this.Data = reader.ReadBytes(EXTEND_DATA_SIZE); break;
                 }
+
+                if (repair != null && repair.Items >= 0) this.Damage = repair.Message;
             }
             catch (Exception ex)
             {
@@ -174,7 +183,7 @@ namespace LiteDB.Engine
             CheckRest(reader, buffer, buffer.Length - 1);
         }
 
-        private void ReadCollection(ByteReader reader)
+        private void ReadCollection(ByteReader reader, byte[] buffer)
         {
             this.CollectionName = reader.ReadString();
             this.DocumentCount = reader.ReadInt64();
@@ -183,6 +192,7 @@ namespace LiteDB.Engine
             reader.Skip(4);
 
             var wrong = 0;
+            var damaged = -1;
 
             for (var slot = 0; slot < COLLECTION_INDEXES; slot++)
             {
@@ -209,13 +219,24 @@ namespace LiteDB.Engine
                 // follows looks like free slots without the mark of a free slot.
                 if (field.Length == 0 ? index.Head.IsEmpty == false : index.Head.PageID < 2) wrong++;
 
-                if (wrong > 1 || field.IndexOf('\0') >= 0 || (slot == 0 && index.Name != "_id")) throw Damaged("an entry in its list of indexes is not valid");
+                if (wrong <= 1 && field.IndexOf('\0') < 0 && (slot > 0 || index.Name == "_id")) continue;
+
+                // if all entries behind it are valid, its length is right, and only its own values are damaged
+                if (damaged >= 0 || new CollectionPageRepairV7(buffer).IsIntactFrom(slot + 1, reader.Position) == false)
+                {
+                    throw Damaged("an entry in its list of indexes is not valid");
+                }
+
+                damaged = slot;
+                wrong = 0;
             }
+
+            if (damaged >= 0) throw Damaged($"entry {damaged + 1} in its list of indexes is not valid");
         }
 
-        private void ReadNodes(ByteReader reader, byte[] buffer)
+        private void ReadNodes(ByteReader reader, byte[] buffer, int count)
         {
-            for (var i = 0; i < this.ItemCount; i++)
+            for (var i = 0; i < count; i++)
             {
                 var position = new AddressV7(this.PageID, reader.ReadUInt16());
                 var levels = reader.ReadByte();
@@ -249,17 +270,22 @@ namespace LiteDB.Engine
             }
         }
 
-        private void ReadBlocks(ByteReader reader)
+        private void ReadBlocks(ByteReader reader, int count)
         {
-            for (var i = 0; i < this.ItemCount; i++)
+            for (var i = 0; i < count; i++)
             {
-                this.Blocks.Add(new DataBlockV7
+                var block = new DataBlockV7
                 {
                     Position = new AddressV7(this.PageID, reader.ReadUInt16()),
                     Place = new AddressV7(this.PageID, (ushort)i),
                     ExtendPageID = reader.ReadUInt32(),
                     Data = reader.ReadBytes(reader.ReadUInt16())
-                });
+                };
+
+                // a block can have a damaged link, but a second block with index 0 is only the zeros behind the last one
+                if (block.Data.Length == 0 && block.ExtendPageID == 0 && block.Position.Index == 0 && this.FindBlocks(0).Count > 0) throw Damaged("only zeros follow");
+
+                this.Blocks.Add(block);
             }
         }
 

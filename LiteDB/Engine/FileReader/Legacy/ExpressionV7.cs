@@ -22,10 +22,11 @@ namespace LiteDB.Engine
             @"(?<close>\])(\.(?<field>" + FIELD + @"))*|" +
             @"(?<close>[\)\}])|" +
             @"(?<value>(?<![\w\.])(\d+(\.\d+)?|(true|false)\b))|" +
+            @"(?<operator>(?<![\w\.])((AND|OR|IN|LIKE|BETWEEN|ANY)\b(?!\s*:)|ALL\b(?!\s*[:\(])))|" +
             @"(?<minus>-)(?=-)|" +
             @"(?<point>(?<![\w\]\)\}'\$@])\.(?=\d))|" +
             // what ends an expression in v4: a comparison, a value behind a value, or a dot without a field name
-            @"(?<end>&&|\|\||[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<dot>(?<=[\$@\w\]\-])\.(?![\$\-\w])))", RegexOptions.ExplicitCapture);
+            @"(?<end>&&|\|\||[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<dot>(?<=[\$@\w\]\-])\.(?![\$\-\w])))", RegexOptions.ExplicitCapture | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private static readonly Regex _operator = new Regex(@"\G\s*([+\-*/%]|$)");
 
@@ -88,6 +89,8 @@ namespace LiteDB.Engine
 
                 return token.Value == "&&" ? " AND " : " OR ";
             }
+
+            if (token.Groups["operator"].Success) throw new LiteException(0, "v4 does not have its operator " + token.Value.ToUpperInvariant() + ".");
 
             if (token.Groups["dot"].Success) throw new LiteException(0, "A dot without a field name is not supported in an expression.");
 

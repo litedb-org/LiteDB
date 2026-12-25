@@ -15,13 +15,22 @@ namespace LiteDB.Engine
         private const int MAX_LENGTH = 1000;
         private const int MAX_DEPTH = 2;
 
-        // the functions of 4.1.4, and operators that can stand before a bracket
+        private const int MAX_SEPARATOR = 100;
+
+        // the functions of 4.1.4 without JSON, whose parser has no limit for nested values
         private static readonly HashSet<string> _functions = new HashSet<string>((
-            "COUNT MIN MAX FIRST LAST AVG SUM ALL JOIN JSON EXTEND ITEMS MINVALUE INT32 INT64 DOUBLE DECIMAL STRING ARRAY OBJECTID " +
+            "COUNT MIN MAX FIRST LAST AVG SUM ALL JOIN EXTEND ITEMS MINVALUE INT32 INT64 DOUBLE DECIMAL STRING ARRAY OBJECTID " +
             "GUID DATETIME MAXVALUE IS_MINVALUE IS_NULL IS_INT32 IS_INT64 IS_DOUBLE IS_DECIMAL IS_NUMBER IS_STRING IS_DOCUMENT " +
             "IS_ARRAY IS_BINARY IS_OBJECTID IS_GUID IS_BOOLEAN IS_DATETIME IS_MAXVALUE INT LONG DATE IS_INT IS_LONG IS_BOOL IS_DATE " +
             "YEAR MONTH DAY HOUR MINUTE SECOND DATEADD DATEDIFF KEYS IIF LENGTH LOWER UPPER SUBSTRING LPAD RPAD FORMAT " +
-            "AND OR IN LIKE BETWEEN ANY").Split(' '), StringComparer.OrdinalIgnoreCase);
+            // a translated expression can have these operators before a bracket
+            "AND OR").Split(' '), StringComparer.OrdinalIgnoreCase);
+
+        private static readonly HashSet<TokenType> _comparisons = new HashSet<TokenType>
+        {
+            TokenType.Dollar, TokenType.At, TokenType.Period, TokenType.Word, TokenType.String, TokenType.Int, TokenType.Double, TokenType.Minus,
+            TokenType.Equals, TokenType.NotEquals, TokenType.Greater, TokenType.GreaterOrEquals, TokenType.Less, TokenType.LessOrEquals
+        };
 
         /// <summary>
         /// Get the reason why an expression in the current syntax must not run, or null
@@ -37,6 +46,7 @@ namespace LiteDB.Engine
 
             if (loops > MAX_DEPTH) return "its filters are nested too deeply";
             if (values > MAX_DEPTH) return "its documents or arrays are nested too deeply";
+            if (HasLongFilter(tokens)) return "a filter does more than compare with a path from the root";
 
             for (var i = 0; i < tokens.Count - 1; i++)
             {
@@ -44,6 +54,7 @@ namespace LiteDB.Engine
 
                 var name = tokens[i].Value.ToUpperInvariant();
 
+                if (name == "JSON") return "its function JSON has no limit for nested values";
                 if (_functions.Contains(name) == false) return "v4 does not have its function " + ReportV7.Shorten(name);
 
                 if ((name == "LPAD" || name == "RPAD") && IsSmallNumber(GetSecondArgument(tokens, i + 2)) == false)
@@ -51,18 +62,44 @@ namespace LiteDB.Engine
                     return $"the length in {name} is not a plain number below {MAX_LENGTH}";
                 }
 
-                if (name == "JOIN" && IsShortText(GetSecondArgument(tokens, i + 2)) == false)
+                if (name == "JOIN" && IsPlainText(GetSecondArgument(tokens, i + 2)) == false)
                 {
-                    return $"the separator in JOIN is not a plain text below {MAX_LENGTH} characters";
+                    return $"the separator in JOIN is not a plain text of up to {MAX_SEPARATOR} characters";
                 }
 
                 if (name == "FORMAT" && IsPlainFormat(GetSecondArgument(tokens, i + 2)) == false)
                 {
-                    return "the format in FORMAT is not a plain text, or has a letter with a number of more than three digits";
+                    return "the format in FORMAT is not a plain text, or has a number of more than three digits";
                 }
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// A filter runs for each item of its array. A path from the root is the same for each, and can be as long as the
+        /// document.
+        /// </summary>
+        private static bool HasLongFilter(List<Token> tokens)
+        {
+            // positions behind the open brackets
+            var brackets = new Stack<int>();
+
+            for (var i = 0; i < tokens.Count; i++)
+            {
+                if (tokens[i].Type == TokenType.OpenBracket) brackets.Push(i + 1);
+                if (tokens[i].Type != TokenType.CloseBracket || brackets.Count == 0) continue;
+
+                var start = brackets.Pop();
+
+                if (GetBracket(tokens, start - 1) != Bracket.Filter) continue;
+
+                var filter = tokens.GetRange(start, i - start);
+
+                if (filter.Exists(x => x.Type == TokenType.Dollar) && filter.TrueForAll(x => _comparisons.Contains(x.Type)) == false) return true;
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -153,14 +190,15 @@ namespace LiteDB.Engine
             return result.Skip(1).ToList();
         }
 
+        // the separator can be left out
+        private static bool IsPlainText(List<Token> argument) => argument.Count == 0 ||
+            (argument.Count == 1 && argument[0].Type == TokenType.String && argument[0].Value.Length <= MAX_SEPARATOR);
+
         private static bool IsSmallNumber(List<Token> argument) => argument.Count == 1 && argument[0].Type == TokenType.Int &&
             int.TryParse(argument[0].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var length) && length < MAX_LENGTH;
 
-        // the separator can be missing
-        private static bool IsShortText(List<Token> argument) => argument.Count == 0 ||
-            (argument.Count == 1 && argument[0].Type == TokenType.String && argument[0].Value.Length < MAX_LENGTH);
-
+        // only the precision of a standard format makes a text that is longer than the format
         private static bool IsPlainFormat(List<Token> argument) => argument.Count == 1 && argument[0].Type == TokenType.String &&
-            Regex.IsMatch(argument[0].Value, @"[{}]|[A-Za-z]\d{4}") == false;
+            Regex.IsMatch(argument[0].Value, @"[{}]|^\s*[A-Za-z]\s*0*[1-9]\d{3}") == false;
     }
 }

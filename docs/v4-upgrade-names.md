@@ -35,16 +35,27 @@ Valid names never change. The same file always gives the same names. Change the 
   could not store it as it is. The same applies if the indexes of a collection need more space than its page has, which
   takes many long expressions.
 - **Limits:** a damaged file could hold an expression that runs for minutes or fills the memory. An index is therefore left
-  out if its expression has more than 300 symbols, loops nested more than two levels deep (`$.a[COUNT($.b[...]) > 0]`
-  has two, and `[*]` and `ITEMS` in a filter are loops too), documents or arrays (`{...}`, `[...]`, `ARRAY(...)`) nested more
-  than two levels deep, a separator in `JOIN` that is not a plain text, a length in `LPAD` or `RPAD` that is not a plain number below 1000, or a format in `FORMAT` that is not a plain
-  text or has a letter with a number of more than three digits (`D9999`). The report names the reason. Create such an index again if you need it.
-- **Not reported:** v4 ignores the rest of an expression behind its first complete part, so an index on `$.a = 1` or
-  `$.a && $.b` is created on `$.a`, and one on `ITEMS($.a)[0]` on `ITEMS($.a)`. The same happens in a filter behind a word that v4 does not know, such as `null`,
-  `AND`, `OR`, `IN`, `LIKE` or `BETWEEN`: here the index is created on the whole expression, so its keys can differ, and it can
-  refuse later documents without a field of the filter. A second index on `$._id` is left out, because the `_id` index does the same.
-  v4 finds a field only in its exact spelling, and an element only by one digit: an index on `$.Name` (the documents have `name`) or `$.a[10]` holds only nulls in v4, and the values after the upgrade. Functions and operators
-  follow the rules of the current version, so an index can have other keys than in v4 (`$.date + 1`, `STRING($.long)`), or refuse a later
-  document (`SUBSTRING` with a field as its start or length).
+  out, and the report names the reason, if its expression has
+  - more than 300 symbols;
+  - loops nested more than two levels deep: a filter, `[*]` and `ITEMS` in a filter are loops;
+  - a filter that uses the root (`$`) and does more than compare (`$.a[COUNT($.b[*]) > 0]`; `$.a[@.x > $.max]` is kept);
+  - documents or arrays (`{...}`, `[...]`, `ARRAY(...)`) nested more than two levels deep;
+  - the function `JSON`, a separator in `JOIN` that is not a plain text of up to 100 characters, a length in `LPAD` or
+    `RPAD` that is not a plain number below 1000, or a format in `FORMAT` that is not a plain text or starts with a letter
+    and a number above 999 (`D9999`).
+
+  Create such an index again if you need it.
+- **Words:** in a filter, v4 ignores the rest behind `AND`, `OR`, `IN`, `LIKE`, `BETWEEN`, `ANY` or `ALL`, which are operators
+  now. An index with such a word in brackets is left out and reported.
+- **Not reported:**
+  - v4 ignores the rest of an expression behind its first complete part, so an index on `$.a = 1` or `$.a && $.b` is created
+    on `$.a`, and one on `ITEMS($.a)[0]` on `ITEMS($.a)`.
+  - The same happens in a filter behind another word that v4 does not know, such as `null`: here the index is created on the
+    whole expression, so its keys can differ, and it can refuse later documents without a field of the filter.
+  - A second index on `$._id` is left out, because the `_id` index does the same.
+  - v4 finds a field only in its exact spelling, and an element only by one digit: an index on `$.Name` (the documents have
+    `name`) or `$.a[10]` holds only nulls in v4, and the values after the upgrade.
+  - Functions and operators follow the rules of the current version, so an index can have other keys than in v4
+    (`$.date + 1`, `STRING($.long)`), or refuse a later document (`SUBSTRING` with a field as its start or length).
 
 Tests: [Issue2823_Names_Tests](../LiteDB.Tests/Issues/Issue2823_Names_Tests.cs).

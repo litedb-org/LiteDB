@@ -153,7 +153,8 @@ namespace LiteDB.Tests.Issues
         [InlineData("@ .a", "@")]
         [InlineData("$.l[0] .a", "$.l[0]")]
         [InlineData("$.d. a", "$.d")]
-        [InlineData("$.a[@.b like 'x' and @.c != 1].d", "$.a[@.b like 'x' and @.c != 1].d")]
+        [InlineData("{and:$.a[@.like = 'in or any']}", "{and:$.a[@.like = 'in or any']}")]
+        [InlineData("$.a and $.b", "$.a")]
         [InlineData("$.l[@ > 1 && @ < 4]", "$.l[@ > 1  AND  @ < 4]")]
         [InlineData("$.l[@>4||@=1].x", "$.l[@>4 OR @=1].x")]
         [InlineData("$.l[(@.a=1||@.b>2)&&IS_NULL(@.c)].x", "$.l[(@.a=1 OR @.b>2) AND IS_NULL(@.c)].x")]
@@ -264,7 +265,7 @@ namespace LiteDB.Tests.Issues
             db.GetCollection("my_data").Count().Should().Be(1);
             db.GetCollection("my_data_2").Count().Should().Be(0);
             db.GetCollection("indexes").Count().Should().Be(1);
-            Errors(db).Should().Contain(x => x["collection"] == "my_data_2" && x["message"].AsString.Contains("damaged behind index 0"));
+            Errors(db).Should().Contain(x => x["collection"] == "my_data_2" && x["message"].AsString.Contains("The page of collection `my-data` is damaged"));
             Errors(db).Should().OnlyContain(x => x["collection"] != "my-data");
         }
 
@@ -339,18 +340,19 @@ namespace LiteDB.Tests.Issues
         [InlineData("LENGTH(FORMAT($.n,'D900000000'))", true)]
         [InlineData("FORMAT($.a, '}{0,900')", true)]
         [InlineData("FORMAT($.a, '00000')", false)]
-        [InlineData("COUNT($.a[COUNT($.b[@.items > 2])>0])", false)]
-        [InlineData("COUNT($.a[COUNT($.b[@.items > (2)])>0])", false)]
+        [InlineData("COUNT($.a[COUNT(@.b[@.items > 2])>0])", false)]
+        [InlineData("COUNT($.a[COUNT(@.b[@.items > (2)])>0])", false)]
         [InlineData("FORMAT($.a, 'D9' + '00000')", true)]
         [InlineData("FIRST(MAP(ITEMS($.a) => @ + @))", true)]
         [InlineData("COUNT($.a[@.b[0].c[*] > 5 AND (@.d[@ > 1]) = 1])", false)]
         [InlineData("COUNT($.a[COUNT($.a[COUNT($.a[@>0])>0])>0])", true)]
-        [InlineData("$.a[*].[\"x-y\"] IN (1, 2)", false)]
+        [InlineData("$.a[*].[\"x-y\"] IN (1, 2)", true)]
+        [InlineData("COUNT($.a[COUNT($.b[*])>0])", true)]
         [InlineData("LPAD([$.a, {b:($.c)}][0], 999, '0')", false)]
-        [InlineData("COUNT($.l[COUNT($.l[$.l[-1] > 1]) > 0])", false)]
+        [InlineData("COUNT($.l[COUNT(@.l[@.l[-1] > 1]) > 0])", false)]
         [InlineData("COUNT($.a[COUNT($.a[COUNT($.a[*])>0])>0])", true)]
         [InlineData("COUNT($.a[COUNT($.a[COUNT(ITEMS($.a))>0])>0])", true)]
-        [InlineData("COUNT($.a[COUNT($.b[*])>0])", false)]
+        [InlineData("COUNT($.a[COUNT(@.b[*])>0])", false)]
         [InlineData("JOIN($.a[*])", false)]
         [InlineData("JOIN($.a[*], ', ')", false)]
         [InlineData("JOIN($.a[*],JOIN($.a[*],'x'))", true)]

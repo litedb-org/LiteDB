@@ -28,13 +28,16 @@ namespace LiteDB.Engine
 
         private const int ITEMS_PER_REPORT = 100;
 
+        // the key of another index does not tell which document it was
+        private const string OTHER_INDEX = ". These are not entries of the _id index: another entry can have led to the document";
+
         public static void Report(List<LossV7> losses, string collection, ReportV7 report)
         {
             foreach (var loss in losses.Where(x => x.IsPageLoss == false && x.IsFound == false))
             {
                 var address = loss.Node.DataBlock;
                 var message = loss.Error == null ?
-                    $"The document of {Describe(loss.Node, loss.Primary)} was not found at {address}: {loss.Reason}" :
+                    $"The document of {Describe(loss.Node, loss.Primary)} was not found at {address}: {loss.Reason}{(loss.Primary ? "" : OTHER_INDEX)}" :
                     $"The document of {Describe(loss.Node, loss.Primary)} at {address} cannot be read: {loss.Reason}";
 
                 report.Add(collection, address.PageID, PageType.Data, message, loss.Error);
@@ -46,7 +49,7 @@ namespace LiteDB.Engine
                 {
                     var names = part.Select(x => $"{x.Node.DataBlock} for {Describe(x.Node, x.Primary)}");
 
-                    report.Add(collection, group.Key.PageID, PageType.Data, $"{part.Count} document(s) of collection `{collection}` were not found on page {group.Key.PageID}, because {group.Key.Reason}: {string.Join(", ", names)}");
+                    report.Add(collection, group.Key.PageID, PageType.Data, $"{part.Count} document(s) of collection `{collection}` were not found on page {group.Key.PageID}, because {group.Key.Reason}: {string.Join(", ", names)}{(part.Exists(x => x.Primary) ? "" : OTHER_INDEX)}");
                 }
             }
         }

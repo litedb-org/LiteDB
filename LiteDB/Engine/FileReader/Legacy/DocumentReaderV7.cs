@@ -127,7 +127,9 @@ namespace LiteDB.Engine
 
             foreach (var block in candidates)
             {
-                if (ContentReaderV7.IsSameKey(key, _contents.GetKnown(block)?.Id))
+                var isKnown = ContentReaderV7.IsSameKey(key, _contents.GetKnown(block)?.Id);
+                var isRefused = state.IsChunks && ContentReaderV7.TryConvertChunkId(key, out _) == false;
+                if (isKnown)
                 {
                     // two entries with the same key and the same block
                     if (state.Returned.Contains(block.Place) || state.LatePlaces.Contains(block.Place)) return null;
@@ -136,19 +138,19 @@ namespace LiteDB.Engine
                     if (owner == DataOwnerV7.Unknown && state.Recovery.CountEntries(key) > 1) return this.AddLate(state, new LateDocumentV7 { Node = node, Primary = true, Block = block, Key = key });
                 }
 
-                var content = _account.ReadContent(state, block, key);
+                var content = isKnown && isRefused ? null : _account.ReadContent(state, block, key);
 
                 // key and _id are the same, so v4 has this id as well
-                if (state.IsChunks && ContentReaderV7.IsSameKey(key, content.Id) && ContentReaderV7.TryConvertChunkId(key, out _) == false)
+                if (isRefused && (isKnown || ContentReaderV7.IsSameKey(key, content.Id)))
                 {
                     _account.Blocks.Add(block.Place);
                     state.Refused++;
-                    _contents.Remember(block, content);
+                    if (isKnown == false) _contents.Remember(block, content);
                     state.AddLoss(node, true, "its _id is not the id of a file chunk");
                     return null;
                 }
 
-                if (ContentReaderV7.IsSameKey(key, content.Id)) return this.ReturnConfirmed(state, node, key, owner, page.IsMisnamed, block, content);
+                if (ContentReaderV7.IsSameKey(key, content.Id)) return this.ReturnConfirmed(state, node, key, owner, page, block, content);
 
                 _contents.Remember(block, content);
                 first = first ?? content;
@@ -162,9 +164,7 @@ namespace LiteDB.Engine
 
                 var count = state.Losses.Count;
                 var doc = this.ReadUnnamed(state, node, key, first.Error.Message, first.Error);
-
                 if (state.Losses.Count > count) state.Losses[count].Block = candidates[0];
-
                 return doc;
             }
 
@@ -261,10 +261,10 @@ namespace LiteDB.Engine
         /// The key is the _id of the document. Only a document with the same _id in another collection can still make it
         /// the wrong one, so check it if the page has no clear owner.
         /// </summary>
-        private BsonDocument ReturnConfirmed(CollectionStateV7 state, IndexNodeV7 node, BsonValue key, DataOwnerV7 owner, bool isMisnamed, DataBlockV7 block, ContentV7 content)
+        private BsonDocument ReturnConfirmed(CollectionStateV7 state, IndexNodeV7 node, BsonValue key, DataOwnerV7 owner, PageV7 page, DataBlockV7 block, ContentV7 content)
         {
             // the documents of a healthy file have their own pages, so this costs nothing there
-            if (owner == DataOwnerV7.Likely || isMisnamed) state.AddUnproven(block, content);
+            if (owner == DataOwnerV7.Likely || page.IsMisnamed) state.AddUnproven(block, content);
 
             if (owner != DataOwnerV7.Same && (owner == DataOwnerV7.Likely && _indexes.IsIntact) == false)
             {

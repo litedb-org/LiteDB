@@ -73,9 +73,13 @@ only sign.
   no other index claims the target. Without these rules a damaged link could move
   documents into another collection.
 - If one value in the frame of a page is damaged (its type, its number of items, or
-  the length of one item), the rest of the page shows the right value. The page is
-  repaired in memory and a row says so. The same is true for two pages that were
-  written to each other's place.
+  the length of one item), the rest of the page or the length of the document shows
+  the right value. The value is repaired in memory and a row says so. The same is
+  true for two pages that were written to each other's place.
+- If a page is an exact copy of another one, its own content is lost, and a row says
+  so. If it names another page and differs from it, it can be an old copy of that
+  page or only have a wrong number. It is read where an index confirms it, and a row
+  names both pages.
 - Extend chains are read up to the length that the document declares. A repeated,
   missing, foreign or incomplete page ends the document, not the upgrade.
 - If the `_id` index does not lead to all documents that the collection page
@@ -101,7 +105,9 @@ Some losses cannot be avoided:
   its documents are copied only if their data page has another document of the
   collection. The others are listed with their address.
 - An index on an expression that v4 did not have, or that could take unlimited time
-  or memory, is not created.
+  or memory, is not created, and a row names it. This includes `JSON`, a `JOIN` with
+  a separator that is not a short text, a width in `LPAD`, `RPAD` or `FORMAT` that is
+  not a small number, and filters that do more than compare with a path.
 - v7 has no checksums. Changed bytes inside a document that is still valid cannot be
   found, and neither can two exchanged links of the same kind.
 

@@ -152,7 +152,7 @@ namespace LiteDB.Engine
                 foreach (var add in _unproven) add();
             }
 
-            if (last > 0)
+            if (last > 0 && (isTailUsed || this.HasGaps))
             {
                 _report.Add(null, 0, PageType.Header, $"The header names {_reader.Header.LastPageID} as the last page, but the pages up to {last} are in use. This can also be the rest of an interrupted write");
             }
@@ -196,7 +196,8 @@ namespace LiteDB.Engine
                 {
                     var content = _contents.GetKnown(x) ?? _contents.Read(x, null);
 
-                    _contents.Remember(x, content);
+                    // only other blocks can lead to the same extend pages
+                    if (x.IsExtended) _contents.Remember(x, content);
 
                     var id = content.Id;
 
