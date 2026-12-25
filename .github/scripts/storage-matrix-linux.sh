@@ -45,6 +45,9 @@ image vfat mkfs.vfat
 mkdir -p "$root/ntfs-3g"
 truncate -s 64M "$root/ntfs-3g.img"
 mkntfs -F -Q -q "$root/ntfs-3g.img"
+# Over another mount, as a systemd automount leaves its autofs below the drive: only the upper one counts.
+$SUDO mount -t tmpfs tmpfs "$root/ntfs-3g"
+mounts+=("$root/ntfs-3g")
 $SUDO mount -t ntfs-3g -o "loop,uid=$uid,gid=$gid" "$root/ntfs-3g.img" "$root/ntfs-3g"
 mounts+=("$root/ntfs-3g")
 mkdir -p "$root/backing" "$root/bindfs" "$root/bindfs-forward"
@@ -87,7 +90,7 @@ probe="$tests.The_enforcement_probe_detects_storage_that_grants_a_conflicting_lo
 failed=0
 session() { # name dir expect locks filter
   local name=$1 dir=$2 fs
-  fs=$(findmnt -n -o FSTYPE --mountpoint "$dir")
+  fs=$(findmnt -n -o FSTYPE --mountpoint "$dir" | tail -n 1)
   echo "::group::$name ($fs, expect $3${4:+, locks $4})"
   LITEDB_STORAGE_DIR="$dir" LITEDB_STORAGE_EXPECT="$3" LITEDB_STORAGE_FS="$fs" LITEDB_STORAGE_LOCKS="$4" \
     dotnet test LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --framework net8.0 --no-build \

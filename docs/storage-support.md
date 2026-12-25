@@ -25,6 +25,9 @@ Local storage is also refused, with the same opt-in, when its locks are not
 enforced: the writer's trial lock through a second file description is granted,
 or the lock calls fail (ENOLCK, ENOSYS, EOPNOTSUPP).
 
+Only the visible mount of a path counts. An `ntfs-3g` drive that systemd mounts on
+demand lies over an `autofs` mount on the same directory, and is still local.
+
 The refusal is an `IOException` whose message names the path, the storage
 class, the file system, why such storage cannot keep a second writer out, and
 the opt-in. A refused create leaves the directory unchanged: no database file
@@ -184,7 +187,7 @@ Samba without `strict sync`, a FUSE file system that ignores fsync).
 - Refusal and opt-in: [DirectHostSafety_Tests](../LiteDB.Tests/Engine/DirectHostSafety_Tests.cs),
   [UnsafeSharedStorage_Tests](../LiteDB.Tests/Engine/UnsafeSharedStorage_Tests.cs).
 - Real mounts across processes (CI `storage-matrix` job, each session listed in
-  the job summary): exFAT, vfat and `ntfs-3g` (`fuseblk`) loop images (with a
+  the job summary): exFAT, vfat and `ntfs-3g` (`fuseblk`, over another mount) loop images (with a
   rebuild), bindfs default and lock-forwarding mounts (Direct and Shared trial
   locks), loopback NFS, a Windows `New-SmbShare` UNC path and macOS exFAT and FAT32
   disk images: [RealStorageAdmission_Tests](../LiteDB.Tests/Engine/RealStorageAdmission_Tests.cs).

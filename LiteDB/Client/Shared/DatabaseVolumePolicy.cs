@@ -217,16 +217,33 @@ namespace LiteDB.Client.Shared
             return Qualify(directory, filename);
         }
 
-        internal static string[] Mount(string filename)
+        // Inspect the current mount namespace.
+        internal static string[] Mount(string filename) => Mount(filename, File.ReadLines("/proc/self/mountinfo"));
+
+        /// <summary>
+        /// The mountinfo row of the mount that holds <paramref name="filename"/>. Several can be mounted on one
+        /// directory (a systemd automount and the drive it mounted), and a later mount can cover a longer one: only
+        /// the last one reached along the path is visible. So follow the path as the kernel does, from each mount to
+        /// the first of its children (field 2 names the parent) on the way.
+        /// </summary>
+        internal static string[] Mount(string filename, System.Collections.Generic.IEnumerable<string> mountinfo)
         {
-            // Inspect the current mount namespace. Escapes are defined by proc mountinfo.
-            return File.ReadLines("/proc/self/mountinfo").Select(line => line.Split(' '))
+            var mounts = mountinfo.Select(line => line.Split(' '))
                 .Where(parts => parts.Length > 8 && (filename == Unescape(parts[4]) ||
                     filename.StartsWith(Unescape(parts[4]).TrimEnd('/') + "/", StringComparison.Ordinal)))
-                .OrderByDescending(parts => Unescape(parts[4]).Length).FirstOrDefault()
-                ?? throw new IOException("Cannot establish the database mount's locality.");
+                .OrderBy(parts => Unescape(parts[4]).Length).ToList();
+            string[] current = null;
+            while (true)
+            {
+                var next = mounts.FirstOrDefault(mount => current != null ? mount[1] == current[0]
+                    : mounts.All(other => other == mount || other[0] != mount[1]));
+                if (next == null) return current ?? throw new IOException("Cannot establish the database mount's locality.");
+                mounts.Remove(next);
+                current = next;
+            }
         }
 
+        // The escapes are defined by proc mountinfo.
         private static string Unescape(string value) => value.Replace("\\040", " ")
             .Replace("\\011", "\t").Replace("\\012", "\n").Replace("\\134", "\\");
 
