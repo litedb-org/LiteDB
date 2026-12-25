@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using LiteDB.Client.Shared;
@@ -188,13 +187,7 @@ namespace LiteDB.Client.Coordinated
         {
             var op = request["op"].AsString;
             if (op == "snapshot") return this.GrantSnapshot(stream, request);
-            try
-            {
-                // Sources can nest their calls. This thread is part of the coordinator's process, so refuse
-                // the call that would overflow its stack.
-                RuntimeHelpers.EnsureSufficientExecutionStack();
-                return Ok(this.Execute(stream, op, request));
-            }
+            try { return Ok(this.Execute(stream, op, request)); }
             catch (CoordinatorLostException) { throw; }
             // Engine failures, including its I/O errors, are the operation's result.
             catch (Exception ex) { return Error(ex); }

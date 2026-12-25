@@ -261,7 +261,7 @@ namespace LiteDB
 
         /// <summary>
         /// Run in the write operation of this thread, if there is one. In shared mode other queries can read a snapshot
-        /// of the committed documents. Dispose the result at once: it holds the lock of the writer.
+        /// of the committed documents.
         /// </summary>
         internal void ReadOwnWrites() => _query.ReadOwnWrites = true;
 

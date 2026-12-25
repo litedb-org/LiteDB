@@ -50,7 +50,7 @@ namespace LiteDB
         /// </summary>
         public IEnumerable<LiteFileInfo<TFileId>> Find(BsonExpression predicate)
         {
-            var query = _files.Query();
+            var query = _files.QueryCurrent();
 
             if (predicate != null)
             {
@@ -107,8 +107,8 @@ namespace LiteDB
         /// Open/Create new file storage and returns linked Stream to write operations.
         /// An existing file keeps its content and metadata until the stream is flushed or disposed, which replaces both
         /// together. If that fails, the file stays as it was. The last writer that opens a file wins, an earlier one gets an error.
-        /// Replacing a large file this way copies the new content once more at the end: it needs up to about five times that
-        /// size for a while, and locks the files meanwhile. Upload outside a transaction needs less.
+        /// Replacing a large file this way copies the new content once more at the end: it needs up to about four times that
+        /// size and the size of the old file for a while, and locks the files meanwhile. Upload outside a transaction needs less.
         /// Disposing the stream stores what was written so far, also after an error of the caller: use Upload for a source that can fail.
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata = null)

@@ -141,5 +141,48 @@ namespace LiteDB.Tests.Database
             db.FileStorage.Exists("file").Should().BeFalse();
             db.GetCollection("_chunks").Count().Should().Be(0);
         }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Chunks_of_refused_writers_are_removed(bool dispose)
+        {
+            using var db = new LiteDatabase(":memory:");
+            var first = db.FileStorage.OpenWrite("file", "first.bin");
+            first.WriteByte(1);
+            first.Flush();
+            first.Write(new byte[2 * Chunk], 0, 2 * Chunk);
+            var second = db.FileStorage.OpenWrite("file", "second.bin");
+            Record.Exception(() => first.Dispose()).Should().BeOfType<LiteException>();
+            if (dispose)
+            {
+                second.WriteByte(2);
+                second.Dispose();
+            }
+            Read(db).Should().Equal((byte)(dispose ? 2 : 1));
+            db.GetCollection("_chunks").Count("_id.n >= 0").Should().Be(1);
+        }
+
+        [Fact]
+        public void A_writer_that_stores_nothing_keeps_the_chunks_of_a_damaged_record()
+        {
+            using var db = new LiteDatabase(":memory:");
+            db.FileStorage.Upload("file", "old.bin", new MemoryStream(new byte[2 * Chunk]));
+            db.Execute("UPDATE _files SET chunks = 0");
+            var first = db.FileStorage.OpenWrite("file", "first.bin");
+            first.Discard();
+            db.GetCollection("_chunks").Count().Should().Be(2);
+        }
+
+        [Fact]
+        public void The_info_of_an_upload_has_the_name_as_stored()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var read = new MemoryStream();
+            var info = db.FileStorage.Upload("file", " a.txt ", new MemoryStream(new byte[] { 1 }));
+            info.CopyTo(read);
+            read.ToArray().Should().Equal(1);
+            info.Filename.Should().Be(db.FileStorage.FindById("file").Filename);
+        }
     }
 }

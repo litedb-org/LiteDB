@@ -41,21 +41,31 @@ namespace LiteDB
         private void DeleteChunks(int first, int last) => _chunks.DeleteMany(CHUNK_RANGE, _fileId, first, last);
 
         /// <summary>
-        /// As the current writer, remove the marker and all chunks that no reader uses. Without a record that is every chunk.
+        /// Remove the marker and all chunks that no reader uses: staged ones, and those behind the count in the record.
+        /// Without a record that is every chunk, of an upload that never ended. The caller holds the lock of the files.
         /// </summary>
-        private void DeleteUnpublished(LiteFileInfo<TFileId> current) => this.DeleteChunks(MARKER, current == null ? int.MaxValue : -1);
+        private void DeleteUnpublished()
+        {
+            this.DeleteChunks(MARKER, -1);
+
+            var record = FindStored(_records, _fileId);
+            var count = record == null ? 0 : record["chunks"].IsNumber ? record["chunks"].AsInt32 : -1;
+            // Chunks of a damaged record may be all that is left of the file.
+            if (record == null || count > 0 || (count == 0 && record["length"] == 0)) this.DeleteChunks(count, int.MaxValue);
+        }
 
         /// <summary>
-        /// Read a chunk as it is stored and lock the chunks: without the ReadTransform of the caller, which would be
-        /// applied twice to a copied chunk, and from the running transaction also in shared mode, where a large
-        /// result would come from a snapshot.
+        /// Read a document as it is stored and lock its collection: without the ReadTransform of the caller, which
+        /// would be applied twice to a copied chunk.
         /// </summary>
-        private BsonDocument FindStored(BsonValue id)
+        private static BsonDocument FindStored(ILiteCollection<BsonDocument> collection, BsonValue id)
         {
-            var query = _chunks.Query().Where("_id = @0", id);
+            var query = collection.Query().Where("_id = @0", id);
             (query as LiteQueryable<BsonDocument>)?.SkipReadTransform();
             return query.ForUpdate().FirstOrDefault();
         }
+
+        private bool OwnsMarker() => FindStored(_chunks, this.ChunkId(MARKER))?["w"] == _writer;
 
         /// <summary>
         /// Whether the chunks and the record are still as this writer left them. The marker shows other writers and
@@ -64,7 +74,7 @@ namespace LiteDB
         private bool IsUnchanged(LiteFileInfo<TFileId> current)
         {
             if (!_marked) return !_chunks.ExistsCurrent(CHUNK_RANGE, _fileId, MARKER, int.MaxValue);
-            if (this.FindStored(this.ChunkId(MARKER))?["w"] != _writer) return false;
+            if (!this.OwnsMarker()) return false;
             if (_published == null) return _replaces || _exclusive || current == null;
             return IsSameContent(current, _published);
         }
@@ -77,9 +87,12 @@ namespace LiteDB
             this.InTransaction(() =>
             {
                 _replaces = !_exclusive && _records.ExistsCurrent("_id = @0", _fileId);
-                // Chunks without a record belong to an upload that never ended.
-                this.DeleteChunks(MARKER, _replaces ? -1 : int.MaxValue);
-                if (!_exclusive) this.Mark();
+                if (_exclusive) this.DeleteChunks(MARKER, int.MaxValue);
+                else
+                {
+                    this.DeleteUnpublished();
+                    this.Mark();
+                }
             });
         }
 
@@ -150,12 +163,7 @@ namespace LiteDB
             this.Abort();
             this.InTransaction(() =>
             {
-                var current = _files.FindCurrent(_fileId);
-                if (this.FindStored(this.ChunkId(MARKER))?["w"] != _writer) return;
-                // After a rollback of the caller the old file is back, and its chunks are not ours.
-                var unchanged = this.IsUnchanged(current);
-                this.DeleteUnpublished(current);
-                if (unchanged && !_replaces) this.DeleteChunks(_publishedChunks, int.MaxValue);
+                if (this.OwnsMarker()) this.DeleteUnpublished();
             });
         }
 
@@ -180,6 +188,7 @@ namespace LiteDB
             var length = _file.Length;
             var chunks = _file.Chunks;
             var uploadDate = _file.UploadDate;
+            var filename = _file.Filename;
             var stored = false;
             try
             {
@@ -197,6 +206,7 @@ namespace LiteDB
                     _file.Length = length;
                     _file.Chunks = chunks;
                     _file.UploadDate = uploadDate;
+                    _file.Filename = filename;
                 }
             }
 
@@ -219,7 +229,7 @@ namespace LiteDB
             if (!this.IsUnchanged(current))
             {
                 if (_published == null || _chunkCount > _publishedChunks || _buffer.Length > 0) throw this.NotReplaced();
-                if (_disposed && this.FindStored(this.ChunkId(MARKER))?["w"] == _writer) this.DeleteUnpublished(current);
+                if (_disposed && this.OwnsMarker()) this.DeleteUnpublished();
                 return false;
             }
 
@@ -246,7 +256,7 @@ namespace LiteDB
                 for (var number = 0; number < _chunkCount; number++)
                 {
                     var stagedId = this.NewChunkId(number);
-                    var chunk = this.FindStored(stagedId) ?? throw this.NotReplaced();
+                    var chunk = FindStored(_chunks, stagedId) ?? throw this.NotReplaced();
                     _chunks.Delete(stagedId);
                     chunk["_id"] = this.ChunkId(number);
                     _chunks.Insert(chunk);
@@ -257,8 +267,11 @@ namespace LiteDB
 
             _records.Upsert(record["_id"], record);
 
-            if (!_disposed) _published = _files.FindCurrent(_fileId);
-            else if (_marked) _chunks.Delete(this.ChunkId(MARKER));
+            // As stored: the mapper can change the name, and the database the date.
+            _published = _files.FindCurrent(_fileId);
+            if (_published != null) (_file.Filename, _file.UploadDate) = (_published.Filename, _published.UploadDate);
+
+            if (_disposed && _marked) _chunks.Delete(this.ChunkId(MARKER));
 
             return true;
         }

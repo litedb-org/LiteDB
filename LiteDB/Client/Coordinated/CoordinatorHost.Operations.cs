@@ -9,6 +9,12 @@ namespace LiteDB.Client.Coordinated
 {
     internal sealed partial class CoordinatorHost
     {
+        // Every level uses stack of this process, and an overflow would end it.
+        internal const int MAX_NESTED_SOURCES = 100;
+
+        [ThreadStatic]
+        private static int _nestedSources;
+
         private BsonValue Execute(Stream stream, string op, BsonDocument r)
         {
             switch (op)
@@ -55,6 +61,15 @@ namespace LiteDB.Client.Coordinated
             }
         }
 
+        private BsonDocument DispatchNested(Stream stream, BsonDocument message)
+        {
+            if (_nestedSources == MAX_NESTED_SOURCES)
+                return Error(new LiteException(0, $"Calls inside document sources are nested deeper than {MAX_NESTED_SOURCES} levels."));
+            _nestedSources++;
+            try { return this.Dispatch(stream, message); }
+            finally { _nestedSources--; }
+        }
+
         /// <summary>
         /// Stream the client's documents into the engine one at a time. Before
         /// pulling the next document, the previous one's final <c>_id</c> goes back,
@@ -76,7 +91,7 @@ namespace LiteDB.Client.Coordinated
                     message = Read(stream);
                     while (message.ContainsKey("op"))
                     {
-                        var reply = this.Dispatch(stream, message);
+                        var reply = this.DispatchNested(stream, message);
                         if (reply != null) Write(stream, FrameReply(reply));
                         message = Read(stream);
                     }

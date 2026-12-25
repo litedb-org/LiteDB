@@ -1,0 +1,73 @@
+#if !NETFRAMEWORK
+#pragma warning disable LITEDB_EXPERIMENTAL_COORDINATOR
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using FluentAssertions;
+using LiteDB.Client.Coordinated;
+using LiteDB.Engine;
+using Xunit;
+
+namespace LiteDB.Tests.Engine
+{
+    /// <summary>File storage of a client, and the depth to which its sources can nest calls.</summary>
+    [Collection(CoordinatorPlatform_Tests.Collection)]
+    public class CoordinatorNestedStorage_Tests
+    {
+        private static BsonDocument Doc(int id) => new BsonDocument { ["_id"] = id };
+
+        [Fact]
+        public void A_client_replaces_a_file_without_the_read_transform_of_the_coordinator()
+        {
+            using var file = new TempFile();
+            var transform = true;
+            var settings = new EngineSettings
+            {
+                Filename = file.Filename,
+                ReadTransform = (collection, value) =>
+                {
+                    if (!transform || collection != "_chunks" || !(value is BsonDocument document) || !document.ContainsKey("data")) return value;
+                    return new BsonDocument { ["_id"] = document["_id"], ["data"] = new byte[document["data"].AsBinary.Length] };
+                }
+            };
+            using var host = new CoordinatedEngine(settings);
+            using var client = new CoordinatedEngine(file.Filename);
+            client.IsCoordinator.Should().BeFalse();
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var content = Enumerable.Repeat((byte)7, LiteFileStream<string>.MAX_CHUNK_SIZE + 5).ToArray();
+            db.FileStorage.Upload("file", "old.bin", new MemoryStream(new byte[3]));
+            using (var writer = db.FileStorage.OpenWrite("file", "new.bin")) writer.Write(content, 0, content.Length);
+            transform = false;
+            var read = new MemoryStream();
+            db.FileStorage.Download("file", read);
+            read.ToArray().Should().Equal(content);
+        }
+
+        [Theory]
+        [InlineData(CoordinatorHost.MAX_NESTED_SOURCES, true)]
+        [InlineData(CoordinatorHost.MAX_NESTED_SOURCES + 1, false)]
+        public void Sources_nested_too_deep_are_refused_by_the_coordinator(int nested, bool accepted)
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            client.IsCoordinator.Should().BeFalse();
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var docs = db.GetCollection("docs");
+            IEnumerable<BsonDocument> source(int depth)
+            {
+                yield return Doc(depth);
+                if (depth < nested) docs.Insert(source(depth + 1));
+            }
+
+            var error = Record.Exception(() => docs.Insert(source(0)));
+
+            if (accepted) error.Should().BeNull();
+            else error.Should().BeOfType<LiteException>().Which.Message.Should().Contain("nested deeper");
+            docs.Count().Should().Be(accepted ? nested + 1 : 0);
+            docs.Insert(Doc(-1));
+        }
+    }
+}
+#endif

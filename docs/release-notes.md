@@ -52,21 +52,23 @@ before and nothing was written since, a later change of another writer or a roll
 stays. A `SetMetadata` call while a stream is open is overwritten by its next flush, as before.
 
 For an existing file, the new content is written next to the old one and copied into place
-at the end. While that runs, the data file and the log together can need about five times
-the size of the new content; about twice its size can stay in the data file for later
-writes until a rebuild. A `LIMIT_SIZE` must allow the old content plus about twice the new one.
-The copy also locks the files
-and chunks collections, so other file writes wait for it. A writer that waits longer than the
-`TIMEOUT` for these locks fails and has to start again. For large files prefer `Upload`
-outside a transaction, which replaces a file without the second copy. A new file is written
-once, as before.
+at the end. While that runs, the data file and the log together can grow by about four times
+the size of the new content and once that of the old one. About twice the size of the new
+content can stay in the data file for later writes until a rebuild, so a `LIMIT_SIZE` must
+allow the old content plus about twice the new one.
+
+The copy also locks the files and chunks collections, so other file writes wait for it. A
+writer that waits longer than the `TIMEOUT` for these locks fails and has to start again. For
+large files prefer `Upload` outside a transaction, which replaces a file without the second
+copy. A new file is written once, as before.
 
 Disposing the stream stores what was written so far, also when the code between failed. Use
 `Upload` for a source that can fail: it stores all of it or nothing. The source stream must not
 call `Commit` on the same database, which would store half of the file. While a stream is open,
 the chunks collection has a small document that marks its writer, also for an empty file. It,
 and content that an interrupted writer left, are removed by the next write of the file or the
-deletion of a stored one, but not by an older version of LiteDB.
+deletion of a stored one, but not by an older version of LiteDB. An id of nearly 1023 bytes,
+the limit of a key, could store an empty file with `OpenWrite` before and is now refused.
 
 `FileInfo` of an open writer shows the length and chunks of the stored content until the next
 flush. Before, it counted the chunks that were written.

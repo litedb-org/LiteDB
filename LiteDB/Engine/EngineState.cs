@@ -283,10 +283,14 @@ namespace LiteDB.Engine
         {
             if (_settings?.ReadTransform is null) return value;
 
-            var result = this.CallerFailures.Run(() => _settings.ReadTransform(collection, value));
+            var result = this.RunReadTransform(collection, value);
             if (value is BsonDocument source && result is BsonDocument target)
                 target.IsProjectionValue = source.IsProjectionValue;
             return result;
         }
+
+        // Apart from its caller, which would allocate the closure for every document without a transform.
+        private BsonValue RunReadTransform(string collection, BsonValue value) =>
+            this.CallerFailures.Run(() => _settings.ReadTransform(collection, value));
     }
 }
