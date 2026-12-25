@@ -136,7 +136,7 @@ namespace LiteDB.Client.Coordinated
                             answered = true;
                         }
                         // The coordinator is gone, or a nested call found that out: it rolls back as well.
-                        catch (Exception lost) when (IsPipeFailure(lost)) { this.IsLost = true; }
+                        catch (Exception lost) when (IsPipeFailure(lost)) { }
                         throw;
                     }
                     if (frame == null)
@@ -156,8 +156,13 @@ namespace LiteDB.Client.Coordinated
             }
             finally
             {
-                // The coordinator still waits for the source: the next call must not answer it.
-                if (!answered) session.Dispose();
+                if (!answered)
+                {
+                    // The coordinator still waits for the source: the next call must not answer it, and a new
+                    // session would run it outside the transaction that this one takes along.
+                    session.Dispose();
+                    this.IsLost = true;
+                }
                 if (--session.Streaming == 0) session.HasNestedWrites = false;
                 if (source != null)
                 {
@@ -219,6 +224,14 @@ namespace LiteDB.Client.Coordinated
             {
                 session.Dispose();
                 throw new CoordinatorLostException(ex);
+            }
+            // Dispose marks the client before it closes the sessions that it finds. This one can be too late for
+            // it, and it replaced a session whose transaction is gone: the call would be stored by itself.
+            Interlocked.MemoryBarrier();
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                session.Dispose();
+                throw new CoordinatorLostException(null);
             }
             return session;
         }

@@ -194,27 +194,30 @@ namespace LiteDB.Tests.Engine
             var lost = typeof(CoordinatedEngine).GetMethod("Lost", hidden);
             using var answering = new ManualResetEventSlim();
             using var locked = new ManualResetEventSlim();
+            using var begun = new ManualResetEventSlim();
             Exception error = null;
             var thread = new Thread(() => error = Record.Exception(() =>
             {
                 db.BeginTrans().Should().BeTrue();
+                begun.Set();
                 docs.Insert(Doc(2));
             })) { IsBackground = true };
             CoordinatorHost.BeforeReply = operation =>
             {
                 if (operation != "begin") return;
                 answering.Set();
-                locked.Wait();
+                locked.Wait(TimeSpan.FromSeconds(60));
             };
             try
             {
                 thread.Start();
-                answering.Wait();
+                answering.Wait(TimeSpan.FromSeconds(60)).Should().BeTrue();
                 // This thread takes the coordinator for lost while the other one receives its answer.
                 lock (roleLock)
                 {
                     locked.Set();
-                    Thread.Sleep(300);
+                    // BeginTrans must not need the lock to learn which coordinator answered.
+                    begun.Wait(TimeSpan.FromSeconds(5));
                     lost.Invoke(client, new object[] { client.ClientForTests });
                 }
                 thread.Join(TimeSpan.FromSeconds(60)).Should().BeTrue();
@@ -223,6 +226,31 @@ namespace LiteDB.Tests.Engine
 
             error.Should().BeOfType<LiteException>().Which.Message.Should().Contain("transaction was aborted");
             docs.Count().Should().Be(1);
+        }
+
+        [Fact]
+        public void A_transaction_does_not_go_on_in_a_new_session_while_another_thread_gives_up_the_client()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var docs = db.GetCollection("docs");
+            docs.Insert(Doc(1));
+            db.BeginTrans().Should().BeTrue();
+            docs.Insert(Doc(2));
+
+            // The state inside CoordinatorClient.Dispose after it has closed the sessions, before it is done.
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
+            var connection = client.ClientForTests;
+            var sessions = typeof(CoordinatorClient).GetField("_sessions", hidden).GetValue(connection);
+            typeof(CoordinatorClient).GetField("_disposed", hidden).SetValue(connection, 1);
+            ((IDisposable)sessions.GetType().GetProperty("Value").GetValue(sessions)).Dispose();
+            Action delete = () => docs.Delete(1);
+            delete.Should().Throw<LiteException>().WithMessage("*transaction was aborted*");
+            ((IDisposable)sessions).Dispose();
+
+            docs.FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
         }
 
         [Fact]
