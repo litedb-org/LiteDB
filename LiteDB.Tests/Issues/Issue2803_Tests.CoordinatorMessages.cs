@@ -39,6 +39,7 @@ namespace LiteDB.Tests.Issues
             Record.Exception(() => (throughClient ? client : host).Delete("rows", ids)).Should().BeSameAs(ids.First);
 
             ids.First.Data["LiteDB.InputRelease"].Should().BeSameAs(ids.End);
+            Record.Exception(() => (throughClient ? client : host).Delete("rows", null)).Should().BeOfType<ArgumentNullException>();
         }
 
         /// <summary>What the end of the documents of a failed statement writes is not saved, as with a local engine.</summary>

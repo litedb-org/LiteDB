@@ -267,6 +267,7 @@ namespace LiteDB.Engine
 
         public int Delete(string collection, IEnumerable<BsonValue> ids)
         {
+            if (ids == null) throw new ArgumentNullException(nameof(ids));
             var list = new List<BsonValue>();
             ids.Consume(SecondaryFailure.InputRelease, list.Add);
             return this.Execute(e => e.Delete(collection, list),

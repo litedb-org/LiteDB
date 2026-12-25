@@ -143,6 +143,8 @@ namespace LiteDB
 
         private SharedCallFailure _callFailure = new SharedCallFailure();
 
+        internal SharedCallFailure CallFailure => _callFailure;
+
         void ICallReports.Failed(Exception error) => _callFailure.Failed(error);
 
         /// <summary>

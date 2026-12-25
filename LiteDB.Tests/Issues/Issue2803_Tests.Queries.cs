@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using FluentAssertions;
 using LiteDB.Engine;
 using Xunit;
@@ -10,6 +11,36 @@ namespace LiteDB.Tests.Issues
     /// <summary>The end of a failed query or export fails as well.</summary>
     public partial class Issue2803_Tests
     {
+        /// <summary>A callback of the mapper handles an error of its own call: the failed end belongs to the error of the callback.</summary>
+        [Fact]
+        public void Failed_end_is_attached_to_the_error_that_the_caller_gets()
+        {
+            using var file = new Database(null);
+            file.Seed();
+            var release = new InvalidOperationException("injected end");
+            var first = new InvalidOperationException("injected callback failure");
+            Exception handled = null;
+            using var engine = new LiteEngine(file.Settings());
+            RegisterEndless(engine, "$endless", release);
+            LiteDatabase db = null;
+            var mapper = new BsonMapper();
+            mapper.RegisterType<Throws>(value => throw first, value =>
+            {
+                handled = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+                throw first;
+            });
+            db = new LiteDatabase(engine, mapper, disposeOnClose: false);
+            using (db)
+            {
+                var failure = Record.Exception(() => db.GetCollection<Throws>("$endless").FindAll().ToList());
+
+                failure.Should().BeSameAs(first);
+                Attached(first, release, "LiteDB.QueryRelease");
+                handled.Should().NotBeNull();
+                handled.Data.Count.Should().Be(0);
+            }
+        }
+
         /// <summary>The export writes its buffered rows when it closes the file, which fails again on a full disk. Only Linux has one: see the next tests for the others.</summary>
         [FullDiskTheory]
         [InlineData("json")]

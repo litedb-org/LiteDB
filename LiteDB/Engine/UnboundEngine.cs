@@ -52,7 +52,8 @@ namespace LiteDB
         {
             // A call of a catch block, which often throws again: it leaves the last error as it is.
             if (_handles?.IsClosed == true) throw LiteException.EngineDisposed();
-            return TransactionContext.Unbound(() => _inner.Rollback());
+            try { return TransactionContext.Unbound(() => _inner.Rollback()); }
+            catch (Exception error) { _failures?.Failed(error); throw; }
         }
         public IBsonDataReader Query(string collection, Query query)
         { return new Reader(Call(() => _inner.Query(collection, query)), _failures); }

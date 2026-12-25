@@ -105,8 +105,9 @@ namespace LiteDB.Tests.Issues
             using var file = new Database(null);
             file.Seed();
             var db = new LiteDatabase(Lingering(file, linger));
-            db.GetCollection("rows").Insert(Row(10));
             var engine = Connection(db);
+            engine.PinIdleLimit = engine.PinHoldLimit = TimeSpan.FromMinutes(1);
+            db.GetCollection("rows").Insert(Row(10));
             var first = new IOException("injected close failure of the tenure");
             var second = new IOException("injected close failure of the connection");
             Field(engine, "_pin").Should().NotBeNull();

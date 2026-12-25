@@ -13,11 +13,13 @@ namespace LiteDB.Tests.Issues
     {
         /// <summary>A database that is closed refuses a call while a result of its engine is still open, and that cannot be ended.</summary>
         [Theory]
-        [InlineData(false, null)]
-        [InlineData(true, null)]
-        [SharedLayouts(false)]
-        [SharedLayouts(true)]
-        public void Failed_end_does_not_hide_that_the_database_was_closed(bool begin, bool? oneFile)
+        [InlineData(false, false, null)]
+        [InlineData(true, false, null)]
+        [SharedLayouts(false, false)]
+        [SharedLayouts(true, false)]
+        [SharedLayouts(false, true)]
+        [SharedLayouts(true, true)]
+        public void Failed_end_does_not_hide_that_the_database_was_closed(bool begin, bool lease, bool? oneFile)
         {
             using var file = new Database(null);
             file.Seed();
@@ -29,7 +31,10 @@ namespace LiteDB.Tests.Issues
 
             var failure = Record.Exception(() =>
             {
-                var db = new LiteDatabase(engine, disposeOnClose: false);
+                // A connection string opens the database through a lease.
+                var db = lease
+                    ? new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = ConnectionType.Shared, SharedOneFile = oneFile.Value })
+                    : new LiteDatabase(engine, disposeOnClose: false);
                 using var open = db.Execute(oneFile == null ? "SELECT $ FROM $endless" : "SELECT $ FROM large");
                 open.Read().Should().BeTrue();
                 if (oneFile != null) FailEnd((IBsonDataReader)Field(open, "_inner"), release);
