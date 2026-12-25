@@ -83,41 +83,71 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Make the storage below a caller's stream take <paramref name="length"/> bytes now, before anything it
-        /// already holds is overwritten. Throws, with the old length again, when it cannot. The length alone
-        /// promises nothing (a file becomes sparse), so zeros are written and synced: some file systems
-        /// report a full disk only then.
+        /// Make the storage below a caller's stream take the pages at <paramref name="positions"/> now, before
+        /// anything it already holds is overwritten. Throws when it cannot. The length alone promises nothing
+        /// (<see cref="EngineSettings.InitialSize"/> and copies leave holes in a file), so zeros are written over
+        /// pages that read as zeros and behind the end, and synced: some file systems report a full disk only then.
         /// </summary>
-        internal void Reserve(long length)
+        internal void Reserve(long[] positions)
         {
             using (UninterruptedLock.Enter(_stream))
             {
-                // Memory and temporary files are gone with the engine anyway.
-                if (_stream is MemoryStream || _stream is TempStream) return;
+                if (_stream is TempStream) return; // gone with the engine
                 this.BeforeWrite();
                 var current = _stream.Length;
-                if (length <= current) return;
+                var length = current;
+                foreach (var position in positions) length = Math.Max(length, position + PAGE_SIZE);
+                if (_stream.GetType() == typeof(MemoryStream))
+                {
+                    // The caller may keep it, and one over a fixed array cannot grow. It has no holes.
+                    if (length > current) _stream.SetLength(length);
+                    return;
+                }
                 try
                 {
-                    this.WriteZeros(current, length);
+                    var written = false;
+                    var page = new byte[PAGE_SIZE];
+                    foreach (var position in positions)
+                    {
+                        if (position + PAGE_SIZE > current || !this.IsEmptyPage(position, page)) continue;
+                        this.WriteZeros(position, position + PAGE_SIZE);
+                        written = true;
+                    }
+                    if (length > current)
+                    {
+                        this.WriteZeros(current, length);
+                        written = true;
+                    }
+                    if (!written) return;
                     _stream.FlushToDisk();
                 }
                 catch
                 {
                     _held?.Heard();
-                    // Unused pages behind the last one are harmless, if the stream refuses this too.
-                    try { _stream.SetLength(current); } catch (Exception) { }
+                    // Best effort: the next open trims part of a page, and the database never uses pages behind its last one.
+                    try { if (_stream.Length > current) _stream.SetLength(current); } catch (Exception) { }
                     throw;
                 }
                 _held?.Flushed();
             }
         }
 
+        private bool IsEmptyPage(long position, byte[] page)
+        {
+            _stream.Position = position;
+            _stream.ReadRequired(page, 0, PAGE_SIZE);
+            foreach (var value in page)
+            {
+                if (value != 0) return false;
+            }
+            return true;
+        }
+
         private void WriteZeros(long position, long end)
         {
             var zeros = new byte[(int)Math.Min(end - position, 128 * PAGE_SIZE)];
 #if NET6_0_OR_GREATER
-            // Past the buffer of the stream: it keeps bytes that the disk refused and writes them on later.
+            // Past the buffer of the stream, which would keep refused bytes and fail again at its next use or Dispose.
             // A subclass may define its own writes.
             var file = _stream.GetType() == typeof(FileStream) ? ((FileStream)_stream).SafeFileHandle : null;
 #endif

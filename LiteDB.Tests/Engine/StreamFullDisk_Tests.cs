@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using FluentAssertions;
 using LiteDB.Engine;
 using LiteDB.Tests.Regressions;
 using Xunit;
+using static LiteDB.Constants;
 
 namespace LiteDB.Tests.Engine
 {
@@ -19,6 +22,7 @@ namespace LiteDB.Tests.Engine
     {
         private const string Password = "migration-power-loss";
         private const int Step = 4096; // half a page: a write can also end in the middle of one
+        private const int Spread = 4 * PAGE_SIZE; // index nodes have random heights, so equal inserts differ in length
 
         /// <summary>The first open of a file of LiteDB 5.0.21 rebuilds indexes and needs one page more.</summary>
         [Theory]
@@ -56,13 +60,15 @@ namespace LiteDB.Tests.Engine
         [InlineData(true, 0)]
         [InlineData(false, 65536)]
         [InlineData(true, 65536)]
-        public void A_commit_refused_by_a_full_disk_leaves_every_earlier_commit(bool encrypted, int buffer)
+        [InlineData(false, 0, true)]
+        [InlineData(true, 0, true)]
+        public void A_commit_refused_by_a_full_disk_leaves_every_earlier_commit(bool encrypted, int buffer, bool late = false)
         {
             var password = encrypted ? Password : null;
             var original = Create(password);
             for (long space = original.Length; space < original.Length + 30 * Step; space += Step)
             {
-                using var storage = new LimitedStream(original) { Space = space };
+                using var storage = new LimitedStream(original) { Space = space, Late = late };
                 using var stream = Buffered(storage, buffer);
                 var saved = 0;
                 byte[] before = null;
@@ -81,7 +87,7 @@ namespace LiteDB.Tests.Engine
                     failure.Should().BeAssignableTo<IOException>();
                 }
                 if (buffer == 0)
-                    storage.ToArray().Take(before.Length).Should().Equal(before, "a refused commit overwrites nothing");
+                    storage.ToArray().Should().Equal(before, "a refused commit changes nothing");
                 Reopened(stream, storage, password).Should().Equal(Expected(saved), "{0} bytes were available", space);
             }
         }
@@ -94,13 +100,145 @@ namespace LiteDB.Tests.Engine
         {
             var password = encrypted ? Password : null;
             var original = Create(password);
-            for (long space = original.Length; space < original.Length + 20 * Step; space += Step)
+            using var control = new LimitedStream(original);
+            InsertAndClose(control);
+            for (long space = original.Length; space <= control.Length; space += Step)
             {
                 using var storage = new LimitedStream(original) { Space = space };
-                using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = storage, Password = password })))
-                    for (var id = 1001; id <= 1020; id++) db.GetCollection("rows").Insert(Row(id));
+                InsertAndClose(storage);
+                var rows = Reopened(storage, storage, password);
+                if (space < control.Length - Spread || !rows.SequenceEqual(Expected(20)))
+                    rows.Should().Equal(Expected(0), "{0} of {1} bytes were available", space, control.Length);
+            }
+
+            void InsertAndClose(Stream stream)
+            {
+                using var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, Password = password }));
+                for (var id = 1001; id <= 1020; id++) db.GetCollection("rows").Insert(Row(id));
+            }
+        }
+
+        /// <summary>The space is written in parts of 1 MB.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_large_commit_refused_by_a_full_disk_leaves_every_earlier_commit(bool encrypted)
+        {
+            var password = encrypted ? Password : null;
+            var original = Create(password);
+            using var control = new LimitedStream(original);
+            Insert(control).Should().BeNull();
+            control.Length.Should().BeGreaterThan(original.Length + 2 * 1024 * 1024);
+
+            var spaces = Enumerable.Range(0, 12).Select(x => original.Length + (control.Length - original.Length) * x / 12 / Step * Step)
+                .Concat(new[] { control.Length - Spread }).ToArray();
+            foreach (var space in spaces)
+            {
+                using var storage = new LimitedStream(original) { Space = space };
+                Insert(storage).Should().BeAssignableTo<IOException>("{0} of {1} bytes were available", space, control.Length);
+                storage.ToArray().Should().Equal(original);
                 Reopened(storage, storage, password).Should().Equal(Expected(0), "{0} bytes were available", space);
             }
+
+            Exception Insert(Stream stream)
+            {
+                using var db = Open(stream, password);
+                return Record.Exception(() => { db.GetCollection("rows").Insert(Enumerable.Range(1001, 240).Select(Row)); });
+            }
+        }
+
+        /// <summary>InitialSize sets the length only, so the pages inside a file can still need space.</summary>
+        [Fact]
+        public void A_commit_into_a_hole_of_the_file_needs_its_space_first()
+        {
+            using var stream = new LimitedStream(Array.Empty<byte>());
+            using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, InitialSize = 200 * PAGE_SIZE, CheckpointEachCommit = true })))
+            {
+                db.GetCollection("rows").EnsureIndex("name", "LOWER($.name)");
+                db.GetCollection("rows").Insert(Enumerable.Range(1, 20).Select(Row));
+            }
+            var used = stream.Used;
+            used.Should().BeLessThan(stream.Length);
+
+            var refused = 0;
+            for (var space = used; space < used + 12 * Step; space += Step)
+            {
+                using var storage = new LimitedStream(stream) { Space = space };
+                Exception failure;
+                using (var db = Open(storage, null))
+                    failure = Record.Exception(() => { db.GetCollection("rows").Insert(new[] { Row(1001), Row(1002) }); });
+                if (failure != null)
+                {
+                    failure.Should().BeAssignableTo<IOException>();
+                    storage.ToArray().Should().Equal(stream.ToArray());
+                    refused++;
+                }
+                var rows = Enumerable.Range(1, 20).Concat(Enumerable.Range(1001, failure == null ? 2 : 0));
+                Reopened(storage, storage, null).Should().Equal(Rows(rows), "{0} bytes were available", space);
+            }
+            refused.Should().BeInRange(2, 11);
+        }
+
+        /// <summary>A memory stream over an array of the caller cannot grow, and the caller can go on with the array.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_memory_stream_that_cannot_grow_keeps_the_last_checkpoint(bool encrypted)
+        {
+            var password = encrypted ? Password : null;
+            var original = Create(password);
+            for (var spare = 0; spare < 8; spare++)
+            {
+                var bytes = new byte[original.Length + spare * PAGE_SIZE];
+                original.CopyTo(bytes, 0);
+                using (var stream = new MemoryStream(bytes))
+                {
+                    stream.SetLength(original.Length);
+                    using var db = Open(stream, password, false);
+                    db.GetCollection("rows").Insert(Enumerable.Range(1001, 10).Select(Row));
+                }
+                using var copy = new LimitedStream(bytes);
+                copy.SetLength(original.Length);
+                using var again = Open(copy, password);
+                Dump(again).Should().Equal(Expected(0), "{0} pages were spare", spare);
+            }
+        }
+
+        /// <summary>The stream was empty, and part of a first page is no database.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_creation_refused_by_a_full_disk_can_be_repeated(bool encrypted)
+        {
+            var password = encrypted ? Password : null;
+            for (var space = 0; space < 5 * Step; space += Step)
+            {
+                using var storage = new LimitedStream(Array.Empty<byte>()) { Space = space };
+                Record.Exception(() => Open(storage, password).Dispose());
+                Reopened(storage, storage, password).Should().BeEmpty();
+            }
+        }
+
+        /// <summary>A new length alone, or its last byte, leaves a hole that takes no space yet.</summary>
+        [Theory]
+        [InlineData(1)]
+        [InlineData(65536)]
+        public void Reserved_pages_of_a_file_take_space_on_the_disk(int buffer)
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return;
+            const int pages = 300;
+            using var file = new TempFile();
+            using var stream = new FileStream(file.Filename, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite, buffer);
+            stream.SetLength(100 * PAGE_SIZE);
+            using (var caller = new ConcurrentStream(stream, true, true, new HeldWrites(FileOrigin.Data)))
+                caller.Reserve(Enumerable.Range(0, pages).Select(x => (long)x * PAGE_SIZE).ToArray());
+
+            stream.Length.Should().Be(pages * PAGE_SIZE);
+            var start = new ProcessStartInfo("stat", "-c %b " + file.Filename) { RedirectStandardOutput = true, UseShellExecute = false };
+            using var stat = Process.Start(start);
+            var blocks = long.Parse(stat.StandardOutput.ReadToEnd());
+            stat.WaitForExit();
+            (blocks * 512).Should().BeGreaterThanOrEqualTo(pages * PAGE_SIZE);
         }
 
         [Theory]
@@ -150,9 +288,9 @@ namespace LiteDB.Tests.Engine
         }
 
         /// <summary>As new LiteDatabase(stream) opens it, which takes no password.</summary>
-        private static LiteDatabase Open(Stream stream, string password) => password == null
+        private static LiteDatabase Open(Stream stream, string password, bool eachCommit = true) => password == null
             ? new LiteDatabase(stream)
-            : new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, Password = password, CheckpointEachCommit = true }));
+            : new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, Password = password, CheckpointEachCommit = eachCommit }));
 
         private static byte[] Create(string password)
         {
@@ -197,18 +335,30 @@ namespace LiteDB.Tests.Engine
 
         private static Stream Buffered(LimitedStream storage, int size) => size == 0 ? storage : (Stream)new BufferedStream(storage, size);
 
-        /// <summary>A disk with room for a number of bytes. A write that does not fit writes what fits and fails.</summary>
-        private sealed class LimitedStream : Stream
+        /// <summary>
+        /// A file on a disk with room for a number of bytes, in blocks as a file system takes them: a new length
+        /// takes none. A write that does not fit writes what fits and fails; with Late it is only refused by the
+        /// sync, and only by one to the device, as on some network file systems.
+        /// </summary>
+        private sealed class LimitedStream : Stream, IDurableStream
         {
             private readonly MemoryStream _bytes = new MemoryStream();
+            private readonly HashSet<long> _blocks = new HashSet<long>();
             internal long Space = long.MaxValue;
+            internal bool Late;
 
             internal LimitedStream(byte[] bytes)
             {
-                _bytes.Write(bytes, 0, bytes.Length);
+                this.Write(bytes, 0, bytes.Length);
                 _bytes.Position = 0;
             }
 
+            internal LimitedStream(LimitedStream other) : this(other.ToArray())
+            {
+                _blocks.IntersectWith(other._blocks);
+            }
+
+            internal long Used => (long)_blocks.Count * Step;
             internal byte[] ToArray() => _bytes.ToArray();
             public override bool CanRead => true;
             public override bool CanSeek => true;
@@ -218,13 +368,33 @@ namespace LiteDB.Tests.Engine
             public override void Flush() { }
             public override int Read(byte[] buffer, int offset, int count) => _bytes.Read(buffer, offset, count);
             public override long Seek(long offset, SeekOrigin origin) => _bytes.Seek(offset, origin);
-            public override void SetLength(long value) => _bytes.SetLength(value); // sparse: takes no space
+
+            public void FlushToDisk()
+            {
+                if (this.Used > Space) throw new IOException("No space left on device");
+            }
+
+            public override void SetLength(long value)
+            {
+                _bytes.SetLength(value);
+                _blocks.RemoveWhere(x => x * Step >= value);
+            }
 
             public override void Write(byte[] buffer, int offset, int count)
             {
-                var fits = (int)Math.Max(0, Math.Min(count, Space - _bytes.Position));
-                _bytes.Write(buffer, offset, fits);
-                if (fits < count) throw new IOException("No space left on device");
+                while (count > 0)
+                {
+                    var block = _bytes.Position / Step;
+                    if (!_blocks.Contains(block))
+                    {
+                        if (!Late && this.Used + Step > Space) throw new IOException("No space left on device");
+                        _blocks.Add(block);
+                    }
+                    var part = (int)Math.Min(count, (block + 1) * Step - _bytes.Position);
+                    _bytes.Write(buffer, offset, part);
+                    offset += part;
+                    count -= part;
+                }
             }
 
             // BufferedStream disposes its stream; the test still reads what reached the disk.

@@ -253,9 +253,9 @@ namespace LiteDB.Engine
         internal void FlushToDisk() => _stream.FlushToDisk();
 
         /// <summary>See <see cref="ConcurrentStream.Reserve"/>. The first page of the stream holds the salt.</summary>
-        internal void Reserve(long length)
+        internal void Reserve(long[] positions)
         {
-            if (_stream is ConcurrentStream caller) caller.Reserve(checked(length + PAGE_SIZE));
+            if (_stream is ConcurrentStream caller) caller.Reserve(Array.ConvertAll(positions, x => checked(x + PAGE_SIZE)));
         }
 
         public override void Flush()

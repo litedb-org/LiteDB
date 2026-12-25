@@ -102,8 +102,17 @@ namespace LiteDB.Engine
                     LOG($"creating new database: '{Path.GetFileName(_dataFactory.Name)}'", "DISK");
 
                     using var structural = new StructuralScope(_signals);
-                    this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
-                        settings.CompactStorage == CompactStorageMode.Auto);
+                    try
+                    {
+                        this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
+                            settings.CompactStorage == CompactStorageMode.Auto);
+                    }
+                    catch when (LogIsVolatile)
+                    {
+                        // A caller's stream was empty: part of a first page would never open again.
+                        try { _dataPool.Writer.Value.SetLength(0); } catch (Exception) { }
+                        throw;
+                    }
                     dataLength = _dataFactory.GetLength();
                 }
 

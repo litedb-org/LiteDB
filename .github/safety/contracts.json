@@ -31,7 +31,7 @@
         "LiteDB/Client/Storage/**"
       ],
       "evidence": [
-        {"test": "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_commit_refused_by_a_full_disk_leaves_every_earlier_commit", "model": "exception", "proves": "A stream database without a log stream, plain or encrypted, buffered or not, whose disk is full at every half page of the commit's checkpoint: the refused commit throws IOException, and the stream reopens with every earlier acknowledged commit and takes new ones. Fails before the fix with an unreadable database."},
+        {"test": "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_commit_refused_by_a_full_disk_leaves_every_earlier_commit", "model": "exception", "proves": "A stream database without a log stream, plain or encrypted, buffered or not, whose disk refuses each half page that the next commits need, at the write or only at the sync: the refused commit throws IOException, the stream is unchanged, and it reopens with every earlier acknowledged commit and takes new ones. Fails before the fix with an unreadable database."},
         {
           "test": "LiteDB.Tests/Engine/DirectHostAdmissionStrength_Tests.cs#Two_processes_that_switch_from_reading_to_writing_never_both_write",
           "model": "exception",
@@ -381,7 +381,7 @@
         "LiteDB/Client/Shared/SharedCoordination*.cs"
       ],
       "evidence": [
-        {"test": "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_close_refused_by_a_full_disk_leaves_the_last_checkpoint", "model": "exception", "proves": "With the log only in memory and no checkpoint per commit, a full disk at every half page of the closing checkpoint leaves the caller's stream at the last complete checkpoint, never a mix of old and new pages. The commits since then are lost with the log, as documented."},
+        {"test": "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_close_refused_by_a_full_disk_leaves_the_last_checkpoint", "model": "exception", "proves": "With the log only in memory and no checkpoint per commit, a full disk at every half page that the close adds leaves the caller's stream at the last complete checkpoint, never a mix of old and new pages. The commits since then are lost with the log, as documented."},
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileRebuildGuardInput_Tests.cs#Valid_checksum_does_not_authorize_malformed_or_foreign_recovery",
           "model": "corrupt-input",

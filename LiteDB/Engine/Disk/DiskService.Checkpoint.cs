@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.IO;
 using LiteDB.Utils;
@@ -59,13 +58,13 @@ namespace LiteDB.Engine
         internal void ReserveCheckpointSpace(IReadOnlyList<PagePosition> pages)
         {
             if (!LogIsVolatile || pages.Count == 0) return;
-            var length = 0L;
-            foreach (var page in pages) length = Math.Max(length, BasePage.GetPagePosition(page.PageID) + PAGE_SIZE);
+            var positions = new long[pages.Count];
+            for (var i = 0; i < positions.Length; i++) positions[i] = BasePage.GetPagePosition(pages[i].PageID);
             var stream = _dataPool.Writer.Value;
             using (UninterruptedLock.Enter(stream))
             {
-                if (stream is AesStream encrypted) encrypted.Reserve(length);
-                else if (stream is ConcurrentStream plain) plain.Reserve(length);
+                if (stream is AesStream encrypted) encrypted.Reserve(positions);
+                else if (stream is ConcurrentStream plain) plain.Reserve(positions);
             }
         }
 

@@ -92,8 +92,9 @@ with the engine and the data must never depend on it. There the steps differ:
 - The close checkpoint copies up to the last commit, also past the snapshots of calls that the close cut off.
   Such a call can read nothing any more, and a page it was just reading is dropped.
 - After a process kill the stream holds the last checkpoint that no open result held back.
-- Nothing can repeat an interrupted copy. The checkpoint first writes zeros behind the data up to its last page and
-  syncs them, so a full disk fails before the first page is overwritten.
+- Nothing can repeat an interrupted copy. The checkpoint first writes zeros over its pages that are still empty or
+  behind the end of the data, and syncs them, so a full disk fails before the first page with data is overwritten. The
+  stream then holds the last complete checkpoint; commits after it are lost with the engine.
 
 ### Recovery and compatibility
 
