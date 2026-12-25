@@ -135,7 +135,7 @@ namespace LiteDB
                 var vectorExpr = $"VECTOR_SIM({field}, [{string.Join(",", this.VectorTarget)}])";
                 if (this.Where.Count > 0)
                 {
-                    sb.AppendLine($"WHERE ({string.Join(" AND ", this.Where.Select(x => x.ExactSource))}) AND {vectorExpr} <= {this.VectorMaxDistance}");
+                    sb.AppendLine($"WHERE ({JoinConditions(this.Where)}) AND {vectorExpr} <= {this.VectorMaxDistance}");
                 }
                 else
                 {
@@ -144,7 +144,7 @@ namespace LiteDB
             }
             else if (this.Where.Count > 0)
             {
-                sb.AppendLine($"WHERE {string.Join(" AND ", this.Where.Select(x => x.ExactSource))}");
+                sb.AppendLine($"WHERE {JoinConditions(this.Where)}");
             }
 
             return sb.ToString().Trim();

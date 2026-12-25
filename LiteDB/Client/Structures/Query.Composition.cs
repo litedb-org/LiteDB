@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 
 namespace LiteDB
@@ -11,12 +12,21 @@ namespace LiteDB
             var parameters = new BsonDocument();
             var groupKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var index = 0;
-            var leftSource = CopyExpression(left, parameters, groupKeys, ref index);
-            var rightSource = CopyExpression(right, parameters, groupKeys, ref index);
+            var leftSource = Operand(left, operation, CopyExpression(left, parameters, groupKeys, ref index));
+            var rightSource = Operand(right, operation, CopyExpression(right, parameters, groupKeys, ref index));
             var result = BsonExpression.Create($"({leftSource} {operation} {rightSource})", parameters);
             result.GroupKeyAliases = groupKeys;
             return result;
         }
+
+        // `a = 1 OR a = 2` inside an AND needs parentheses. Without them only its last part belongs to the AND.
+        private static string Operand(BsonExpression expression, string operation, string source) =>
+            BsonExpressionFactory.BindsWeaker(expression, operation) ? "(" + source + ")" : source;
+
+        // The conditions of a WHERE clause as one text. A single one is no operand and stays as it was written.
+        private static string JoinConditions(List<BsonExpression> conditions) => conditions.Count == 1
+            ? conditions[0].ExactSource
+            : string.Join(" AND ", conditions.Select(x => Operand(x, "AND", x.ExactSource)));
 
         private static string CopyExpression(BsonExpression expression, BsonDocument parameters,
             HashSet<string> groupKeys, ref int index)
