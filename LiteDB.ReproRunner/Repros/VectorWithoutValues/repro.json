@@ -1,0 +1,29 @@
+{
+  "id": "VectorWithoutValues",
+  "title": "new BsonVector(null) fails with a NullReferenceException on insert",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/pull/PRNUM"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "vector"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: inserting new BsonVector(null) throws a NullReferenceException"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED: new BsonVector(null) is stored as null"
+    }
+  }
+}

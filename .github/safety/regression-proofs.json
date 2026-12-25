@@ -583,6 +583,48 @@
         "LiteDB.Tests/Issues/Issue3190_Tests.cs#Collection_stays_usable_when_an_ordinary_index_holds_a_vector",
         "LiteDB.Tests/Issues/Issue3190_Tests.cs#Range_query_returns_the_same_rows_with_and_without_the_index"
       ]
+    },
+    {
+      "repro": "RebuildExternalVector",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/RebuildExternalVector_Tests.cs#Rebuild_keeps_exactly_the_stored_documents",
+        "LiteDB.Tests/Engine/RebuildExternalVector_Tests.cs#Document_keeps_its_place_when_an_older_copy_without_index_entry_comes_first"
+      ]
+    },
+    {
+      "repro": "VectorDocumentId",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/VectorValue_Tests.cs#Collection_with_vector_ids_stays_usable",
+        "LiteDB.Tests/Issues/VectorValue_Tests.cs#Rebuild_keeps_vector_ids"
+      ]
+    },
+    {
+      "repro": "VectorMappedMember",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/VectorValue_Tests.cs#Mapped_vector_members_can_be_read_back"
+      ]
+    },
+    {
+      "repro": "VectorWithoutValues",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/VectorValue_Tests.cs#Vector_without_values_can_be_stored"
+      ]
     }
   ]
 }

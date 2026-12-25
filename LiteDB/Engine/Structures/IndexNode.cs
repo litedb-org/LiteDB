@@ -20,7 +20,7 @@ namespace LiteDB.Engine
 
         private const int P_SLOT = 0; // 00-00 [byte]
         private const int P_LEVELS = 1; // 01-01 [byte]
-        private const int P_DATA_BLOCK = 2; // 02-06 [PageAddress]
+        internal const int P_DATA_BLOCK = 2; // 02-06 [PageAddress]
         private const int P_NEXT_NODE = 7; // 07-11 [PageAddress]
         private const int P_PREV_NEXT = 12; // 12-(_level * 5 [PageAddress] * 2 [prev-next])
         private int P_KEY => P_PREV_NEXT + (this.Levels * PageAddress.SIZE * 2); // just after NEXT

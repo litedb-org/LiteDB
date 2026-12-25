@@ -1,0 +1,30 @@
+{
+  "id": "VectorMappedMember",
+  "title": "A BsonVector member can be written but not read back",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/pull/PRNUM"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "vector",
+    "mapper"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: a stored BsonVector member cannot be read"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED: a stored BsonVector member is read back"
+    }
+  }
+}

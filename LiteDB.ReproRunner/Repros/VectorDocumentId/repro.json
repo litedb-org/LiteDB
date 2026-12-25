@@ -1,0 +1,30 @@
+{
+  "id": "VectorDocumentId",
+  "title": "A vector as _id makes the collection unreadable",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/pull/PRNUM"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "vector",
+    "index"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: a collection with a vector as _id cannot be read"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED: rows with vector ids are found, updated and deleted"
+    }
+  }
+}

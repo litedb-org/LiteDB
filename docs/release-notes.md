@@ -355,6 +355,15 @@ space enouth for this new vector node") and stopped the engine for vectors of 36
 637 to 801 or 977 to 1646 dimensions, such as 512, 768, 1024 and 1536. This version inserts them, also
 into files written by those prereleases. The indexes need no rebuild.
 
+`Rebuild()` no longer reads vectors as documents. A vector of 1,997 values or more is stored outside its
+index node, in the data pages of the collection, and up to 6.0.0-prerelease.355 a rebuild tried to read each of
+them as a document. Usually that only added false entries to `_rebuild_errors`; bytes that happened to form a
+document were added to the collection or took the place of a stored document. Documents that an index refers to now come first,
+and in a collection with a vector index, documents that no index refers to are counted in `_rebuild_errors`.
+
+A `BsonVector` can now be an `_id` or a key of an ordinary index (up to 255 values, as keys are limited to 1,023 bytes),
+a mapped `BsonVector` member can be read back, and `new BsonVector(null)` is a BSON null.
+
 ## Shared mode on Unix: long and non-ASCII database paths
 
 On Linux and macOS, `Connection=shared` now opens databases whose URI-escaped

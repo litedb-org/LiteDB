@@ -121,7 +121,7 @@ namespace LiteDB
 
         protected BsonValue(float[] value)
         {
-            this.Type = BsonType.Vector;
+            this.Type = value == null ? BsonType.Null : BsonType.Vector;
             this.RawValue = value;
         }
 

@@ -18,7 +18,10 @@ namespace LiteDB.Engine
             var dataPages = _collectionsDataPages[colID];
             var uniqueIDs = new HashSet<BsonValue>();
 
-            foreach (var dataPage in dataPages)
+            // null unless the data pages can hold vectors too
+            var owners = this.ReadBlockOwners(colID);
+
+            foreach (var dataPage in owners == null ? dataPages : owners.OrderPages(dataPages))
             {
                 var page = this.ReadPage(dataPage, out var pageInfo);
 
@@ -38,6 +41,9 @@ namespace LiteDB.Engine
                 for (int i = 0; i <= highestIndex; i++)
                 {
                     BsonDocument doc;
+                    var address = new PageAddress(dataPage, (byte)i);
+
+                    if (owners != null && !owners.Includes(address)) continue;
 
                     // try/catch block per dataBlock extend=false
                     try
@@ -63,6 +69,7 @@ namespace LiteDB.Engine
                         var data = segment.Slice(DataBlock.P_BUFFER, segment.Count - DataBlock.P_BUFFER);
 
                         if (extend) continue; // ignore extend block (start only in first data block)
+                        if (owners != null && owners.Defer(address)) continue;
 
                         // merge all data block content into a single memory stream and read bson document
                         using (var mem = new MemoryStream())
@@ -115,7 +122,7 @@ namespace LiteDB.Engine
                             // read all data array in bson document
                             using (var r = new BufferReader(docBytes, false))
                             {
-                                var docResult = DocumentStorageCodec.Read(r, null, () => ReadSchemas(colID), false, collection, new PageAddress(dataPage, (byte)i));
+                                var docResult = DocumentStorageCodec.Read(r, null, () => ReadSchemas(colID), false, collection, address);
 
                                 if (docResult.Fail)
                                 {
@@ -143,10 +150,13 @@ namespace LiteDB.Engine
 
                     if (doc != null)
                     {
+                        owners?.CountDocument();
                         yield return doc;
                     }
                 }
             }
+
+            this.ReportUnconfirmed(owners, collection, colID);
         }
 
     }
