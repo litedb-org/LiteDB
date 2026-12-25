@@ -10,7 +10,9 @@ cannot be recognized or restored; compare with the `-backup` file if they matter
 
 `EnsureIndex` and the automatic index migration of 5.x files had the same fault. They could
 write index keys that did not match the documents, or refuse a unique index with a false
-duplicate. Migration now also repairs such keys that 5.0.21 left in a 5.x file.
+duplicate. Migration now also repairs such keys that 5.0.21 left in a 5.x file. If an array index
+such as `$.items[*]` lacks keys because of this, a file close to its `LIMIT_SIZE` can be refused. It
+stays unchanged, and the message names the `index migration limit size` that lets it open.
 
 **If you used a 6.0 prerelease** on a machine that is not in UTC, and dates are indexed or are part
 of a document `_id`, run `Rebuild()` once. Those files are not migrated again, and their
@@ -20,8 +22,9 @@ indexes can contain wrong keys or a wrong order.
 dates, and local time cannot name every instant. Reading a document and writing it back now keeps the
 repeated hour in most zones, such as Vienna, London, New York and Sydney. It still loses
 
-- the repeated hour in zones where .NET cannot tell its two passes apart, such as Vancouver,
-  Edmonton and Winnipeg, and where a zone changed its UTC offset (Moscow, 2014-10-26);
+- the repeated hour in zones where .NET cannot tell its two passes apart. Which ones depends on the
+  time zone data of the machine: with the data of 2026, Vancouver, Edmonton and Winnipeg up to 2025;
+- the hour that repeats because a zone changed its UTC offset (Moscow, 2014-10-26);
 - dates close to the ends of the range.
 
 This also applies to SQL `UPDATE`, `UpdateMany` and `SELECT ... INTO`, and to filters, `ORDER BY` and

@@ -205,6 +205,25 @@ namespace LiteDB.Tests.Engine
             rows.Query().Where(BsonExpression.Create("$.t = @0", new BsonValue(instant))).Count().Should().Be(1);
         }
 
+        /// <summary>A stored null key has the size of the MinValue that the document holds now, but MinValue is no valid key.</summary>
+        [Fact]
+        public void Opening_an_older_file_refuses_an_invalid_key_of_the_same_size()
+        {
+            using var file = new TempFile();
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, CompactStorage = CompactStorageMode.Legacy }))
+            {
+                engine.EnsureIndex("rows", "t", BsonExpression.Create("$.t"), false);
+                engine.Insert("rows", new[] { new BsonDocument { ["_id"] = 1, ["t"] = BsonValue.Null } }, BsonAutoId.ObjectId);
+                IndexMigrationStaleKeys_Tests.RewriteDocument(engine, "rows", 1, new BsonDocument { ["_id"] = 1, ["t"] = BsonValue.MinValue });
+                engine.Checkpoint();
+            }
+            MakeFileOfVersion5(file.Filename, null);
+
+            Action open = () => new LiteDatabase(file.Filename).Dispose();
+
+            open.Should().Throw<LiteException>().WithMessage("*Invalid key while migrating*");
+        }
+
         /// <summary>One document needs a corrected date key, others need new nodes, and one needs both.</summary>
         [Fact]
         public void Opening_an_older_file_corrects_and_replaces_keys_of_one_collection()
