@@ -66,15 +66,7 @@ namespace LiteDB.Engine
 
         internal void FlushCommitGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
         {
-            try
-            {
-                NativeFileSync.FlushDevice(handle, path);
-                _logSyncProven = true;
-            }
-            catch (System.Exception error) when (IsDurableFlushUnsupported(error))
-            {
-                MarkLogFlushDegraded(error);
-            }
+            this.SyncGroup(handle, path);
             // A concurrent uncertain append may have stopped the engine during the
             // descriptor sync. Do not start a new directory barrier on that instance.
             // A Dispose does not count: it waits for this commit, which is then saved.

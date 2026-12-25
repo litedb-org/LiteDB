@@ -149,7 +149,7 @@ namespace LiteDB.Engine
                         // From here only a failure counts: the frames are on the device, also when a Dispose
                         // closed the engine during the sync. It waits for this commit (WaitForSync).
                         _state.ThrowIfStopped();
-                        _disk.GroupSyncEnded(synced: true);
+                        _disk.GroupSyncEnded();
                         _durable = target;
                         var remove = 0;
                         while (remove < _pendingVersions.Count && _pendingVersions[remove] <= version) remove++;
@@ -170,7 +170,7 @@ namespace LiteDB.Engine
                         failure = AsWriteFailure(error);
                         using (UninterruptedLock.Enter(_disk.WalWriterLock))
                         {
-                            if (syncing) _disk.GroupSyncEnded(synced: false);
+                            if (syncing) _disk.GroupSyncEnded();
                             ownsFailure = BeginStop(failure);
                         }
                     }
