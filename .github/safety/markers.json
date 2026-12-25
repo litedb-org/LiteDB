@@ -138,6 +138,19 @@
       "reason": "Commit (or releasing its transaction) threw while completing; the engine is stopped with that error as fatal (Transaction.CommitAndReleaseTransaction)."
     },
     {
+      "name": "maintenance:incomplete-node-lists",
+      "kind": "maintenance",
+      "paths": [
+        "LiteDB/Engine/Engine/IndexMigrationNodeLists.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Issues/Issue2953_OldFiles_Tests.cs#Documents_with_a_short_list_of_index_nodes_are_repaired"
+      ],
+      "gate": "advisory",
+      "gateReason": "No PR smoke target reaches it yet; reached by the listed xUnit test, which does not record markers.",
+      "reason": "The migration found index nodes that no document lists (5.0.6 to 5.0.11 with a multikey index) and builds all lists again."
+    },
+    {
       "name": "maintenance:invalid-datafile-state-close",
       "kind": "maintenance",
       "paths": [

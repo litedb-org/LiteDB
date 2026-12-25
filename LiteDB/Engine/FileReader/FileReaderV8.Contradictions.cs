@@ -83,7 +83,7 @@ namespace LiteDB.Engine
             // Every collection gets the primary key again
             foreach (var slot in slots.Where(x => x != PRIMARY_KEY_SLOT && !known.Contains(x)).OrderBy(x => x))
             {
-                this.HandleError($"Collection '{scan.Collection}' has nodes of an index in slot {slot}, but no such index: it is not rebuilt", pageInfo);
+                this.HandleError($"Collection '{scan.Collection}' has nodes in slot {slot}, but no such index: it is lost, or an old release dropped it", pageInfo);
             }
         }
 
@@ -97,8 +97,14 @@ namespace LiteDB.Engine
         }
 
         /// <summary>The primary key of this collection leads to at least one of its documents.</summary>
-        private bool HasDocuments(uint colID) =>
-            _collectionsIndexPages[colID].SelectMany(x => this.ReadPrimaryKeys(x)).Any(x => this.IsDocumentAt(colID, x.Key, x.Value, out _));
+        private bool HasDocuments(uint colID)
+        {
+            // Data pages tell their collection themselves, and are found without the primary key
+            var others = new HashSet<uint>(_collectionsDataPages.Where(x => x.Key != colID).SelectMany(x => x.Value));
+
+            return _collectionsIndexPages[colID].SelectMany(x => this.ReadPrimaryKeys(x))
+                .Any(x => !others.Contains(x.Value.PageID) && this.IsDocumentAt(colID, x.Key, x.Value, out _));
+        }
 
         /// <summary>
         /// Name the collections whose name is lost after their collection page. Many of them can need more space than their

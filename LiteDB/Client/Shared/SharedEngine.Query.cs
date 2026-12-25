@@ -341,7 +341,7 @@ namespace LiteDB
         private LiteEngine TryOpenSnapshot(bool recoveredAbandonedOwner, string collection, Query query)
         {
             // The writable engine repeats a read that failed on damage before it does anything else
-            if (Volatile.Read(ref _damagedRead) != null) return null;
+            if (Volatile.Read(ref _damagedReads) != null) return null;
 
             LiteEngine snapshot;
             try

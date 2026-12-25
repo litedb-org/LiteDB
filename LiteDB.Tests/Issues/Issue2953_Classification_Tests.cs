@@ -151,6 +151,7 @@ namespace LiteDB.Tests.Issues
 
                 // An I/O error stops the engine, as everywhere else, but it is not damage either
                 Record.Exception(() => Write(rows, Failing())).Should().BeOfType<IOException>().Which.Message.Should().Be(FailingStream.Message);
+                Record.Exception(() => rows.Count()).Should().NotBeNull("the engine stopped");
             }
 
             File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
@@ -312,6 +313,10 @@ namespace LiteDB.Tests.Issues
                 db.Execute("SELECT $ FROM $dump").ToArray().Count(x => x["pageID"].AsInt32 > 0).Should().BeGreaterOrEqualTo((int)last);
                 db.Execute($"SELECT $ FROM $dump({last + 3})").ToArray().Should().BeEmpty();
                 db.Execute("SELECT $ FROM $page_list").ToArray().Should().NotBeEmpty();
+                db.Execute($"SELECT $ FROM $page_list({last + 2})").ToArray().Should().BeEmpty();
+                db.BeginTrans().Should().BeTrue();
+                db.Execute($"SELECT $ FROM $page_list({last + 2})").ToArray().Should().BeEmpty();
+                db.Rollback().Should().BeTrue();
                 db.Execute("SELECT $ FROM $page_list(100000)").ToArray().Should().BeEmpty();
                 db.Execute("SELECT $ FROM $page_list(-5)").ToArray().Should().BeEmpty();
                 db.GetCollection(DamagedLegacyFile.Rows).Count().Should().Be(DamagedLegacyFile.RowCount);

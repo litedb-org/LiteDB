@@ -39,6 +39,7 @@ namespace LiteDB.Engine
             // Inspect all structures and unique keys before any persistent mutation.
             this.ValidateLegacyCollation(migrating: true);
             var capacity = new IndexMigrationCapacity(_header, _settings.IndexMigrationLimitSize);
+            var incomplete = new HashSet<string>();
             var validation = _monitor.GetTransaction(true, true, out _);
             try
             {
@@ -108,7 +109,8 @@ namespace LiteDB.Engine
                             }
                         }
                     }
-                    this.FindStaleMemberPathDocuments(snapshot, indexer, capacity, indexNodes);
+                    this.FindStaleMemberPathDocuments(snapshot, indexer, capacity, out var listedNodes);
+                    if (this.HasIncompleteNodeLists(snapshot, indexer, capacity, indexNodes, listedNodes)) incomplete.Add(collection.Key);
                 }
                 capacity.Validate(validation.CreateSnapshot(LockMode.Read, "$migration_capacity", false), _header);
             }
@@ -141,8 +143,9 @@ namespace LiteDB.Engine
                 {
                     var snapshot = transaction.CreateSnapshot(LockMode.Write, collection.Key, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
+                    if (incomplete.Contains(collection.Key)) this.RebuildNodeLists(snapshot, indexer);
                     this.RepairStaleMemberPathDocuments(snapshot, indexer,
-                        this.FindStaleMemberPathDocuments(snapshot, indexer, null, null));
+                        this.FindStaleMemberPathDocuments(snapshot, indexer, null, out _));
                     foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
                     {
                         if (index.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(index.BsonExpr))

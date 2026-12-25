@@ -68,6 +68,7 @@ namespace LiteDB.Engine
                 confirmed.Add(pageID);
                 _correctedOwners[pageID] = claim.ColID;
                 _collectionsDataPages[stored[pageID]].Remove(pageID);
+                if (_collectionsDataPages[stored[pageID]].Count == 0) _collectionsDataPages.Remove(stored[pageID]);
 
                 if (!_collectionsDataPages.TryGetValue(claim.ColID, out var pages)) _collectionsDataPages[claim.ColID] = pages = new List<uint>();
 
@@ -137,6 +138,10 @@ namespace LiteDB.Engine
                 {
                     // The scan knew only the address of what it could not read
                     if (!isKnown && scan.Lost.TryGetValue(entry.Value, out var error)) error.Message = $"Document {entry.Key} at {entry.Value} is lost: {error.Exception.Message}";
+                    else if (!isKnown && scan.UnconfirmedIDs.TryGetValue(entry.Value, out var id) && !WereEqual(id, entry.Key))
+                    {
+                        this.HandleError($"Document {id} at {entry.Value} is kept, but the primary key has another _id for it: {entry.Key}", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
+                    }
 
                     continue;
                 }
@@ -158,6 +163,17 @@ namespace LiteDB.Engine
 
                 yield return doc;
             }
+        }
+
+        /// <summary>
+        /// Released engines kept the key of an updated document when their comparison found it equal to the new _id. They
+        /// rounded doubles, and read a missing field of a document as null.
+        /// </summary>
+        private static bool WereEqual(BsonValue id, BsonValue key)
+        {
+            if (id.IsNumber && key.IsNumber) return Math.Abs(id.AsDouble - key.AsDouble) <= Math.Abs(key.AsDouble) * 1e-12;
+
+            return (id.IsDocument && key.IsDocument) || (id.IsArray && key.IsArray);
         }
 
         /// <summary>

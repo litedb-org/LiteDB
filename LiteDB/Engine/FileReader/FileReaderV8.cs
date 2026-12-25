@@ -177,43 +177,62 @@ namespace LiteDB.Engine
             // LoadPragmas reported a damaged header
             var lastPageID = header.Ok ? header.Value.Buffer.ReadUInt32(HeaderPage.P_LAST_PAGE_ID) : 0; //TOFO: tentar não usar esse valor como referencia (varrer tudo)
 
-            if (lastPageID > _maxPageID)
+            // Pages that a transaction reserved before a crash are in no file. Then the log has pages with higher numbers.
+            var logged = _logIndexMap.Keys.Where(x => x > _maxPageID).OrderBy(x => x).ToArray();
+
+            if (lastPageID > _maxPageID && lastPageID > logged.LastOrDefault())
             {
                 // The number is damaged, the pages are not: find them by the size of the files
                 this.HandleError($"LastPageID {lastPageID} should be less or equals to maxPageID {_maxPageID}", pageInfo);
                 lastPageID = 0;
             }
 
-            for (uint i = 0; i <= lastPageID; i++)
-            {
-                this.LoadPage(i);
-            }
+            var missing = 0L;
 
-            // A header that lost the end of the file hides whole pages of documents. A healthy file has only blank
-            // preallocated pages there.
-            for (var i = lastPageID + 1; i <= _maxPageID; i++)
+            for (uint i = 0; i <= _maxPageID; i++)
             {
-                if (this.IsBlankPage(i)) continue;
+                if (i <= lastPageID && !_logIndexMap.ContainsKey(i) && BasePage.GetPagePosition(i) + PAGE_SIZE > _dataStream.Length) missing++;
 
-                if (lastPageID != 0)
+                // A header that lost the end of the file hides whole pages of documents. A healthy file has only blank
+                // preallocated pages there.
+                if (this.LoadPage(i) && i > lastPageID && lastPageID != 0)
                 {
                     this.HandleError($"LastPageID {lastPageID} hides used page {i}", pageInfo);
                     lastPageID = 0;
                 }
+            }
 
-                this.LoadPage(i);
+            if (lastPageID > _maxPageID) missing += lastPageID - _maxPageID - logged.LongCount(x => x <= lastPageID);
+
+            if (missing > 0)
+            {
+                // The file lost its end, or a transaction reserved these pages before a crash
+                this.HandleError($"{missing} pages up to LastPageID {lastPageID} are in neither file: if they were ever stored, their content is lost", pageInfo);
+            }
+
+            foreach (var pageID in logged)
+            {
+                // The number of this page can be the damaged one: then an old version of another page is in use
+                if (pageID > lastPageID && lastPageID != 0) this.HandleError($"The log has page {pageID} behind LastPageID {lastPageID}: changes of another page can be lost", pageInfo);
+
+                this.LoadPage(pageID);
             }
         }
 
-        private void LoadPage(uint pageID)
+        /// <summary>Returns false for a page that no writer stored.</summary>
+        private bool LoadPage(uint pageID)
         {
             var result = this.ReadPage(pageID, out var pageInfo);
 
             if (result.Fail)
             {
+                this.EnsureAnswer(result, pageInfo);
+                if (pageID != 0 && this.IsBlankPage(pageID)) return false;
                 this.HandleError(result.Exception, pageInfo);
-                return;
+                return true;
             }
+
+            if (pageID == 0) return true;
 
             var page = result.Value;
 
@@ -224,7 +243,7 @@ namespace LiteDB.Engine
                 page.PageType == PageType.Data ? _collectionsDataPages :
                 page.PageType == PageType.Index ? _collectionsIndexPages : null;
 
-            if (pages == null) return;
+            if (pages == null) return true;
 
             if (pages.TryGetValue(page.ColID, out var list))
             {
@@ -234,6 +253,8 @@ namespace LiteDB.Engine
             {
                 pages[page.ColID] = new List<uint> { page.PageID };
             }
+
+            return true;
         }
 
         private bool IsBlankPage(uint pageID)
@@ -266,8 +287,9 @@ namespace LiteDB.Engine
             // The pages tell which collections the list lost
             unnamed.UnionWith(_collectionsDataPages.Keys);
             unnamed.UnionWith(_collectionPages.Values.SelectMany(x => x));
-            unnamed.UnionWith(_collectionsIndexPages.Keys.Where(this.HasDocuments));
             unnamed.ExceptWith(_collections.Values);
+            unnamed.UnionWith(_collectionsIndexPages.Keys
+                .Where(x => !unnamed.Contains(x) && !_collections.ContainsValue(x) && this.HasDocuments(x)).ToArray());
 
             this.NameCollections(unnamed);
         }
@@ -339,7 +361,7 @@ namespace LiteDB.Engine
 
             try
             {
-                ENSURE(pageID <= _maxPageID, "PageID: {0} should be less then or equals to maxPageID: {1}", pageID, _maxPageID);
+                ENSURE(pageID <= _maxPageID || _logIndexMap.ContainsKey(pageID), "PageID: {0} should be less then or equals to maxPageID: {1}", pageID, _maxPageID);
 
                 var pageBuffer = new PageBuffer(new byte[PAGE_SIZE], 0, PAGE_SIZE);
                 Stream stream;

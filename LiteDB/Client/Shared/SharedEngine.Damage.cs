@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using LiteDB.Engine;
 
@@ -6,31 +7,69 @@ namespace LiteDB
 {
     public partial class SharedEngine
     {
-        // The last read that failed on damage. It ran on a read-only snapshot, which cannot mark the file.
-        private Tuple<string, Query> _damagedRead;
+        // Reads that can have failed on damage. They ran on a read-only snapshot, which cannot mark the file.
+        private List<DamagedRead> _damagedReads;
+
+        private sealed class DamagedRead
+        {
+            internal DamagedRead(string collection, Query query)
+            {
+                this.Collection = collection;
+                // The caller can go on building this query, also into a write
+                this.Query = query?.Copy();
+            }
+
+            internal string Collection { get; }
+
+            internal Query Query { get; }
+        }
 
         private void ReportSnapshotDamage(LiteEngine snapshot, string collection, Query query)
         {
-            if (!_settings.ReadOnly) snapshot.DamageFound = () => Volatile.Write(ref _damagedRead, Tuple.Create(collection, query));
+            if (_settings.ReadOnly) return;
+
+            var read = new DamagedRead(collection, query);
+
+            snapshot.DamageFound = () => this.AddDamagedReads(new[] { read });
+        }
+
+        private void AddDamagedReads(IEnumerable<DamagedRead> reads)
+        {
+            List<DamagedRead> before, after;
+
+            do
+            {
+                before = Volatile.Read(ref _damagedReads);
+                after = new List<DamagedRead>(reads);
+                if (before != null) after.AddRange(before);
+            }
+            while (Interlocked.CompareExchange(ref _damagedReads, after, before) != before);
         }
 
         /// <summary>
-        /// Repeat a read that failed on damage with a writable engine, which marks the file when it fails too. The caller
-        /// holds the mutex, and got the error already.
+        /// Repeat the reads that failed on damage with a writable engine, which marks the file when one of them fails too.
+        /// The caller holds the mutex, and got the error already.
         /// </summary>
         private void ConfirmDamage()
         {
-            var read = Interlocked.Exchange(ref _damagedRead, null);
+            var reads = Interlocked.Exchange(ref _damagedReads, null);
 
-            // Never call the transformation of the user twice for the same document
-            if (read == null || _settings.ReadTransform != null) return;
+            if (reads == null) return;
+
+            var settings = _settings.Clone();
+            settings.ReadTransform = null; // a callback of the user, which never finds damage
 
             try
             {
-                using (var engine = this.CreateEngine(false))
-                using (var reader = engine.Query(read.Item1, read.Item2))
+                using (var engine = this.CreateEngine(false, settings))
                 {
-                    while (reader.Read()) { }
+                    foreach (var read in reads)
+                    {
+                        using (var reader = engine.Query(read.Collection, read.Query))
+                        {
+                            while (reader.Read()) { }
+                        }
+                    }
                 }
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
@@ -41,18 +80,23 @@ namespace LiteDB
 
         private void ConfirmDamageOnDispose()
         {
-            if (Volatile.Read(ref _damagedRead) == null || !this.TryEnterForCleanup(out var abandoned)) return;
+            if (Volatile.Read(ref _damagedReads) == null || !this.TryEnterForCleanup(out var abandoned)) return;
 
             try
             {
                 if (abandoned || _engine != null || _transactionRunning) return;
 
                 RebuildRecovery.EnsureAvailable(_settings);
+#if NET8_0_OR_GREATER
+                this.EnsureCoordination(allowCreate: false, writing: true);
+#else
+                LiteDB.Client.Shared.SharedCoordinationFallback.RevokeIfPresent(_settings.Filename);
+#endif
                 using (this.OwnershipFrame(this.CallRetains)) this.ConfirmDamage();
             }
-            catch (LiteException)
+            catch (Exception ex) when (ex is LiteException || ex is System.IO.IOException || ex is UnauthorizedAccessException)
             {
-                // An incomplete rebuild: the next open reports it
+                // Dispose must not fail because of this: the next open that reads the damage reports it again
             }
             finally
             {

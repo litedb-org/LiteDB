@@ -30,7 +30,7 @@ namespace LiteDB.Engine
         /// The header counts pages that no writer has stored yet: those of a running transaction, or of one that a crash
         /// ended. Nothing links to them, so they are not damage.
         /// </summary>
-        private static BasePage GetPage(Snapshot snapshot, uint pageID, out FileOrigin origin, out long position, out int walVersion)
+        internal static BasePage GetPage(Snapshot snapshot, uint pageID, out FileOrigin origin, out long position, out int walVersion)
         {
             try
             {

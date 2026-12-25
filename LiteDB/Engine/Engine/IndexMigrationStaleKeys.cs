@@ -22,7 +22,7 @@ namespace LiteDB.Engine
         /// equal their document under the current comparer. Migration reuses member-path
         /// nodes by their stored keys, so these must be regenerated from the document.
         /// </summary>
-        private List<PageAddress> FindStaleMemberPathDocuments(Snapshot snapshot, IndexService indexer, IndexMigrationCapacity capacity, long? indexNodes)
+        private List<PageAddress> FindStaleMemberPathDocuments(Snapshot snapshot, IndexService indexer, IndexMigrationCapacity capacity, out long listedNodes)
         {
             var collation = _header.Pragmas.Collation;
             var memberPaths = snapshot.CollectionPage.GetCollectionIndexes()
@@ -33,7 +33,7 @@ namespace LiteDB.Engine
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
             var stale = new List<PageAddress>();
             long repairBytes = 0;
-            var listedNodes = 0L;
+            var listed = 0L;
 
             foreach (var primary in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
@@ -42,7 +42,7 @@ namespace LiteDB.Engine
                 var stored = indexer.GetNodeList(position)
                     .Where(x =>
                     {
-                        if (IndexService.GetOwner(owners, x).IndexType == 0) listedNodes++;
+                        if (IndexService.GetOwner(owners, x).IndexType == 0) listed++;
                         return slots.Contains(x.Slot);
                     })
                     .Select(x => new KeyValuePair<byte, BsonValue>(x.Slot, x.Key)).ToArray();
@@ -72,13 +72,7 @@ namespace LiteDB.Engine
                 }
                 snapshot.Safepoint();
             }
-            // A damaged link can end the list of a document early. Its other nodes would stay in their indexes beside the
-            // new ones, and lead to nothing once the document is deleted.
-            if (indexNodes != null && indexNodes != listedNodes)
-            {
-                ENSURE(false, "the indexes of collection '{0}' have {1} nodes, but its documents list {2}", snapshot.CollectionName, indexNodes, listedNodes);
-            }
-
+            listedNodes = listed;
             capacity?.AddOrdinaryIndex(repairBytes, 0);
             return stale;
         }

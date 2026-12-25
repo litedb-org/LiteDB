@@ -87,7 +87,7 @@ namespace LiteDB.Engine
         {
             if (pageID == uint.MaxValue) yield break;
 
-            var page = snapshot.GetPage<BasePage>(pageID);
+            var page = SysDump.GetPage(snapshot, pageID, out _, out _, out _);
             var visited = new HashSet<uint>();
 
             while (page != null)

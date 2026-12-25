@@ -66,6 +66,23 @@ namespace LiteDB.Engine
             if (!behind.IsEmpty) ENSURE(false, "index '{0}' has node {1} behind its end {2}", index.Name, behind, end.Position);
         }
 
+        /// <summary>Delete all keys of this index, but not its ends.</summary>
+        internal void Clear(CollectionIndex index)
+        {
+            var counter = 0ul;
+
+            while (true)
+            {
+                var node = this.GetLinkedNode(this.GetEdge(index, Query.Ascending).Next[0]);
+
+                if (node.Key.IsMaxValue) return;
+
+                this.CountStep(ref counter, index.Name);
+                this.DeleteSingleNode(node, index);
+                _snapshot.Safepoint();
+            }
+        }
+
         /// <summary>Count one step of a scan. A circular list would never end.</summary>
         internal void CountStep(ref ulong counter, string name)
         {

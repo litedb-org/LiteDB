@@ -24,6 +24,7 @@ namespace LiteDB.Engine
             // Hash of the _id that the primary key has for an address
             public readonly Dictionary<PageAddress, int> Keys = new Dictionary<PageAddress, int>();
             public readonly List<PageAddress> Doubtful = new List<PageAddress>();
+            public readonly Dictionary<PageAddress, BsonValue> UnconfirmedIDs = new Dictionary<PageAddress, BsonValue>();
 
             // Continuation blocks and the document that uses them
             public readonly Dictionary<PageAddress, BsonValue> BlockUsers = new Dictionary<PageAddress, BsonValue>();
@@ -119,6 +120,7 @@ namespace LiteDB.Engine
                 if (!last && !isConfirmed && scan.Keys.Count > 0)
                 {
                     scan.Doubtful.Add(address);
+                    scan.UnconfirmedIDs[address] = id;
                     return null;
                 }
 
