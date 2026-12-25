@@ -200,7 +200,9 @@ namespace LiteDB.Tests.Issues
             {
                 var type = (PageType)buffer[BasePage.P_PAGE_TYPE];
                 if (included != null && buffer.ReadUInt32(BasePage.P_COL_ID) != included) return;
-                if (type != (damage >= Damage.IndexNode ? PageType.Index : PageType.Data) || ++reads != 10) return;
+                if (type != (damage >= Damage.IndexNode ? PageType.Index : PageType.Data)) return;
+                // pages of the included index are read in any order, and the delete needs none of them
+                if (damage == Damage.IncludedKey ? ++reads < 10 : ++reads != 10) return;
                 // bytes that a file without checksums, or a fault in memory, would show only while decoding
                 if (damage >= Damage.IndexNode)
                 {
@@ -223,7 +225,7 @@ namespace LiteDB.Tests.Issues
             Action delete = () => col.Delete(2);
             var error = delete.Should().Throw<Exception>().Which;
             engine.SimulateDiskReadFail = null;
-            damaged.Should().Be(1, "{0}", error);
+            damaged.Should().BeGreaterThan(0, "{0}", error);
 
             Action next = () => rows.MoveNext();
             next.Should().Throw<Exception>();

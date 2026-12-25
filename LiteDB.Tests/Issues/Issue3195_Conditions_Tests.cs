@@ -139,6 +139,27 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Parameter_compared_with_the_id_in_an_expression_is_kept()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var col = db.GetCollection("rows");
+            col.Insert(Enumerable.Range(1, 5).Select(i => new BsonDocument { ["_id"] = i, ["n"] = i - 1 }));
+            var condition = BsonExpression.Create("_id = n + @0", 1);
+            var seen = new List<int>();
+
+            db.BeginTrans();
+            col.Update(col.FindById(1));
+            foreach (var row in col.Find(condition))
+            {
+                seen.Add(row["_id"]);
+                condition.Parameters["0"] = 0;
+            }
+            db.Commit();
+
+            seen.Should().Equal(1, 2, 3, 4, 5);
+        }
+
+        [Fact]
         public void Parameter_of_a_group_key_changed_in_the_loop_does_not_change_the_groups()
         {
             using var db = new LiteDatabase(":memory:");
