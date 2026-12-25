@@ -181,7 +181,7 @@ namespace LiteDB.Engine
                     try
                     {
                         this.CrashPoint("wal-before-durable-flush");
-                        this.FlushConfirmedLog(stream);
+                        this.FlushConfirmedLog(stream, transactionState);
                         this.CrashPoint("wal-after-durable-flush");
                         // After unsupported device sync stopped new grouped appends, an earlier
                         // ticket can still be pending and keep readers capped below this commit's

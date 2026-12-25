@@ -54,13 +54,13 @@ namespace LiteDB.Client.Shared
 
         /// <summary>
         /// The automatic checkpoint at the end of a call failed, for example on a full disk. The call itself
-        /// succeeded and its commit is saved in the log file, so nothing is thrown for it. A Direct database is
+        /// succeeded and its commit, if any, is saved in the log file, so nothing is thrown for it. A Direct database is
         /// stopped by most of these failures and throws the cause from its next call; a Shared connection
         /// recovers the log with its next call. Raised for every connection type, on the thread of the call:
         /// a listener must not use the database from its callback.
         /// </summary>
         [Event(6, Level = EventLevel.Warning,
-            Message = "The automatic checkpoint of {0} failed; the commits are saved in its log file: {1}: {2}")]
+            Message = "The automatic checkpoint of {0} failed; its log file stays until a checkpoint succeeds: {1}: {2}")]
         public void AutomaticCheckpointFailed(string fileName, string exceptionType, string message) =>
             this.WriteEvent(6, fileName, exceptionType, message);
 

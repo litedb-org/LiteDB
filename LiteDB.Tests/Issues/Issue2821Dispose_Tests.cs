@@ -47,6 +47,37 @@ namespace LiteDB.Tests.Issues
             reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
         }
 
+        /// <summary>A log in memory goes with the engine, also when a Dispose closes it during the failed checkpoint.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)] // the caller's stream has a fixed size
+        public void Dispose_while_the_checkpoint_of_a_log_in_memory_fails(bool notSupported)
+        {
+            using var data = new LimitedStream(long.MaxValue);
+            using var engine = new LiteEngine(new EngineSettings { DataStream = data });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.CheckpointSize = 1;
+            db.GetCollection("rows").Insert(Row(1));
+            using var closing = new ManualResetEventSlim();
+            State(engine).CloseBegun = closing.Set;
+            Thread close = null;
+            engine.SimulateDataWriteFail = page =>
+            {
+                if (close == null)
+                {
+                    close = new Thread(() => Record.Exception(engine.Dispose));
+                    close.Start();
+                    closing.Wait(Bound).Should().BeTrue();
+                }
+                throw notSupported ? new NotSupportedException("full") : new IOException("full");
+            };
+            Action insert = () => db.GetCollection("rows").Insert(Row(2));
+            insert.Should().Throw<Exception>().WithMessage("*full*");
+            close.Join(Bound).Should().BeTrue();
+            using var reopened = new LiteDatabase(new MemoryStream(data.ToArray()));
+            reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
+        }
+
         /// <summary>Control: the close saved the commit, or the commit was synced before it.</summary>
         [Theory]
         [InlineData(true, false)]

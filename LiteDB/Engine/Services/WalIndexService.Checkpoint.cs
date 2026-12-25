@@ -234,6 +234,7 @@ namespace LiteDB.Engine
                 if (last && _disk.GetFileLength(FileOrigin.Log) == 0) { outcome = "nothing:empty"; return 0; }
                 var live = last ? Array.Empty<int>() : this.LiveVersions(shared);
                 var target = live.Length == 0 ? _currentReadVersion : live[0];
+                var whole = target == _currentReadVersion;
                 var reclaim = exclusive && live.Length == 0;
                 var why = !exclusive ? "local-transaction" : shared.Length != 0 ? "lease" : live.Length != 0 ? "local-snapshot" : "gate";
                 if (reclaim && mapped != null && !peers)
@@ -327,6 +328,8 @@ namespace LiteDB.Engine
                     _backfillVersion = 0;
                     outcome = "truncated";
                 }
+                // For a log file, its syncs decide.
+                if (whole && _disk.LogIsVolatile) _disk.CommitsSaved();
                 return pages.Count;
             }
             catch (Exception error) when ((failure = error) != null && writer.Taken)

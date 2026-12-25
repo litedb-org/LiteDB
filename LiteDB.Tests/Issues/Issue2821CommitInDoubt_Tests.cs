@@ -63,11 +63,20 @@ namespace LiteDB.Tests.Issues
                 using var db = new LiteDatabase(engine, disposeOnClose: false);
                 db.CheckpointSize = 0;
                 db.GetCollection("rows").Insert(Row(1));
-                Field<bool>(Field<DiskService>(engine, "_disk"), "_unsyncedCommits").Should().Be(unsynced);
+                Unsaved().Should().Be(unsynced);
                 // The first checkpoint of an engine syncs the log and then its name: that ends the doubt, if the
                 // syncs report failures at all.
                 engine.Checkpoint();
-                Field<bool>(Field<DiskService>(engine, "_disk"), "_unsyncedCommits").Should().Be(unverified);
+                Unsaved().Should().Be(unverified);
+                db.GetCollection("rows").Insert(Row(2));
+                Unsaved().Should().Be(unsynced);
+
+                bool Unsaved()
+                {
+                    var disk = Field<DiskService>(engine, "_disk");
+                    var last = Field<long>(disk, "_unsavedCommits");
+                    return last != 0 && disk.MayBeLost(last);
+                }
             }
             finally { NativeFileSync.SimulateRuntimeSync = false; }
         }
@@ -234,31 +243,82 @@ namespace LiteDB.Tests.Issues
             file.VerifyRows(1);
         }
 
-        /// <summary>A log in memory goes with the engine, also when a Dispose closes it during the failed checkpoint.</summary>
-        [Fact]
-        public void Dispose_while_the_checkpoint_of_a_log_in_memory_fails()
+        /// <summary>
+        /// Another thread's checkpoint copied the commit, and a later commit followed whose checkpoint failed. That
+        /// one can be lost, but not the first.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Commit_that_another_checkpoint_copied_is_saved(bool inMemory)
         {
+            using var file = new SeededFile(null);
             using var data = new LimitedStream(long.MaxValue);
-            using var engine = new LiteEngine(new EngineSettings { DataStream = data });
-            using var db = new LiteDatabase(engine, disposeOnClose: false);
-            db.CheckpointSize = 1;
-            db.GetCollection("rows").Insert(Row(1));
-            using var closing = new ManualResetEventSlim();
-            Field<EngineState>(engine, "_state").CloseBegun = closing.Set;
-            Thread close = null;
-            engine.SimulateDataWriteFail = page =>
+            Exception insert, later = null;
+            using (var engine = new LiteEngine(inMemory ? new EngineSettings { DataStream = data } : file.Settings(durable: false)))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
-                if (close != null) return;
-                close = new Thread(() => Record.Exception(engine.Dispose));
-                close.Start();
-                closing.Wait(Bound).Should().BeTrue();
-                throw new IOException("full");
+                db.CheckpointSize = 1;
+                db.GetCollection("rows").Insert(Row(0));
+                var failing = false;
+                using var sync = new SyncErrno(path => failing && path == file.Log ? EIO : 0);
+                using (AfterCommit(() =>
+                {
+                    engine.Checkpoint();
+                    failing = true;
+                    data.Limit = 0;
+                    later = Record.Exception(() => db.GetCollection("rows").Insert(Row(2)));
+                }))
+                    insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+                Action next = () => db.GetCollection("rows").Count();
+                next.Should().Throw<IOException>("the checkpoint of the later insert failed");
+            }
+            later.Should().BeAssignableTo<IOException>();
+            insert.Should().BeNull();
+            using var reopened = inMemory ? new LiteDatabase(new MemoryStream(data.ToArray())) : file.Open(ConnectionType.Direct);
+            reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Contain(new[] { 0, 1 });
+        }
+
+        /// <summary>A failure elsewhere stops the engine while the checkpoint waits for a reader: the call names that failure.</summary>
+        [Fact]
+        public void Commit_in_doubt_names_the_failure_that_stopped_the_engine()
+        {
+            using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.GetCollection("rows").Insert(new[] { Row(0), Row(1) });
+            db.CheckpointSize = 1;
+            using var release = new ManualResetEventSlim();
+            using var reading = new ManualResetEventSlim();
+            var reader = new Thread(() => Record.Exception(() =>
+            {
+                using var rows = engine.Query("rows", new Query());
+                rows.Read();
+                reading.Set();
+                release.Wait(Bound);
+            }));
+            reader.Start();
+            reading.Wait(Bound).Should().BeTrue();
+            Thread stop = null;
+            var gate = Field<TransactionGate>(Field<LockService>(engine, "_locker"), "_transaction");
+            gate.ExclusiveWaitBegun = () =>
+            {
+                if (stop != null) return;
+                stop = new Thread(() =>
+                {
+                    var state = Field<EngineState>(engine, "_state");
+                    var failure = new IOException("a read of another thread failed");
+                    var owned = state.BeginStop(failure);
+                    // The teardown takes the lock away from the waiting checkpoint before the reader's lease ends.
+                    gate.Dispose();
+                    state.CompleteStop(failure, owned);
+                });
+                stop.Start();
             };
-            Action insert = () => db.GetCollection("rows").Insert(Row(2));
-            insert.Should().Throw<IOException>();
-            close.Join(Bound).Should().BeTrue();
-            using var reopened = new LiteDatabase(new MemoryStream(data.ToArray()));
-            reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
+            var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(2)));
+            release.Set();
+            reader.Join(Bound).Should().BeTrue();
+            stop.Join(Bound).Should().BeTrue();
+            insert.Should().BeOfType<IOException>().Which.Message.Should().Contain("a read of another thread failed");
         }
 
         /// <summary>
