@@ -200,6 +200,35 @@ namespace LiteDB.Tests.Issues
             fault.Hits.Should().Be(1);
         }
 
+        /// <summary>
+        /// The checkpoint pads the log. A device sync must find that written already: on a full disk it is this write
+        /// that fails, and as a part of the sync it would count as a failed one, which can lose a commit.
+        /// </summary>
+        [Theory]
+        [InlineData(null)]
+        [InlineData("secret")]
+        public void Nothing_is_left_to_write_when_a_sync_of_the_log_begins(string password)
+        {
+            using var file = new SeededFile(password);
+            file.Seed();
+            using var engine = new LiteEngine(file.Settings(durable: false));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var (before, during) = (new List<string>(), new List<string>());
+            engine.SimulateCrashPoint = point =>
+            {
+                if (point == "log-after-buffer-flush") before.Add(Convert.ToBase64String(TempFile.ReadAllBytesShared(file.Log)));
+            };
+            // Consulted after the stream wrote its buffer.
+            using var sync = new SyncErrno(path =>
+            {
+                if (path == file.Log && before.Count > during.Count) during.Add(Convert.ToBase64String(TempFile.ReadAllBytesShared(file.Log)));
+                return 0;
+            });
+            db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            before.Should().NotBeEmpty();
+            during.SequenceEqual(before).Should().BeTrue("the file has its content before each sync");
+        }
+
         /// <summary>The same for a handle, whose state must not say that it committed.</summary>
         [Fact]
         public void Handle_whose_commit_may_be_lost_is_indeterminate()

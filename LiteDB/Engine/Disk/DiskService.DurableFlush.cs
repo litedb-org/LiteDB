@@ -259,8 +259,8 @@ namespace LiteDB.Engine
         private void FlushLogBuffer(Stream log)
         {
             if (!((ChecksummedWalFactory)_logFactory).IsFile) return;
-            this.CrashPoint("log-before-buffer-flush");
             log.Flush();
+            this.CrashPoint("log-after-buffer-flush");
         }
 
         /// <summary>
