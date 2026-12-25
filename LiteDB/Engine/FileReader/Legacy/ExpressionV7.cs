@@ -21,10 +21,13 @@ namespace LiteDB.Engine
             @"(?<open>[\[\(\{])|" +
             @"(?<close>\])(\.(?<field>" + FIELD + @"))*|" +
             @"(?<close>[\)\}])|" +
+            @"(?<value>(?<![\w\.])(\d+(\.\d+)?|(true|false)\b))|" +
             @"(?<minus>-)(?=-)|" +
             @"(?<point>(?<![\w\]\)\}'\$@])\.(?=\d))|" +
             // what ends an expression in v4: a comparison, a value behind a value, or a dot without a field name
-            @"(?<end>&&|\|\||[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<=[\$@][\$\-\w\.]*|[\]\)\}'])\s+(?=\()|(?<dot>(?<=[\$@\w\]\-])\.(?![\$\-\w])))", RegexOptions.ExplicitCapture);
+            @"(?<end>&&|\|\||[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<dot>(?<=[\$@\w\]\-])\.(?![\$\-\w])))", RegexOptions.ExplicitCapture);
+
+        private static readonly Regex _operator = new Regex(@"\G\s*([+\-*/%]|$)");
 
         // fields that would be a value in a new expression
         private static readonly Regex _literal = new Regex(@"^\.(null|true|false)(\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -46,19 +49,22 @@ namespace LiteDB.Engine
 
                 result.Append(expression, position, token.Index - position);
 
-                // only fields and elements have a path in v4
-                var isValue = token.Groups["text"].Success || (token.Groups["close"].Success && brackets.Peek().IsPath == false);
+                // [1, 2] has no path in v4, only fields and elements do
+                var isPath = token.Groups["root"].Success || (token.Groups["close"].Success && brackets.Peek().IsPath);
                 var length = result.Length;
 
                 result.Append(Translate(expression, token, brackets));
 
                 position = token.Index + token.Length;
 
-                if (brackets.Count > 0) continue;
+                var isComplete = isPath || token.Groups["text"].Success || token.Groups["value"].Success || token.Groups["close"].Success;
 
-                // v4 ignores the path behind `[1, 2]`, and what follows a complete value without a space
-                if (isValue && token.Groups["field"].Success) return result.ToString(0, length + 1);
-                if (position < expression.Length && (isValue ? ".[(" : "(").IndexOf(expression[position]) >= 0) return result.ToString();
+                if (brackets.Count > 0 || isComplete == false) continue;
+
+                if (isPath == false && token.Groups["field"].Success) return result.ToString(0, length + 1);
+
+                // v4 ignores everything behind a complete value that is not an operator
+                if (_operator.IsMatch(expression, position) == false && (isPath && expression[position] == '[') == false) return result.ToString();
             }
 
             return result.Append(expression, position, expression.Length - position).ToString();
@@ -96,7 +102,7 @@ namespace LiteDB.Engine
                 brackets.Peek().NextExpression();
             }
 
-            if (token.Groups["open"].Success || token.Groups["end"].Success) return token.Value;
+            if (token.Groups["open"].Success || token.Groups["end"].Success || token.Groups["value"].Success) return token.Value;
 
             var fields = string.Concat(token.Groups["field"].Captures.Cast<Capture>().Select(x => FormatField(x.Value)));
 

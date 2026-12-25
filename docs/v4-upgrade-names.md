@@ -42,7 +42,8 @@ Valid names never change. The same file always gives the same names. Change the 
 - **Not reported:** v4 ignores the rest of an expression behind its first complete part, so an index on `$.a = 1` or
   `$.a && $.b` is created on `$.a`, and one on `ITEMS($.a)[0]` on `ITEMS($.a)`. The same happens in a filter behind a word that v4 does not know, such as `null`,
   `AND`, `OR`, `IN`, `LIKE` or `BETWEEN`: here the index is created on the whole expression, so its keys can differ, and it can
-  refuse later documents without a field of the filter. A second index on `$._id` is left out, because the `_id` index does the same. Functions and operators
+  refuse later documents without a field of the filter. A second index on `$._id` is left out, because the `_id` index does the same.
+  v4 finds a field only in its exact spelling, and an element only by one digit: an index on `$.Name` (the documents have `name`) or `$.a[10]` holds only nulls in v4, and the values after the upgrade. Functions and operators
   follow the rules of the current version, so an index can have other keys than in v4 (`$.date + 1`, `STRING($.long)`), or refuse a later
   document (`SUBSTRING` with a field as its start or length).
 

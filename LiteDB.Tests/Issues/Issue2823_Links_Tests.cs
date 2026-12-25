@@ -61,6 +61,19 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Document_that_was_found_is_not_lost_for_another_index_with_its_old_address()
+        {
+            var builder = Issue2823_Damage_Tests.BuildWithSecondIndex(out var rows);
+            Damage(builder, rows, null, "index2=7");
+            Issue2823_Damage_Tests.SetId(builder, rows[0], 2);
+
+            var (docs, errors) = Issue2823_Damage_Tests.Read(builder);
+
+            docs["rows"].Should().BeEquivalentTo("2 ann", "2 bob", "3 cid");
+            errors.Should().ContainSingle(x => x.Contains("(_id 3) was read at")).And.NotContain(x => x.Contains("(key \"cid\")"));
+        }
+
+        [Fact]
         public void Document_of_another_collection_does_not_take_the_place_of_the_right_one()
         {
             var builder = Issue2823_Damage_Tests.BuildWithSecondIndex(out var rows, third: 2, other: Issue2823_Damage_Tests.Document(2, "dan"));

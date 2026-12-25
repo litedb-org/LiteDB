@@ -143,6 +143,7 @@ namespace LiteDB.Engine
                 {
                     _account.Blocks.Add(block.Place);
                     state.Refused++;
+                    _contents.Remember(block, content);
                     state.AddLoss(node, true, "its _id is not the id of a file chunk");
                     return null;
                 }
@@ -217,8 +218,8 @@ namespace LiteDB.Engine
 
                 if (content.Error == null)
                 {
+                    if (isPageLoss) state.LostAddresses.Add(node.DataBlock); // other indexes have the same wrong address
                     _report.AddFound(state.Collection, node, block, reason);
-
                     return this.Return(state, node, true, block, content);
                 }
             }
@@ -277,7 +278,6 @@ namespace LiteDB.Engine
                 if (state.Recovery.FindUnnamed(key) != null)
                 {
                     _contents.Remember(block, content);
-
                     return this.ReadUnnamed(state, node, key, "that document can belong to another collection");
                 }
 

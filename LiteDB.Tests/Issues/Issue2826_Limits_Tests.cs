@@ -347,12 +347,13 @@ namespace LiteDB.Tests.Issues
         [InlineData("chunks")]
         [InlineData("entries with one key")]
         [InlineData("pages of two collections")]
+        [InlineData("one key that is no chunk")]
         public void Many_blocks_with_one_large_document_read_it_a_few_times(string shape)
         {
             var builder = new V7Builder();
             var large = builder.Add(shape == "chunks" ? "_chunks" : "large", new BsonDocument { ["_id"] = 5, ["data"] = new byte[4_000_000] });
             var second = builder.Add("second", new BsonDocument { ["_id"] = 5, ["data"] = new byte[20] });
-            var rows = builder.Add("rows", Documents(1000));
+            var rows = builder.Add(shape == "one key that is no chunk" ? "_chunks" : "rows", Documents(1000));
             var other = builder.Add("other", Documents(1000));
             builder.Build();
 
@@ -370,7 +371,7 @@ namespace LiteDB.Tests.Issues
             {
                 foreach (var row in rows) builder.Set(row.Page, row.BlockOffset + 2, large[0].Extend);
                 if (shape == "blocks without an entry") Array.Clear(builder[builder.CollectionPage(2)], 0, V7Image.PageSize);
-                if (shape == "entries with one key" || shape == "pages of two collections") foreach (var row in rows) builder.Set(row.NodePage, row.LinkOffset - 4, 5u);
+                if (shape == "entries with one key" || shape == "pages of two collections" || shape == "one key that is no chunk") foreach (var row in rows) builder.Set(row.NodePage, row.LinkOffset - 4, 5u);
                 if (shape == "pages of two collections") foreach (var row in rows) builder.Set(row.Page, row.BlockOffset + 8, 0x7fffffffu);
                 if (shape == "entries with one key") for (var i = 0; i < rows.Count; i++) builder.Relink(other[i], rows[i]);
             }

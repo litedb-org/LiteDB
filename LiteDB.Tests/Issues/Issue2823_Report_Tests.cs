@@ -37,14 +37,14 @@ namespace LiteDB.Tests.Issues
         public void Each_kept_document_is_read_once()
         {
             var reader = new Issue2823_Rebuild_Tests.FakeReader();
-            var docs = Enumerable.Range(0, 1000).Select(i => new BsonDocument { ["_id"] = i % 2 == 0 ? "A" : "B", ["n"] = i }).ToList();
+            var docs = Enumerable.Range(0, 5000).Select(i => new BsonDocument { ["_id"] = i % 2 == 0 ? "A" : "B", ["n"] = i }).ToList();
             docs.InsertRange(0, new[] { "a", "b" }.Select(x => new BsonDocument { ["_id"] = x, ["data"] = new BsonArray(Enumerable.Range(0, 200_000).Select(i => new BsonValue(i))) }));
             reader.Collections["rows"] = docs;
 
             var watch = Stopwatch.StartNew();
-            Issue2823_Rebuild_Tests.Rebuild(reader, db => db.GetCollection("_rebuild_errors").Count().Should().Be(1000));
+            Issue2823_Rebuild_Tests.Rebuild(reader, db => db.GetCollection("_rebuild_errors").Count().Should().Be(5000));
 
-            // reading one for each copy takes minutes
+            // 3 s, and more than two minutes if each copy reads one of them again
             watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(20));
         }
 
