@@ -127,6 +127,16 @@ The vector cases of the same corpus fail on dev itself with "Recorded fuzz input
 ([#3172](https://github.com/litedb-org/LiteDB/issues/3172)). That is an input-contract change on dev
 that cannot be re-pinned, so this decision does not cover it.
 
+## v6 phase 3 (contract 2)
+
+Change: `v6-p3-shared-held-lease` (version 2), on v6 phase 3, `shared` only. After each round, phase 3
+runs the held-lease checkpoint scenario (`SharedHeldLeaseCheckpoint`, traced as
+`held-lease-checkpoint`), and its Shared engine changes alter the stack in the children's `FailFast`
+output. Two retained `shared` cases, 922047339 and 923047342, still reproduced on phases 1 and 2. They
+drift on phase 3 only by the added `held-lease-checkpoint` lines and the child stack, and they pass
+every oracle ([run 49718142507](https://github.com/litedb-org/LiteDB/actions/runs/49718142507)). A
+`shared` case recorded under contract 1 (on phases 1 or 2) is therefore re-pinned once more on phase 3.
+
 ## Limits
 
 - A re-pin trusts the first passing replay under the new contract. It proves that the case still

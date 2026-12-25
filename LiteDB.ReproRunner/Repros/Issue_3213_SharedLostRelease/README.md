@@ -11,6 +11,11 @@ The race is not forced: four independent databases repeat it for up to 120 s. Ho
 was measured on Linux only, so the repro runs there. The permanent guard,
 `SharedMutexOwnerLostCommand_Tests`, forces both orders with hooks on every platform.
 
+Every connection pins the lease-file Shared protocol (`shared one file=false`), because with
+one-file coordination a transaction holds the mutex through a writer tenure (`SharedMutexPin`),
+not through the owner that had the defect. The known-bad package has no one-file protocol and
+ignores the unknown key.
+
 ## Expected outcome
 
 - Known-bad `6.0.0-prerelease.355`: exit `0` with `PROVEN_HANG`. The owner thread ended, no waiter

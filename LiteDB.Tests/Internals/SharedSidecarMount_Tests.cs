@@ -65,7 +65,7 @@ namespace LiteDB.Internals
             return line;
         }
 
-        [OneFileTheory]
+        [SidecarMountTheory]
         [InlineData("-log")]
         [InlineData("-lock")]
         [InlineData("-shm")]
@@ -83,7 +83,7 @@ namespace LiteDB.Internals
             this.VerifyRows(1, 2);
         }
 
-        [OneFileFact]
+        [SidecarMountFact]
         public async Task Wal_created_under_the_authority_is_checked_when_it_is_created()
         {
             File.Exists(this.Sidecar("-log")).Should().BeFalse("a clean close checkpointed and removed the WAL");
@@ -123,6 +123,24 @@ namespace LiteDB.Internals
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    // The sidecar mount check runs on Linux only (SharedSidecarMounts: mount namespaces exist only
+    // there), so the seam tests that expect its refusal run only where it runs.
+    public sealed class SidecarMountFactAttribute : FactAttribute
+    {
+        public SidecarMountFactAttribute() { Skip = SidecarMountPlatform.Reason; }
+    }
+
+    public sealed class SidecarMountTheoryAttribute : TheoryAttribute
+    {
+        public SidecarMountTheoryAttribute() { Skip = SidecarMountPlatform.Reason; }
+    }
+
+    internal static class SidecarMountPlatform
+    {
+        internal static string Reason => OneFileTestPlatform.Reason ??
+            (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) ? null : "The Shared sidecar mount check is Linux only.");
     }
 
     public sealed class RealNamespaceTheoryAttribute : TheoryAttribute

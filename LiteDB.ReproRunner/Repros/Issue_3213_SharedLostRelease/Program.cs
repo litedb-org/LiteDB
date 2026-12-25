@@ -89,8 +89,13 @@ internal static class Program
         }
     }
 
+    /// <summary>
+    /// The defect is in the owner of the Shared mutex, which holds a transaction only in the lease-file
+    /// protocol. Builds whose Shared default is one-file coordination select that protocol only with
+    /// "shared one file=false"; the known-bad package has no one-file protocol and ignores the key.
+    /// </summary>
     private static LiteDatabase Open(string file) =>
-        new LiteDatabase(new ConnectionString { Filename = file, Connection = ConnectionType.Shared });
+        new LiteDatabase(new ConnectionString("connection=shared;shared one file=false") { Filename = file });
 
     private static void Run(Lane lane, Stopwatch clock)
     {

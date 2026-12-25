@@ -18,10 +18,14 @@ namespace LiteDB.Client.Shared
         internal Thread Owner;
         internal static bool CanEnter => _onThread == 0;
 
-        internal SharedMutexScope(Mutex mutex, SharedMutexTurnstile turnstile)
+        // Blocking acquisitions give up once this turns true (the connection was disposed).
+        internal readonly Func<bool> Cancelled;
+
+        internal SharedMutexScope(Mutex mutex, SharedMutexTurnstile turnstile, Func<bool> cancelled = null)
         {
             _mutex = mutex;
             _turnstile = turnstile;
+            Cancelled = cancelled;
         }
 
         internal bool Take(bool block, out bool abandoned)
@@ -29,7 +33,7 @@ namespace LiteDB.Client.Shared
             abandoned = false;
             try
             {
-                if (block) _turnstile.Wait(_mutex);
+                if (block) _turnstile.WaitCancellable(_mutex, Cancelled);
                 else if (!_turnstile.TryWait(_mutex)) return false;
             }
             catch (AbandonedMutexException) { abandoned = true; }

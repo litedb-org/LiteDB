@@ -37,18 +37,27 @@ namespace LiteDB.Client.Shared
             if (settings.NativeAdmissionOff == null) Normalize(settings);
         }
 
-        // Unqualified storage keeps the legacy Shared protocol without native admission (D-23).
-        // Shared one-file requires native admission and refuses there, before creating a file.
-        internal static NativeAdmission OpenShared(EngineSettings settings)
+        // Unqualified storage or platforms keep the legacy Shared protocol without native admission
+        // (D-23). Shared one-file requires native admission: an explicit request refuses there,
+        // before creating a file, and the default selection falls back to legacy.
+        internal static NativeAdmission OpenShared(EngineSettings settings, bool readOnlyFallback = false)
         {
             if (!IsFile(settings)) return null;
-            if (settings.NativeAdmissionOff != null && settings.SharedOneFile)
+            var explicitOneFile = settings.SharedOneFile && settings.SharedOneFileOverride == true;
+            if (settings.NativeAdmissionOff == null)
+            {
+                var admission = Open(settings, shared: true, readOnlyFallback: readOnlyFallback, allowUnqualified: !explicitOneFile);
+                if (admission != null)
+                {
+                    settings.NativeAdmitted = true;
+                    return admission;
+                }
+                settings.NativeAdmissionOff = UnqualifiedStorage;
+            }
+            if (explicitOneFile)
                 throw new System.PlatformNotSupportedException("SharedOneFile requires native database admission: " + settings.NativeAdmissionOff + ". " + OneFileRemedy);
-            if (settings.NativeAdmissionOff != null) return null;
-            var admission = Open(settings, shared: true, allowUnqualified: !settings.SharedOneFile);
-            if (admission == null) settings.NativeAdmissionOff = UnqualifiedStorage;
-            else settings.NativeAdmitted = true;
-            return admission;
+            if (settings.SharedOneFile) settings.SharedOneFile = false;
+            return null;
         }
     }
 }

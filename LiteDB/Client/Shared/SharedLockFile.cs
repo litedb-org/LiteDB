@@ -24,6 +24,7 @@ namespace LiteDB.Client.Shared
         private const int LOCK_UN = 8;
         private const int ENOENT = 2;
         private const int EINTR = 4;
+        private const int EROFS = 30; // Linux and macOS
         private const int O_RDONLY = 0;
         private static readonly TimeSpan MaxPoll = TimeSpan.FromMilliseconds(20);
 
@@ -173,18 +174,32 @@ namespace LiteDB.Client.Shared
             }
             catch (UnauthorizedAccessException ex)
             {
-                // Typically a read-only participant in a directory its account cannot write. It
-                // cannot run without the lock, but an existing file needs read access only.
-                throw new IOException("Could not create the Shared lock file '" + _path + "': " + ex.Message +
-                    " Pre-create '" + _path + "' as an empty file readable by every account that shares the database" +
-                    " (an existing lock file needs read access only), or grant create rights in its directory. " +
-                    this.Requirement(), ex);
+                // Typically a read-only participant in a directory it cannot write. Without the lock
+                // it could read beside a writer of another mutex domain, so it is refused; an existing
+                // file needs read access only.
+                throw this.CannotCreate("The directory of '" + this.Database() + "' is not writable",
+                    "or grant create rights in its directory", ex);
+            }
+            catch (IOException ex) when ((ex.HResult & 0xffff) == EROFS)
+            {
+                // A read-only mount: .NET raises EROFS as an IOException whose HResult is the errno.
+                // Refused for the same reason; no right granted to the account can create the file.
+                throw this.CannotCreate("The file system holding '" + this.Database() + "' is a read-only file system",
+                    "before mounting it read-only, or mount it writable", ex);
             }
             catch (IOException ex)
             {
                 throw new IOException(this.Requirement() + " It could not be created: " + ex.Message, ex);
             }
         }
+
+        private string Database() =>
+            _path.EndsWith("-lock", StringComparison.Ordinal) ? _path.Substring(0, _path.Length - 5) : _path;
+
+        private IOException CannotCreate(string reason, string remedy, Exception ex) =>
+            new IOException(reason + " and '" + _path + "' does not exist. Pre-create '" + _path +
+                "' as an empty file readable by every account that shares the database (an existing lock file needs read access only), " +
+                remedy + ". " + this.Requirement() + " It could not be created: " + ex.Message, ex);
 
         private static void CreateFile(string path)
         {

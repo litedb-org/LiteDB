@@ -60,7 +60,7 @@ namespace LiteDB.Tests.Engine
             try
             {
                 var file = Path.Combine(directory, "test.db");
-                var engine = new SharedEngine(new EngineSettings { Filename = file });
+                var engine = new SharedEngine(new EngineSettings { Filename = file, SharedOneFile = false });
                 RunPromptly(() => engine.Insert("docs", new[] { Doc(1) }, BsonAutoId.Int32));
 
                 var lateCallerReturns = SendLateCleanup(engine.MutexOwner, () =>
@@ -74,7 +74,7 @@ namespace LiteDB.Tests.Engine
                 lateCallerReturns();
                 RunPromptly(() =>
                 {
-                    using var other = new SharedEngine(new EngineSettings { Filename = file });
+                    using var other = new SharedEngine(new EngineSettings { Filename = file, SharedOneFile = false });
                     other.Insert("docs", new[] { Doc(3) }, BsonAutoId.Int32);
                     using var reader = other.Query("docs", new Query());
                     reader.ToEnumerable().Select(x => x["_id"].AsInt32).OrderBy(x => x).Should().Equal(new[] { 1, 3 },

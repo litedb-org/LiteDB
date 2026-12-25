@@ -175,7 +175,10 @@ Its default commit cannot serve as a durable A/B baseline.
 
 ## Gate and noise policy
 
-[`gate.json`](gate.json) records the Phase 1 limits. For `dev-os-cache`, median
+The owner approved the Phase 1 priorities (small transactions with
+DurableCommits=false and the CPU-bound bulk/scan/update/delete gap).
+[`gate.json`](gate.json) records the Phase 1 limits; passing them does not
+establish the final v5-or-faster acceptance goal. For `dev-os-cache`, median
 candidate / median 5.0.21 must be ≤1.10 for full scan, update and delete, and
 indexed point lookup must be ≤1.05; these are the orchestrator's interim choices.
 Bulk insert must be ≤1.20: an owner decision 2026-12-16, litedb-org/LiteDB#3145.
