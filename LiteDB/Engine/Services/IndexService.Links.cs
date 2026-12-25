@@ -28,6 +28,8 @@ namespace LiteDB.Engine
                 ENSURE(false, "index '{0}' starts at node {1}, which is not one of its ends", index.Name, node.Position);
             }
 
+            EnsureNothingBehind(index, node, -order);
+
             return node;
         }
 
@@ -49,6 +51,19 @@ namespace LiteDB.Engine
             {
                 ENSURE(false, "index node {0} is not the end of index '{1}', but has its key", node.Position, index.Name);
             }
+
+            EnsureNothingBehind(index, node, order);
+        }
+
+        /// <summary>
+        /// The first releases of 5.0 put the keys behind the end when they run on a newer .NET version. No scan finds
+        /// these documents, but a rebuild does.
+        /// </summary>
+        private static void EnsureNothingBehind(CollectionIndex index, IndexNode end, int order)
+        {
+            var behind = end.GetNextPrev(0, order);
+
+            if (!behind.IsEmpty) ENSURE(false, "index '{0}' has node {1} behind its end {2}", index.Name, behind, end.Position);
         }
 
         /// <summary>Count one step of a scan. A circular list would never end.</summary>

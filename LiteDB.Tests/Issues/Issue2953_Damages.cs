@@ -80,6 +80,15 @@ namespace LiteDB.Tests.Issues
                 f.Segment(f.Collection(Rows).PK.Head).Write(f.Collection(Rows).PK.Tail, NextLink);
                 return Nothing;
             },
+            ["index link: nodes behind the end"] = f =>
+            {
+                // As the first releases of 5.0 write it on a newer .NET version
+                var index = f.Collection(Rows).PK;
+                f.Segment(index.Tail).Write(f.Segment(index.Head).ReadPageAddress(NextLink), NextLink);
+                f.Segment(index.Head).Write(index.Tail, NextLink);
+                f.Segment(index.Tail).Write(index.Head, NextLink - PageAddress.SIZE);
+                return Nothing;
+            },
             ["index link: loop"] = f => Node(f, node => node.Write(f.Node(Rows, "_id", Victim).Position, NextLink)),
             ["document's index nodes: loop"] = f => Node(f, node => node.Write(f.Node(Rows, "_id", Victim).Position, 7)),
             ["document's index nodes: data page"] = f => Node(f, node => node.Write(f.RowAddress(Victim), 7)),
