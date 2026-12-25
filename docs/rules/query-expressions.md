@@ -24,7 +24,8 @@ and differential-test setup: [shared query IR](../shared-query-ir.md).
   `Math.Min`, and a hidden `ContainsKey` need not implement the dictionary contract.
   Test user-defined conversions, nullables, lambdas, and nested collection calls.
 - Existing literal query helpers must keep self-contained `Source`/`ToSQL()`
-  round trips. Use the opt-in parameterized helpers when values require separate
+  round trips, except for values with a vector, which has no literal and is passed
+  as a parameter. Use the opt-in parameterized helpers when values require separate
   bindings; composition must not alias mutable operand parameter containers.
 
 ## Cache ownership and keys

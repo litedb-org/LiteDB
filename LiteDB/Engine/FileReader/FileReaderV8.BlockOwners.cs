@@ -10,18 +10,6 @@ namespace LiteDB.Engine
         private readonly Dictionary<uint, List<uint>> _collectionsIndexPages = new Dictionary<uint, List<uint>>();
         private readonly Dictionary<uint, List<uint>> _collectionsVectorPages = new Dictionary<uint, List<uint>>();
 
-        private enum BlockContent
-        {
-            /// <summary>A document, or something whose owner nobody knows after all others were read.</summary>
-            Document,
-
-            /// <summary>A vector index refers to the block. It is a vector unless it can be read as a document.</summary>
-            Vector,
-
-            /// <summary>The owner is not clear: read at the end.</summary>
-            Unclear
-        }
-
         /// <summary>
         /// Tells the first blocks of documents from those of vectors. A vector that is too long for its index node is
         /// stored in the data pages of the collection, in blocks that look like those of a document. Its bytes can
@@ -33,10 +21,13 @@ namespace LiteDB.Engine
 
             private readonly HashSet<ulong> _documents = new HashSet<ulong>();
             private readonly Dictionary<ulong, bool> _vectors = new Dictionary<ulong, bool>(); // whether an index has the vector's document
-            private readonly HashSet<ulong> _deferred = new HashSet<ulong>();
+            private readonly Dictionary<ulong, Turn> _deferred = new Dictionary<ulong, Turn>();
             private readonly HashSet<int> _vectorBytes = new HashSet<int>();
             private bool _dimensionsUnknown;
-            private bool _readsDeferred;
+            private Turn _turn;
+
+            /// <summary>When a block is read: the better its owner is known, the earlier.</summary>
+            private enum Turn { First, OfDocumentAndVector, OfNobody, OfVector }
 
             /// <summary>Documents that were read from blocks without a clear owner.</summary>
             public int Unconfirmed { get; private set; }
@@ -44,7 +35,7 @@ namespace LiteDB.Engine
             /// <summary>Blocks left out as vectors although the collection has no vector index of their size.</summary>
             public int Skipped { get; private set; }
 
-            /// <summary>Blocks left out as vectors although they can be read as documents.</summary>
+            /// <summary>Blocks left out as vectors although they start as documents do.</summary>
             public int SkippedDocuments { get; private set; }
 
             public void AddDocument(PageAddress address) => _documents.Add(Key(address));
@@ -61,52 +52,60 @@ namespace LiteDB.Engine
             public void SetDimensionsUnknown() => _dimensionsUnknown = true;
 
             /// <summary>
-            /// All data pages, then those with deferred blocks once more. What an index refers to comes first, so
-            /// that nothing else can take the _id of a stored document.
+            /// All data pages, then those with deferred blocks once more. What an index refers to comes first and what
+            /// only a vector node refers to comes last, so that neither an older copy nor a vector can take the _id of
+            /// a stored document.
             /// </summary>
             public IEnumerable<uint> OrderPages(List<uint> dataPages)
             {
                 foreach (var page in dataPages) yield return page;
 
-                _readsDeferred = true;
+                for (_turn = Turn.OfDocumentAndVector; _turn <= Turn.OfVector; _turn++)
+                {
+                    var pages = _deferred.Where(x => x.Value == _turn).Select(x => (uint)(x.Key >> 8)).Distinct().OrderBy(x => x).ToArray();
 
-                foreach (var page in _deferred.Select(x => (uint)(x >> 8)).Distinct().OrderBy(x => x).ToArray()) yield return page;
+                    foreach (var page in pages) yield return page;
+                }
             }
 
             /// <summary>Whether this slot is to be looked at now.</summary>
-            public bool Includes(PageAddress address) => !_readsDeferred || _deferred.Contains(Key(address));
+            public bool Includes(PageAddress address) => _turn == Turn.First || _deferred.TryGetValue(Key(address), out var turn) && turn == _turn;
 
             /// <summary>
-            /// What a first block holds. A page can be older than the others of a damaged file, so a vector node alone
-            /// does not decide: the block must have the size of a vector as well.
+            /// Whether to read this first block now as a document. A page can be older than the others of a damaged file,
+            /// so a vector node alone does not decide: the block must have the size of a vector as well. If it even
+            /// starts as a document does, it is one that took the place of a vector, or a vector that looks so.
+            /// The former is likely when no index has the document of the vector: then it is read at the end.
             /// </summary>
-            public BlockContent Classify(PageAddress address, int bytes, bool hasNextBlock)
+            public bool IsToBeRead(PageAddress address, BufferSlice data, bool hasNextBlock)
             {
-                if (_readsDeferred) return BlockContent.Document;
+                if (_turn != Turn.First) return true;
 
                 var key = Key(address);
                 var ofDocument = _documents.Contains(key);
-                var ofVector = _vectors.ContainsKey(key) && HasVectorSize(bytes, hasNextBlock);
+                var ofVector = _vectors.TryGetValue(key, out var confirmed) && HasVectorSize(data.Count, hasNextBlock);
 
-                if (ofDocument && !ofVector) return BlockContent.Document;
-                if (ofVector && !ofDocument) return BlockContent.Vector;
+                if (ofDocument && !ofVector) return true;
 
-                _deferred.Add(key);
-                return BlockContent.Unclear;
+                if (ofDocument) _deferred[key] = Turn.OfDocumentAndVector;
+                else if (!ofVector) _deferred[key] = Turn.OfNobody;
+                else if (StartsAsDocument(data, hasNextBlock))
+                {
+                    if (confirmed) this.SkippedDocuments++;
+                    else _deferred[key] = Turn.OfVector;
+                }
+                else if (!_dimensionsUnknown && !_vectorBytes.Any(x => hasNextBlock ? x > MaxBytesPerBlock : x == data.Count)) this.Skipped++;
+
+                return false;
             }
 
-            /// <summary>
-            /// Leaves out a block that is <see cref="BlockContent.Vector"/>. The bytes of a vector can form a document, but
-            /// so can those of a document that took the place of a vector after an outdated page was written. Without
-            /// an index entry for the document of the vector the latter is likely, and the block is read at the end.
-            /// </summary>
-            public void LeaveOut(PageAddress address, int bytes, bool hasNextBlock, bool isDocument)
+            // With a length that fits. This also finds documents that cannot be read, for example without their schema.
+            private static bool StartsAsDocument(BufferSlice data, bool hasNextBlock)
             {
-                var key = Key(address);
+                var length = data.ReadInt32(0);
+                if (length == CompactDocumentWriter.Magic) length = data.ReadInt32(6);
 
-                if (isDocument && !_vectors[key]) _deferred.Add(key);
-                else if (isDocument) this.SkippedDocuments++;
-                else if (!_dimensionsUnknown && !_vectorBytes.Any(x => hasNextBlock ? x > MaxBytesPerBlock : x == bytes)) this.Skipped++;
+                return hasNextBlock ? length > data.Count && length <= MAX_DOCUMENT_SIZE : length >= 5 && length <= data.Count;
             }
 
             private static bool HasVectorSize(int bytes, bool hasNextBlock) => hasNextBlock
@@ -115,7 +114,7 @@ namespace LiteDB.Engine
 
             public void CountDocument()
             {
-                if (_readsDeferred) this.Unconfirmed++;
+                if (_turn != Turn.First) this.Unconfirmed++;
             }
 
             private static ulong Key(PageAddress address) => ((ulong)address.PageID << 8) | address.Index;
@@ -195,6 +194,8 @@ namespace LiteDB.Engine
                 if (page.Value.ItemsCount == 0 || page.Value.HighestIndex == byte.MaxValue) continue;
 
                 var buffer = page.Value.Buffer;
+                Exception first = null;
+                var count = 0;
 
                 for (var i = 0; i <= page.Value.HighestIndex; i++)
                 {
@@ -211,9 +212,13 @@ namespace LiteDB.Engine
                     }
                     catch (Exception ex)
                     {
-                        this.HandleError(ex, pageInfo);
+                        first ??= ex;
+                        count++;
                     }
                 }
+
+                // one entry for each page: a damaged one can have 255 bad slots
+                if (count > 0) this.HandleError($"{count} entries of the page could not be read. First: {first.Message}", pageInfo);
             }
         }
 
@@ -242,7 +247,7 @@ namespace LiteDB.Engine
             {
                 this.HandleError(
                     $"{owners.SkippedDocuments} data block(s) of '{collection}' were left out as vectors, because a vector index refers to them, " +
-                    "but they can be read as documents. If the vector index is outdated, these documents are missing.", pageInfo);
+                    "but they start as documents do. If the vector index is outdated, these documents are missing.", pageInfo);
             }
         }
     }

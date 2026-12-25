@@ -98,10 +98,7 @@ namespace LiteDB
 
         private BsonExpression TranslateMember(MemberExpression node)
         {
-            // Values of a captured vector is an ordinary array; that of a stored vector has no translation.
-            ITypeResolver resolver = null;
-            var hasResolver = (node.Member.DeclaringType != typeof(BsonVector) || ParameterExpressionVisitor.Test(node)) &&
-                TryGetResolver(node.Member.DeclaringType, out resolver);
+            var hasResolver = TryGetResolver(node, node.Member.DeclaringType, out var resolver);
             if (!ParameterExpressionVisitor.Test(node) && ContainsServerRuntime(node) &&
                 !hasResolver && ContainsClosedElement(node))
                 throw new NotSupportedException("Captured element members containing server runtime expressions are not supported.");
@@ -171,7 +168,7 @@ namespace LiteDB
                 }
                 return Index(target, (int)index, null, _context);
             }
-            var hasResolver = TryGetResolver(node.Method.DeclaringType, out var resolver);
+            var hasResolver = TryGetResolver(node, node.Method.DeclaringType, out var resolver);
             if (node.Method.DeclaringType == typeof(Enumerable) && node.Arguments.Count > 0 &&
                 node.Arguments[0].Type.IsGenericType && node.Arguments[0].Type.GetGenericTypeDefinition() == typeof(IGrouping<,>))
             {

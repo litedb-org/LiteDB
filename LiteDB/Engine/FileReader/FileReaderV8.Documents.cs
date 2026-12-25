@@ -41,9 +41,6 @@ namespace LiteDB.Engine
                 for (int i = 0; i <= highestIndex; i++)
                 {
                     BsonDocument doc;
-                    var content = BlockContent.Document;
-                    var firstBytes = 0;
-                    var hasNextBlock = false;
                     var address = new PageAddress(dataPage, (byte)i);
 
                     if (owners != null && !owners.Includes(address)) continue;
@@ -72,15 +69,7 @@ namespace LiteDB.Engine
                         var data = segment.Slice(DataBlock.P_BUFFER, segment.Count - DataBlock.P_BUFFER);
 
                         if (extend) continue; // ignore extend block (start only in first data block)
-
-                        if (owners != null)
-                        {
-                            firstBytes = data.Count;
-                            hasNextBlock = !nextBlock.IsEmpty;
-                            content = owners.Classify(address, firstBytes, hasNextBlock);
-
-                            if (content == BlockContent.Unclear) continue;
-                        }
+                        if (owners != null && !owners.IsToBeRead(address, data, !nextBlock.IsEmpty)) continue;
 
                         // merge all data block content into a single memory stream and read bson document
                         using (var mem = new MemoryStream())
@@ -137,9 +126,6 @@ namespace LiteDB.Engine
 
                                 if (docResult.Fail)
                                 {
-                                    // nothing is wrong with a vector that is no document
-                                    if (content == BlockContent.Vector) throw docResult.Exception;
-
                                     this.HandleError(docResult.Exception, pageInfo);
                                     doc = null;
                                     continue;
@@ -148,25 +134,12 @@ namespace LiteDB.Engine
                                 var id = docResult.Value["_id"];
 
                                 ENSURE(!(id == BsonValue.Null || id == BsonValue.MinValue || id == BsonValue.MaxValue), "Invalid _id value: {0}", id);
-
-                                if (content == BlockContent.Vector)
-                                {
-                                    owners.LeaveOut(address, firstBytes, hasNextBlock, isDocument: true);
-                                    continue;
-                                }
-
                                 ENSURE(uniqueIDs.Contains(id) == false, "Duplicated _id value: {0}", id);
 
                                 uniqueIDs.Add(id);
                                 doc = docResult.Value;
                             }
                         }
-                    }
-                    // a vector, as the index says; an unreadable page was reported when it was loaded
-                    catch (Exception ex) when (content == BlockContent.Vector && !(ex is IOException))
-                    {
-                        owners.LeaveOut(address, firstBytes, hasNextBlock, isDocument: false);
-                        continue;
                     }
                     // try/catch block per dataBlock extend=false
                     catch (Exception ex)

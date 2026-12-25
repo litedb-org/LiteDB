@@ -1,0 +1,167 @@
+using System;
+using System.IO;
+using System.Linq;
+using FluentAssertions;
+using LiteDB.Engine;
+using LiteDB.Vector;
+using Xunit;
+using static LiteDB.Constants;
+
+namespace LiteDB.Tests.Engine
+{
+    // Vector pages that are older than the data pages, and reads that fail
+    public partial class RebuildExternalVector_Tests
+    {
+        [Theory]
+        [InlineData(false, false, 7_000)]
+        [InlineData(true, false, 7_000)]
+        [InlineData(false, true, 7_000)]
+        [InlineData(true, false, 6_976)] // shorter than an external vector
+        [InlineData(true, false, 1_996 * sizeof(float))] // the longest vector inside a node
+        [InlineData(true, false, 8_001)] // not a whole number of values
+        [InlineData(false, true, External * sizeof(float))] // exactly as the vectors
+        [InlineData(false, true, 8_028)] // as a vector, but not as those of the index
+        [InlineData(true, false, 9_000)] // two blocks
+        public void Outdated_vector_pages_lose_no_document(bool outdatedIndex, bool damagedIndex, int bytes)
+        {
+            ReplaceTwoVectors(bytes, outdatedIndex);
+            if (damagedIndex) Damage(PageType.Index);
+
+            Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 });
+            errors.Any().Should().Be(outdatedIndex || damagedIndex);
+        }
+
+        [Fact]
+        public void Document_that_equals_a_vector_for_all_outdated_pages_is_reported()
+        {
+            ReplaceTwoVectors(External * sizeof(float), outdatedIndex: true);
+
+            var ids = Read(out var errors).Select(x => x["_id"].AsInt32).ToList();
+
+            var missing = new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 }.Except(ids).Count();
+            missing.Should().BeGreaterThan(0, "else this test shows nothing");
+            errors.Should().ContainSingle(x => x.Message.StartsWith($"{missing} data block(s) of 'rows' were left out as vectors, because"));
+        }
+
+        /// <summary>New documents of this size take the blocks of deleted vectors, then older pages come back.</summary>
+        private void ReplaceTwoVectors(int bytes, bool outdatedIndex)
+        {
+            using (var db = new LiteDatabase(Filename))
+            {
+                var rows = db.GetCollection("rows");
+                rows.EnsureIndex("v", "$.v", new VectorIndexOptions(External));
+                for (var i = 1; i <= 5; i++) rows.Insert(new BsonDocument { ["_id"] = i, ["v"] = new BsonVector(Values(i, External)) });
+            }
+
+            var before = File.ReadAllBytes(Filename);
+
+            // The new rows take the blocks of the deleted vectors.
+            using (var db = new LiteDatabase(Filename))
+            {
+                var rows = db.GetCollection("rows");
+                rows.Delete(2);
+                rows.Delete(3);
+                for (var i = 100; i < 106; i++) rows.Insert(Sized(i, bytes));
+            }
+
+            Restore(before, x => x == PageType.VectorIndex || outdatedIndex && (x == PageType.Index || x == PageType.Collection));
+        }
+
+        [Fact]
+        public void Block_that_only_a_vector_refers_to_is_read_last()
+        {
+            ReplaceTwoVectors(External * sizeof(float), outdatedIndex: false);
+
+            using (var engine = new LiteEngine(Filename))
+            {
+                for (var i = 100; i < 106; i++) InsertWithoutIndex(engine, "rows", new BsonDocument { ["_id"] = i, ["text"] = "other" });
+            }
+
+            Damage(PageType.Index);
+
+            // 101 and 103 are in the blocks of the deleted vectors
+            Read(out _).Where(x => x["text"] == "other").Select(x => x["_id"].AsInt32).Should().Contain(new[] { 101, 103 });
+        }
+
+        [Fact]
+        public void Compact_document_without_its_schema_is_reported()
+        {
+            const int trial = 7_000;
+            var settings = new ConnectionString { Filename = Filename, CompactStorage = CompactStorageMode.Auto };
+            byte[] before = null;
+
+            // The first round finds out how long the compact form is.
+            for (var round = 0; round < 2; round++)
+            {
+                var text = round == 0 ? trial : trial + External * sizeof(float) - CompactLength();
+                File.Delete(Filename);
+
+                using (var db = new LiteDatabase(settings))
+                {
+                    var rows = db.GetCollection("rows");
+                    rows.EnsureIndex("v", "$.v", new VectorIndexOptions(External));
+                    for (var i = 1; i <= 5; i++) rows.Insert(new BsonDocument { ["_id"] = i, ["v"] = new BsonVector(Values(i, External)) });
+                }
+
+                before = File.ReadAllBytes(Filename);
+
+                using (var db = new LiteDatabase(settings))
+                {
+                    var rows = db.GetCollection("rows");
+                    for (var i = 200; i < 204; i++) rows.Insert(Wide(i, 100));
+                    for (var i = 200; i < 204; i++) rows.Delete(i);
+                    for (var i = 1; i <= 5; i++) rows.Delete(i);
+                    for (var i = 100; i < 104; i++) rows.Insert(Wide(i, text));
+                }
+            }
+
+            CompactLength().Should().Be(External * sizeof(float));
+            Restore(before, x => x != PageType.Data && x != PageType.Empty);
+
+            Read(out var errors);
+
+            errors.Should().Contain(x => x.Message.Contains("were left out as vectors, because"));
+        }
+
+        [Fact]
+        public void Failed_read_of_an_index_page_stops_the_rebuild()
+        {
+            using (var db = new LiteDatabase(Filename)) Fill(db);
+
+            using var stream = new FailingStream(File.ReadAllBytes(Filename));
+            using var log = new MemoryStream();
+            using var reader = new FileReaderV8(new EngineSettings { DataStream = stream, LogStream = log }, new System.Collections.Generic.List<FileReaderError>());
+            reader.Open();
+            stream.FailAt = PagesOf(PageType.Index).First() * PAGE_SIZE;
+
+            reader.Invoking(x => x.GetDocuments("rows").ToList()).Should().Throw<IOException>().WithMessage("read failed");
+        }
+
+        private static BsonDocument Wide(int id, int text)
+        {
+            var document = new BsonDocument { ["_id"] = id };
+            for (var i = 0; i < 9; i++) document["aLongMemberName" + i] = i;
+            document["text"] = new string('x', text);
+            return document;
+        }
+
+        /// <summary>The stored length of the longest compact document in the file.</summary>
+        private int CompactLength()
+        {
+            var bytes = File.ReadAllBytes(Filename);
+            return Enumerable.Range(PAGE_SIZE, bytes.Length - PAGE_SIZE - 10)
+                .Where(x => BitConverter.ToInt32(bytes, x) == CompactDocumentWriter.Magic)
+                .Max(x => BitConverter.ToInt32(bytes, x + 6));
+        }
+
+        private sealed class FailingStream : MemoryStream
+        {
+            public long FailAt = -1;
+
+            public FailingStream(byte[] bytes) : base(bytes) { }
+
+            public override int Read(byte[] buffer, int offset, int count) =>
+                this.Position == FailAt ? throw new IOException("read failed") : base.Read(buffer, offset, count);
+        }
+    }
+}

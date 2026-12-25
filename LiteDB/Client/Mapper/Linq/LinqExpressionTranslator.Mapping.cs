@@ -34,6 +34,17 @@ namespace LiteDB
             [typeof(Nullable)] = new NullableResolver()
         };
 
+        /// <summary>
+        /// Members of a captured vector are ordinary CLR values; those of a stored vector have no translation.
+        /// </summary>
+        private static bool TryGetResolver(Expression node, Type declaringType, out ITypeResolver typeResolver)
+        {
+            typeResolver = null;
+
+            return (declaringType != typeof(BsonVector) || ParameterExpressionVisitor.Test(node)) &&
+                TryGetResolver(declaringType, out typeResolver);
+        }
+
         private static bool TryGetResolver(Type declaringType, out ITypeResolver typeResolver)
         {
             // get method declaring type - if is from any kind of list, read as Enumerable

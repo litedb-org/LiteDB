@@ -15,7 +15,7 @@ namespace LiteDB.Tests.Engine
     /// A vector of 1,997 values or more is stored outside its index node, in the data pages of its collection.
     /// Rebuild read the first block of each such vector as a document.
     /// </summary>
-    public class RebuildExternalVector_Tests : IDisposable
+    public partial class RebuildExternalVector_Tests : IDisposable
     {
         private const int External = 2_000;
 
@@ -99,14 +99,15 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
-        [InlineData((byte)PageType.VectorIndex)]
-        [InlineData((byte)PageType.Index)]
-        [InlineData((byte)PageType.Collection)]
-        public void Damaged_pages_lose_no_document_and_are_reported(byte pageType)
+        [InlineData((byte)PageType.VectorIndex, false)]
+        [InlineData((byte)PageType.Index, false)]
+        [InlineData((byte)PageType.Collection, false)]
+        [InlineData((byte)PageType.Collection, true)]
+        public void Damaged_pages_lose_no_document_and_are_reported(byte pageType, bool validChecksum)
         {
             Dictionary<int, BsonDocument> expected;
             using (var db = new LiteDatabase(Filename)) expected = Fill(db);
-            Damage((PageType)pageType).Should().BeGreaterThan(0);
+            Damage((PageType)pageType, validChecksum).Should().BeGreaterThan(0);
 
             var documents = Read(out var errors);
 
@@ -136,60 +137,6 @@ namespace LiteDB.Tests.Engine
             if (collectionToo) Damage(PageType.Collection, validChecksum);
 
             Read(out _).Single(x => x["_id"] == 1)["n"].AsInt32.Should().Be(1);
-        }
-
-        [Theory]
-        [InlineData(false, false, 7_000)]
-        [InlineData(true, false, 7_000)]
-        [InlineData(false, true, 7_000)]
-        [InlineData(true, false, 6_976)] // shorter than an external vector
-        [InlineData(true, false, 8_001)] // not a whole number of values
-        [InlineData(false, true, External * sizeof(float))] // exactly as the vectors
-        [InlineData(false, true, 8_028)] // as a vector, but not as those of the index
-        [InlineData(true, false, 9_000)] // two blocks
-        public void Outdated_vector_pages_lose_no_document(bool outdatedIndex, bool damagedIndex, int bytes)
-        {
-            ReplaceTwoVectors(bytes, outdatedIndex);
-            if (damagedIndex) Damage(PageType.Index);
-
-            Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 });
-            errors.Any().Should().Be(outdatedIndex || damagedIndex);
-        }
-
-        [Fact]
-        public void Document_that_equals_a_vector_for_all_outdated_pages_is_reported()
-        {
-            ReplaceTwoVectors(External * sizeof(float), outdatedIndex: true);
-
-            var ids = Read(out var errors).Select(x => x["_id"].AsInt32).ToList();
-
-            var missing = new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 }.Except(ids).Count();
-            missing.Should().BeGreaterThan(0, "else this test shows nothing");
-            errors.Should().ContainSingle(x => x.Message.StartsWith($"{missing} data block(s) of 'rows' were left out as vectors, because"));
-        }
-
-        /// <summary>New documents of this size take the blocks of deleted vectors, then older pages come back.</summary>
-        private void ReplaceTwoVectors(int bytes, bool outdatedIndex)
-        {
-            using (var db = new LiteDatabase(Filename))
-            {
-                var rows = db.GetCollection("rows");
-                rows.EnsureIndex("v", "$.v", new VectorIndexOptions(External));
-                for (var i = 1; i <= 5; i++) rows.Insert(new BsonDocument { ["_id"] = i, ["v"] = new BsonVector(Values(i, External)) });
-            }
-
-            var before = File.ReadAllBytes(Filename);
-
-            // The new rows take the blocks of the deleted vectors.
-            using (var db = new LiteDatabase(Filename))
-            {
-                var rows = db.GetCollection("rows");
-                rows.Delete(2);
-                rows.Delete(3);
-                for (var i = 100; i < 106; i++) rows.Insert(Sized(i, bytes));
-            }
-
-            Restore(before, x => x == PageType.VectorIndex || outdatedIndex && (x == PageType.Index || x == PageType.Collection));
         }
 
         [Fact]
@@ -238,6 +185,7 @@ namespace LiteDB.Tests.Engine
 
             using (var engine = new LiteEngine(Filename))
             {
+                InsertWithoutIndex(engine, "rows", new BsonDocument { ["_id"] = 11, ["text"] = "older copy" });
                 engine.Insert("rows", new[] { Sized(11, External * sizeof(float)) }, BsonAutoId.Int32);
 
                 Change(engine, "rows", snapshot =>
@@ -250,12 +198,14 @@ namespace LiteDB.Tests.Engine
                 });
             }
 
-            Read(out var errors).Select(x => x["_id"].AsInt32).Should().Contain(Enumerable.Range(1, 11));
+            var documents = Read(out var errors);
+            documents.Select(x => x["_id"].AsInt32).Should().Contain(Enumerable.Range(1, 11));
+            documents.Single(x => x["_id"] == 11)["text"].AsString.Should().StartWith("xxx");
             errors.Select(x => x.Message).Should().ContainSingle(x => x.StartsWith("1 document(s) of 'rows' were recovered"));
         }
 
         [Fact]
-        public void Damaged_slot_of_an_index_page_is_reported()
+        public void Damaged_slots_of_an_index_page_are_reported_once()
         {
             using (var db = new LiteDatabase(Filename)) Fill(db);
             var index = PagesOf(PageType.Index).First();
@@ -266,12 +216,13 @@ namespace LiteDB.Tests.Engine
                 {
                     var page = snapshot.GetPage<IndexPage>(index);
                     page.Buffer.Write((ushort)PAGE_SIZE, BasePage.CalcLengthAddr(page.HighestIndex));
+                    page.Buffer.Write((ushort)PAGE_SIZE, BasePage.CalcLengthAddr((byte)(page.HighestIndex - 1)));
                     page.IsDirty = true;
                 });
             }
 
             Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(Enumerable.Range(1, 10));
-            errors.Select(x => x.Message).Should().ContainSingle(x => x.Contains("Invalid footer ref position"));
+            errors.Select(x => x.Message).Should().ContainSingle(x => x.StartsWith("2 entries of the page") && x.Contains("Invalid footer ref position"));
         }
 
         [Fact]

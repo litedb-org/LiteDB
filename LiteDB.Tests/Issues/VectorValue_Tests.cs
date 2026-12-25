@@ -173,6 +173,9 @@ namespace LiteDB.Tests.Issues
                 rows.Query().Where(m => m.Id == target.Values.Length).Single().Raw.Should().Equal(target.Values);
                 rows.Query().Where(m => m.Id == 2).Select(m => new { m.Id, Values = target.Values }).Single().Values.Should().Equal(target.Values);
             }
+
+            var vectors = new[] { Vector(1f, 2f) };
+            rows.Invoking(x => x.Count(m => m.Raw == vectors[DateTime.Now.Year * 0].Values)).Should().Throw<NotSupportedException>(); // as before
         }
 
         [Fact]
@@ -195,6 +198,7 @@ namespace LiteDB.Tests.Issues
             Check(Query.GT("_id", ids[1]), 2);
             Check(Query.GTE("_id", ids[1]), 1, 2);
             Check(Query.Between("_id", ids[1], ids[2]), 1, 2);
+            Check(Query.Between("_id", 1, ids[1]), 0, 1);
             Check(Query.In("_id", ids[0], ids[2]), 0, 2);
             Check(Query.Any().EQ("a", ids[1]), 1);
             Check(Query.Any().Not("a", ids[1]), 0, 2);
@@ -205,11 +209,32 @@ namespace LiteDB.Tests.Issues
             Check(Query.Any().Between("a", ids[1], ids[2]), 1, 2);
             Check(Query.And(Query.GT("_id", ids[0]), Query.LT("_id", ids[2])), 1);
 
+            rows.Insert(new BsonDocument { ["_id"] = 3, ["n"] = 3, ["a"] = new BsonArray { new BsonArray { ids[1] } }, ["d"] = new BsonDocument { ["v"] = new BsonDocument { ["v"] = ids[1] } } });
+            Check(Query.EQ("a", new BsonArray { new BsonArray { ids[1] } }), 3);
+            Check(Query.EQ("d", new BsonDocument { ["v"] = new BsonDocument { ["v"] = ids[1] } }), 3);
+            rows.Delete(3);
+
             Query.EQ("x", null).Source.Should().Be("$.x=null");
             Query.EQ("x", new BsonVector(null)).Source.Should().Be("$.x=null");
             Query.In("x", 1, "a").Source.Should().Be("$.x IN [1,\"a\"]");
             rows.DeleteMany(Query.Not("_id", ids[1])).Should().Be(2);
             rows.Count().Should().Be(1);
+
+            // a float[] becomes a vector, while the mapper stores a float[] member as an array
+            var models = db.GetCollection<Model>("models");
+            models.Insert(new Model { Id = 1, Raw = new[] { 1f, 2f } });
+            models.Count(Query.EQ("Raw", new[] { 1f, 2f })).Should().Be(0);
+            models.Count(Query.EQ("Raw", new BsonArray { 1.0, 2.0 })).Should().Be(1);
+            models.Count(x => x.Raw == new[] { 1f, 2f }).Should().Be(1);
+        }
+
+        [Fact]
+        public void Query_helpers_refuse_a_value_that_is_nested_too_deeply()
+        {
+            var value = new BsonArray();
+            for (var i = 0; i < 200_000; i++) value = new BsonArray { value };
+
+            FluentActions.Invoking(() => Query.EQ("a", value)).Should().Throw<LiteException>();
         }
 
         [Fact]
