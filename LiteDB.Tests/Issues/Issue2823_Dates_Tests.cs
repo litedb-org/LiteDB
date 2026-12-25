@@ -138,6 +138,26 @@ namespace LiteDB.Tests.Issues
             });
         }
 
+        [Fact]
+        public void Report_names_the_right_kept_id_if_a_date_in_it_is_in_the_repeated_hour()
+        {
+            InZone("Europe/Berlin", () =>
+            {
+                var first = new DateTime(2020, 10, 25, 0, 30, 0, DateTimeKind.Utc);
+                var reader = new Issue2823_Rebuild_Tests.FakeReader();
+                reader.Collections["rows"] = new[] { first, first.AddHours(1) }.Select(x => new BsonDocument { ["_id"] = new BsonDocument { ["t"] = x } }).ToList();
+
+                Issue2823_Rebuild_Tests.Rebuild(reader, db =>
+                {
+                    db.UtcDate = true;
+                    var row = db.GetCollection("_rebuild_errors").FindAll().Single();
+                    row["keptId"]["t"].AsDateTime.Should().Be(first);
+                    row["documentId"]["t"].AsDateTime.Should().Be(first.AddHours(1));
+                    row["message"].AsString.Should().Contain("T00:30:00").And.Contain("T01:30:00");
+                });
+            });
+        }
+
         private static void InZone(string name, Action action)
         {
             var zone = Environment.GetEnvironmentVariable("TZ");

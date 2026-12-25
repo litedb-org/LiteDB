@@ -42,6 +42,10 @@ Each row of `_rebuild_errors` has the usual fields. A row for a document also ha
 nested deeper than 100 levels, and for one close to the document size limit of 16 MB. The latter is split: join the bytes
 of all its rows in the order of `part`.
 
+It also holds the original BSON bytes of a copy with field names that differ only in case (`name` and `Name`), which the
+message says. This version keeps one of these fields, and so does `BsonSerializer.Deserialize`. To see both, read the
+bytes with another BSON library, or the document in the backup with v4. Such a copy is never called identical.
+
 Rows have numbers as `_id`. If the v4 file already has a collection named `_rebuild_errors`, they get ObjectIds and are
 added to it. Its indexes, except `_id`, are then left out and reported, because a report row could have a key that they
 refuse.

@@ -61,6 +61,19 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Document_of_another_collection_does_not_take_the_place_of_the_right_one()
+        {
+            var builder = Issue2823_Damage_Tests.BuildWithSecondIndex(out var rows, third: 2, other: Issue2823_Damage_Tests.Document(2, "dan"));
+            builder.Relink(rows[2], rows[3]);
+
+            var (docs, errors) = Issue2823_Damage_Tests.Read(builder);
+
+            docs["rows"].Should().Equal("1 ann", "2 bob", "2 cid", "2 dan");
+            docs["other"].Should().Equal("2 dan");
+            errors.Should().Contain(x => x.StartsWith($"The document at {rows[3].Address} was read last") && x.Contains("it can belong to another one"));
+        }
+
+        [Fact]
         public void Document_that_arrived_is_not_reported_as_lost_because_another_block_has_its_number()
         {
             var builder = Issue2823_Damage_Tests.BuildWithSecondIndex(out var rows, second: 1);

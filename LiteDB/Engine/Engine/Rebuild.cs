@@ -103,7 +103,7 @@ namespace LiteDB.Engine
 
                     var duplicates = reportDuplicate == null ? null :
                         new RebuildDuplicates(transaction, snapshot, indexer, data, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT,
-                            reader.GetIndexes(collection), reportDuplicate);
+                            reader.GetIndexes(collection), reportDuplicate, doc => (reader as FileReaderV7)?.GetOriginal(doc));
 
                     // get all documents from current collection
                     var docs = reader.GetDocuments(collection);

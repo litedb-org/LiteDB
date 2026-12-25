@@ -21,6 +21,9 @@ namespace LiteDB.Engine
         private readonly IndexReaderV7 _nodes;
         private readonly LinkMatcherV7 _matcher;
 
+        /// <summary>The last returned document that is not complete, see <see cref="ContentV7.LostField"/></summary>
+        public ContentV7 LastWithLostField { get; private set; }
+
         public DocumentReaderV7(PageReaderV7 reader, IndexMapV7 indexes, ReportV7 report, bool hasLostCollection)
         {
             _reader = reader;
@@ -53,8 +56,8 @@ namespace LiteDB.Engine
 
             foreach (var doc in this.ReadMatches(state)) yield return doc;
 
-            // v4 counts the documents of each collection
-            if (state.Count + state.Late.Count(x => x.IsMatched == false) != documentCount || state.Losses.Count > 0)
+            // v4 counts the documents of each collection. Those that come later can belong to another one, so they do not count.
+            if (state.Count != documentCount || state.Losses.Count > 0)
             {
                 state.CollectMissing();
 
@@ -73,7 +76,8 @@ namespace LiteDB.Engine
                 }
             }
 
-            foreach (var late in state.Late.Where(x => x.IsMatched == false))
+            // those with a key are on pages of several collections
+            foreach (var late in state.Late.Where(x => x.IsMatched == false).OrderBy(x => x.Key is object))
             {
                 var doc = this.ReadLate(state, late);
 
@@ -123,8 +127,14 @@ namespace LiteDB.Engine
 
             foreach (var block in candidates)
             {
-                // two entries with the same key and the same block
-                if ((state.Returned.Contains(block.Place) || state.LatePlaces.Contains(block.Place)) && ContentReaderV7.IsSameKey(key, _contents.GetKnown(block)?.Id)) return null;
+                if (ContentReaderV7.IsSameKey(key, _contents.GetKnown(block)?.Id))
+                {
+                    // two entries with the same key and the same block
+                    if (state.Returned.Contains(block.Place) || state.LatePlaces.Contains(block.Place)) return null;
+
+                    // many blocks can lead to the same extend pages, so do not read them for each
+                    if (owner == DataOwnerV7.Unknown && state.Recovery.CountEntries(key) > 1) return this.AddLate(state, new LateDocumentV7 { Node = node, Primary = true, Block = block, Key = key });
+                }
 
                 var content = _account.ReadContent(state, block, key);
 
@@ -261,8 +271,7 @@ namespace LiteDB.Engine
                 {
                     // many entries can lead to it
                     _contents.Remember(block, content);
-                    this.AddLate(state, new LateDocumentV7 { Node = node, Primary = true, Block = block, Key = key });
-                    return null;
+                    return this.AddLate(state, new LateDocumentV7 { Node = node, Primary = true, Block = block, Key = key });
                 }
 
                 if (state.Recovery.FindUnnamed(key) != null)
@@ -340,10 +349,7 @@ namespace LiteDB.Engine
 
             // an entry of the _id index leads to another document with this _id
             if (content.Id is object && loss == null && (state.ExtraIds.Contains(content.Id) || state.Recovery.CountEntries(content.Id) > 0))
-            {
-                this.AddLate(state, new LateDocumentV7 { Node = node, Block = block });
-                return null;
-            }
+                return this.AddLate(state, new LateDocumentV7 { Node = node, Block = block });
 
             if (content.Id is object) state.ExtraIds.Add(content.Id);
 
@@ -379,10 +385,7 @@ namespace LiteDB.Engine
             }
 
             if (state.ExtraIds.Contains(content.Id) || state.Recovery.CountEntries(content.Id) > 0)
-            {
-                this.AddLate(state, new LateDocumentV7 { Block = block });
-                return null;
-            }
+                return this.AddLate(state, new LateDocumentV7 { Block = block });
 
             state.ExtraIds.Add(content.Id);
 
@@ -391,12 +394,13 @@ namespace LiteDB.Engine
             return this.Return(state, null, true, block, content);
         }
 
-        private void AddLate(CollectionStateV7 state, LateDocumentV7 late)
+        private BsonDocument AddLate(CollectionStateV7 state, LateDocumentV7 late)
         {
             // an entry of another collection must not take it for one that nobody asked for
             _account.Blocks.Add(late.Block.Place);
             state.LatePlaces.Add(late.Block.Place);
             state.Late.Add(late);
+            return null;
         }
 
         /// <summary>
@@ -482,7 +486,7 @@ namespace LiteDB.Engine
                 _account.AddChain(state.Collection, block, content.Id);
             }
 
-            if (content.LostField != null) state.AddLostField(block, content);
+            if (content.LostField != null) state.AddLostField(block, this.LastWithLostField = content);
 
             state.Returned.Add(block.Place);
             state.Count++;

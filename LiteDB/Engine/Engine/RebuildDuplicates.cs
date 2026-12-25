@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -33,6 +34,7 @@ namespace LiteDB.Engine
         private readonly Collation _collation;
         private readonly uint _maxItemsCount;
         private readonly Action<FileReaderError> _report;
+        private readonly Func<BsonDocument, ContentV7> _getOriginal;
 
         // indexes that no imported document prevents so far, with their expressions
         private readonly List<KeyValuePair<IndexInfo, BsonExpression>> _indexes = new List<KeyValuePair<IndexInfo, BsonExpression>>();
@@ -40,12 +42,11 @@ namespace LiteDB.Engine
         private BsonValue _highestId = BsonValue.MinValue;
         private bool _hasLastDate;
 
-        // the document that was compared last: its other copies mostly follow
-        private PageAddress _comparedBlock;
-        private byte[] _comparedBytes;
+        // imported documents that have other copies, so that each is read once
+        private readonly Dictionary<PageAddress, KeptDocument> _kept = new Dictionary<PageAddress, KeptDocument>();
 
         public RebuildDuplicates(TransactionService transaction, Snapshot snapshot, IndexService indexer, DataService data,
-            Collation collation, uint maxItemsCount, IEnumerable<IndexInfo> indexes, Action<FileReaderError> report)
+            Collation collation, uint maxItemsCount, IEnumerable<IndexInfo> indexes, Action<FileReaderError> report, Func<BsonDocument, ContentV7> getOriginal)
         {
             _transaction = transaction;
             _snapshot = snapshot;
@@ -54,6 +55,7 @@ namespace LiteDB.Engine
             _collation = collation;
             _maxItemsCount = maxItemsCount;
             _report = report;
+            _getOriginal = getOriginal;
 
             foreach (var index in indexes)
             {
@@ -203,8 +205,11 @@ namespace LiteDB.Engine
 
             if (node == null) return true;
 
-            var keptId = node.Key;
-            var identical = this.IsStored(node.DataBlock, doc);
+            var kept = this.GetKept(node.DataBlock);
+            var keptId = kept.Id;
+
+            // a copy that lost a field is not what the file had, so its content is reported in any case
+            var identical = _getOriginal(doc) == null && kept.Hash.SequenceEqual(GetHash(BsonSerializer.Serialize(doc)));
             var message = $"Duplicate _id {id} in collection '{_snapshot.CollectionName}': this copy was not imported. " +
                 (identical ? "It is identical to the kept document." : $"The kept document has the _id {keptId} and other content.");
 
@@ -328,19 +333,29 @@ namespace LiteDB.Engine
             return string.Equals(kept, id["f"].AsString, StringComparison.Ordinal) ? null : kept;
         }
 
-        private bool IsStored(PageAddress dataBlock, BsonDocument doc)
+        private KeptDocument GetKept(PageAddress dataBlock)
         {
-            if (_comparedBytes == null || _comparedBlock != dataBlock)
-            {
-                // in local time, two dates in the repeated hour at the end of daylight saving would become equal
-                using (var reader = new BufferReader(_data.Read(dataBlock), true))
-                {
-                    _comparedBytes = BsonSerializer.Serialize(_data.ReadDocument(reader, null, true, dataBlock).GetValue());
-                    _comparedBlock = dataBlock;
-                }
-            }
+            if (_kept.TryGetValue(dataBlock, out var kept)) return kept;
 
-            return _comparedBytes.SequenceEqual(BsonSerializer.Serialize(doc));
+            // In local time, two dates in the repeated hour at the end of daylight saving would become equal. The key in
+            // the index has local time in documents and arrays, so the _id comes from here as well.
+            using (var reader = new BufferReader(_data.Read(dataBlock), true))
+            {
+                var doc = _data.ReadDocument(reader, null, true, dataBlock).GetValue();
+
+                return _kept[dataBlock] = new KeptDocument { Id = doc["_id"], Hash = GetHash(BsonSerializer.Serialize(doc)) };
+            }
+        }
+
+        private static byte[] GetHash(byte[] bytes)
+        {
+            using (var sha = SHA256.Create()) return sha.ComputeHash(bytes);
+        }
+
+        private sealed class KeptDocument
+        {
+            public BsonValue Id;
+            public byte[] Hash;
         }
 
         private void Report(BsonValue id, BsonValue keptId, BsonDocument doc, string message)
@@ -362,10 +377,19 @@ namespace LiteDB.Engine
             if (doc == null)
             {
                 add(null);
+                return;
             }
-            else if (doc.GetBytesCount(true) > MAX_REPORTED_SIZE)
+
+            var original = _getOriginal(doc);
+
+            if (original != null)
             {
-                var bytes = BsonSerializer.Serialize(doc);
+                message += $" It has fields whose names differ only in case (`{ReportV7.Shorten(original.LostField)}`). This version reads one of them, so the report has the original BSON bytes.";
+            }
+
+            if (original != null || doc.GetBytesCount(true) > MAX_REPORTED_SIZE)
+            {
+                var bytes = original?.Bytes.Data ?? BsonSerializer.Serialize(doc);
                 var parts = (bytes.Length + MAX_REPORTED_SIZE - 1) / MAX_REPORTED_SIZE;
 
                 for (var part = 0; part < parts; part++)
@@ -375,7 +399,8 @@ namespace LiteDB.Engine
 
                     Buffer.BlockCopy(bytes, start, content, 0, content.Length);
 
-                    add(content, part + 1, parts);
+                    if (parts == 1) add(content);
+                    else add(content, part + 1, parts);
                 }
             }
             else

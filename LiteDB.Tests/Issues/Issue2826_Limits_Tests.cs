@@ -345,12 +345,18 @@ namespace LiteDB.Tests.Issues
         [InlineData("blocks without an entry")]
         [InlineData("entries of another collection")]
         [InlineData("chunks")]
+        [InlineData("entries with one key")]
+        [InlineData("pages of two collections")]
         public void Many_blocks_with_one_large_document_read_it_a_few_times(string shape)
         {
             var builder = new V7Builder();
             var large = builder.Add(shape == "chunks" ? "_chunks" : "large", new BsonDocument { ["_id"] = 5, ["data"] = new byte[4_000_000] });
+            var second = builder.Add("second", new BsonDocument { ["_id"] = 5, ["data"] = new byte[20] });
             var rows = builder.Add("rows", Documents(1000));
+            var other = builder.Add("other", Documents(1000));
             builder.Build();
+
+            if (shape == "pages of two collections") builder.Relink(second[0], large[0]);
 
             if (shape == "entries of another collection")
             {
@@ -363,7 +369,10 @@ namespace LiteDB.Tests.Issues
             else
             {
                 foreach (var row in rows) builder.Set(row.Page, row.BlockOffset + 2, large[0].Extend);
-                if (shape != "chunks") Array.Clear(builder[builder.CollectionPage(1)], 0, V7Image.PageSize);
+                if (shape == "blocks without an entry") Array.Clear(builder[builder.CollectionPage(2)], 0, V7Image.PageSize);
+                if (shape == "entries with one key" || shape == "pages of two collections") foreach (var row in rows) builder.Set(row.NodePage, row.LinkOffset - 4, 5u);
+                if (shape == "pages of two collections") foreach (var row in rows) builder.Set(row.Page, row.BlockOffset + 8, 0x7fffffffu);
+                if (shape == "entries with one key") for (var i = 0; i < rows.Count; i++) builder.Relink(other[i], rows[i]);
             }
 
             var stream = new CountingStream(builder.ToArray());
@@ -371,7 +380,7 @@ namespace LiteDB.Tests.Issues
             using (var reader = new FileReaderV7(new EngineSettings { DataStream = stream }, new List<FileReaderError>()))
             {
                 reader.Open();
-                foreach (var name in reader.GetCollections()) reader.GetDocuments(name).Count().Should().BeLessThan(2);
+                foreach (var name in reader.GetCollections()) reader.GetDocuments(name).Count(x => x["data"].AsBinary.Length > 20).Should().BeLessThan(2);
             }
 
             stream.Count.Should().BeLessThan(20 * stream.Length);

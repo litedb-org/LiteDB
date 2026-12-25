@@ -40,7 +40,7 @@ Valid names never change. The same file always gives the same names. Change the 
   than two levels deep, a separator in `JOIN` that is not a plain text, a length in `LPAD` or `RPAD` that is not a plain number below 1000, or a format in `FORMAT` that is not a plain
   text or has a letter with a number of more than three digits (`D9999`). The report names the reason. Create such an index again if you need it.
 - **Not reported:** v4 ignores the rest of an expression behind its first complete part, so an index on `$.a = 1` or
-  `$.a && $.b` is created on `$.a`. The same happens in a filter behind a word that v4 does not know, such as `null`,
+  `$.a && $.b` is created on `$.a`, and one on `ITEMS($.a)[0]` on `ITEMS($.a)`. The same happens in a filter behind a word that v4 does not know, such as `null`,
   `AND`, `OR`, `IN`, `LIKE` or `BETWEEN`: here the index is created on the whole expression, so its keys can differ, and it can
   refuse later documents without a field of the filter. A second index on `$._id` is left out, because the `_id` index does the same. Functions and operators
   follow the rules of the current version, so an index can have other keys than in v4 (`$.date + 1`, `STRING($.long)`), or refuse a later

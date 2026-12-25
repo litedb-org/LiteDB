@@ -166,6 +166,23 @@ namespace LiteDB.Tests.Issues
         [InlineData("$.l[@ = '&&']", "$.l[@ = '&&']")]
         [InlineData("$.x + .5", "$.x + 0.5")]
         [InlineData("$.x+.5-1.5", "$.x+0.5-1.5")]
+        [InlineData("$.l[*].null", "$.l[*].@.null")]
+        [InlineData("$.l[@.v > 1].True.x", "$.l[@.v > 1].@.True.x")]
+        [InlineData("$.l[0].null", "$.l[0].null")]
+        [InlineData("$.l[*].nullable", "$.l[*].nullable")]
+        [InlineData("$.P[*][0]", "$.P[*].@[0]")]
+        [InlineData("$.P[*][*].false", "$.P[*].@[*].@.false")]
+        [InlineData("$.P[*].a[@.b = 1][0]", "$.P[*].a[@.b = 1].@[0]")]
+        [InlineData("ITEMS($.l)[0]", "ITEMS($.l)")]
+        [InlineData("UPPER($.s).b", "UPPER($.s)")]
+        [InlineData("($.a)..a", "($.a)")]
+        [InlineData("{x:$.a}[0]", "{x:$.a}")]
+        [InlineData("[$.a, 2].b", "[$.a, 2]")]
+        [InlineData("[$.a, 2][0]", "[$.a, 2]")]
+        [InlineData("'x'.a", "'x'")]
+        [InlineData("$.a (1)", "$.a")]
+        [InlineData("$.a(1)", "$.a")]
+        [InlineData("$.a + ($.b)", "$.a + ($.b)")]
         public void Expressions_keep_their_v4_meaning(string source, string expected)
         {
             var translated = ExpressionV7.Translate(source);

@@ -162,6 +162,11 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// Get the original of the document that was returned last, if it lost a field, or null
+        /// </summary>
+        public ContentV7 GetOriginal(BsonDocument doc) => ReferenceEquals(_documents.LastWithLostField?.Document, doc) ? _documents.LastWithLostField : null;
+
+        /// <summary>
         /// LiteDB v3 keeps the original pages of an unfinished write in a second file, and restores them when it opens
         /// the database. Only v3 can tell whether they still belong to the file, so refuse to guess.
         /// </summary>

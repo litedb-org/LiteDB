@@ -373,10 +373,12 @@ namespace LiteDB.Tests.Issues
             messages.Should().OnlyHaveUniqueItems().And.Contain(x => x.Contains("its type is 77"));
         }
 
-        internal static V7Builder BuildWithSecondIndex(out List<V7Builder.Entry> rows, int second = 2, int third = 3, int size = 20)
+        internal static V7Builder BuildWithSecondIndex(out List<V7Builder.Entry> rows, int second = 2, int third = 3, int size = 20, BsonDocument other = null)
         {
             var builder = new V7Builder { SecondIndex = "name=$.from" };
             rows = builder.Add("rows", Document(1, "ann", size), Document(second, "bob", size), Document(third, "cid", size));
+            if (other != null) rows = rows.Concat(builder.Add("other", other)).ToList();
+            var last = other == null ? 1 : 2;
             var temp = builder.Add("temp", Document("ann", "x"), Document("bob", "x"), Document("cid", "x"));
             builder.Build();
 
@@ -384,9 +386,9 @@ namespace LiteDB.Tests.Issues
             for (var i = 0; i < 3; i++) builder.Relink(temp[i], rows[i]);
             var source = 25 + 4 + 4 + 8 + 4 + 4 + "_id".Length + 1;
             var target = 25 + 4 + 4 + 8 + 4 + 24 + 4 + builder.SecondIndex.Length + 1;
-            Buffer.BlockCopy(builder[builder.CollectionPage(1)], source, builder[builder.CollectionPage(0)], target, 12);
-            Array.Clear(builder[builder.CollectionPage(1)], 0, 4096);
-            builder[0][GetCountOffset(builder[0], "rows")] = 1;
+            Buffer.BlockCopy(builder[builder.CollectionPage(last)], source, builder[builder.CollectionPage(0)], target, 12);
+            Array.Clear(builder[builder.CollectionPage(last)], 0, 4096);
+            builder[0][GetCountOffset(builder[0], "rows")] = (byte)last;
 
             return builder;
         }

@@ -24,7 +24,10 @@ namespace LiteDB.Engine
             @"(?<minus>-)(?=-)|" +
             @"(?<point>(?<![\w\]\)\}'\$@])\.(?=\d))|" +
             // what ends an expression in v4: a comparison, a value behind a value, or a dot without a field name
-            @"(?<end>&&|\|\||[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<dot>(?<=[\$@\w\]\-])\.(?![\$\-\w])))", RegexOptions.ExplicitCapture);
+            @"(?<end>&&|\|\||[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<=[\$@][\$\-\w\.]*|[\]\)\}'])\s+(?=\()|(?<dot>(?<=[\$@\w\]\-])\.(?![\$\-\w])))", RegexOptions.ExplicitCapture);
+
+        // fields that would be a value in a new expression
+        private static readonly Regex _literal = new Regex(@"^\.(null|true|false)(\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         /// <exception cref="LiteException">The current syntax cannot express a part of it</exception>
         public static string Translate(string expression)
@@ -42,9 +45,20 @@ namespace LiteDB.Engine
                 }
 
                 result.Append(expression, position, token.Index - position);
+
+                // only fields and elements have a path in v4
+                var isValue = token.Groups["text"].Success || (token.Groups["close"].Success && brackets.Peek().IsPath == false);
+                var length = result.Length;
+
                 result.Append(Translate(expression, token, brackets));
 
                 position = token.Index + token.Length;
+
+                if (brackets.Count > 0) continue;
+
+                // v4 ignores the path behind `[1, 2]`, and what follows a complete value without a space
+                if (isValue && token.Groups["field"].Success) return result.ToString(0, length + 1);
+                if (position < expression.Length && (isValue ? ".[(" : "(").IndexOf(expression[position]) >= 0) return result.ToString();
             }
 
             return result.Append(expression, position, expression.Length - position).ToString();
@@ -88,7 +102,7 @@ namespace LiteDB.Engine
 
             if (token.Groups["root"].Success) return token.Groups["root"].Value + fields;
 
-            // behind [*] or a filter starts a new expression, where a bracket would be an array
+            // behind [*] or a filter starts a new expression, where a bracket would be an array and `null` a value
             var level = brackets.Pop();
             var isElement = Regex.IsMatch(expression.Substring(level.Start, token.Index - level.Start), @"^\s*-?\d+\s*$");
 
@@ -101,7 +115,10 @@ namespace LiteDB.Engine
                 brackets.Peek().HasValue |= level.IsGroup && level.HasValue;
             }
 
-            return token.Groups["close"].Value + (!isElement && fields.StartsWith(".[", StringComparison.Ordinal) ? ".@" : "") + fields;
+            var needsCurrent = fields.StartsWith(".[", StringComparison.Ordinal) || _literal.IsMatch(fields) ||
+                (level.IsPath && fields.Length == 0 && expression.ElementAtOrDefault(token.Index + 1) == '[');
+
+            return token.Groups["close"].Value + (!isElement && needsCurrent ? ".@" : "") + fields;
         }
 
         /// <summary>
@@ -130,11 +147,15 @@ namespace LiteDB.Engine
 
                 this.IsCheck = function.Success && function.Groups[1].Value.StartsWith("IS_", StringComparison.OrdinalIgnoreCase);
                 this.IsGroup = function.Success == false;
+                this.IsPath = Regex.IsMatch(expression.Substring(0, start), @"[\w\-\$@\]]\[$");
             }
 
             public int Start { get; }
             public bool IsCheck { get; }
             public bool IsGroup { get; }
+
+            // [0], [*] or a filter behind a field
+            public bool IsPath { get; }
 
             // the current operand is a comparison
             public bool IsBoolean { get; set; }

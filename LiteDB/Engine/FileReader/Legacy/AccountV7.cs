@@ -73,6 +73,12 @@ namespace LiteDB.Engine
 
             if (known != null) return known;
 
+            // many blocks can lead to them, so refuse them before they are read
+            if (block.IsExtended && this.SharedChains.Contains(block.ExtendPageID))
+            {
+                return new ContentV7 { Error = PageV7.Damaged($"its extend page {block.ExtendPageID} belongs to several other documents"), IsTaken = true };
+            }
+
             if (block.IsExtended && state.Chains.Contains(block.ExtendPageID))
             {
                 return new ContentV7 { Error = PageV7.Damaged($"its extend page {block.ExtendPageID} belongs to the document at {this.Chains[block.ExtendPageID]}"), IsTaken = true };
