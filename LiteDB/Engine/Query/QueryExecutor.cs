@@ -123,33 +123,31 @@ namespace LiteDB.Engine
                 // get current query pipe: normal or groupby pipe
                 var pipe = queryPlan.GetPipe(transaction, snapshot, _sortDisk, _pragmas, _disk.MAX_ITEMS_COUNT);
 
+                // only a write snapshot can change before this query ends
+                var openRows = snapshot.Mode == LockMode.Write && _source == null ? new OpenRows(snapshot, transaction.Safepoint) : null;
+
+                IEnumerable<BsonDocument> documents;
+
+                if (openRows != null && queryPlan.IsComputed)
+                {
+                    documents = openRows.FollowComputed(pipe.Pipe(nodes, queryPlan));
+                }
+                else
+                {
+                    pipe.OpenRows = openRows;
+                    documents = pipe.Pipe(nodes, queryPlan);
+                }
+
                 // start cursor elapsed timer which stops on dispose
                 using var _ = _cursor.Elapsed.StartDisposable();
 
-                using (var enumerator = pipe.Pipe(nodes, queryPlan).GetEnumerator())
+                using (var enumerator = documents.GetEnumerator())
                 {
-                    var read = false;
-
                     try
                     {
-                        read = enumerator.MoveNext();
-                    }
-                    catch (Exception ex)
-                    {
-                        _state.Handle(ex);
-                        throw;
-                    }
+                        openRows?.Open();
 
-                    while (read)
-                    {
-                        _cursor.Fetched++;
-                        _cursor.Elapsed.Stop();
-
-                        yield return enumerator.Current;
-
-                        if (transaction.State != TransactionState.Active) throw new LiteException(0, $"There is no more active transaction for this cursor: {_cursor.Query.ToSQL(_cursor.Collection)}");
-
-                        _cursor.Elapsed.Start();
+                        var read = false;
 
                         try
                         {
@@ -160,6 +158,33 @@ namespace LiteDB.Engine
                             _state.Handle(ex);
                             throw;
                         }
+
+                        while (read)
+                        {
+                            _cursor.Fetched++;
+                            _cursor.Elapsed.Stop();
+
+                            yield return enumerator.Current;
+
+                            if (transaction.State != TransactionState.Active) throw new LiteException(0, $"There is no more active transaction for this cursor: {_cursor.Query.ToSQL(_cursor.Collection)}");
+
+                            _cursor.Elapsed.Start();
+
+                            try
+                            {
+                                read = enumerator.MoveNext();
+                            }
+                            catch (Exception ex)
+                            {
+                                _state.Handle(ex);
+                                throw;
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        // before the pipeline is disposed, which a change could still read from
+                        openRows?.Close();
                     }
                 }
             };

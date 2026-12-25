@@ -85,6 +85,16 @@ namespace LiteDB.Engine
         internal bool UseIndexAggregate { get; set; }
 
         /// <summary>
+        /// The conditions of the query as the caller wrote them: Filters without those the index answers
+        /// </summary>
+        internal IReadOnlyList<BsonExpression> Where { get; set; }
+
+        /// <summary>
+        /// True if the result combines documents. `SELECT *` alone returns them one by one.
+        /// </summary>
+        internal bool IsComputed => this.GroupBy != null || (this.Select.All && this.Select.Expression.Type != BsonExpressionType.Source);
+
+        /// <summary>
         /// Get fields name that will be deserialize from disk
         /// </summary>
         public HashSet<string> Fields { get; set; }
@@ -143,7 +153,7 @@ namespace LiteDB.Engine
             {
                 if (this.IsIndexKeyOnly)
                 {
-                    lookup = new IndexLookup(indexer, this.Fields.Single(), new DatafileLookup(data, true, this.Fields), pragmas.UtcDate);
+                    lookup = new IndexLookup(indexer, this.Fields.Single(), new DatafileLookup(data, true, this.Fields), pragmas.UtcDate, snapshot.Mode == LockMode.Write);
                 }
                 else
                 {

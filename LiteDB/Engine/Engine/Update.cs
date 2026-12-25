@@ -115,6 +115,9 @@ namespace LiteDB.Engine
             // Upsert already checked the document; Update only checks what it is about to write
             if (rejectInvalidLocalTime) this.RejectInvalidLocalTime(doc);
 
+            // open queries of this transaction may still have to read this row
+            snapshot.BeforeUpdate(pkNode.DataBlock);
+
             // update data storage
             data.Update(col, pkNode.DataBlock, doc);
             foreach (var (vectorIndex, metadata) in col.GetVectorIndexes())
