@@ -157,7 +157,8 @@ namespace LiteDB.Engine
                 }
 
                 _stream.Position = PAGE_SIZE;
-                _stream.FlushToDisk();
+                try { _stream.FlushToDisk(); }
+                catch (Exception ex) when (WriteFailure.MarkSync(ex)) { throw; }
                 // Rented buffers are not zero-initialized. Derive the blank-page
                 // sentinel from exactly one zero ciphertext block.
                 Array.Clear(msBuffer, 0, 16);

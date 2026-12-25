@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
 using System.IO;
 using System.Threading;
+using LiteDB.Client.Shared;
 using LiteDB.Utils;
 using static LiteDB.Constants;
 
@@ -230,7 +231,8 @@ namespace LiteDB.Engine
             // Last look before anything is confirmed. From here the commit wins over a Dispose, which
             // leaves the transaction to this call: it completes, and its success is reported.
             transaction.ThrowIfCutOff();
-            if (transaction.HasChanges) this.RequireAdmittedFile();
+            var changed = transaction.HasChanges;
+            if (changed) this.RequireAdmittedFile();
 
             var state = _state;
             var context = TransactionContext.For(this);
@@ -262,22 +264,43 @@ namespace LiteDB.Engine
 
             try
             {
-                this.CheckpointAfterCommit(state);
+                this.CheckpointAfterCommit(state, changed);
             }
             // The commit is saved. A close that began meanwhile takes the files from this checkpoint and
-            // does its own: only a failure of an engine that is still open reaches the caller.
+            // does its own: only a failure of an engine that is still open can matter to the caller.
             catch (Exception ex) when (state.ClosedByDispose)
             {
                 LOG($"checkpoint after a commit ended by a close: {ex.Message}", "CHECKPOINT");
             }
+            catch (Exception ex)
+            {
+                // An error here would say that nothing was saved, and a retry would save it twice (#2821).
+                // The log keeps the commit until a checkpoint succeeds. A failure that stopped the engine
+                // is thrown by its next call.
+                if (state.CommitInDoubt(ex, changed))
+                {
+                    if (context != null) context.Outcome = LiteTransactionState.Indeterminate;
+                    throw;
+                }
+                Reachability.Sometimes("maintenance:commit-saved-checkpoint-failed");
+                LOG($"checkpoint after a commit failed: {ex.Message}", "CHECKPOINT");
+                SharedDiagnostics.CheckpointFailed(_settings.Filename, ex);
+                UninterruptedLock.HandBack(ex);
+            }
         }
 
-        private void CheckpointAfterCommit(EngineState state)
+        private void CheckpointAfterCommit(EngineState state, bool changed)
         {
             // After another thread's failure stopped the engine, or recorded a failure whose stop is
             // still in progress, nothing more may be written or synced on its handles.
+            if (state.Stopped || state.WriteFailure != null)
+            {
+                // That failure can also have taken this commit with it.
+                if (changed && state.CommitInDoubt(state.Failure, changed)) state.Disk.RequireNoWriteFailure();
+                return;
+            }
             // A close that began meanwhile does its own checkpoint.
-            if (state.Stopped || state.WriteFailure != null || state.Disposed) return;
+            if (state.Disposed) return;
 
             var checkpointPages = this.CheckpointPages;
 

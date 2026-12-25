@@ -498,6 +498,7 @@ and [commit-cut tests](../LiteDB.Tests/Internals/TransactionHandleReviewSafety_T
 | Caller streams remain caller-owned | Dispose streams after database disposal; retain data and log together when using a writable caller log | [Stream ownership](release-notes.md#stream-ownership-change) |
 | Raw equals-sign paths and unknown single `key=value` inputs are filenames | Use a `ConnectionString` object for arbitrary paths; verify option spelling | [Parsing](connection-string-parsing.md) |
 | Checkpoint can retain WAL, and a Shared connection that stays open keeps its commits in the WAL: 5.0.21 ended every Shared call with a checkpoint, so its `.db` file alone was a complete copy | Call `Checkpoint()` first. Verify empty WAL under exclusion before data-only backup, or snapshot the pair | [Checkpoint/backup](release-notes.md#snapshot-aware-checkpoints-format-v13) |
+| A write whose commit is saved succeeds when the automatic checkpoint after it fails, for example on a full disk; 5.0.21 threw although the document was there after a reopen ([#2821](https://github.com/litedb-org/LiteDB/issues/2821)) | Nothing for a retry, which no longer inserts twice. To learn of the failure at once, listen to `AutomaticCheckpointFailed`; a Direct database throws it from its next call | [Release notes](release-notes.md#a-failed-automatic-checkpoint-2821) |
 
 ### Behaviour changes from the phase fix rounds
 
@@ -675,8 +676,9 @@ anything that was built against one of them.
 
 Shared mode reports what does not fail a call on the `EventSource` named
 `LiteDB.Shared`: 1 `IdleCheckpointFailed`, 2 `IdleCheckpointSkipped` (both .NET 8+
-with linger on), 3 `DisposeCloseOverdue` (all builds) and 4 `WalHeldByReader`
-(.NET 8+). Ids are stable. Subscribe with an `EventListener` or `dotnet-trace`
+with linger on), 3 `DisposeCloseOverdue` (all builds), 4 `WalHeldByReader`
+(.NET 8+), and for Direct databases too 5 `DisposeHandleCallOverdue` and
+6 `AutomaticCheckpointFailed` (all builds). Ids are stable. Subscribe with an `EventListener` or `dotnet-trace`
 where a non-empty `-log` after `Dispose`, a slow last `Dispose` or a growing WAL
 matters. See the [event table](release-notes.md#litedbshared-diagnostic-events).
 

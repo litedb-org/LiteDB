@@ -405,7 +405,7 @@ namespace LiteDB.Engine
                 OwnershipAssertions.BeforeTicketWait(_header, _disk.WalWriterLock, _snapshots.Count + _cursorSnapshots.Count);
 #endif
                 _disk.CompleteCommitTicket(_transPages.CommitTicket);
-                _disk.PublishDurableCommit(_walIndex.CurrentReadVersion);
+                _disk.PublishCompletedCommit(_walIndex.CurrentReadVersion);
             }
 
             // Only a durably committed transaction counts and reports vectors its deletes could not

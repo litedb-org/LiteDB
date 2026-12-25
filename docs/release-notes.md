@@ -219,7 +219,7 @@ See [what `Dispose` guarantees](shared-one-file-ownership.md#what-dispose-guaran
 
 Shared mode reports conditions that do not fail a call on the `EventSource` named
 `LiteDB.Shared`. Listen with an `EventListener` or `dotnet-trace`. Event ids are
-stable. Event 5 is raised for every connection type, Direct included.
+stable. Events 5 and 6 are raised for every connection type, Direct included.
 
 | Id | Name | Level | Payload | Raised when | Builds |
 | --- | --- | --- | --- | --- | --- |
@@ -228,6 +228,7 @@ stable. Event 5 is raised for every connection type, Direct included.
 | 3 | `DisposeCloseOverdue` | Warning | file name, milliseconds waited | the last `Dispose` returned at its 10 s bound before the final close | all |
 | 4 | `WalHeldByReader` | Warning | file name, WAL bytes, checkpoint bytes, milliseconds held, process id | a reader that stays open keeps a one-file WAL from being emptied | .NET 8+ |
 | 5 | `DisposeHandleCallOverdue` | Warning | file name, milliseconds waited | `LiteDatabase.Dispose` returned at its 10 s bound while a transaction handle call was still executing on another thread; the handle's rollback and the engine release finish in the background when the call returns ([handle lifetime](transaction-handles/lifetime.md)) | all |
+| 6 | `AutomaticCheckpointFailed` | Warning | file name, exception type, message | the automatic checkpoint at the end of a call failed although the call succeeded and its commit is saved in the log file ([details](#a-failed-automatic-checkpoint-2821)) | all |
 
 The reasons of event 2 are listed in [Shared linger](shared-one-file-linger.md).
 
@@ -711,6 +712,23 @@ performs no further write or sync on its handles, no close-time checkpoint runs,
 throws `IOException("Engine closed after an I/O failure ...")` carrying the original failure
 as its inner exception. Dispose and reopen the database: recovery shows exactly the commits
 acknowledged before the failure.
+
+### A failed automatic checkpoint (#2821)
+
+When the log exceeds the `CHECKPOINT` pragma, the call that committed last also copies the log into the data
+file. In 5.x a failure of that copy, for example on a full disk, was thrown by the call although its commit was
+already saved in the log: the document was there after a reopen, and a retry inserted it twice. Such a call now
+succeeds. The failure stays visible:
+
+- The event `AutomaticCheckpointFailed` is raised on [`LiteDB.Shared`](#litedbshared-diagnostic-events), for Direct databases too.
+- A Direct database is stopped, and its next call throws the `IOException` above. A Shared connection starts the
+  next call from the log and tries the checkpoint again; a commit that finds no room in the log throws.
+- The log keeps every commit until a checkpoint succeeds. An explicit `Checkpoint()` still throws.
+
+The same holds for a commit on another thread that was waiting for its device sync when the checkpoint failed: it
+succeeds if a sync covered it. A call still throws when its commit may be lost: a sync of the log failed before any sync
+covered the commit (`DurableCommits=false`, or storage that cannot sync), the checkpoint found a damaged file, or the log
+exists only in memory (a stream database without a log stream). A transaction handle is then `Indeterminate`.
 
 A transaction whose safepoint failed to write its pages can only roll back: later reads and
 writes in it throw "can only be rolled back", and `Commit` rolls it back and throws. A

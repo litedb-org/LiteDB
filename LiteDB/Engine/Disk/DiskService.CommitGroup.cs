@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
@@ -54,6 +55,19 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// Publish a commit whose ticket was completed. When a failure stops the engine meanwhile, the commit is
+        /// saved all the same: only its publication is missing, which the stop leaves to the next opener's recovery.
+        /// </summary>
+        internal void PublishCompletedCommit(int version)
+        {
+            try { this.PublishDurableCommit(version); }
+            catch (System.Exception error) when (_state.Stopped)
+            {
+                LOG($"a saved commit was not published, the engine stopped: {error.Message}", "DISK");
+            }
+        }
+
         // Caller owns the writer monitor: exposing SafeFileHandle flushes buffers.
         internal Microsoft.Win32.SafeHandles.SafeFileHandle CaptureCommitHandle(out string path)
         {
@@ -76,6 +90,7 @@ namespace LiteDB.Engine
             // A concurrent uncertain append may have stopped the engine during the
             // descriptor sync. Do not start a new directory barrier on that instance.
             // A Dispose does not count: it waits for this commit, which is then saved.
+            if (!this.LogDirectorySyncPending) return;
             _state.ThrowIfStopped();
             SyncLogDirectory();
         }

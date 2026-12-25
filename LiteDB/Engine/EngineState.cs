@@ -65,6 +65,29 @@ namespace LiteDB.Engine
         /// </summary>
         internal DiskService Disk { get; set; }
 
+        /// <summary>
+        /// A commit returned, and then <paramref name="failure"/> ended the checkpoint after it or stopped the
+        /// engine: whether the commit may be lost. It is when the log or the data turned out damaged; and, for a
+        /// transaction that <paramref name="changed"/> something, when a sync failed before any sync covered
+        /// the commit, or when the log goes with the stopped engine.
+        /// </summary>
+        internal bool CommitInDoubt(Exception failure, bool changed) => ShowsDamage(failure) ||
+            (changed && this.Disk != null && (this.Disk.UnsyncedCommitsInDoubt || (this.Disk.LogIsVolatile && this.Stopped)));
+
+        /// <summary>
+        /// The failure, or the one that a stopped engine throws for it, is no failed operation but wrong content
+        /// of a file: also what was synced before may be unreadable.
+        /// </summary>
+        internal static bool ShowsDamage(Exception failure)
+        {
+            for (var ex = failure; ex != null; ex = ex.InnerException)
+            {
+                if (ex is EndOfStreamException || ex is LiteException
+                    { ErrorCode: LiteException.INVALID_DATAFILE_STATE or LiteException.CHECKSUM_MISMATCH }) return true;
+            }
+            return false;
+        }
+
         private readonly LiteEngine _engine; // can be null for unit tests
         private readonly EngineSettings _settings;
         private readonly long _sharedWriterTenure;

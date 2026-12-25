@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using LiteDB.Utils;
 using static LiteDB.Constants;
 
@@ -57,6 +58,21 @@ namespace LiteDB.Engine
         // storage that could not sync, so reclaimed slots are reused only after it
         // (see ProveLogSync).
         private volatile bool _logSyncProven;
+
+        // A device sync of the log failed: what no earlier sync covered may be lost, also when a later one succeeds.
+        private volatile bool _logSyncFailed;
+
+        // The log holds commits that no proven sync covers: the caller opted out, or the storage cannot sync.
+        private volatile bool _unsyncedCommits;
+
+        /// <summary>The WAL's name is not known to be durable yet, and its storage may still sync it.</summary>
+        private bool LogDirectorySyncPending => !_logDirectorySynced && !_logFlushDegraded && !_logDirectoryUnsyncable;
+
+        /// <summary>A device sync of the log failed. A sync by the log's writer sets it before that writer is released.</summary>
+        internal bool LogSyncFailed => _logSyncFailed;
+
+        /// <summary>Commits that reached the OS cache only may be lost, because the sync that should save them failed.</summary>
+        internal bool UnsyncedCommitsInDoubt => _logSyncFailed && _unsyncedCommits;
 
         // Set once this engine made the WAL's directory entry durable. Until then a durable
         // commit is not acknowledged: syncing a new WAL does not persist its name on Unix.
@@ -127,6 +143,7 @@ namespace LiteDB.Engine
         {
             if (_durableCommits) this.FlushLogToDisk(stream);
             else stream.Flush();
+            if (!_durableCommits || _logFlushDegraded || this.LogSyncUnverified) _unsyncedCommits = true;
         }
 
         /// <summary>
@@ -147,6 +164,8 @@ namespace LiteDB.Engine
                 // overwriting data. A failed sync stops checkpoint before any data
                 // overwrite; storage that cannot sync at all proceeds degraded (#2242).
                 this.PrepareCheckpointHeader(verifiedBody, barriers);
+                // That synced the whole log, except in mode 1: commits whose own sync is still to come are saved.
+                if (barriers != 1 && !this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.SyncedByCheckpoint();
             }
         }
 
@@ -184,7 +203,11 @@ namespace LiteDB.Engine
             try
             {
                 log.FlushToDisk();
-                if (!this.LogSyncUnverified) _logSyncProven = true;
+                if (!this.LogSyncUnverified)
+                {
+                    _logSyncProven = true;
+                    _unsyncedCommits = false;
+                }
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
@@ -192,6 +215,14 @@ namespace LiteDB.Engine
                 log.Flush();
                 this.MarkLogFlushDegraded(ex);
             }
+            catch (Exception) when (this.NoteLogSyncFailure()) { throw; }
+        }
+
+        /// <summary>For an exception filter: remember the failed sync and let its failure pass.</summary>
+        private bool NoteLogSyncFailure()
+        {
+            _logSyncFailed = true;
+            return false;
         }
 
         /// <summary>
@@ -219,6 +250,7 @@ namespace LiteDB.Engine
                 raw.Flush();
                 this.MarkLogFlushDegraded(ex);
             }
+            catch (Exception) when (this.NoteLogSyncFailure()) { throw; }
             return _logSyncProven;
         }
 
@@ -227,6 +259,7 @@ namespace LiteDB.Engine
             if (_sharedDurability != null) _sharedDurability.Degraded = true;
             if (_logFlushDegraded) return;
             _logFlushDegraded = true;
+            _unsyncedCommits = true;
             LOG($"log storage rejected durable flush ({ex.GetType().Name} 0x{ex.HResult:X8}); commits now flush to the OS cache only", "DISK");
         }
 
@@ -241,7 +274,7 @@ namespace LiteDB.Engine
         {
             // An engine never deletes its WAL while open, and the WAL existed at the sync that
             // set the flag: its name is already durable.
-            if (_logDirectorySynced || _logFlushDegraded || _logDirectoryUnsyncable) return;
+            if (!this.LogDirectorySyncPending) return;
             try
             {
                 ((ChecksummedWalFactory)_logFactory).SyncDirectory();

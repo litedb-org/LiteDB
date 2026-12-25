@@ -6,7 +6,7 @@ namespace LiteDB.Client.Shared
     /// <summary>
     /// Diagnostic events of Shared mode on the <c>LiteDB.Shared</c> event source. They report
     /// conditions that are not errors of the call that met them, so nothing is thrown for them.
-    /// Event ids are stable; the linger events use 1 and 2. Event 5 is raised for every connection type.
+    /// Event ids are stable; the linger events use 1 and 2. Events 5 and 6 are raised for every connection type.
     /// </summary>
     [EventSource(Name = "LiteDB.Shared")]
     internal sealed partial class SharedDiagnostics : EventSource
@@ -50,6 +50,26 @@ namespace LiteDB.Client.Shared
         {
             try { Log.DisposeHandleCallOverdue(fileName ?? "", (long)waited.TotalMilliseconds); }
             catch (Exception) { /* Diagnostics are best effort; Dispose must still not throw. */ }
+        }
+
+        /// <summary>
+        /// The automatic checkpoint at the end of a call failed, for example on a full disk. The call itself
+        /// succeeded and its commit is saved in the log file, so nothing is thrown for it. A Direct database is
+        /// stopped by most of these failures and throws the cause from its next call; a Shared connection
+        /// recovers the log with its next call. Raised for every connection type, on the thread of the call:
+        /// a listener must not use the database from its callback.
+        /// </summary>
+        [Event(6, Level = EventLevel.Warning,
+            Message = "The automatic checkpoint of {0} failed; the commits are saved in its log file: {1}: {2}")]
+        public void AutomaticCheckpointFailed(string fileName, string exceptionType, string message) =>
+            this.WriteEvent(6, fileName, exceptionType, message);
+
+        /// <summary>Report a failed automatic checkpoint. Reporting itself never throws.</summary>
+        [NonEvent]
+        internal static void CheckpointFailed(string fileName, Exception error)
+        {
+            try { Log.AutomaticCheckpointFailed(fileName ?? "", error.GetType().FullName, error.Message ?? ""); }
+            catch (Exception) { /* Diagnostics are best effort; the call must still report its commit. */ }
         }
     }
 }

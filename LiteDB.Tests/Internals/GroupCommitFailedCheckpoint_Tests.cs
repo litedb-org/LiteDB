@@ -1,0 +1,141 @@
+#if NET8_0_OR_GREATER
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using FluentAssertions;
+using LiteDB.Engine;
+using LiteDB.Tests.Issues;
+using Xunit;
+
+namespace LiteDB.Tests.Internals
+{
+    /// <summary>
+    /// One writer's automatic checkpoint fails while another writer's grouped commit waits for its sync
+    /// (#2821). The second commit is reported as saved exactly when a sync covered it: its own, or the
+    /// checkpoint's sync of the whole log. The next open must find every commit that was reported as saved.
+    /// </summary>
+    [Collection(NativeFileSyncCollection.Name)]
+    public class GroupCommitFailedCheckpoint_Tests
+    {
+        private const string Failure = "injected checkpoint failure";
+        private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
+
+        [Theory]
+        // The checkpoint synced the log with the waiting commit in it, then failed in the data file.
+        [InlineData(false, "data-write", true)]
+        // The checkpoint failed before it synced anything: nobody knows about the waiting commit.
+        [InlineData(false, "before-sync", false)]
+        // The waiting commit's own sync was running and succeeded.
+        [InlineData(true, "data-write", true)]
+        [InlineData(true, "before-sync", true)]
+        // The checkpoint's sync of the log failed: the system reports lost writes once, so a sync that
+        // succeeds beside it proves nothing.
+        [InlineData(true, "log-sync", false)]
+        [InlineData(false, "log-sync", false)]
+        public async Task Waiting_commit_is_saved_only_if_a_sync_covered_it(bool syncing, string failure, bool saved)
+        {
+            using var file = new TempFile();
+            var log = NativeFileSyncCollection.LogPath(file.Filename);
+            using (var db = new LiteDatabase(file.Filename))
+            {
+                db.GetCollection("first").Insert(Row(0));
+                db.GetCollection("second").Insert(Row(0));
+                db.CheckpointSize = 1;
+            }
+
+            Exception first, second;
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename }))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            using (var open = new ManualResetEventSlim())
+            using (var commit = new ManualResetEventSlim())
+            using (var held = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                Thread waiter = null;
+                var failed = 0;
+                void Hold()
+                {
+                    if (Thread.CurrentThread != waiter) return;
+                    held.Set();
+                    release.Wait(Bound).Should().BeTrue();
+                }
+                var waiting = GroupCommitBarrierGate.Run(() =>
+                {
+                    waiter = Thread.CurrentThread;
+                    db.BeginTrans().Should().BeTrue();
+                    db.GetCollection("second").Insert(Row(1));
+                    open.Set();
+                    commit.Wait(Bound).Should().BeTrue();
+                    db.Commit().Should().BeTrue();
+                });
+                open.Wait(Bound).Should().BeTrue();
+
+                engine.SimulateCrashPoint = point => { if (!syncing && point == "wal-before-durable-flush") Hold(); };
+                NativeFileSync.SimulateErrno = path =>
+                {
+                    if (path != log) return 0;
+                    if (Thread.CurrentThread == waiter) { if (syncing) Hold(); return 0; }
+                    return failure == "log-sync" && commit.IsSet && Interlocked.Increment(ref failed) > 0 ? 5 : 0;
+                };
+                engine.SimulateDataWriteFail = page =>
+                {
+                    if (failure == "data-write" && Interlocked.Increment(ref failed) > 0) throw new IOException(Failure);
+                };
+                engine.CheckpointStage = stage =>
+                {
+                    if (stage == "before-commit-lock")
+                    {
+                        commit.Set();
+                        held.Wait(Bound).Should().BeTrue("the second commit is in the log and waits for its sync");
+                    }
+                    if (stage == "before-index-lock" && failure == "before-sync")
+                    {
+                        Interlocked.Increment(ref failed);
+                        throw new IOException(Failure);
+                    }
+                };
+                try
+                {
+                    var checkpointing = GroupCommitBarrierGate.Run(() => db.GetCollection("first").Insert(Row(1)));
+                    // The engine is stopped, and its teardown waits for the sync that the second commit holds.
+                    SpinWait.SpinUntil(() => engine.StorageUncertain, Bound).Should().BeTrue();
+                    failed.Should().Be(1, "the first writer's checkpoint met the failure");
+                    release.Set();
+                    first = await Ends(checkpointing);
+                    second = await Ends(waiting);
+                }
+                finally
+                {
+                    release.Set();
+                    commit.Set();
+                    NativeFileSync.SimulateErrno = null;
+                }
+                Action next = () => db.GetCollection("first").Insert(Row(2));
+                next.Should().Throw<IOException>().WithMessage("Engine closed after an I/O failure*");
+            }
+
+            first.Should().BeNull("the first commit was synced before its checkpoint began");
+            if (saved) second.Should().BeNull("a sync covered the second commit");
+            else second.Should().BeAssignableTo<IOException>("no sync is known to cover the second commit");
+
+            using var reopened = new LiteDatabase(file.Filename);
+            Ids(reopened, "first").Should().Equal(0, 1);
+            if (saved) Ids(reopened, "second").Should().Equal(0, 1);
+            else Ids(reopened, "second").First().Should().Be(0);
+        }
+
+        private static int[] Ids(LiteDatabase db, string name) =>
+            db.GetCollection(name).Query().OrderBy("_id").ToArray().Select(x => x["_id"].AsInt32).ToArray();
+
+        private static BsonDocument Row(int id) => new BsonDocument { ["_id"] = id, ["text"] = new string('x', 6000) };
+
+        private static async Task<Exception> Ends(Task<Exception> task)
+        {
+            (await Task.WhenAny(task, Task.Delay(Bound))).Should().BeSameAs(task);
+            return await task;
+        }
+    }
+}
+#endif
