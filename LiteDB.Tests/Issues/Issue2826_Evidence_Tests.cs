@@ -68,6 +68,7 @@ namespace LiteDB.Tests.Issues
         [InlineData(false, 0)]
         [InlineData(true, 0)]
         [InlineData(false, 3)]
+        [InlineData(false, 4)]
         public void Write_that_did_not_get_to_the_header_is_undone(bool encrypted, int newPages)
         {
             var image = new V7Image(encrypted);
@@ -76,6 +77,13 @@ namespace LiteDB.Tests.Issues
             // the write adds pages, so its journal starts behind them
             for (var i = 0; i < newPages; i++) journal.Insert(0, new byte[V7Image.PageSize]);
             if (newPages > 0) BitConverter.GetBytes(image.PageCount).CopyTo(journal[0], 0);
+
+            // the rest of an older journal, which also ends with the header
+            if (newPages == 4)
+            {
+                Array.Copy(journal[newPages], 0, journal[1], 0, 25);
+                journal[2] = image[0].ToArray();
+            }
 
             var result = Issue2826_Fixture.Upgrade(image, bytes: image.ToArray(journal.ToArray()));
 
@@ -113,6 +121,22 @@ namespace LiteDB.Tests.Issues
 
             result.Ids("rows").Should().Equal(1, 2);
             result.Messages().Should().ContainSingle().Which.Should().Contain($"has a wrong back link to page {named}");
+        }
+
+        /// <summary>
+        /// Two pages lead to the same one, and either can be the damaged one
+        /// </summary>
+        [Fact]
+        public void Extend_page_that_another_page_leads_to_is_not_taken()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs(3, 9000));
+            builder.Build();
+            builder.Set(rows[0].Extend, V7Image.NextPage, Nowhere);
+            Array.Clear(builder[rows[0].Extend + 1], 0, V7Image.PageSize);
+            builder.Set(rows[1].Extend + 1, V7Image.PrevPage, rows[0].Extend);
+
+            Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").Should().NotContain(1).And.Contain(3);
         }
 
         [Fact]
@@ -215,17 +239,18 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
-        public void Index_page_behind_a_broken_link_is_read()
+        public void Index_page_without_right_links_is_read()
         {
             var builder = new V7Builder();
-            var rows = builder.Add("rows", Docs(150, 10));
+            var rows = builder.Add("rows", Docs(300, 10));
             builder.Build();
-            var first = rows.First(x => x.NodePage != rows[0].NodePage);
-            // the page before it still leads to it, but not back
-            builder.Set(first.NodePage, first.LinkOffset + 6, Nowhere);
-            builder.Set(rows.Last().NodePage, rows.Last().LinkOffset + 12, Nowhere);
+            var page = rows.GroupBy(x => x.NodePage).Skip(1).First();
+            page.Key.Should().NotBe(rows.Last().NodePage);
+            // the pages on both sides still lead to it, but it does not lead back
+            builder.Set(page.Key, page.First().LinkOffset + 6, Nowhere);
+            builder.Set(page.Key, page.Last().LinkOffset + 12, Nowhere);
 
-            Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").Should().BeEquivalentTo(Enumerable.Range(1, 150));
+            Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").Should().BeEquivalentTo(Enumerable.Range(1, 300));
         }
 
         [Fact]

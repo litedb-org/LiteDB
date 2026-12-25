@@ -141,6 +141,7 @@ namespace LiteDB.Tests.Issues
             error.Message.Contains(" " + row.Entry.Address + " ") || error.Message.Contains(" " + row.Entry.Address + ":") ||
             (string.Equals(error.Collection, collection, StringComparison.OrdinalIgnoreCase) && (error.Message.Contains($"_id {id})") || error.Message.Contains($"_id {id}:"))) ||
             (error.Message.StartsWith("No data block leads to the extend pages of ") && error.Message.Split(' ', ',').Contains(row.Entry.Extend.ToString())) ||
+            error.Message.Contains($" was read from extend page {row.Entry.Extend}, because ") ||
             error.Message.StartsWith($"Page {row.Entry.Page} cannot") || error.Message.StartsWith($"Data page {row.Entry.Page} ");
 
         private static byte Fill(string name, int number) => (byte)(name[0] * 8 + number);

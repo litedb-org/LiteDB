@@ -80,7 +80,10 @@ entry, these numbers are the only sign.
   page or only have a wrong number. It is read where an index confirms it, and a row
   names both pages.
 - Extend chains are read up to the length that the document declares. A repeated,
-  missing, foreign or incomplete page ends the document, not the upgrade.
+  missing, foreign or incomplete page ends the document, not the upgrade. If a link
+  to the next page is damaged, the only page that names this one as the page before
+  it is used. If the link of a data block is damaged, the document is found by its
+  `_id` among those that no data block leads to. A row says so in both cases.
 - If the `_id` index does not lead to all documents that the collection page
   counts, the other indexes of the collection are read too, and then the documents
   without an entry on data pages that certainly belong to the collection.
@@ -93,7 +96,9 @@ entry, these numbers are the only sign.
   that no data block leads to are listed as well.
 - v4 writes in place and keeps the original pages behind the last page until the
   write is complete. If the header still has the recovery flag, the reader uses
-  these originals, as v4 does on its next open.
+  these originals, as v4 does on its next open. It also uses them if the write stopped
+  before it got to the header, which v4 does not notice. A row says if some of the
+  originals are damaged or missing.
 
 Some losses cannot be avoided:
 
@@ -104,14 +109,17 @@ Some losses cannot be avoided:
   its documents are copied only if their data page has another document of the
   collection. The others are listed with their address.
 - An index on an expression that v4 did not have, or that could take unlimited time
-  or memory, is not created, and a row names it. This includes `JSON`, a `JOIN` with
-  a separator that is not a short text, a width in `LPAD`, `RPAD` or `FORMAT` that is
-  not a small number, filters with a path from the root (`$`), and the operators `&&`
-  and `||`. Create such an index again in the syntax of this version.
+  or memory, is not created, and a row names it. This includes `JSON`, `JOIN` with
+  separators that are not short texts, `ITEMS` together with `JOIN` or `ARRAY`, widths
+  in `LPAD`, `RPAD` or `FORMAT` that are not numbers or give 1000 or more together,
+  filters with a path from the root (`$`), more than 10 paths, and the operators `&&` and
+  `||`. Create such an index again in the syntax of this version.
 - If the header is an old copy, the collections created later are not read, because an
   interrupted write looks the same. A row names each of them.
 - v7 has no checksums. Changed bytes inside a document that is still valid, or in the
-  name, the field or the unique mark of an index, cannot be found, and neither can two exchanged links of the same kind.
+  name, the field or the unique mark of an index, cannot be found, and neither can two
+  exchanged links of the same kind. A unique index with a changed field can get the same
+  key for all documents, and then the upgrade fails as described below.
 
 These cases still fail the upgrade. The source is then unchanged, the temporary
 file is removed, and the upgrade can be repeated:

@@ -245,6 +245,16 @@ namespace LiteDB.Engine
                 }
             }
 
+            var blocks = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(node.DataBlock.Index);
+            var found = blocks?.Count == 1 && state.Returned.Contains(blocks[0].Place) == false ? _contents.FindLostStart(blocks[0], key) : null;
+
+            if (found != null && _account.AddStart(found))
+            {
+                _report.Add(state.Collection, node.DataBlock.PageID, PageType.Data, $"The document of {LossV7.Describe(node, true)} was read from extend page {found.ExtendPageID}, because its data block {node.DataBlock} has a wrong link to page {blocks[0].ExtendPageID}. If more links are damaged, it can be a document of another collection");
+
+                return this.Return(state, node, true, found, this.ReadContent(state, found, key));
+            }
+
             this.AddLoss(state, node, true, reason, error, isPageLoss);
             return null;
         }
@@ -297,23 +307,17 @@ namespace LiteDB.Engine
 
             var page = _reader.ReadPage(address.PageID, PageV7.TYPE_DATA, out var error);
 
-            if (page == null)
+            if (page != null) _account.ReportDamagedPage(state.Collection, page);
+
+            var candidates = page?.FindBlocks(address.Index);
+
+            if (candidates == null || candidates.Count == 0)
             {
-                this.AddLoss(state, node, false, error, isPageLoss: true);
+                this.AddLoss(state, node, false, error ?? "there is no such data block", isPageLoss: true);
                 return null;
             }
 
-            _account.ReportDamagedPage(state.Collection, page);
-
-            var candidates = page.FindBlocks(address.Index);
-
-            if (candidates.Count > 0 && candidates.All(x => _account.Blocks.Contains(x.Place))) return null;
-
-            if (candidates.Count == 0)
-            {
-                this.AddLoss(state, node, false, "there is no such data block", isPageLoss: true);
-                return null;
-            }
+            if (candidates.All(x => _account.Blocks.Contains(x.Place))) return null;
 
             var block = candidates[0];
             var owner = _indexes.GetOwner(state.Collection, page.PageID, true);

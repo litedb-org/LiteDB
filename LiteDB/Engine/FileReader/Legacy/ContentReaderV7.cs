@@ -44,6 +44,9 @@ namespace LiteDB.Engine
         // ids of blocks that can be asked for again, so that no document is decoded for each entry that leads to it
         private readonly Dictionary<AddressV7, ContentV7> _known = new Dictionary<AddressV7, ContentV7>();
 
+        // _id => first extend page of a document that no data block leads to, or 0 if there are several
+        private Dictionary<BsonValue, uint> _lostStarts;
+
         public ContentReaderV7(DataReaderV7 data)
         {
             _data = data;
@@ -123,6 +126,31 @@ namespace LiteDB.Engine
             if (known == null || known.Error != null) return known;
 
             return wanted is null || IsSameKey(wanted, known.Id) ? null : known;
+        }
+
+        /// <summary>
+        /// The link of a data block to its extend pages can be damaged. Find the document with this _id among those that no data
+        /// block leads to. Returns null if there is none, or more than one.
+        /// </summary>
+        public DataBlockV7 FindLostStart(DataBlockV7 block, BsonValue id)
+        {
+            if (block.IsExtended == false || id is null) return null;
+
+            DataBlockV7 At(uint pageID) => new DataBlockV7 { Position = block.Position, Place = block.Place, ExtendPageID = pageID, Data = block.Data };
+
+            if (_lostStarts == null)
+            {
+                _lostStarts = new Dictionary<BsonValue, uint>();
+
+                foreach (var pageID in _data.GetLostStarts())
+                {
+                    var content = this.Read(At(pageID), null);
+
+                    if (content.Error == null && content.Id is object) _lostStarts[content.Id] = _lostStarts.ContainsKey(content.Id) ? 0 : pageID;
+                }
+            }
+
+            return _lostStarts.TryGetValue(id, out var start) && start > 0 ? At(start) : null;
         }
 
         public void Remember(DataBlockV7 block, ContentV7 content)

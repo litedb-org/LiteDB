@@ -98,8 +98,8 @@ namespace LiteDB.Tests.Issues
             result.Errors.Should().Contain(x => x.Contains($"(_id {Large})"));
             result.Errors.Length.Should().BeLessThan(5);
 
-            // the page behind a damaged link names the page before it
-            if (damage.StartsWith("block") || damage == "page is zeroed") result.Lost.Should().Equal(Rows + "/" + Large);
+            // the page behind a damaged link names the page before it, or the document its _id
+            if (damage == "page is zeroed") result.Lost.Should().Equal(Rows + "/" + Large);
             else result.Lost.Should().BeEmpty();
         }
 

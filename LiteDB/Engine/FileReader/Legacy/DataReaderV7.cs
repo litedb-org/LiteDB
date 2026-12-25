@@ -47,6 +47,9 @@ namespace LiteDB.Engine
         private HashSet<uint> _starts;
         private HashSet<uint> _shared;
 
+        // extend pages without a page before them
+        private List<uint> _firstPages;
+
         // extend page => the page before it, or 0 if several pages name it
         private Dictionary<uint, uint> _previous;
 
@@ -358,12 +361,23 @@ namespace LiteDB.Engine
             return _shared.Contains(block.ExtendPageID) || (certain && _allBlocksRead == false);
         }
 
+        /// <summary>
+        /// Get the first extend pages that no data block names. Returns nothing if a damaged page can have such a block.
+        /// </summary>
+        public IEnumerable<uint> GetLostStarts()
+        {
+            this.LoadStarts();
+
+            return _allBlocksRead ? _firstPages.Where(x => _starts.Contains(x) == false) : Enumerable.Empty<uint>();
+        }
+
         private void LoadStarts()
         {
             if (_starts != null) return;
 
             _starts = new HashSet<uint>();
             _shared = new HashSet<uint>();
+            _firstPages = new List<uint>();
             _previous = new Dictionary<uint, uint>();
             _followers = new Dictionary<uint, uint>();
             _allBlocksRead = _reader.FilePages >= _reader.ExpectedPages;
@@ -379,6 +393,8 @@ namespace LiteDB.Engine
                 {
                     _previous[page.NextPageID] = _previous.ContainsKey(page.NextPageID) ? 0 : pageID;
                 }
+
+                if (page.PageType == PageV7.TYPE_EXTEND && page.PrevPageID == uint.MaxValue) _firstPages.Add(pageID);
 
                 if (page.PageType == PageV7.TYPE_EXTEND && page.PrevPageID != uint.MaxValue && page.IsMisnamed == false)
                 {

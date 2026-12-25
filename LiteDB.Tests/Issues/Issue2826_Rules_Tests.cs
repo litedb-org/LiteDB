@@ -320,7 +320,10 @@ namespace LiteDB.Tests.Issues
             if (damage == "type") b[page][4] = 9;
             bytes = b.ToArray();
             if (damage == "cut") bytes = bytes.Take((int)page * V7Image.PageSize).ToArray();
-            Issue2826_Fixture.UpgradeAny(bytes).Ids("a1").Should().Equal(1, 3);
+            var result = Issue2826_Fixture.UpgradeAny(bytes);
+            result["a1"].Should().OnlyContain(x => x["from"] == "a1");
+            // these two are repaired, and then only one document has no data block
+            result.Ids("a1").Should().Equal(damage == "count" || damage == "type" ? new[] { 1, 2, 3 } : new[] { 1, 3 });
         }
     }
 }

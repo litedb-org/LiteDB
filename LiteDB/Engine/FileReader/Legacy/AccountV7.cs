@@ -49,6 +49,16 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// The link of this block is damaged, and it was found out where its document starts. Returns false if another block has it.
+        /// </summary>
+        public bool AddStart(DataBlockV7 block)
+        {
+            this.Mismatched.Add(block.Place);
+
+            return _named.Add(block.ExtendPageID);
+        }
+
+        /// <summary>
         /// Documents that only their own index entry confirms. That is a doubt only if the file has gaps.
         /// </summary>
         public void AddUnproven(string collection, int count, string first)
