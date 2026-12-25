@@ -180,7 +180,8 @@ namespace LiteDB.Engine
         /// <summary>
         /// A header that was written over the old one under its journal. The next open trusts a published header that it
         /// can read and removes the journal, so after a failed sync the header is written again. The other pages of a
-        /// checkpoint are still in the log, and the next checkpoint writes them.
+        /// checkpoint are still in the log, and the next checkpoint writes them. RecoverHeaderJournal does the same for a
+        /// process that was killed before it could.
         /// </summary>
         private static void SyncPublishedHeader(Stream data)
         {
