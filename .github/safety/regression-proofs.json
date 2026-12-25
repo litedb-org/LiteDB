@@ -537,6 +537,18 @@
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#A_late_exited_owner_cleanup_does_not_lose_the_next_owners_release",
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#Dispose_ends_and_frees_the_file_after_a_late_cleanup_of_a_transaction_owner"
       ]
+    },
+    {
+      "repro": "Issue_3195_DeleteAheadInLoop",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3195_Tests.cs#Removing_duplicates_in_a_loop_keeps_one_of_each",
+        "LiteDB.Tests/Issues/Issue3195_Tests.cs#Row_that_takes_the_place_of_the_next_one_does_not_end_the_loop",
+        "LiteDB.Tests/Issues/Issue3195_Model_Tests.cs#Loop_returns_the_rows_of_its_start"
+      ]
     }
   ]
 }

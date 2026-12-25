@@ -26,3 +26,20 @@ In shared mode, if the owner thread exits and abandons its named mutex, the next
 operation on that instance rejects the abandoned transaction and discards its uncommitted state.
 The database can then be disposed normally. Foreign completion while the owner
 is still alive preserves that owner's transaction: `Commit` throws, `Rollback` returns false.
+
+## Changing a collection inside a loop over it
+
+A loop may insert, update and delete rows of the collection it reads, also in a
+transaction. Each row that matched when the loop started is returned once, in that
+order. Rows added by the loop are not returned.
+
+A query opened before the transaction first writes to the collection keeps the view of
+that moment. One opened later, or with `ForUpdate`, reads the current rows: a row that the
+loop deleted, or changed so that it does not match the query anymore, is not returned, and
+another changed row is returned with its new content. `OFFSET` and `LIMIT` choose rows at the
+start, so such a loop can return fewer rows than its limit. Groups and aggregates are computed
+from the rows of the start.
+
+A loop that changes only the row it just received streams. The first other change reads
+the rest of the result ahead and keeps an address (about 8 bytes) per row, or the results themselves
+for groups.

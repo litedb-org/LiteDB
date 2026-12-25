@@ -50,6 +50,15 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   Look no further than the end of the scan, or a query that seeks many values gets
   quadratic. A loop guard on such a scan must use the current page count and allow
   for both the old and the new entries of the changed documents.
+- Any other change under an open query goes through `OpenRows`. Before a write call changes,
+  deletes or inserts a row, or drops an index, it calls `Snapshot.BeforeUpdate`, `BeforeDelete`
+  or `BeforeInsertOrDropIndex`. Unless only the returned row changes, each open query of that write
+  snapshot then reads the rest of its result as data-block addresses, after its filters, offset and
+  limit. So membership, order and window are those of the start; a deleted row is left out
+  (its address may belong to a new row), and an updated one is tested again with the original
+  `Where`. Groups and aggregates are computed to the end instead. A new way to change rows or
+  indexes needs this call, before it holds a page; a new query stage that keeps addresses or
+  loads rows late needs `OpenRows`. See `Issue3195_Model_Tests`.
 - Deduplication and range rewinding must agree with the active collation.
   Distinct source values can still seek the same collation-equivalent key.
 
@@ -63,7 +72,8 @@ necessary, so retain the original OR filter if it still reads resolved reference
 Resolve parent references before nested children and preserve these semantics in
 projections, scored queries, and aggregate replay.
 
-Replay addresses are loader-specific: `IndexLookup` uses an index-node position;
+Replay addresses are loader-specific: `IndexLookup` uses an index-node position on a read
+snapshot and a data-block address on a write snapshot, where index nodes can go;
 `DatafileLookup` uses a data-block address. Keep `RawId` consistent with the loader
 that receives it during sort/aggregate replay.
 

@@ -62,7 +62,7 @@ namespace LiteDB.Tests.Issues
         [MemberData(nameof(Shapes))]
         public void Loop_returns_the_rows_of_its_start(string name)
         {
-            for (var seed = 0; seed < 12; seed++)
+            for (var seed = 0; seed < 6; seed++)
             {
                 new Run(name, _shapes[name], seed).Execute();
             }

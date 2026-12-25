@@ -8,6 +8,10 @@ namespace LiteDB.Engine
         // thread from closing its pipeline while a change on the owner thread reads from it.
         private readonly List<OpenRows> _openRows = new List<OpenRows>();
 
+#if DEBUG || TESTING
+        internal int OpenRowsCount { get { lock (_openRows) return _openRows.Count; } }
+#endif
+
         internal void AddOpenRows(OpenRows rows)
         {
             lock (_openRows) _openRows.Add(rows);
