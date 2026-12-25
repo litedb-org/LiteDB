@@ -137,6 +137,65 @@ namespace LiteDB.Tests.Issues
             }
             this.OnlyTheFirstRowIsSaved();
         }
+        /// <summary>
+        /// A rollback that a Dispose has overtaken answers "false" while the Dispose still ends the transaction. Until
+        /// it returns, the thread owns that transaction and other databases refuse it; from then on none may.
+        /// </summary>
+        [Theory]
+        [InlineData("default")]
+        [InlineData("default without linger")]
+        [InlineData("two-file")]
+        public void After_an_overtaken_rollback_the_thread_is_free_once_Dispose_has_returned(string mode)
+        {
+            var twoFile = mode == "two-file";
+            var linger = mode == "default" ? 1000 : 0;
+            using (var other = this.OpenShared(linger, twoFile))
+            using (var db = this.OpenShared(linger, twoFile))
+            {
+                BeginAndInsert(db.BeginTrans, id => db.GetCollection("rows").Insert(Row(id)));
+                var caller = Thread.CurrentThread;
+                var connection = ((SharedConnectionLease)Field(db, "_engine")).Engine;
+                using var ending = new ManualResetEventSlim();
+                using var resume = new ManualResetEventSlim();
+                var stage = connection.Pin != null ? "before-tenure-close" : "before-connection-close";
+                connection.OwnershipStage = reached =>
+                {
+                    if (reached != stage || ending.IsSet) return;
+                    ending.Set();
+                    resume.Wait(Bound);
+                };
+                Task closing = null;
+                SharedConnectionLease.LeaseStage = (reached, _) =>
+                {
+                    if (reached != "call-admitted" || Thread.CurrentThread != caller) return;
+                    SharedConnectionLease.LeaseStage = null;
+                    closing = OnAnotherThread(db.Dispose);
+                    ending.Wait(Bound).Should().BeTrue();
+                };
+                try
+                {
+                    db.Rollback().Should().BeFalse("the other thread ends the transaction");
+                    closing.IsCompleted.Should().BeFalse();
+                    other.Invoking(o => o.GetCollection("rows").Insert(Row(3))).Should().Throw<LiteException>()
+                        .WithMessage("Another LiteDB facade owns an explicit transaction on this thread*");
+                    if (!twoFile)
+                        other.Invoking(o => o.GetCollection("rows").FindById(1)).Should().Throw<InvalidOperationException>()
+                            .WithMessage("Another connection (Shared facade) owns the writable transaction on this thread*");
+                }
+                finally
+                {
+                    resume.Set();
+                    SharedConnectionLease.LeaseStage = null;
+                }
+                closing.Wait(Bound).Should().BeTrue();
+
+                other.GetCollection("rows").FindById(1)["_id"].AsInt32.Should().Be(1);
+                other.BeginTrans().Should().BeTrue();
+                other.GetCollection("rows").Insert(Row(3));
+                other.Rollback().Should().BeTrue();
+            }
+            this.OnlyTheFirstRowIsSaved();
+        }
 #endif
 
         [Theory]
