@@ -239,6 +239,51 @@ namespace LiteDB.Tests.Issues
             indexes[299].Should().Be(new string('n', 28) + "_300");
         }
 
+        [Theory]
+        [InlineData("my-data", "my$data", "my_data")]
+        [InlineData("2019", "$019", "_2019")]
+        [InlineData("my-data", "my#data", "my_data")]
+        public void Damaged_name_on_the_page_loses_no_collection(string name, string damaged, string expected)
+        {
+            var builder = new V7Builder();
+            builder.Add(name, new BsonDocument { ["_id"] = 1 }, new BsonDocument { ["_id"] = 2 });
+            builder.Build();
+            Encoding.ASCII.GetBytes(damaged).CopyTo(builder[builder.CollectionPage(0)], 25 + 4);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result[expected].Should().HaveCount(2);
+            result.Messages().Should().Contain($"Collection `{name}` was imported with the name `{expected}`");
+        }
+
+        [Fact]
+        public void Lost_collection_is_not_reported_as_imported()
+        {
+            var builder = new V7Builder();
+            builder.Add("my-data", new BsonDocument { ["_id"] = 1 });
+            builder.Build();
+            Array.Clear(builder[builder.CollectionPage(0)], 0, 4096);
+
+            Issue2826_Fixture.UpgradeAny(builder.ToArray()).Messages().Should()
+                .Contain("Collection `my-data` has the name `my_data` in this version. It is empty, because its page cannot be read")
+                .And.NotContain(x => x.Contains("was imported"));
+        }
+
+        [Theory]
+        [InlineData("LPAD($.f2020, 10, '0')", false)]
+        [InlineData("LPAD($.a, 5, '0') + $.f2020 + 2020", false)]
+        [InlineData("LOWER($.a) + 'match (x)'", false)]
+        [InlineData("'it\\'s split (' + $.a", false)]
+        [InlineData("$.[\"replace (x)\"]", false)]
+        [InlineData("LPAD($.a, 1000, '0')", true)]
+        [InlineData("UPPER(rpad (LPAD($.a, 5, ','), (1 + 90000), '0'))", true)]
+        [InlineData("1-SPLIT($.a, 'x')", true)]
+        [InlineData("LPAD($.a", false)]
+        public void Only_real_calls_of_foreign_functions_are_refused(string expression, bool isForeign)
+        {
+            ExpressionV7.IsForeign(expression).Should().Be(isForeign);
+        }
+
         [Fact]
         public void Name_that_only_the_page_of_a_collection_still_has_is_not_given_to_another_one()
         {

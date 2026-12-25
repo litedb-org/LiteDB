@@ -146,12 +146,29 @@ namespace LiteDB.Engine
             return (key.Type == id.Type || (key.IsNumber && id.IsNumber)) && key.CompareTo(id, Collation.Binary) == 0;
         }
 
+        private static bool IsEqualDecimal(BsonValue key, BsonValue id)
+        {
+            try
+            {
+                return key.Type != id.Type && Convert.ToDecimal(key.RawValue, CultureInfo.InvariantCulture) == Convert.ToDecimal(id.RawValue, CultureInfo.InvariantCulture);
+            }
+            catch (OverflowException)
+            {
+                return false;
+            }
+        }
+
         /// <summary>
         /// Values that v4 stores or compares in such a way that key and _id differ in a healthy file
         /// </summary>
         public static bool IsEqualInV4(BsonValue key, BsonValue id)
         {
-            if (key is null || key.Type != id.Type) return false;
+            if (key is null) return false;
+
+            // v4 calls 0.1 as double and as decimal equal, so an update can change the type
+            if (key.IsNumber && id.IsNumber) return IsEqualDecimal(key, id);
+
+            if (key.Type != id.Type) return false;
 
             // v4 calls all arrays equal, so an update can hit the entry of another one
             if (key.IsArray) return true;

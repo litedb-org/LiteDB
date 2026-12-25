@@ -25,6 +25,11 @@ namespace LiteDB.Engine
             // what ends an expression in v4: a comparison, a value behind a value, or a dot without a field name
             @"(?<end>[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<dot>(?<=[\$@\w\]\-])\.(?![\$\-\w])))", RegexOptions.ExplicitCapture);
 
+        private static readonly Regex _texts = new Regex(@"'(\\.|[^'\\])*'|""(\\.|[^""\\])*""", RegexOptions.Singleline);
+        private static readonly Regex _foreignFunctions = new Regex(@"\b(IS_MATCH|MATCH|SPLIT|REPLACE)\s*\(", RegexOptions.IgnoreCase);
+        private static readonly Regex _padFunctions = new Regex(@"\b[LR]PAD\s*\(", RegexOptions.IgnoreCase);
+        private static readonly Regex _longNumber = new Regex(@"(?<![\w$.])\d{4}");
+
         /// <exception cref="LiteException">The current syntax cannot express a part of it</exception>
         public static string Translate(string expression)
         {
@@ -47,6 +52,40 @@ namespace LiteDB.Engine
             }
 
             return result.Append(expression, position, expression.Length - position).ToString();
+        }
+
+        /// <summary>
+        /// Tell if a translated expression calls a function that v4 does not have, or fills a text up to a length that no
+        /// index key of v4 has (512 bytes)
+        /// </summary>
+        public static bool IsForeign(string expression)
+        {
+            var code = _texts.Replace(expression, "''");
+
+            return _foreignFunctions.IsMatch(code) || _padFunctions.Matches(code).Cast<Match>().Any(x => _longNumber.IsMatch(GetSecondArgument(code, x.Index + x.Length)));
+        }
+
+        private static string GetSecondArgument(string code, int position)
+        {
+            var depth = 0;
+            var start = -1;
+
+            for (; position < code.Length; position++)
+            {
+                var c = code[position];
+
+                if (c == ',' && depth == 0)
+                {
+                    if (start >= 0) break;
+
+                    start = position + 1;
+                }
+
+                if (c == '(' || c == '[' || c == '{') depth++;
+                if ((c == ')' || c == ']' || c == '}') && depth-- == 0) break;
+            }
+
+            return start < 0 ? "" : code.Substring(start, position - start);
         }
 
         private static string Translate(string expression, Match token, Stack<int> brackets)

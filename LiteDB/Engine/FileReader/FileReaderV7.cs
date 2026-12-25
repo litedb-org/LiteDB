@@ -17,9 +17,6 @@ namespace LiteDB.Engine
     {
         private const int MAX_EXPRESSION_SYMBOLS = 300;
 
-        // functions with a regular expression, and results that are longer than an index key of v4 (512 bytes)
-        private static readonly Regex _foreignFunctions = new Regex(@"\b(IS_MATCH|MATCH|SPLIT|REPLACE)\s*\(|\b[LR]PAD\s*\(.*\d{4}", RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
         private readonly EngineSettings _settings;
         private readonly ReportV7 _report;
 
@@ -37,6 +34,7 @@ namespace LiteDB.Engine
 
         private readonly HashSet<string> _finished = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        private bool _isComplete;
         private bool _disposedValue;
 
         public IDictionary<string, BsonValue> GetPragmas() => new Dictionary<string, BsonValue>()
@@ -100,6 +98,10 @@ namespace LiteDB.Engine
             // the caller has read all documents, so what is left has no collection
             if (_names.All(_finished.Contains) == false) yield break;
 
+            // a file without collections is complete each time
+            if (_isComplete) yield break;
+
+            _isComplete = true;
             _documents.ReportUnreachable();
             _report.Complete();
         }
@@ -309,7 +311,9 @@ namespace LiteDB.Engine
 
             foreach (var name in _names.Where(x => names[x] != x))
             {
-                _report.Add(name, _collections.TryGetValue(name, out var page) ? page.PageID : 0, PageType.Collection, $"Collection `{name}` was imported with the name `{names[name]}`",
+                var isRead = _collections.TryGetValue(name, out var page);
+
+                _report.Add(name, isRead ? page.PageID : 0, PageType.Collection, $"Collection `{name}` " + (isRead ? $"was imported with the name `{names[name]}`" : $"has the name `{names[name]}` in this version. It is empty, because its page cannot be read"),
                     LiteException.InvalidCollectionName(name, "it is not valid in this version"));
             }
         }
@@ -334,7 +338,7 @@ namespace LiteDB.Engine
             var isAmbiguous = entries.Count(x => IsSameName(x.Key, entry.Key)) > 1;
 
             // of two names, a damaged one is more likely to break the rules of this version
-            var isUsable = IsValidName(entry.Key) && isAmbiguous == false && (entry.Key.IsWord() || page.CollectionName?.IsWord() != true);
+            var isUsable = IsValidName(entry.Key) && isAmbiguous == false && (entry.Key.IsWord() || IsValidName(page.CollectionName) == false || page.CollectionName.IsWord() == false);
             var name = isUsable ? entry.Key : page.CollectionName;
 
             if (IsValidName(name) == false || _collections.ContainsKey(name))
@@ -367,16 +371,16 @@ namespace LiteDB.Engine
                 return false;
             }
 
-            // a hostile file could make these run for minutes or fill the memory
-            if (_foreignFunctions.IsMatch(source))
-            {
-                error = "v4 does not have its function, or cannot index the result";
-                return false;
-            }
-
             try
             {
                 expression = ExpressionV7.Translate(source);
+
+                // a hostile file could make these run for minutes or fill the memory
+                if (ExpressionV7.IsForeign(expression))
+                {
+                    error = "v4 does not have its function, or cannot index the result";
+                    return false;
+                }
 
                 var created = BsonExpression.Create(expression);
 

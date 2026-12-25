@@ -14,8 +14,8 @@ To keep keys that differ only in case, upgrade with a case-sensitive collation, 
 
 ## Which copy is kept
 
-- **`_id`:** the copy that v4 lists first (`FindAll` order) is imported. If a damaged index does not reach a copy,
-  or its `_id` differs from the key in the index, it comes after all others. The same file always gives the same result.
+- **`_id`:** the copy that v4 lists first (`FindAll` order) is imported. In a damaged file, a copy
+  that no index entry leads to or names, or whose `_id` differs from the key of its entry, comes after all others. The same file always gives the same result.
 - **Stored files:** the same rule selects the entry in `_files`. If two file ids differ only in spelling, the chunks of
   the kept one are imported and those of the other are reported, so the two files are not mixed. If the *same* file id is
   there twice, the ids cannot tell whose chunks they are: each chunk follows the `_id` rule, and the report asks you to
