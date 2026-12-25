@@ -1,5 +1,5 @@
 {
-  "revision": "d2d34f3de6373953644b037248533530bbebb87b",
+  "revision": "daa9ee55db97133f5a534e0d10ec38719673397d",
   "files": {
     "DamagedDocument_5_0_21.zip": {
       "path": "compatibility/fixtures/DamagedDocument_5_0_21.zip",
@@ -28,6 +28,10 @@
     "WalCrash_5_0_21.zip": {
       "path": "compatibility/fixtures/WalCrash_5_0_21.zip",
       "sha256": "3ecc257b66fd94112f39f3b275d7e182c18ecb2e5ebeaa3361fafa682243679a"
+    },
+    "LegacyLogs_5_0_6_to_5_0_21.zip": {
+      "path": "compatibility/fixtures/LegacyLogs_5_0_6_to_5_0_21.zip",
+      "sha256": "7920535498253540f5ebae388ad3e7ddfbf4de3c5f5f312a80ce235efc6b7991"
     },
     "HnswAsymmetric_6b2ecd3af.zip": {
       "path": "compatibility/fixtures/hnswc/HnswAsymmetric_6b2ecd3af.zip",

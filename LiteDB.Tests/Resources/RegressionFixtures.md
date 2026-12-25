@@ -258,6 +258,37 @@ The current engine is expected to behave as follows:
 
 Consumer: `PrereleaseVectorFile_Tests`.
 
+### LegacyLogs_5_0_6_to_5_0_21.zip
+
+Written on 2026-12-25 (UTC) on Linux x64 with .NET 8.0.34 by `tools/LegacyLogFixtures`, which is built once per package:
+
+```sh
+for v in 5.0.6 5.0.9 5.0.12 5.0.17 5.0.21; do
+  dotnet run --project tools/LegacyLogFixtures -c Release -p:LiteDbVersion=$v -- /tmp/fixtures/LegacyLogs
+done
+```
+
+For each package there is a plain and an encrypted (`wal-secret`) pair, copied while the database was open. The content is
+`LiteDB.Tests/Utils/LegacyLogContent.cs`, which the generator and the tests share: `WriteBase` is checkpointed, everything
+in `WriteLog` is in the log only, and `WriteUncommitted` is a transaction that was open at the copy and has pages in the
+log. The generator fails unless the package itself reads `LegacyLogContent.Expected()` from a copy of the pair, twice.
+
+No byte was patched. One setting was: 5.x writes an open transaction to the log only after 1,000 pages, so the generator
+lowers the two limits in the package's memory by reflection before that last transaction, to keep the files small. The
+package's own code writes the pages.
+
+| Package | SHA-256 of the `.nupkg` | SHA-256 of `lib/netstandard2.0/LiteDB.dll` |
+| --- | --- | --- |
+| LiteDB 5.0.6 | `117391549c6132b1e2745e790c3b08f034b9a4a634587536275147bd16dc3ec1` | `136ddfc7b0d786c869458231f17b2b935d67f42291949e2df0b08f7f29d8ed75` |
+| LiteDB 5.0.9 | `a070629136807327b70f0dc66900e2ebc4f1ba9ccf39bbd8208ac7d07ad3768c` | `50da7a71860addd3f894d396d449e6063180311860db9b0475db51f6e47d5162` |
+| LiteDB 5.0.12 | `24b45f61d5ee3aadcd5d49d9cd14294c454ff8c0d46d5e9fcf57e22ad79fcaa1` | `65a1580c7b3220fb40df0fc55617c0fb6971297757e72d78d3cdd31b59a9a478` |
+| LiteDB 5.0.17 | `96d654cb17aa6935ffda9a5d50c4d3cd53b49e966e470e376e865950d003d088` | `93923d6a5437edd987f4a774e99631239716791ad2f56c96d06e67e2b68a147f` |
+| LiteDB 5.0.21 | `938a4f5f9d6a28383de8ccfcbdb8897e78432399215232cf38dbf147e03ec167` | `ae31ac6a93549217b9e8b81497d1ee831658ade6df9e1ee20f2838f22de5e218` |
+
+The current engine is expected to read `Expected()` on the first writable open and on every later one, in Direct and both
+Shared modes, also after a crash during that first open. Consumer: `LegacyLogFirstOpen_Tests`. It is retained because the
+other legacy logs come from 5.0.21 only and hold only inserts and updates of documents.
+
 ## Pinned bytes
 
 | Archive (SHA-256) | Entry | Bytes | SHA-256 |
@@ -275,6 +306,26 @@ Consumer: `PrereleaseVectorFile_Tests`.
 | `Vectors_6_0_0_prerelease_114.zip` `419ac1e867e8af98354f826137fa4dd7ee31df81ff5017b71f15600db745ffa1` | `vectors.db` | 90,112 | `538abeb144036eece8068af2543b0ee22140fcd17af53fc29d633d09afce4f5c` |
 | | `vectors-encrypted.db` | 98,304 | `605ec25fd7c257af74d2c9bd9de19e8b5d9441cf0a7fccbe7154608c94e6bcf2` |
 | | `vector-salvage.db` | 40,960 | `9dd0174b37712814fff89468b31c58cd64c61275b0581983c8bfba20da55d5e2` |
+| `LegacyLogs_5_0_6_to_5_0_21.zip` `7920535498253540f5ebae388ad3e7ddfbf4de3c5f5f312a80ce235efc6b7991` | `5.0.6-plain.db` | 172,032 | `13222782a3667709d731081eedf993df702b8ec1ef4877ed42fcbcc258a76305` |
+| | `5.0.6-plain-log.db` | 729,088 | `a3dc5e712473adc3c9768b1bed28d5c86458af68e592a81e6990ebd0c983998f` |
+| | `5.0.6-encrypted.db` | 180,224 | `d0f0fc53ab46102c7b08e127ad1cd147b689917092573db9aecd16f08296ea0a` |
+| | `5.0.6-encrypted-log.db` | 827,392 | `a85c54521e6103b65750b9252b39fb91e80c56ef67098e1dcaec898362d9b1cd` |
+| | `5.0.9-plain.db` | 172,032 | `3c82f68e966fa7b535ee159ea73e8f663fdbda2d89137100aea92a5df478d501` |
+| | `5.0.9-plain-log.db` | 819,200 | `95b5bc6095d153ba84a915218e574c821742d37d950f457585bb8781458ea0b2` |
+| | `5.0.9-encrypted.db` | 180,224 | `e7c10479807f46a8fac360fa1a6fb9d73ae44f15bc8cb1cf6c4f5e7952c88291` |
+| | `5.0.9-encrypted-log.db` | 819,200 | `30524a652e0ca3bb0f35c7cb9278901594c9f6721a683b5bc5d057843d78a05c` |
+| | `5.0.12-plain.db` | 172,032 | `5a303bab6d918f65b0edfb1af8805e31034575a77152a60530f574c849c92877` |
+| | `5.0.12-plain-log.db` | 811,008 | `84e3edd2dbd14a5f8782247c8a7486845efa22d075e4e74d547870d9d0cd5440` |
+| | `5.0.12-encrypted.db` | 180,224 | `4c79030865fbadfe21399bd642e685277304b01a337d8f43564d0cce0d070b3b` |
+| | `5.0.12-encrypted-log.db` | 819,200 | `39a9ec9f5db7123816ab1280db83a222259921a95555014a39995482a55d3677` |
+| | `5.0.17-plain.db` | 172,032 | `ef36638ef7db7f15a8c0c6bd18a5acc7d2bc5f54d31eebe507818244132fe584` |
+| | `5.0.17-plain-log.db` | 811,008 | `5b6407b51342f57568ceb5b83e53e6f982b3e251b151cfe658de2424331720f7` |
+| | `5.0.17-encrypted.db` | 180,224 | `2825f8637b9ad744d2d7888133131f583b53823586303f523918a0f46ace245f` |
+| | `5.0.17-encrypted-log.db` | 819,200 | `0dfd5e7092a9607507476fbe3cb0e453f566f0606909235206fceb0ca6d20591` |
+| | `5.0.21-plain.db` | 172,032 | `5781e93297817d1e3f09ee7f44254307bc5aad57acdddff8094e5d664653e655` |
+| | `5.0.21-plain-log.db` | 811,008 | `686393d1f8ac35f81c52b1a4bc6d6f13ca3b78258a05df05b7f0881d750db49f` |
+| | `5.0.21-encrypted.db` | 180,224 | `060b5d40cbeae2a37a2a58a5a346049ad67abaab3193fa9d76ccc9d1a21ac65c` |
+| | `5.0.21-encrypted-log.db` | 819,200 | `60d67ac44d4aea890c856f1c1f9018e8cd3a017365095913f6fe33064e11c8f8` |
 
 ## Provenance limits
 
