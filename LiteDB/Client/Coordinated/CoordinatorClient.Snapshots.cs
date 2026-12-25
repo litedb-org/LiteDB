@@ -284,10 +284,13 @@ namespace LiteDB.Client.Coordinated
                     if (opened) confirmed = answer.ContainsKey("held");
                 }
                 catch (Exception ex) when (IsPipeFailure(ex)) { }
-                if (!confirmed)
+                finally
                 {
-                    engine?.Dispose();
-                    lease?.Dispose();
+                    if (!confirmed)
+                    {
+                        engine?.Dispose();
+                        lease?.Dispose();
+                    }
                 }
             }
             if (!confirmed) return null;

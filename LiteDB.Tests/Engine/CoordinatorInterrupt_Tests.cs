@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Threading;
 using FluentAssertions;
 using LiteDB.Client.Coordinated;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
 using Xunit;
 
@@ -151,6 +152,94 @@ namespace LiteDB.Tests.Engine
             // An abandoned grant ends after ten seconds.
             clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8));
             docs.Count().Should().Be(2);
+            // A lease that is left behind keeps the log from being reclaimed: only the last read has one.
+            new SharedReaderRegistry(file.Filename).LiveVersions().Should().HaveCount(1);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void An_end_of_a_transaction_that_was_never_sent_can_be_repeated(bool commit)
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var docs = db.GetCollection("docs");
+            docs.Insert(Doc(1));
+            var roleLock = typeof(CoordinatedEngine).GetField("_roleLock", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(client);
+            using var begun = new ManualResetEventSlim();
+            using var locked = new ManualResetEventSlim();
+            Exception error = null;
+            var own = 0;
+            var ended = false;
+            var thread = new Thread(() =>
+            {
+                db.BeginTrans();
+                docs.Insert(Doc(2));
+                begun.Set();
+                locked.Wait();
+                Func<bool> end = () => commit ? db.Commit() : db.Rollback();
+                error = Record.Exception(() => end());
+                own = docs.Count();
+                ended = end();
+            }) { IsBackground = true };
+            thread.Start();
+            begun.Wait(TimeSpan.FromSeconds(60)).Should().BeTrue();
+            lock (roleLock)
+            {
+                locked.Set();
+                // It waits for this lock: the interrupt stays pending until it does.
+                Thread.Sleep(100);
+                thread.Interrupt();
+                Thread.Sleep(100);
+            }
+            thread.Join(TimeSpan.FromSeconds(60)).Should().BeTrue();
+
+            error.Should().BeOfType<ThreadInterruptedException>();
+            own.Should().Be(2);
+            ended.Should().BeTrue();
+            docs.Count().Should().Be(commit ? 2 : 1);
+        }
+
+        [Fact]
+        public void A_write_does_not_fail_while_an_interrupted_thread_gives_up_the_client()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var docs = db.GetCollection("docs");
+            docs.Insert(Doc(1));
+            using var disposing = new ManualResetEventSlim();
+            using var written = new ManualResetEventSlim();
+            Exception error = null;
+            var thread = new Thread(() => error = Record.Exception(() => docs.Insert(Source()))) { IsBackground = true };
+            try
+            {
+                thread.Start();
+                disposing.Wait(TimeSpan.FromSeconds(60)).Should().BeTrue();
+                docs.Insert(Doc(2));
+            }
+            finally { written.Set(); }
+            thread.Join(TimeSpan.FromSeconds(60)).Should().BeTrue();
+            error.Should().BeOfType<ThreadInterruptedException>();
+            docs.FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1, 2);
+
+            IEnumerable<BsonDocument> Source()
+            {
+                try
+                {
+                    Thread.CurrentThread.Interrupt();
+                    // The next wait for the coordinator is interrupted. The client is replaced once this source has ended.
+                    for (var id = 3; ; id++) yield return Doc(id);
+                }
+                finally
+                {
+                    disposing.Set();
+                    written.Wait(TimeSpan.FromSeconds(60));
+                }
+            }
         }
 
         private static BsonDocument Doc(int id) => new BsonDocument { ["_id"] = id };

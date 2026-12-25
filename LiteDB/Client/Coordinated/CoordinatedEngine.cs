@@ -155,6 +155,12 @@ namespace LiteDB.Engine
             while (true)
             {
                 var (host, client, generation) = this.Role();
+                if (client != null && client.IsLost)
+                {
+                    // Another thread is about to give it up. Nothing was sent yet, so the next one can run this.
+                    this.Lost(client);
+                    continue;
+                }
                 if (_transaction.Value != 0 && _transaction.Value != generation)
                 {
                     throw this.TransactionAborted();
@@ -255,8 +261,13 @@ namespace LiteDB.Engine
 
         private bool EndTransaction(string op, Func<LiteEngine, bool> local)
         {
-            var ended = true;
-            try { return this.Execute(local, c => c.Call(new BsonDocument { ["op"] = op }).AsBoolean, false, commits: op == "commit"); }
+            // An interrupt can come before anything is sent. Then the transaction is still open.
+            var ended = false;
+            try
+            {
+                return this.Execute(local, c => c.Call(new BsonDocument { ["op"] = op }).AsBoolean, false,
+                    commits: op == "commit", runsOn: _ => ended = true);
+            }
             catch (Exception ex) when (_streaming.Value != 0 || (ex as LiteException)?.ErrorCode == LiteException.TRANSACTION_IN_USE)
             {
                 // A document source can hide any error; see TransactionAborted.
