@@ -38,6 +38,19 @@ namespace LiteDB
 
         private BsonExpression BindCaptured(Expression node) => Bind(Capture(node), node);
 
+        /// <summary>
+        /// Whether a value is read from a captured object with members only: <c>filter == null || x.Id == filter.Id</c>.
+        /// A call of the application's own code that fails still ends the translation.
+        /// </summary>
+        private static bool IsMemberOfCaptured(MemberExpression node)
+        {
+            Expression target = node;
+
+            while (target is MemberExpression member) target = member.Expression;
+
+            return target == null || target is ConstantExpression;
+        }
+
         private BsonExpression Fail(FailedCapture failed)
         {
             // the next call may have a value, so this translation is not kept

@@ -47,6 +47,85 @@ namespace LiteDB.Tests.Issues
             reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
         }
 
+        /// <summary>A Dispose that begins during the checkpoint hides no commit that may be lost, and retries no failed sync.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Dispose_during_the_checkpoint(bool durable)
+        {
+            using var file = new SeededFile(null);
+            file.Seed();
+            using var engine = new LiteEngine(file.Settings(durable));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            using var closing = new ManualResetEventSlim();
+            State(engine).CloseBegun = closing.Set;
+            var checkpointing = false;
+            var hits = 0;
+            Thread close = null;
+            engine.CheckpointStage = stage => checkpointing = true;
+            using (new SyncErrno(path =>
+            {
+                if (!checkpointing || path != file.Log) return 0;
+                if (++hits > 1) return 0;
+                close = new Thread(() => Record.Exception(engine.Dispose));
+                close.Start();
+                closing.Wait(Bound).Should().BeTrue();
+                return 5;
+            }))
+            {
+                var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+                close.Join(Bound).Should().BeTrue();
+                if (durable) insert.Should().BeNull("the commit was synced before its checkpoint");
+                else insert.Should().BeAssignableTo<IOException>("no sync covered the commit before one failed");
+                hits.Should().Be(1, "the close does not sync the log again after a failed sync");
+            }
+            file.VerifyRows(1);
+        }
+
+        /// <summary>
+        /// The same for a failed write or sync of the data file. The commit is saved in the log and reported so; the
+        /// close leaves the log alone instead of copying it again through the handle that failed.
+        /// </summary>
+        [Theory]
+        [InlineData(null, "sync")]
+        [InlineData("secret", "sync")]
+        [InlineData("secret", "write")]
+        [InlineData("secret", "write-denied")]
+        public void Dispose_while_the_checkpoint_fails_in_the_data_file(string password, string failure)
+        {
+            using var file = new SeededFile(password);
+            file.Seed();
+            using var events = new CheckpointEvents(file.Filename);
+            using var engine = new LiteEngine(file.Settings(durable: true));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            using var closing = new ManualResetEventSlim();
+            State(engine).CloseBegun = closing.Set;
+            var checkpointing = false;
+            var uses = 0;
+            Thread close = null;
+            bool Fails()
+            {
+                if (!checkpointing || Interlocked.Increment(ref uses) > 1) return false;
+                close = new Thread(() => Record.Exception(engine.Dispose));
+                close.Start();
+                closing.Wait(Bound).Should().BeTrue();
+                return true;
+            }
+            engine.CheckpointStage = stage => checkpointing = true;
+            if (failure != "sync") engine.SimulateDataWriteFail = page =>
+            {
+                if (Fails()) throw failure == "write" ? new IOException("full") : new UnauthorizedAccessException("denied");
+            };
+            using (new SyncErrno(path => failure == "sync" && path == file.Filename && Fails() ? 5 : 0))
+            {
+                db.GetCollection("rows").Insert(Row(1));
+                close.Join(Bound).Should().BeTrue();
+                uses.Should().Be(1, "nothing goes through the failed handle again");
+                events.Messages.Should().ContainSingle();
+            }
+            file.VerifyRows(1);
+        }
+
         /// <summary>A log in memory goes with the engine, also when a Dispose closes it during the failed checkpoint.</summary>
         [Theory]
         [InlineData(false)]
@@ -60,6 +139,7 @@ namespace LiteDB.Tests.Issues
             db.GetCollection("rows").Insert(Row(1));
             using var closing = new ManualResetEventSlim();
             State(engine).CloseBegun = closing.Set;
+            using var answered = new ManualResetEventSlim();
             Thread close = null;
             engine.SimulateDataWriteFail = page =>
             {
@@ -69,10 +149,14 @@ namespace LiteDB.Tests.Issues
                     close.Start();
                     closing.Wait(Bound).Should().BeTrue();
                 }
+                // The close must not decide the answer of the insert by failing before it.
+                else if (Thread.CurrentThread == close) answered.Wait(Bound);
                 throw notSupported ? new NotSupportedException("full") : new IOException("full");
             };
-            Action insert = () => db.GetCollection("rows").Insert(Row(2));
-            insert.Should().Throw<Exception>().WithMessage("*full*");
+            var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(2)));
+            answered.Set();
+            insert.Should().NotBeNull();
+            insert.Message.Should().Contain("full");
             close.Join(Bound).Should().BeTrue();
             using var reopened = new LiteDatabase(new MemoryStream(data.ToArray()));
             reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);

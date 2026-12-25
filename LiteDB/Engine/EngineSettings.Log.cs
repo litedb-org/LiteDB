@@ -29,6 +29,11 @@ namespace LiteDB.Engine
             {
                 throw new PathTooLongException("The database '" + this.Filename + "' cannot be created: the name of its log file is too long.", ex);
             }
+            // .NET Framework: Windows does not find a path of 260 characters or more, though its directory is there.
+            catch (DirectoryNotFoundException ex) when (Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(this.Filename))))
+            {
+                throw new PathTooLongException("The database '" + this.Filename + "' cannot be created: the path of its log file is too long.", ex);
+            }
             catch (IOException) { } // no log yet
             catch (System.UnauthorizedAccessException) { } // the open reports it
         }

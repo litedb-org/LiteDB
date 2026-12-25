@@ -121,7 +121,7 @@ namespace LiteDB
                 if (binding == null) throw Unsupported(node, node.Member.Name);
                 return binding(new LinqBindingContext(this, node.Expression, new Expression[0]));
             }
-            if (!ParameterExpressionVisitor.Test(node)) return Bind(Evaluate(node), node);
+            if (!ParameterExpressionVisitor.Test(node)) return IsMemberOfCaptured(node) ? BindCaptured(node) : Bind(Evaluate(node), node);
             ValidateMemberOwner(node);
             if (node.Expression is ParameterExpression parameter)
             {

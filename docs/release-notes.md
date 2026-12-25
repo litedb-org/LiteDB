@@ -549,8 +549,8 @@ The same applies to a `double` passed as a parameter (`"$.price = @0", 19.99`), 
 `Query.EQ("price", 19.99)`, and to LINQ that casts between the types:
 `(double)x.Price == d` and `x.Price == (decimal)d` with `double d = 19.99` match no
 stored `19.99m`, because the cast is not applied in the query. Use a `decimal`
-variable: `x.Price == 19.99m`. Ranges are affected at the boundary: `price >= 19.99`
-does not return a stored `19.99m`. Whole numbers match across all numeric types.
+variable: `x.Price == 19.99m`. Ranges are affected at the boundary: `price >= 31.6`
+does not return a stored `31.6m`, because the double is slightly larger. Whole numbers match across all numeric types.
 
 Use one numeric type per field, or convert explicitly, when a field holds values of
 both types.
@@ -618,6 +618,16 @@ using (var database = new LiteDatabase(stream))
     // Use the database. It is disposed before the caller-owned stream.
 }
 ```
+
+## Changing documents while a query of the same transaction is open
+
+A transaction that has written to a collection reads its own changes there. Its loop over
+a query may now delete, update or replace any document of the collection, also one that the
+query has not reached. The query skips what is gone and returns every document that was not
+changed exactly once. In 5.0.21 this stopped the engine ("invalid segment position in index
+footer") or ended the loop early without an error. Whether a changed or new document ahead is
+returned depends on its place in the index. Dropping the index of an open query makes the
+next read of that query throw.
 
 ## Transaction and WAL cleanup
 
@@ -913,7 +923,7 @@ the next section; some of them break 5.0.21-compiled callers as well.
   rounds, as in 5.0.21.
 - **A captured value that cannot be computed fails the query only when a document needs
   it**, with `LiteException`: `to == null || x.At.Date <= to.Value.Date` works with a null
-  `to`. A plain call of your own code that throws, such as `x.Name == Normalize(name)`,
+  `to`, and so does `filter == null || x.Id == filter.Id` with a null `filter`. A plain call of your own code that throws, such as `x.Name == Normalize(name)`,
   still fails while the query is translated.
 - **Dates.** `x.At.Date <= utcValue.Date` compares calendar dates, as in 5.0.21, also in
   lists. A plain member is compared by the instant: outside UTC, `x.At >= utcValue.Date`

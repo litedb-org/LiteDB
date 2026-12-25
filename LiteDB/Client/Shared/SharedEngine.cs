@@ -92,7 +92,7 @@ namespace LiteDB
                 if (!_settings.SharedOneFile) SharedParticipantRegistry.ReleaseIdleBeforeExclusive(_settings);
 #endif
                 // Another connection of this process reads that way already: join it, and do not try to attach.
-                var protectedReads = this.MayReadProtected && NativeAdmission.HasProtectedReaders(_settings.Filename);
+                var protectedReads = this.MayReadProtected && (NativeAdmission.HasProtectedReaders(_settings.Filename) || this.WouldLockOutWriters());
                 if (!protectedReads && NativeAdmission.IsFile(_settings))
                 {
                     try { _settings.SharedAdmission = _admission = this.OpenAdmission(); }
@@ -184,7 +184,7 @@ namespace LiteDB
                 // A Dispose that did not see this write above may have detached the participant already.
                 if (writing && Volatile.Read(ref _disposed) != 0) throw RefusedAfterDispose();
                 RejectAbandonedTransaction();
-                if (writing) tookTurn = this.EnterMappedWriter(recoveredAbandonedOwner);
+                if (writing) tookTurn = this.EnterMappedWriter();
                 this.AtOwnershipStage("before-admission");
             }
             catch (Exception error) { this.GiveBack(tookTurn, error); throw; }

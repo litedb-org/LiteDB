@@ -23,9 +23,11 @@ namespace LiteDB.Engine
         {
             this.ValidatePublicDispatch();
             _state.Validate();
-            var context = new TransactionContext(this, (object)_host ?? _disk, _monitor.Owner);
+            // Read once: a Rebuild replaces it.
+            var monitor = _monitor;
+            var context = new TransactionContext(this, (object)_host ?? _disk, monitor.Owner);
             using var budget = new TransactionWaitBudget(HandleTimeout, WaitBudgetKey);
-            try { context.Transaction = _monitor.CreateTransaction(context.Lease); }
+            try { context.Transaction = monitor.CreateTransaction(context.Lease); }
             catch (Exception ex) when (_state.ClosedUnderCall(ex)) { throw LiteException.CallCutOff(ex); }
             context.Transaction.ExplicitTransaction = true;
             return context;
@@ -74,10 +76,11 @@ namespace LiteDB.Engine
 
         // Dispose drains this facade's executing handle calls. From inside one of them,
         // including a nested ordinary call (which masks the binding but keeps the frame),
-        // that drain would wait for its own caller forever.
+        // that drain would wait for its own caller forever. Another engine of the same owner, such as the
+        // read snapshot of a Shared connection whose reader ends here, has no such calls.
         private void RefuseDisposeInsideHandleCall()
         {
-            if (_monitor != null && TransactionContext.IsExecutingFacade(_monitor.Owner))
+            if (_monitor != null && TransactionContext.IsExecuting(this))
                 throw new InvalidOperationException("A Direct engine cannot be disposed from inside one of its own transaction handle operations.");
         }
     }

@@ -30,6 +30,51 @@ namespace LiteDB
 
                 _comparesWallClock = IsRowWallClock(item) || (ParameterExpressionVisitor.Test(items) && HasWallClockItems(items));
             }
+            else if (node.Object == null && node.Arguments.Count > 1 && node.Arguments.Last() is LambdaExpression lambda && HasWallClockItems(node.Arguments[0]))
+            {
+                // the items are translated before the lambda: `new[] { utc.Date }.Any(day => day == x.At.Date)`
+                NoteItem(node.Arguments[0], lambda);
+
+                var visitor = new ItemComparisonVisitor(this, lambda.Parameters[0]);
+
+                visitor.Visit(lambda.Body);
+                if (visitor.Found) _comparesWallClock = true;
+            }
+        }
+
+        /// <summary>
+        /// Finds a comparison of an item with another calendar date.
+        /// </summary>
+        private sealed class ItemComparisonVisitor : ExpressionVisitor
+        {
+            private readonly LinqExpressionTranslator _translator;
+            private readonly ParameterExpression _item;
+
+            internal bool Found { get; private set; }
+
+            internal ItemComparisonVisitor(LinqExpressionTranslator translator, ParameterExpression item)
+            {
+                _translator = translator;
+                _item = item;
+            }
+
+            protected override Expression VisitBinary(BinaryExpression node)
+            {
+                if (node.Type == typeof(bool)) Compare(node.Left, node.Right);
+
+                return base.VisitBinary(node);
+            }
+
+            protected override Expression VisitMethodCall(MethodCallExpression node)
+            {
+                if (node.Method.Name == nameof(DateTime.Equals) && node.Object != null && node.Arguments.Count == 1) Compare(node.Object, node.Arguments[0]);
+
+                return base.VisitMethodCall(node);
+            }
+
+            private void Compare(Expression left, Expression right) =>
+                Found |= _translator.IsWallClock(left) && _translator.IsWallClock(right) &&
+                    (LinqBindingContext.ContainsParameter(left, _item) || LinqBindingContext.ContainsParameter(right, _item));
         }
 
         // The parameters of lambdas over dates that start from a calendar date.

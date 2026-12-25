@@ -79,7 +79,7 @@ namespace LiteDB
                     {
                         try
                         {
-                            this.EnterMappedWriter(recoveredAbandonedOwner);
+                            this.EnterMappedWriter();
                             this.OpenEngine(recoveredAbandonedOwner, writing: true);
                         }
                         catch (Exception error) { this.GiveBack(true, error); throw; }
@@ -275,7 +275,8 @@ namespace LiteDB
                     if (buffered != null)
                     {
                         this.ProbeLeases(snapshot.ReadVersion);
-                        snapshot = this.ParkLingerSnapshot(snapshot);
+                        // Not a snapshot taken inside a writer tenure: its next commits would pass the parked one by.
+                        if (use == null) snapshot = this.ParkLingerSnapshot(snapshot);
                         return buffered;
                     }
                 }
