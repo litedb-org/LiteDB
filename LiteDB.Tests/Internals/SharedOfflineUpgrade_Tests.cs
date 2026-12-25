@@ -93,8 +93,9 @@ namespace LiteDB.Internals
             var settings = Settings;
             settings.ReadOnly = reason == "read-only";
             // Registered for this file only: the hook is process-wide and other classes run in parallel.
-            var unsupported = reason == "network" || reason == "unknown-volume"
-                ? AdmissionTestHooks.UnsupportedVolume(DatabaseFileIdentity.CanonicalPath(Filename)) : null;
+            var unsupported = reason == "network" ? AdmissionTestHooks.UnsupportedVolume(DatabaseFileIdentity.CanonicalPath(Filename))
+                : reason == "unknown-volume" ? AdmissionTestHooks.UnsupportedVolume(DatabaseFileIdentity.CanonicalPath(Filename), StorageClass.Unknown, "0x0")
+                : null;
             try
             {
                 Action open = () => { using var engine = new SharedEngine(settings); };

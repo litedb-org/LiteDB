@@ -26,10 +26,10 @@ namespace LiteDB.Tests.Engine
             using (var db = new LiteDatabase(Filename)) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
             var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
             using var handle = DatabaseFileIdentity.Open(canonical, true, false);
-            DatabaseVolumePolicy.IsNative(handle, canonical, allowFallback: false).Should().BeTrue();
+            DatabaseVolumePolicy.Classify(handle, canonical).Class.Should().Be(StorageClass.Native);
             // A path walk with GetVolumePathNameW allocated a 64 KiB buffer per open.
             var before = GC.GetAllocatedBytesForCurrentThread();
-            for (var i = 0; i < 20; i++) DatabaseVolumePolicy.IsNative(handle, canonical, allowFallback: false).Should().BeTrue();
+            for (var i = 0; i < 20; i++) DatabaseVolumePolicy.Classify(handle, canonical).Class.Should().Be(StorageClass.Native);
             (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(256 * 1024);
         }
 #endif

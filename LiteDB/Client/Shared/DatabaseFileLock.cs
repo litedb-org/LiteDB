@@ -35,14 +35,37 @@ namespace LiteDB.Client.Shared
         // openers share Admission with each other and probe only this byte (D-24); a writable
         // Direct opener holds Admission exclusively, which already refuses them.
         internal const long SharedParticipant = Admission + 5;
-        private readonly SafeFileHandle _handle;
+        // Taken exclusively for a moment by a writable Shared admission's enforcement probe
+        // (TrialRefused), which holds no exclusive byte of its own to test against.
+        internal const long EnforcementProbe = Admission + 6;
+        private SafeFileHandle _handle;
         private readonly SafeFileHandle _lockHandle;
-        internal string Identity { get; }
+        internal string Identity { get; private set; }
+        /// <summary>
+        /// Darwin's lock file name: the file identity; on macOS FAT and exFAT the directory's one lock file
+        /// (<see cref="DatabaseLockFile.Folder"/>) for a database admission, and the hashed path
+        /// (<see cref="DatabaseLockFile.PathKey"/>) for any other file (Shared coordination files).
+        /// </summary>
+        internal string LockKey { get; }
+        /// <summary>
+        /// D-33: a database admission on macOS FAT or exFAT (<c>msdos</c>, <c>exfat</c>), whose file IDs are not
+        /// stable. Its locks are on the directory's lock file, shared by every database in the directory: one
+        /// writer per folder. In this process it is keyed by <see cref="StoredPath"/>.
+        /// </summary>
+        internal bool FolderKeyed { get; }
+        /// <summary>For <see cref="FolderKeyed"/>: the path as the volume stores it (realpath after the open).</summary>
+        internal string StoredPath { get; }
         internal string Path { get; }
         internal bool ReadOnly { get; }
+        /// <summary>The qualified volume; null when the caller skipped qualification.</summary>
+        internal StorageVolume Volume { get; }
 
+        // volume: the volume the caller already qualified (a created file's directory); otherwise qualify
+        // classifies the opened file and refuses storage that is not native.
+        // admission: the database file's own admission (NativeAdmission and its probes); on macOS FAT and exFAT it
+        // takes the directory's lock file, and any other file (Shared coordination files) its hashed path.
         internal DatabaseFileLock(string filename, bool readOnly, bool create, string canonicalPath = null, bool qualify = true, bool readOnlyFallback = false,
-            bool createLockFile = true)
+            bool createLockFile = true, StorageVolume volume = null, bool admission = false)
         {
             _handle = DatabaseFileIdentity.Open(filename, readOnly, create);
             ReadOnly = readOnly;
@@ -50,8 +73,16 @@ namespace LiteDB.Client.Shared
             {
                 Identity = DatabaseFileIdentity.Read(_handle);
                 Path = canonicalPath ?? DatabaseFileIdentity.CanonicalPath(filename);
-                if (qualify) DatabaseVolumePolicy.IsNative(_handle, Path, allowFallback: false);
-                try { _lockHandle = Darwin ? DatabaseLockFile.Open(Path, Identity, readOnly, createLockFile) : _handle; }
+                Volume = volume ?? (qualify ? DatabaseVolumePolicy.Qualify(_handle, Path) : null);
+                // macOS FAT and exFAT IDs are not stable: an empty file has a provisional one, and on macOS 15 a
+                // file with data can keep it for a while and change it while it is open. No lock file is named by it.
+                var unstable = Darwin && DatabaseVolumePolicy.DarwinUnstableIdentity(_handle);
+                FolderKeyed = unstable && admission;
+                if (FolderKeyed) StoredPath = DatabaseFileIdentity.CanonicalPath(Path);
+                // Coordination files are named after the database's one canonical path (DatabasePathLock refuses
+                // a second spelling), and only the one Shared database of the directory has them.
+                LockKey = FolderKeyed ? DatabaseLockFile.Folder : unstable ? DatabaseLockFile.PathKey(Path) : Identity;
+                try { _lockHandle = Darwin ? this.OpenLockFile(readOnly, createLockFile) : _handle; }
                 catch (Exception error) when (Darwin && readOnlyFallback &&
                     DatabaseLockFile.IsPermissionFailure(error) && DatabaseLockFile.IsImmutable(_handle))
                 {
@@ -62,6 +93,84 @@ namespace LiteDB.Client.Shared
                 }
             }
             catch { _handle.Dispose(); throw; }
+        }
+
+        private SafeFileHandle OpenLockFile(bool readOnly, bool create)
+        {
+            // D-33: a read-only admission's description of the directory's lock file can later hold a writer of another
+            // database of the directory (NativeAdmission.Join takes the write lock on it): open it for writing where
+            // the directory allows it.
+            if (FolderKeyed && readOnly)
+            {
+                try { return DatabaseLockFile.Open(Path, LockKey, false, create); }
+                catch (Exception error) when (DatabaseLockFile.IsPermissionFailure(error)) { }
+            }
+            return DatabaseLockFile.Open(Path, LockKey, readOnly, create);
+        }
+
+        /// <summary>D-33: this admission's database file is the one <paramref name="held"/> has open (<see cref="SameFile"/>).</summary>
+        internal bool SameDatabase(DatabaseFileLock held) => SameFile(_handle, held._handle);
+
+        /// <summary>
+        /// D-33: this admission's lock file is the one <paramref name="held"/> has open and locked. The lock must also
+        /// show through this description: two empty lock files, one of them deleted, could have one name and one ID.
+        /// </summary>
+        internal bool SameLockFile(DatabaseFileLock held) => SameFile(_lockHandle, held._lockHandle) && this.Conflicts(Admission);
+
+        /// <summary>
+        /// Whether two open descriptors on macOS FAT or exFAT are one file: one current path and one file ID. Neither is
+        /// enough alone. A file that was deleted, or replaced by a rename, while open keeps its last path, so the file now
+        /// at that path has the same one. An ID is not stable, but at one moment both descriptors of a file report the
+        /// same one. Path and ID can change between the two reads (a rename, a first cluster): then they are read again.
+        /// </summary>
+        private static bool SameFile(SafeFileHandle opened, SafeFileHandle held)
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                var file = PathAndIdentity(opened);
+                string other;
+                try { other = PathAndIdentity(held); }
+                catch (IOException) { return false; } // no path or no link any more: not a file just opened by its path
+                if (file == other) return true;
+                if (attempt == 4 || file == PathAndIdentity(opened)) return false;
+            }
+        }
+
+        private static string PathAndIdentity(SafeFileHandle handle) => CurrentPath(handle) + "\0" + DatabaseFileIdentity.Read(handle);
+
+        // The path of an open file as the volume stores it (Darwin F_GETPATH): after a rename while open, the new name;
+        // after a delete or a replacement, the last one.
+        private static string CurrentPath(SafeFileHandle handle)
+        {
+            var buffer = new byte[1024]; // MAXPATHLEN
+            int result;
+            do result = DatabaseUnixNative.Api.PathDarwin(handle, 50, buffer); // F_GETPATH
+            while (result < 0 && Marshal.GetLastWin32Error() == 4);
+            if (result < 0) throw Error("fcntl F_GETPATH");
+            var length = Array.IndexOf(buffer, (byte)0);
+            return System.Text.Encoding.UTF8.GetString(buffer, 0, length < 0 ? buffer.Length : length);
+        }
+
+        /// <summary>A read-only fallback that holds its locks on the data descriptor itself, not on a lock file.</summary>
+        internal bool LocksDataFile => _lockHandle == _handle;
+
+        /// <summary>
+        /// D-33: a replacement installed at a <see cref="FolderKeyed"/> admission's path. The directory's lock file
+        /// keeps every lock; only the data descriptor (and its identity) moves to the installed file.
+        /// </summary>
+        internal void AdoptData(DatabaseFileLock replacement)
+        {
+            // A read-only fallback holds its locks on the data descriptor itself: it keeps it (and is never rebuilt).
+            if (_lockHandle == _handle)
+            {
+                replacement.Dispose();
+                return;
+            }
+            var previous = _handle;
+            _handle = replacement._handle;
+            Identity = replacement.Identity;
+            replacement._handle = previous;
+            replacement.Dispose();
         }
 
         internal void Admit(bool shared)
@@ -196,6 +305,35 @@ namespace LiteDB.Client.Shared
 #endif
         }
 
+        /// <summary>
+        /// Whether this admission is enforced against <paramref name="probe"/>, a fresh open file description
+        /// of the same file: a non-blocking trial lock through it must be refused. F_OFD_GETLK alone can report a
+        /// conflict on storage that still grants the lock (a lock-forwarding FUSE mount merges both owners).
+        /// Windows probes by taking the range already (<see cref="Conflicts"/>). A read-only admission holds no
+        /// exclusive byte and cannot take one, so it keeps the GETLK probe; a writer's own probe tests the storage.
+        /// </summary>
+        internal bool TrialRefused(DatabaseFileLock probe, bool exclusiveAdmission)
+        {
+#if DEBUG || TESTING
+            if (DatabaseFileIdentity.IgnoredLocks?.Invoke(Path) == true) return false;
+#endif
+            if (DatabaseFileIdentity.Windows) return true;
+            if (exclusiveAdmission) return !probe.TryLockOnce(Admission);
+            if (ReadOnly) return true;
+            // Another admission's probe holds the byte: the storage refused this one, which is enforcement.
+            if (!this.TryLock(EnforcementProbe, exclusive: true)) return true;
+            try { return !probe.TryLockOnce(EnforcementProbe); }
+            finally { this.Unlock(EnforcementProbe); }
+        }
+
+        // A shared trial lock that is released again at once; false when it was refused.
+        private bool TryLockOnce(long offset)
+        {
+            if (!this.TryLock(offset, exclusive: false)) return false;
+            this.Unlock(offset);
+            return true;
+        }
+
         // Only documented lock conflicts mean busy. Other errors must propagate;
         // callers must never infer death from access, unsupported-kernel or I/O errors.
         internal bool TryLock(long offset, bool exclusive)
@@ -251,9 +389,22 @@ namespace LiteDB.Client.Shared
             if (operation == "LockFileEx" ? code == 33 : operation == "fcntl OFD lock" && (code == (Darwin ? 35 : 11) || code == 13))
                 return new AdmissionConflictException(operation + " was refused (native error " + code + "): another opener holds an incompatible lock.",
                     DatabaseFileIdentity.Windows ? unchecked((int)0x80070000) | code : unchecked((int)0x80131620));
-            return new IOException(operation + " failed (native error " + code + "). " +
+            var error = new IOException(operation + " failed (native error " + code + "). " +
                 "Database admission requires working OS locks on a supported local filesystem.",
                 DatabaseFileIdentity.Windows ? unchecked((int)0x80070000) | code : unchecked((int)0x80131620));
+            error.Data[SharedLockFile.ErrnoKey] = code;
+            return error;
+        }
+
+        /// <summary>A lock call the file system does not support: ENOLCK, EINVAL, ENOSYS, EOPNOTSUPP/ENOTSUP
+        /// (Windows: ERROR_NOT_SUPPORTED, ERROR_INVALID_FUNCTION).</summary>
+        internal static bool LocksUnsupported(IOException error)
+        {
+            if (!(error.Data[SharedLockFile.ErrnoKey] is int code) || error is AdmissionConflictException) return false;
+            if (DatabaseFileIdentity.Windows) return code == 50 || code == 1;
+            // ENOLCK, ENOSYS, EOPNOTSUPP/ENOTSUP. Not EINVAL: it also means a kernel without OFD locks or a bad call.
+            return Darwin ? code == 77 || code == 78 || code == 45 || code == 102
+                : code == 37 || code == 38 || code == 95;
         }
 
         // A lock conflict, with the HResult a refused native lock has on this platform.
@@ -278,12 +429,19 @@ namespace LiteDB.Client.Shared
             }
         }
 
-        [StructLayout(LayoutKind.Sequential)]
+        // struct flock64 of the kernel's include/uapi/asm-generic/fcntl.h (short l_type, short l_whence,
+        // __kernel_loff_t l_start, l_len, __kernel_pid_t l_pid), which glibc's struct flock64 and musl's
+        // struct flock (always 64-bit off_t) repeat. x86-64, arm64 and 32-bit ARM EABI all align long long
+        // to 8: l_start 8, l_len 16, l_pid 24, sizeof 32. Explicit offsets keep that layout on a 32-bit
+        // runtime too; i386 aligns long long to 4 and is not a supported ABI.
+        [StructLayout(LayoutKind.Explicit, Size = 32)]
         internal struct LinuxFlock
         {
-            internal short Type, Whence;
-            internal long Start, Length;
-            internal int Pid;
+            [FieldOffset(0)] internal short Type;
+            [FieldOffset(2)] internal short Whence;
+            [FieldOffset(8)] internal long Start;
+            [FieldOffset(16)] internal long Length;
+            [FieldOffset(24)] internal int Pid;
         }
 
         [StructLayout(LayoutKind.Sequential)]

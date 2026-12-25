@@ -1,31 +1,73 @@
 using System;
 using System.Collections.Concurrent;
+using System.Linq;
 using LiteDB.Client.Shared;
 
 namespace LiteDB.Tests
 {
     /// <summary>
-    /// Marks paths as unqualified storage or an unsupported platform for native admission
-    /// (DatabaseFileIdentity.UnsupportedVolume / UnsupportedPlatform). The hooks are process-wide
+    /// Forces the storage class of paths, an unsupported platform, or ignored locks for native admission
+    /// (DatabaseFileIdentity.ForcedVolume / UnsupportedPlatform / IgnoredLocks). The hooks are process-wide
     /// statics: tests in parallel classes register their own paths here instead of replacing
-    /// another test's delegate.
+    /// another test's delegate. LITEDB_TEST_STORAGE_CLASS still forces every other path.
     /// </summary>
     internal static class AdmissionTestHooks
     {
         private static readonly ConcurrentDictionary<string, int> Volumes = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        private static readonly ConcurrentDictionary<string, StorageVolume> Classes = new ConcurrentDictionary<string, StorageVolume>(StringComparer.Ordinal);
         private static readonly ConcurrentDictionary<string, int> Platforms = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        private static readonly ConcurrentDictionary<string, int> Ignored = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        private static readonly ConcurrentDictionary<string, int> Directories = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        private static readonly ConcurrentDictionary<string, StorageVolume> DirectoryClasses = new ConcurrentDictionary<string, StorageVolume>(StringComparer.Ordinal);
 
         static AdmissionTestHooks()
         {
-            DatabaseFileIdentity.UnsupportedVolume = path => Volumes.ContainsKey(path);
-            DatabaseFileIdentity.UnsupportedPlatform = path => Platforms.ContainsKey(path);
+            var environment = DatabaseFileIdentity.ForcedVolume;
+            DatabaseFileIdentity.ForcedVolume = path => Volumes.ContainsKey(path) && Classes.TryGetValue(path, out var volume)
+                ? volume : Under(path) ?? environment?.Invoke(path);
+            DatabaseFileIdentity.UnsupportedPlatform = path => Platforms.ContainsKey(path) ||
+                Platforms.Keys.Any(database => SameDirectory(database, path));
+            DatabaseFileIdentity.IgnoredLocks = path => Ignored.ContainsKey(path);
         }
 
-        /// <summary>Volume qualification is asked with the canonical path.</summary>
-        internal static IDisposable UnsupportedVolume(string canonicalPath) => Register(Volumes, canonicalPath);
+        /// <summary>Volume classification is asked with the canonical path (or the database path of a missing file).
+        /// The default is network storage, the most common unqualified storage.</summary>
+        internal static IDisposable UnsupportedVolume(string canonicalPath, StorageClass storageClass = StorageClass.Network, string fileSystem = "nfs4") =>
+            Volume(canonicalPath, storageClass, fileSystem);
 
-        /// <summary>Platform qualification is asked with the full path.</summary>
+        /// <summary>Forces any class, also <see cref="StorageClass.Native"/> for storage that is not.</summary>
+        internal static IDisposable Volume(string canonicalPath, StorageClass storageClass, string fileSystem)
+        {
+            Classes[canonicalPath] = new StorageVolume(storageClass, fileSystem);
+            return Register(Volumes, canonicalPath);
+        }
+
+        /// <summary>Forces the class of every path in <paramref name="directory"/> (the database, its rebuild
+        /// candidate and its WAL), for example a FAT volume whose file IDs a rename changes.</summary>
+        internal static IDisposable VolumeUnder(string directory, StorageClass storageClass, string fileSystem)
+        {
+            var prefix = directory.TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+            DirectoryClasses[prefix] = new StorageVolume(storageClass, fileSystem);
+            return Register(Directories, prefix);
+        }
+
+        private static StorageVolume Under(string path)
+        {
+            foreach (var prefix in Directories.Keys)
+                if (path.StartsWith(prefix, StringComparison.Ordinal) && DirectoryClasses.TryGetValue(prefix, out var volume)) return volume;
+            return null;
+        }
+
+        /// <summary>The trial lock of the enforcement probe succeeds, as on a lock-forwarding FUSE mount.</summary>
+        internal static IDisposable IgnoredLocks(string canonicalPath) => Register(Ignored, canonicalPath);
+
+        /// <summary>Platform qualification is asked with the full path. A real platform without the ABI has it for
+        /// every file, so the hook covers every file in the database's directory too: its rebuild candidate,
+        /// WAL and path fence take the route they take there.</summary>
         internal static IDisposable UnsupportedPlatform(string fullPath) => Register(Platforms, fullPath);
+
+        private static bool SameDirectory(string database, string path) =>
+            string.Equals(System.IO.Path.GetDirectoryName(database), System.IO.Path.GetDirectoryName(path), StringComparison.Ordinal);
 
         private static IDisposable Register(ConcurrentDictionary<string, int> paths, string path)
         {

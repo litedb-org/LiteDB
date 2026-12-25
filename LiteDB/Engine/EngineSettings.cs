@@ -95,6 +95,37 @@ namespace LiteDB.Engine
         // NativeAdmissionOff: why the file is open without it (D-23); null otherwise.
         internal bool NativeAdmitted { get; set; }
         internal string NativeAdmissionOff { get; set; }
+        // The rebuild's temporary copy: it takes the database's admission route, but the database already
+        // reported it, so it writes no warning of its own.
+        internal bool RebuildCandidate { get; set; }
+
+        /// <summary>
+        /// How a file database is admitted on storage that cannot hold native admission: network, virtual or
+        /// unknown storage is refused by default (<see cref="AdmissionMode.Native"/>).
+        /// <see cref="AdmissionMode.UnsafeSharedStorage"/> opens it without cross-process locking, as LiteDB 5 did.
+        /// See docs/storage-support.md. (default: Native)
+        /// </summary>
+        public AdmissionMode Admission
+        {
+            get
+            {
+#if TESTING
+                if (!_admission.HasValue && TestDefaultAdmission.HasValue) return TestDefaultAdmission.Value;
+#endif
+                return _admission ?? AdmissionMode.Native;
+            }
+            set => _admission = value;
+        }
+
+        private AdmissionMode? _admission;
+
+#if TESTING
+        /// <summary>Test builds only: the admission mode of settings that did not choose one
+        /// (LITEDB_TEST_ADMISSION=unsafe-shared-storage), so admission suites can run under the opt-in.</summary>
+        internal static AdmissionMode? TestDefaultAdmission =
+            Environment.GetEnvironmentVariable("LITEDB_TEST_ADMISSION") == "unsafe-shared-storage" ? AdmissionMode.UnsafeSharedStorage : (AdmissionMode?)null;
+#endif
+
         internal EngineSettings Clone() => (EngineSettings)this.MemberwiseClone();
 
         /// <summary>Use one-file Shared coordination on qualified platforms by default.
@@ -287,7 +318,9 @@ namespace LiteDB.Engine
             var mode = this.CheckpointSyncs;
             var experimental = this.CheckpointSyncsExperimental;
 #if TESTING
-            if (!_checkpointSyncs.HasValue && TestDefaultCheckpointSyncs.HasValue)
+            // The hook replaces only the default, which stays 4 where the experimental modes are refused.
+            if (!_checkpointSyncs.HasValue && TestDefaultCheckpointSyncs.HasValue &&
+                !LiteDB.Client.Shared.NativeAdmission.WithoutOrderingGuarantee(this.NativeAdmissionOff))
             {
                 mode = TestDefaultCheckpointSyncs.Value;
                 experimental = TestCheckpointSyncsExperimental;
@@ -295,8 +328,15 @@ namespace LiteDB.Engine
 #endif
             if (mode != 4 && !experimental) throw CheckpointSyncsExperimentalRequired(mode, nameof(CheckpointSyncsExperimental));
             if (mode == 1 && this.SharedMode) throw SharedCheckpointSyncsRefused();
+            if (mode != 4 && LiteDB.Client.Shared.NativeAdmission.WithoutOrderingGuarantee(this.NativeAdmissionOff))
+                throw UnsafeStorageCheckpointSyncsRefused(mode);
             return mode;
         }
+
+        internal static NotSupportedException UnsafeStorageCheckpointSyncsRefused(int mode) => new NotSupportedException(
+            $"Checkpoint Syncs={mode} is not supported on storage opened with Admission=unsafe-shared-storage, or on storage " +
+            "that could not be classified: the experimental modes rely on write ordering that network and virtual storage " +
+            "does not guarantee. Use 4.");
 
         /// <summary>The refusal of mode 2 or 1 without the experimental opt-in (D-03).</summary>
         internal static ArgumentException CheckpointSyncsExperimentalRequired(int mode, string parameter) => new ArgumentException(

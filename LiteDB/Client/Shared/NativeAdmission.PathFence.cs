@@ -124,9 +124,9 @@ namespace LiteDB.Client.Shared
         //   create neither the database nor a replacement there, which is what the fence's cross-process
         //   half orders, so it keeps the fence it had before the lock file existed (an explicit checkpoint
         //   of an existing WAL still works); a read-only open also when only the lock file cannot be made;
-        // - any other failure on unqualified storage (network, FUSE, a file system outside the allow-list):
-        //   D-23 does not refuse a Direct open because of the file system, and such storage has no native
-        //   admission for the fence to agree with.
+        // - any other failure on storage that cannot hold native admission (network, virtual, unknown): an
+        //   open there is refused, or opted in (D-23), and such storage has no native admission for the fence
+        //   to agree with.
         // A holder in another process is never a fallback: it refuses as busy.
         private static SharedLockFile EnterPathLock(string canonical, TimeSpan timeout, bool readOnly)
         {
@@ -172,10 +172,8 @@ namespace LiteDB.Client.Shared
             try
             {
                 using var directory = DatabaseFileIdentity.OpenDirectory(Path.GetDirectoryName(canonical));
-                DatabaseVolumePolicy.IsNative(directory, canonical, allowFallback: false);
-                return false;
+                return DatabaseVolumePolicy.Classify(directory, canonical).Class != StorageClass.Native;
             }
-            catch (UnqualifiedStorageException) { return true; }
             catch (Exception) { return false; }
         }
 

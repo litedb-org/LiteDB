@@ -50,6 +50,11 @@ namespace LiteDB.Client.Shared
             [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
             internal static extern int LockDarwinArm64(SafeFileHandle handle, int command,
                 long x2, long x3, long x4, long x5, long x6, long x7, ref DarwinFlock value);
+            [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+            internal static extern int PathDarwin(SafeFileHandle handle, int command, [Out] byte[] path);
+            [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+            internal static extern int PathDarwinArm64(SafeFileHandle handle, int command,
+                long x2, long x3, long x4, long x5, long x6, long x7, [Out] byte[] path);
         }
 
         internal static class Glibc
@@ -82,6 +87,18 @@ namespace LiteDB.Client.Shared
             internal static extern int LegacyStat(int version, SafeFileHandle handle, [Out] byte[] data);
             [DllImport("libc.so.6", EntryPoint = "fcntl", SetLastError = true)]
             internal static extern int LockLinux(SafeFileHandle handle, int command, ref LinuxFlock value);
+            // 32-bit ARM large-file entry points (see DatabaseUnixNative.ResolveArm32).
+            [DllImport("libc.so.6", EntryPoint = "fstat64", SetLastError = true)]
+            internal static extern int Stat64(SafeFileHandle handle, [Out] byte[] data);
+            [DllImport("libc.so.6", EntryPoint = "__fxstat64", SetLastError = true)]
+            internal static extern int LegacyStat64(int version, SafeFileHandle handle, [Out] byte[] data);
+            [DllImport("libc.so.6", EntryPoint = "fstatfs64", SetLastError = true)]
+            internal static extern int FileSystemStat64(SafeFileHandle handle, [Out] byte[] data);
+            [DllImport("libc.so.6", EntryPoint = "fcntl64", SetLastError = true)]
+            internal static extern int LockLinux64(SafeFileHandle handle, int command, ref LinuxFlock value);
+            // Only glibc exports it; musl's loader also answers to libc.so.6 (glibc-compatible soname).
+            [DllImport("libc.so.6", EntryPoint = "gnu_get_libc_version")]
+            internal static extern IntPtr Version();
         }
 
         internal static class System
@@ -116,6 +133,11 @@ namespace LiteDB.Client.Shared
             [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fcntl", SetLastError = true)]
             internal static extern int LockDarwinArm64(SafeFileHandle handle, int command,
                 long x2, long x3, long x4, long x5, long x6, long x7, ref DarwinFlock value);
+            [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fcntl", SetLastError = true)]
+            internal static extern int PathDarwin(SafeFileHandle handle, int command, [Out] byte[] path);
+            [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fcntl", SetLastError = true)]
+            internal static extern int PathDarwinArm64(SafeFileHandle handle, int command,
+                long x2, long x3, long x4, long x5, long x6, long x7, [Out] byte[] path);
         }
 
         internal static class MuslX64
@@ -181,6 +203,5 @@ namespace LiteDB.Client.Shared
             [DllImport("libc.musl-aarch64.so.1", EntryPoint = "fcntl", SetLastError = true)]
             internal static extern int LockLinux(SafeFileHandle handle, int command, ref LinuxFlock value);
         }
-
     }
 }

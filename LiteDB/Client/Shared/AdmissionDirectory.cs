@@ -173,9 +173,7 @@ namespace LiteDB.Client.Shared
         {
             var stat = new byte[256];
             if (DatabaseUnixNative.Stat(handle, stat) != 0) throw DatabaseFileLock.Error("Admission directory fstat");
-            if (Darwin) return BitConverter.ToUInt16(stat, 4);
-            return (int)BitConverter.ToUInt32(stat, RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ||
-                RuntimeInformation.ProcessArchitecture == Architecture.Arm ? 16 : 24);
+            return DatabaseUnixNative.StatMode(stat);
         }
 
         /// <summary>Hard links of an open file.</summary>
@@ -183,9 +181,7 @@ namespace LiteDB.Client.Shared
         {
             var stat = new byte[256];
             if (DatabaseUnixNative.Stat(handle, stat) != 0) throw DatabaseFileLock.Error("Admission lock file fstat");
-            if (Darwin) return BitConverter.ToUInt16(stat, 6);
-            return RuntimeInformation.ProcessArchitecture == Architecture.Arm64 || RuntimeInformation.ProcessArchitecture == Architecture.Arm
-                ? BitConverter.ToUInt32(stat, 20) : BitConverter.ToUInt64(stat, 16);
+            return DatabaseUnixNative.StatLinks(stat);
         }
     }
 }

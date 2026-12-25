@@ -245,8 +245,9 @@ namespace LiteDB.Tests.Engine
             create.Should().Throw<IOException>("qualified storage refuses a fence it cannot take")
                 .Which.Message.Should().Contain("must be a real directory");
 
+            // D-23: such storage opens only with the opt-in, and then without the fence's lock file.
             using (AdmissionTestHooks.UnsupportedVolume(DatabaseFileIdentity.CanonicalPath(this.Filename)))
-            using (var db = this.Open(ConnectionType.Direct))
+            using (var db = new LiteDatabase(new ConnectionString { Filename = this.Filename, Admission = AdmissionMode.UnsafeSharedStorage }))
             {
                 db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
                 db.Checkpoint();

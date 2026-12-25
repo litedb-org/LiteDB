@@ -42,12 +42,15 @@ namespace LiteDB.Client.Direct
             _admission = admission;
             _registryKey = admission.RegistryKey;
             Settings.BypassDirectHost = true;
-            Settings.NativeAdmitted = true;
+            // An unlocked entry (D-23) still shares this host; $database reports why it holds no native admission.
+            Settings.NativeAdmitted = !admission.Unlocked;
+            Settings.NativeAdmissionOff = admission.OffReason;
             Engine = new LiteEngine(Settings);
         }
 
-        private static NativeAdmission OpenAdmission(EngineSettings settings, bool create)
+        private static NativeAdmission OpenAdmission(EngineSettings settings, bool create, string platform)
         {
+            if (platform != null) return NativeAdmission.OpenPlatformUnlocked(settings, platform);
 #if NET8_0_OR_GREATER
             return Shared.SharedExclusiveRequest.Run(settings, _ => NativeAdmission.Open(settings, shared: false, normalized: true, create: create, allowUnqualified: true));
 #else
@@ -56,27 +59,47 @@ namespace LiteDB.Client.Direct
         }
 
         /// <summary>
-        /// Attaches to this process's host for the file, or creates it. Null when the file's storage
-        /// is not qualified for native admission: the caller opens without a host (D-23).
+        /// Attaches to this process's host for the file, or creates it. Every file database gets a host, also
+        /// without native admission (opted-in storage, a platform without the native lock ABI; D-23): facades of
+        /// this process then still share one storage core, transaction monitor and commit group.
         /// </summary>
         internal static DirectProcessHost Attach(EngineSettings settings)
         {
 #if DEBUG || TESTING
             OwnershipAssertions.RequireNotHeld(Gate, "Path admission must precede the host registry.");
 #endif
-            NativeAdmission.Normalize(settings);
+            var platform = NativeAdmission.PlatformFailure(settings.Filename);
+            IDisposable path = null;
+            if (platform != null)
+            {
+                // No native call: the full path keys the host, and no path fence can be taken.
+                settings.Filename = Path.GetFullPath(settings.Filename);
+                platform = NativeAdmission.RequirePlatformStorage(settings, platform);
+            }
+            else
+            {
+                NativeAdmission.Normalize(settings);
 #if NET8_0_OR_GREATER
-            // Wait for this process's idle Shared close before any gate or path mutex.
-            Shared.SharedParticipantRegistry.ReleaseIdleBeforeExclusive(settings);
+                // Wait for this process's idle Shared close before any gate or path mutex.
+                Shared.SharedParticipantRegistry.ReleaseIdleBeforeExclusive(settings);
 #endif
-            // Existing files are fenced by native admission. Only creation needs
-            // the path mutex, acquired BEFORE local gates (replacement uses that order).
-            using var path = File.Exists(settings.Filename) ? null : NativeAdmission.EnterPath(settings.Filename);
+                // Existing files are fenced by native admission. Only creation needs the path mutex,
+                // acquired BEFORE local gates (replacement uses that order). Refused storage creates nothing.
+                if (!File.Exists(settings.Filename))
+                {
+                    NativeAdmission.QualifyCreation(settings);
+                    path = NativeAdmission.EnterPath(settings.Filename);
+                }
+            }
+            using (path) return Attach(settings, platform, create: path != null);
+        }
+
+        private static DirectProcessHost Attach(EngineSettings settings, string platform, bool create)
+        {
             // The first admission is taken before the registry gate: when another process refuses it and
             // only lingers on the database (Shared linger), the exclusive request waits for it to leave,
             // bounded, and must not hold the process-wide host registry while it does.
-            NativeAdmission first = OpenAdmission(settings, create: path != null);
-            if (first == null) return null;
+            NativeAdmission first = OpenAdmission(settings, create, platform);
             while (true)
             {
                 DirectProcessHost waiting = null;
@@ -84,9 +107,9 @@ namespace LiteDB.Client.Direct
                 NativeAdmission.Entry openingKey = null;
                 lock (Gate)
                 {
-                    admission = first ?? NativeAdmission.Open(settings, shared: false, normalized: true, create: path != null, allowUnqualified: true);
+                    admission = first ?? (platform != null ? NativeAdmission.OpenPlatformUnlocked(settings, platform)
+                        : NativeAdmission.Open(settings, shared: false, normalized: true, create: create, allowUnqualified: true));
                     first = null;
-                    if (admission == null) return null;
                     try
                     {
                         if (Hosts.TryGetValue(admission.RegistryKey, out var host))
@@ -338,7 +361,7 @@ namespace LiteDB.Client.Direct
             OwnershipAssertions.RequireNotHeld(Gate, "Maintenance path admission must precede the host registry.");
             OwnershipAssertions.RequireNotHeld(_lifecycle, "Maintenance path admission must precede lifecycle admission.");
 #endif
-            using var path = NativeAdmission.EnterPath(Settings.Filename);
+            using var path = NativeAdmission.EnterPathIfSupported(Settings.Filename);
             lock (_lifecycle)
             {
                 lock (Gate)

@@ -3,6 +3,71 @@
 See the consolidated [5.x to v6 migration guide](migration-v6.md) for defaults,
 offline Shared rollout, transaction handles, breaking changes and troubleshooting.
 
+## Network and virtual storage is refused by default (v6 migration note)
+
+**Breaking change against 5.0.21** (D-23, owner decision 2026-12-21). Native
+admission, the OS lock that keeps a second writer out, now runs on every local
+file system, including exFAT, FAT, ZFS and f2fs. Storage whose locks cannot keep
+a second writer out is refused by default, for Direct, Shared and the
+coordinated engine:
+
+- network storage: NFS, SMB/CIFS, Windows UNC paths and mapped network drives,
+  macOS network volumes (smbfs, nfs, afpfs, webdav);
+- virtual storage: FUSE (sshfs, bindfs, rclone, Docker Desktop file sharing;
+  `fuseblk` on a local block device, such as `ntfs-3g`, is local), 9p (WSL2
+  `/mnt/c`, QEMU), virtiofs, WSL1 drvfs, VM shared folders;
+- storage of unknown locality (a Linux file system that is neither a known local
+  type nor backed by a local block device).
+
+The refusal names the storage class, the file system, the reason and the
+opt-in. `Admission=unsafe-shared-storage` in the connection string
+(`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`) opens such
+storage as 5.0.21 did, without cross-process locking. Direct connections of one
+process that use the same path still share one engine, but other processes,
+hosts and VMs that open the same file are not kept out. Hosted setups this
+affects (Azure App Service `/home`, AWS EFS, Azure Files and GCP Filestore
+volumes, rootless Podman on `fuse-overlayfs`, WSL2 `/mnt/c`,
+Docker Desktop bind mounts) are listed in the
+[migration guide](migration-v6.md#network-and-virtual-storage). Under the opt-in:
+
+- a warning is written once per process and file, with the path, the storage
+  class, the file system and the reason: with `Trace.TraceWarning` (any trace
+  listener; also under Native AOT) and as event 1 (`OpenedWithoutAdmission`,
+  Warning) of the new `LiteDB.Admission` event source (Native AOT needs
+  `<EventSourceSupport>true</EventSourceSupport>` for it);
+- `$database.nativeAdmission` is `off`, and `nativeAdmissionOff` starts with
+  `unsafe-shared-storage:`;
+- Shared one-file and the experimental checkpoint modes 2 and 1 stay refused;
+- on local storage the setting changes nothing, so facades with and without it
+  share one Direct host.
+
+The lock check at admission also got stricter: a writer now also tries a
+non-blocking conflicting lock through a second file description, which must be
+refused. GETLK alone was fooled by lock-forwarding FUSE mounts. 32-bit ARM Linux
+(armv7, glibc 2.28 or later and musl) now gets native admission. Platforms
+without native lock support (x86 Linux, FreeBSD and other Unixes, glibc before
+2.28 on 32-bit ARM) are not refused; they report reason `platform` the same way. There, symlinks are
+resolved before the mount table is read, network and virtual mounts found there
+are refused unless opted in, and storage that cannot be classified refuses
+checkpoint modes 2 and 1. On Windows a local drive letter is not enough: the
+file system must be NTFS, ReFS, FAT, FAT32 or exFAT (Cluster Shared Volumes are
+network storage, WinFsp FUSE drives virtual, others unknown). See
+[storage support](storage-support.md). Cross-host admission for network storage
+is planned in [#3186](https://github.com/litedb-org/LiteDB/issues/3186).
+
+**macOS FAT and exFAT: one writer per folder** (D-33, owner decision 2026-12-22;
+breaking against 5.0.21 for these drives). macOS does not give files on FAT and
+exFAT volumes stable IDs: on macOS 15 an ID can even change while the file is
+open. Admission there therefore uses one lock file per directory
+(`.litedb-admission/dir.lock`). Two processes cannot both write databases in
+the same folder on such a drive. Read-only Direct processes still coexist, one
+process may write several databases of a folder, and a Shared database must be
+the only open database of its folder. The refusal names the reason:
+`Database admission refused: another process holds incompatible Direct/Shared access. macOS FAT/exFAT: one writer per folder; another process has a database in this directory open.`
+Moving an open database into another directory is unsupported on these drives.
+Linux and Windows FAT and exFAT keep per-file admission. See
+[storage support](storage-support.md#macos-fat-and-exfat-one-writer-per-folder).
+
 ## v6 synchronous transaction handles
 
 Use the [transaction handle migration guide](transaction-handles.md) for bound

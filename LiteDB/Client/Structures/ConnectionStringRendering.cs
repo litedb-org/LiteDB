@@ -113,6 +113,7 @@ namespace LiteDB
             }
 
             if (connection.CheckpointSyncsExperimental) bld.Append("Checkpoint Syncs Experimental=true;");
+            if (connection.Admission == AdmissionMode.UnsafeSharedStorage) bld.Append("Admission=unsafe-shared-storage;");
 
             if (connection.SharedLinger != LiteDB.Client.Shared.SharedProtocolDefaults.LingerMilliseconds) bld.Append("Shared Linger=").Append(connection.SharedLinger.ToString(CultureInfo.InvariantCulture)).Append(';');
             if (connection.SharedOneFileOverride.HasValue) bld.Append("Shared One File=").Append(connection.SharedOneFile ? "true;" : "false;");
