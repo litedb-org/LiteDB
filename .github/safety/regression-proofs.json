@@ -443,6 +443,18 @@
       ]
     },
     {
+      "repro": "Issue_3195_DeleteAheadInLoop",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3195_Tests.cs#Removing_duplicates_in_a_loop_keeps_one_of_each",
+        "LiteDB.Tests/Issues/Issue3195_Tests.cs#Row_that_takes_the_place_of_the_next_one_does_not_end_the_loop",
+        "LiteDB.Tests/Issues/Issue3195_Model_Tests.cs#Loop_returns_the_rows_of_its_start"
+      ]
+    },
+    {
       "repro": "Issue_3197_MultikeyChangeStopsScan",
       "knownBad": {
         "kind": "package",
@@ -539,15 +551,25 @@
       ]
     },
     {
-      "repro": "Issue_3195_DeleteAheadInLoop",
+      "repro": "Issue_3198_NestedOrAndOverflow",
       "knownBad": {
         "kind": "package",
         "version": "6.0.0-prerelease.355"
       },
       "permanentGuard": [
-        "LiteDB.Tests/Issues/Issue3195_Tests.cs#Removing_duplicates_in_a_loop_keeps_one_of_each",
-        "LiteDB.Tests/Issues/Issue3195_Tests.cs#Row_that_takes_the_place_of_the_next_one_does_not_end_the_loop",
-        "LiteDB.Tests/Issues/Issue3195_Model_Tests.cs#Loop_returns_the_rows_of_its_start"
+        "LiteDB.Tests/Issues/Issue3198_Tests.cs#The_reported_filter_returns_its_rows",
+        "LiteDB.Tests/Issues/Issue3198_Tests.cs#Every_way_to_run_the_filter_agrees",
+        "LiteDB.Tests/Query/RebuiltPredicate_Tests.cs#A_rebuilt_predicate_takes_over_the_functions_of_its_operands"
+      ]
+    },
+    {
+      "repro": "Issue_3198_RebuiltFilterText",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3198_Tests.cs#A_rebuilt_filter_does_not_take_the_text_of_another"
       ]
     }
   ]
