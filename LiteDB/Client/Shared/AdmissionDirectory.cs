@@ -39,6 +39,23 @@ namespace LiteDB.Client.Shared
             if (!Directory.Exists(directory)) Create(directory);
             if ((File.GetAttributes(directory) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
                 throw new IOException("Database admission lock directory '" + directory + "' must be a real directory.");
+            AwaitRights(directory);
+        }
+
+        /// <summary>
+        /// As <see cref="DatabaseFileRights.AwaitRights"/>, for a directory that another account created just now and that
+        /// this one may not even search yet, for example because the umask of its creator is 077.
+        /// </summary>
+        private static void AwaitRights(string path)
+        {
+            var directory = new DirectoryInfo(path);
+            for (var attempt = 0; attempt < 100 && directory.Exists && DatabaseFileRights.IsNew(directory); attempt++)
+            {
+                try { directory.GetFileSystemInfos(); return; }
+                catch (UnauthorizedAccessException) { System.Threading.Thread.Sleep(5); }
+                catch (IOException) { return; } // the caller's next step reports it
+                directory.Refresh();
+            }
         }
 
         private static void Create(string directory)

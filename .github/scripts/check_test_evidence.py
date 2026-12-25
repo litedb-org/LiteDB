@@ -183,7 +183,9 @@ def _check_partitions(leg, directory, label, report, outcomes):
     return reported, summary
 
 
-def check_execution(outcomes, source_tests, quarantine, report, shown=20):
+def check_execution(outcomes, source_tests, quarantine, report, shown=20, linux_only=False):
+    """A test that ran on no leg fails the run. The linux tier cannot tell a Windows-only test from a
+    lost one, so it reports the test; the platforms tier, which runs after every merge, judges it."""
     quarantined = {entry["test"]: entry for entry in quarantine}
     never = sorted(fqn for fqn in set(outcomes) | set(source_tests)
                    if not (outcomes.get(fqn, set()) & EXECUTED))
@@ -195,9 +197,13 @@ def check_execution(outcomes, source_tests, quarantine, report, shown=20):
             state = "was discovered but produced no result on any leg"
         else:
             state = "was not discovered on any leg"
+        if linux_only:
+            report.warning(f"{fqn} {state} of the linux tier; the run after the merge, or one with the label `ci-platforms`, decides")
+            continue
         report.error(f"{fqn} {state}; fix it or quarantine it in {LEDGER} with an owner and review date")
     if len(unexplained) > shown:
-        report.error(f"{len(unexplained) - shown} more tests executed on no leg (see the errors above for the cause)")
+        (report.warning if linux_only else report.error)(
+            f"{len(unexplained) - shown} more tests executed on no leg (see the ones above for the cause)")
     for fqn in sorted(set(quarantined) - set(never)):
         report.warning(f"Quarantined test {fqn} executed on a leg; remove its quarantine entry")
     return [fqn for fqn in never if fqn in quarantined]
@@ -221,7 +227,7 @@ def load_legs(root, report):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--artifacts", required=True, help="Directory holding the downloaded test-results-* artifacts")
-    parser.add_argument("--tier", required=True, choices=["pr", "full"])
+    parser.add_argument("--tier", required=True, choices=["linux", "platforms", "full"])
     parser.add_argument("--sha", required=True, help="The revision this run validates (github.sha)")
     parser.add_argument("--needs-env", default="NEEDS_JSON", help="Environment variable holding toJSON(needs)")
     parser.add_argument("--head", default="HEAD")
@@ -247,7 +253,7 @@ def main(argv=None):
         summaries.append(check_leg(leg, directory, args.sha, report, outcomes))
     source = {fqn for fqn, (path, _) in common.collect_tests(head).items() if path.startswith(SUITE_ROOT)}
     quarantine = [entry for entry in common.section(ledger or {}, "quarantine", list, report, LEDGER) if entry.get("test")]
-    quarantined = check_execution(outcomes, source, quarantine, report)
+    quarantined = check_execution(outcomes, source, quarantine, report, linux_only=args.tier == "linux")
     attempt = int(os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
     if attempt > 1:
         report.warning(f"This is run attempt {attempt}; classify the failures of earlier attempts in the PR")
@@ -257,6 +263,9 @@ def main(argv=None):
         failed = sum(counter.get(key, 0) for counter in item["partitions"].values() for key in FAILED_COUNTERS)
         rows.append(f"| {item['job']} | `{json.dumps(item['matrix'], sort_keys=True)}` | "
                     f"{len(item['partitions'])} | {total} | {failed} |")
+    if args.tier == "linux":
+        report.section("**Not tested on Windows, .NET Framework or macOS.** They run after the merge; the label "
+                       "`ci-platforms` runs them before it (docs/rules/safety-evidence.md#ci-tiers).")
     report.section(f"Validated revision `{args.sha}` ({args.tier} tier, attempt {attempt}), {len(legs)} legs.\n\n"
                    + "\n".join(rows))
     report.section(f"Quarantined, never executed (visible coverage gaps): {len(quarantined)}"

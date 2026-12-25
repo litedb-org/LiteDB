@@ -59,6 +59,7 @@ namespace LiteDB.Engine
             const int checkBufferSize = 32;
             byte[] checkBuffer = null;
             byte[] msBuffer = null;
+            var written = true;
 
             try
             {
@@ -159,11 +160,14 @@ namespace LiteDB.Engine
                         throw LiteException.InvalidPassword();
                     }
 
+                    written = _stream.Length < PAGE_SIZE;
                     AesPreamble.CompletePage(_stream);
                 }
 
                 _stream.Position = PAGE_SIZE;
-                _stream.FlushToDisk();
+                // Only what this constructor wrote. A reader that syncs the writes of another engine takes the error of
+                // a failing device, and nobody writes them again (see DiskService.UnsyncedFiles.cs).
+                if (written) _stream.FlushToDisk();
                 // Rented buffers are not zero-initialized. Derive the blank-page
                 // sentinel from exactly one zero ciphertext block.
                 Array.Clear(msBuffer, 0, 16);
