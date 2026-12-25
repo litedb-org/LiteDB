@@ -86,6 +86,7 @@ namespace LiteDB.Engine
 
                 if (isNew)
                 {
+                    settings.RequireLogName();
                     if (settings.ReadOnly)
                     {
                         // Open missing sources only to preserve the underlying path error.
