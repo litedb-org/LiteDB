@@ -81,8 +81,21 @@ namespace LiteDB.Tests.QueryTest
         [InlineData(true)]
         public void Index_on_existing_documents_goes_on_after_reopening_and_rebuild(bool shared)
         {
-            using var file = new TempFile();
-            var connection = new ConnectionString { Filename = file.Filename, Connection = shared ? ConnectionType.Shared : ConnectionType.Direct };
+            // A rebuild and Shared mode leave files beside the database.
+            var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "litedb-pagespace-" + Guid.NewGuid().ToString("n")));
+            try
+            {
+                Goes_on_after_reopening_and_rebuild(Path.Combine(directory.FullName, "vectors.db"), shared);
+            }
+            finally
+            {
+                directory.Delete(true);
+            }
+        }
+
+        private static void Goes_on_after_reopening_and_rebuild(string filename, bool shared)
+        {
+            var connection = new ConnectionString { Filename = filename, Connection = shared ? ConnectionType.Shared : ConnectionType.Direct };
             using (var db = new LiteDatabase(connection))
             {
                 db.GetCollection("rows").Insert(Enumerable.Range(1, 10).Select(i => Document(i, 768)));
@@ -99,7 +112,7 @@ namespace LiteDB.Tests.QueryTest
                 db.GetCollection("rows").Insert(Document(21, 768));
             }
 
-            using var engine = new LiteEngine(file.Filename);
+            using var engine = new LiteEngine(filename);
             using var reopened = new LiteDatabase(engine, disposeOnClose: false);
             Verify(engine, reopened, "rows", 768, Enumerable.Range(1, 21));
         }
@@ -173,6 +186,59 @@ namespace LiteDB.Tests.QueryTest
                 for (var id = 100; id < 110; id++) db.GetCollection(name).Insert(Document(id, dimensions));
                 foreach (var id in ids) db.GetCollection(name).Delete(id).Should().BeTrue();
                 Verify(engine, db, name, dimensions, Enumerable.Range(100, 10).Concat(new[] { 1 }));
+            }
+        }
+
+        [Fact]
+        public void A_long_list_of_full_pages_is_cleared_within_the_page_limit()
+        {
+            using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var rows = Create(db, "rows", 1024);
+            for (var i = 1; i <= 60; i++) rows.Insert(Document(i, 1024));
+
+            // List every page by the rule of the prereleases: 1,400 free bytes are enough.
+            Write(engine, "rows", (transaction, snapshot, metadata) =>
+            {
+                var list = metadata.Reserved;
+                foreach (var id in snapshot.GetVectorPages().ToList())
+                    snapshot.AddOrRemoveFreeVectorList(snapshot.GetPage<VectorIndexPage>(id), 0, ref list);
+                metadata.Reserved = list;
+            });
+            TooFull(engine, "rows", 1024).Should().Be(60);
+
+            Write(engine, "rows", (transaction, snapshot, metadata) =>
+            {
+                transaction.MaxTransactionSize = 10;
+                var list = metadata.Reserved;
+                snapshot.GetFreeVectorPage(NodeLength(1024), ref list).ItemsCount.Should().Be(0);
+                list.Should().Be(uint.MaxValue);
+                transaction.MaxObservedTransactionSize.Should().BeInRange(10, 15);
+                throw new OperationCanceledException();
+            });
+            TooFull(engine, "rows", 1024).Should().Be(60);
+
+            rows.Insert(Document(61, 1024));
+            Verify(engine, db, "rows", 1024, Enumerable.Range(1, 61));
+        }
+
+        private static void Write(LiteEngine engine, string collection, Action<TransactionService, Snapshot, VectorIndexMetadata> action)
+        {
+            try
+            {
+                AutoTransaction.MakeGenericMethod(typeof(bool)).Invoke(engine, new object[]
+                {
+                    new Func<TransactionService, bool>(transaction =>
+                    {
+                        var snapshot = transaction.CreateSnapshot(LockMode.Write, collection, false);
+                        action(transaction, snapshot, snapshot.CollectionPage.GetVectorIndexes().Single().Metadata);
+                        return snapshot.CollectionPage.IsDirty = true;
+                    })
+                });
+            }
+            catch (TargetInvocationException error) when (error.InnerException is OperationCanceledException)
+            {
+                // rolled back
             }
         }
 

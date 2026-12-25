@@ -42,6 +42,20 @@ namespace LiteDB.Tests.Issues
             db.FileStorage.FindById("file").Metadata["v"].AsBinary.Length.Should().Be(Constants.MAX_DOCUMENT_SIZE - 300);
         }
 
+        [Fact]
+        public void Refused_file_name_keeps_the_stored_file()
+        {
+            using var db = new LiteDatabase(new MemoryStream());
+            db.FileStorage.Upload("file", "old.bin", new MemoryStream(new byte[] { 1, 2, 3 }));
+
+            Action write = () => db.FileStorage.OpenWrite("file", new string('a', Constants.MAX_DOCUMENT_SIZE)).Dispose();
+            write.Should().Throw<LiteException>().WithMessage("Document size exceed*");
+
+            var read = new MemoryStream();
+            db.FileStorage.Download("file", read).Filename.Should().Be("old.bin");
+            read.ToArray().Should().Equal(1, 2, 3);
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]

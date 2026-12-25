@@ -355,6 +355,7 @@ namespace LiteDB.Engine
 
                 // 6.0 prereleases also listed pages that are too full for another node
                 this.AddOrRemoveFreeVectorList(page, bytesLength, ref freeVectorPageList);
+                this.Safepoint();
             }
 
             return this.NewPage<VectorIndexPage>();
