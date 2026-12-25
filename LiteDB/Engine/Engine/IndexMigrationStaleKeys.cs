@@ -99,6 +99,7 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// DateTime.MaxValue has ticks below a millisecond, which a key loses when it is read in a zone east of UTC.
+        /// Collecting all those keys would only cost memory and write the same bytes again.
         /// </summary>
         private static bool IsSameMillisecond(DateTime left, DateTime right) =>
             left.ToUniversalTime().Ticks / TimeSpan.TicksPerMillisecond == right.ToUniversalTime().Ticks / TimeSpan.TicksPerMillisecond;
