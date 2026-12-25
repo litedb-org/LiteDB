@@ -24,7 +24,7 @@ namespace LiteDB
             ValidateVectorArguments(target, maxDistance);
 
             var targetArray = new BsonArray(target.Select(v => new BsonValue(v)));
-            return BsonExpression.Create($"{fieldExpr.Source} VECTOR_SIM @0 <= @1", targetArray, new BsonValue(maxDistance));
+            return BsonExpression.Create($"{fieldExpr.ExactSource} VECTOR_SIM @0 <= @1", targetArray, new BsonValue(maxDistance));
         }
 
         internal ILiteQueryable<T> VectorWhereNear(string vectorField, float[] target, double maxDistance)
@@ -49,7 +49,7 @@ namespace LiteDB
             _query.Where.Add(filter);
             _query.VectorFilter = filter;
 
-            _query.VectorField = fieldExpr.Source;
+            _query.VectorField = fieldExpr.ExactSource;
             _query.VectorTarget = target?.ToArray();
             _query.VectorMaxDistance = maxDistance;
 
@@ -86,9 +86,9 @@ namespace LiteDB
             var targetArray = new BsonArray(target.Select(v => new BsonValue(v)));
 
             // Build VECTOR_SIM as order clause
-            var simExpr = BsonExpression.Create($"VECTOR_SIM({fieldExpr.Source}, @0)", targetArray);
+            var simExpr = BsonExpression.Create($"VECTOR_SIM({fieldExpr.ExactSource}, @0)", targetArray);
 
-            _query.VectorField = fieldExpr.Source;
+            _query.VectorField = fieldExpr.ExactSource;
             _query.VectorTarget = target?.ToArray();
             _query.VectorMaxDistance = double.MaxValue;
 
@@ -99,7 +99,7 @@ namespace LiteDB
 
         private void ValidateMatchingVectorSearch(BsonExpression fieldExpr, float[] target)
         {
-            if (!VectorExpressionIdentity.HasSameSource(_query.VectorField, fieldExpr.Source) ||
+            if (!VectorExpressionIdentity.HasSameSource(_query.VectorField, fieldExpr.ExactSource) ||
                 !_query.VectorTarget.SequenceEqual(target))
             {
                 Reachability.Sometimes("refusal:vector-near-mismatch");

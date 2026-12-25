@@ -4,6 +4,14 @@ namespace LiteDB.Engine
 {
     internal static class VectorExpressionIdentity
     {
+        /// <summary>
+        /// `Tags` and `Tags[*]` inside a computed vector. EnsureIndex accepts an index on one form for the other, and an
+        /// earlier version could store either text. The entries of such an index may belong to the other vector, but it
+        /// still decides the metric: without it the query would silently measure cosine distance.
+        /// </summary>
+        internal static bool IsOtherForm(CollectionIndex index, BsonExpression field) =>
+            !IndexExpressionIdentity.HasOneForm(index.Expression) && HasSameSource(index.BsonExpr.Source, field.Source);
+
         internal static bool HasSameSource(string left, string right)
         {
             if (string.Equals(left, right, StringComparison.Ordinal)) return true;

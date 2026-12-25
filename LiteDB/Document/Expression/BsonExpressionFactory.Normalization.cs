@@ -5,10 +5,8 @@ namespace LiteDB
         internal static BsonExpression RebuildLogical(BsonExpression original, BsonExpression left, BsonExpression right)
         {
             var context = new ExpressionContext();
-            var lhs = Copy(left);
-            var rhs = Copy(right);
-            lhs.Expression = left.Invoke(context);
-            rhs.Expression = right.Invoke(context);
+            var lhs = Operand(left, context, NeedsGroup(original, original.Left, left));
+            var rhs = Operand(right, context, NeedsGroup(original, original.Right, right));
             var result = Group(Binary(original.Type == BsonExpressionType.And ? "AND" : "OR", lhs, rhs, context, original.Parameters));
             BsonExpression.Compile(result, context);
             return result;
@@ -19,12 +17,26 @@ namespace LiteDB
         internal static BsonExpression NormalizeContains(BsonExpression predicate)
         {
             var context = new ExpressionContext();
-            var left = Copy(predicate.Right);
-            var right = Copy(predicate.Left);
-            left.Expression = predicate.Right.Invoke(context);
-            right.Expression = predicate.Left.Invoke(context);
+            var left = Operand(predicate.Right, context);
+            var right = Operand(predicate.Left, context);
             var result = Binary("IN", left, ConvertToArray(right), context, predicate.Parameters);
             BsonExpression.Compile(result, context);
+            return result;
+        }
+
+        // Removing a constant can leave an OR without the parentheses around it. Its text inside
+        // an AND would be that of another filter, and the delegate cache would mix up the two.
+        private static bool NeedsGroup(BsonExpression parent, BsonExpression before, BsonExpression after) =>
+            parent.Type == BsonExpressionType.And && after.Type == BsonExpressionType.Or && !ReferenceEquals(before, after);
+
+        // An existing expression as part of a new one. The new expression calls the original
+        // function, and so does the operand when the planner runs it on its own.
+        private static BsonExpression Operand(BsonExpression original, ExpressionContext context, bool group = false)
+        {
+            var result = group ? Group(original) : Copy(original);
+            result.Expression = original.Invoke(context);
+            result.TakeFunction(original);
+            if (!group) result.OperatorPrecedence = original.OperatorPrecedence;
             return result;
         }
     }

@@ -38,7 +38,7 @@ namespace LiteDB
 
             if (file == null) return null;
 
-            file.SetReference(fileId, _files, _chunks);
+            file.SetReference(fileId, _files, _chunks, _db.Mapper);
 
             return file;
         }
@@ -59,7 +59,7 @@ namespace LiteDB
             {
                 var fileId = _db.Mapper.Serialize(typeof(TFileId), file.Id);
 
-                file.SetReference(fileId, _files, _chunks);
+                file.SetReference(fileId, _files, _chunks, _db.Mapper);
 
                 yield return file;
             }
@@ -103,6 +103,8 @@ namespace LiteDB
 
         /// <summary>
         /// Open/Create new file storage and returns linked Stream to write operations.
+        /// This deletes the old content; the file record follows when the stream is disposed. Do not change the metadata
+        /// in between: if it can no longer be stored then, the file has lost its content. Upload replaces a file as a whole.
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata = null)
         {
@@ -138,7 +140,7 @@ namespace LiteDB
                 };
 
                 // set files/chunks instances
-                file.SetReference(fileId, _files, _chunks);
+                file.SetReference(fileId, _files, _chunks, _db.Mapper);
             }
             else
             {
