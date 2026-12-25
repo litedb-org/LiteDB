@@ -168,11 +168,12 @@ namespace LiteDB.Engine
             using (UninterruptedLock.Enter(stream))
             {
                 this.RequireNoWriteFailure();
-                this.RequireNoLogSyncFailure();
                 // Sync both the header recovery copy and preceding WAL before
                 // overwriting data. A failed sync stops checkpoint before any data
                 // overwrite; storage that cannot sync at all proceeds degraded (#2242).
                 this.PrepareCheckpointHeader(verifiedBody, barriers);
+                // A commit group syncs beside this and may have got the failure: a stop waits for this writer.
+                this.RequireNoLogSyncFailure();
                 // That synced the whole log and its name, except in mode 1: commits whose own sync is still to come
                 // are saved.
                 if (barriers != 1) Volatile.Read(ref _commitGroup)?.SyncedByCheckpoint();
@@ -206,10 +207,11 @@ namespace LiteDB.Engine
         /// answers "cannot sync" (#2242) degrades like commits do: the ordered writes still
         /// reach the OS cache, which keeps the file consistent after a process crash, but
         /// power-loss safety is not claimed (the behaviour before #2818). Any other failure
-        /// propagates, so the caller stops before overwriting data.
+        /// propagates, so the caller stops before overwriting data. After a failed sync none is tried again.
         /// </summary>
         private void SyncLogBarrier(Stream log)
         {
+            this.RequireNoLogSyncFailure();
             try
             {
                 log.FlushToDisk();

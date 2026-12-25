@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -215,6 +216,64 @@ namespace LiteDB.Tests.Internals
             using var reopened = new LiteDatabase(file.Filename);
             Ids(reopened, "first").Should().Equal(0, 1);
             Ids(reopened, "second").First().Should().Be(0);
+        }
+
+        /// <summary>
+        /// The waiting commit's sync fails while a checkpoint holds the log's writer, so that the engine cannot stop
+        /// yet. The checkpoint must not overwrite the data from a log that may have lost pages.
+        /// </summary>
+        [Theory]
+        [InlineData(1)]
+        [InlineData(3)]
+        [InlineData(6)] // the last one before the data
+        public async Task Checkpoint_writes_no_data_after_the_sync_of_a_commit_failed(int sync)
+        {
+            using var file = new TempFile();
+            var log = NativeFileSyncCollection.LogPath(file.Filename);
+            using var engine = new LiteEngine(new EngineSettings { Filename = file.Filename });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.CheckpointSize = 0;
+            db.GetCollection("rows").Insert(Row(0));
+            var disk = (DiskService)typeof(LiteEngine).GetField("_disk", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+            bool Noted() => (bool)typeof(DiskService).GetField("_logSyncFailed", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(disk);
+            using var held = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            Thread waiter = null;
+            int syncs = 0, writes = 0;
+            NativeFileSync.SimulateErrno = path =>
+            {
+                if (path != log) return 0;
+                if (Thread.CurrentThread != waiter)
+                {
+                    if (++syncs != sync) return 0;
+                    release.Set();
+                    SpinWait.SpinUntil(Noted, Bound).Should().BeTrue();
+                    return 0;
+                }
+                held.Set();
+                release.Wait(Bound).Should().BeTrue();
+                return 5;
+            };
+            engine.SimulateDataWriteFail = page => writes++;
+            try
+            {
+                var waiting = GroupCommitBarrierGate.Run(() =>
+                {
+                    waiter = Thread.CurrentThread;
+                    db.GetCollection("rows").Insert(Row(1));
+                });
+                held.Wait(Bound).Should().BeTrue();
+                var checkpointing = GroupCommitBarrierGate.Run(() => engine.Checkpoint());
+                (await Ends(checkpointing)).Should().BeAssignableTo<IOException>();
+                (await Ends(waiting)).Should().BeAssignableTo<IOException>();
+                writes.Should().Be(0);
+                syncs.Should().Be(sync, "a failed sync is not tried again");
+            }
+            finally
+            {
+                release.Set();
+                NativeFileSync.SimulateErrno = null;
+            }
         }
 
         /// <summary>
