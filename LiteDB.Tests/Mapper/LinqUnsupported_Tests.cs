@@ -15,8 +15,12 @@ namespace LiteDB.Tests.Mapper
     {
         private static readonly TimeSpan _hour = TimeSpan.FromHours(1);
 
+        // `x.MaybeWeight ?? 1m` makes an expression tree with this delegate, which Native AOT only has if code names it.
+        private static readonly Func<Weight, decimal> _conversion = weight => weight;
+
         public static IEnumerable<object[]> Refused()
         {
+            GC.KeepAlive(_conversion);
             var start = new DateTime(2024, 1, 1);
             var numbers = new Dictionary<string, int> { ["a"] = 1 };
 
