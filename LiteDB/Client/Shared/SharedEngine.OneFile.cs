@@ -74,8 +74,9 @@ namespace LiteDB
         // - no ABI-2 authority file exists, so no ABI-2 participant is live (one that is live has
         //   its -shm; a retired or unreadable one also refuses, as the lock file's family claim
         //   cannot be inspected);
-        // - the data file has no write bits (DatabaseFileLock's existing Darwin read-only rule):
-        //   stable permissions fence writers, so the data-inode read lock replaces the lock file.
+        // - the data file has no write bits, or its volume is mounted read-only (DatabaseFileLock's
+        //   existing Darwin read-only rule): that fences writers, so the data-inode read lock
+        //   replaces the lock file.
         // Otherwise the original permission error is raised.
         private bool CanFallBackToLegacyReadOnlyAdmission(Exception error)
         {

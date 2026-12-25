@@ -80,7 +80,8 @@ namespace LiteDB.Client.Shared
         {
             var stat = new byte[256];
             if (DatabaseUnixNative.Stat(handle, stat) != 0) throw DatabaseFileLock.Error("Read-only admission fstat");
-            return (BitConverter.ToUInt16(stat, 4) & 0x92) == 0; // Darwin mode: no 0222 write bits.
+            // Darwin mode: no 0222 write bits. On a volume mounted read-only the bits do not matter.
+            return (BitConverter.ToUInt16(stat, 4) & 0x92) == 0 || DatabaseVolumePolicy.DarwinReadOnly(handle);
         }
 
         private static int LinuxOpenFlags()

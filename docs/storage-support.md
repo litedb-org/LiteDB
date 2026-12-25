@@ -60,7 +60,7 @@ classes below apply there. Other platforms are in the last row.
 | Windows | UNC paths (`\\server\share`), mapped network drives, Cluster Shared Volumes (`CSVFS`) | Network | Windows share modes still refuse a second writing open on SMB, but not a reader, and not a writer that does not use them |
 | Windows | WinFsp FUSE drives (file system name `FUSE-…`) | Virtual | |
 | Windows | any other file system, also on a local drive letter (Dokan, cloud and `rclone` drives, CD-ROM), or an unknown drive type | Unknown | |
-| macOS | APFS, HFS+, exFAT, FAT (`msdos`) and any other volume with `MNT_LOCAL` | Local | Locks live on `.litedb-admission/<device>-<inode>.lock` next to the file. On FAT and exFAT file IDs are not stable, so admission is per directory: **one writer per folder** (D-33, see below). On every macOS volume the lock files are in the database's directory: moving an open database into another directory is unsupported |
+| macOS | APFS, HFS+, exFAT, FAT (`msdos`) and any other volume with `MNT_LOCAL` | Local | Locks live on `.litedb-admission/<device>-<inode>.lock` next to the file. On FAT and exFAT file IDs are not stable, so admission is per directory: **one writer per folder** (D-33, see below). On every macOS volume the lock files are in the database's directory: moving an open database into another directory is unsupported. A volume that is mounted read-only (a `.dmg` image) cannot get a lock file and needs none: `ReadOnly=true` opens a database there, see [read-only volumes](#macos-read-only-volumes) |
 | macOS | smbfs, nfs, afpfs, webdav (no `MNT_LOCAL`) | Network | |
 | macOS | macFUSE and other FUSE volumes | Virtual | |
 | x86 Linux, FreeBSD and other Unixes, glibc before 2.28 on 32-bit ARM | any local file system | Local, without native admission | Not refused (D-27): LiteDB has no native lock support for these platforms, and the warning reports reason `platform`. On Linux the mount table of the real path (symlinks resolved) still recognises network and virtual mounts, which are refused unless opted in; `$database` then names the storage. Any other format there counts as local, including formats this table does not list (OrangeFS, PVFS2), so checkpoint modes 2 and 1 are accepted on it. Where the storage cannot be classified (other Unixes, no mount table), `nativeAdmissionOff` ends with `; storage not classified` and checkpoint modes 2 and 1 are refused. No `.litedb-admission` directory is created |
@@ -128,6 +128,19 @@ directory's one lock file, `.litedb-admission/dir.lock` (owner decision D-33):
   and an explicit `SharedOneFile=true` is refused ("requires qualified coherent local
   storage") before any file ID is compared. Shared on these volumes is the legacy
   protocol, so no Shared coordination there depends on a file ID.
+
+## macOS: read-only volumes
+
+macOS keeps native admission in a lock file next to the database. A volume that is
+mounted read-only, such as a `.dmg` image with a prebuilt database, cannot get one.
+`ReadOnly=true` in Direct mode works there without it, whatever the rights of the file
+say: the mount keeps every writer out, and LiteDB takes a read lock on the database
+file itself. Several processes can read at once. Limits:
+
+- Shared mode with `ReadOnly=true` still needs a `<database>-lock` file in the image
+  ([migration guide](migration-v6.md#unix-read-only-shared)).
+- On a FAT or exFAT image one process opens one database of a folder at a time.
+- Do not remount the volume writable while a database on it is open.
 
 ## The opt-in
 

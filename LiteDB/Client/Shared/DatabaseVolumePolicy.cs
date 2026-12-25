@@ -68,10 +68,18 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static bool DarwinUnstableIdentity(SafeFileHandle handle)
         {
+            var type = Encoding.ASCII.GetString(DarwinVolume(handle), 72, 16).TrimEnd('\0');
+            return type == "msdos" || type == "exfat";
+        }
+
+        /// <summary>macOS: the volume is mounted read-only (<c>MNT_RDONLY</c>), as a <c>.dmg</c> image often is.</summary>
+        internal static bool DarwinReadOnly(SafeFileHandle handle) => (BitConverter.ToUInt32(DarwinVolume(handle), 64) & 0x1) != 0;
+
+        private static byte[] DarwinVolume(SafeFileHandle handle)
+        {
             var bytes = new byte[4096];
             if (DatabaseUnixNative.Api.FileSystemStat(handle, bytes) != 0) throw DatabaseFileLock.Error("fstatfs");
-            var type = Encoding.ASCII.GetString(bytes, 72, 16).TrimEnd('\0');
-            return type == "msdos" || type == "exfat";
+            return bytes;
         }
 
         private static string MountFormat(string filename)

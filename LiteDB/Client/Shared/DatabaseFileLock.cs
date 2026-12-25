@@ -86,8 +86,8 @@ namespace LiteDB.Client.Shared
                 catch (Exception error) when (Darwin && readOnlyFallback &&
                     DatabaseLockFile.IsPermissionFailure(error) && DatabaseLockFile.IsImmutable(_handle))
                 {
-                    // With no writable data mode bits, stable OS permissions fence
-                    // writers. The data-inode read lock preserves read-only access
+                    // With no writable data mode bits, or on a volume mounted read-only,
+                    // the OS fences writers. The data-inode read lock preserves read-only access
                     // without creating state in an unwritable database directory.
                     _lockHandle = _handle;
                 }

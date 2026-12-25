@@ -258,12 +258,14 @@ Writable admission requires access to this lock directory/file. Read-only Direct
 opens the data descriptor and sibling lock descriptor read-only. If permissions
 or a read-only filesystem prevent opening/creating the sibling lock, macOS can
 fall back to a shared OFD lock on the read-only data inode **only when the data
-file has no Unix write permission bits (0222)**. A writable data file still
+file has no Unix write permission bits (0222), or its volume is mounted
+read-only** (`MNT_RDONLY`, as a `.dmg` image often is). Any other data file still
 refuses admission when its sibling lock cannot be obtained. The fallback keeps
 process-local Direct/Shared exclusion and data-inode advisory locking; it does
 not share the sibling inode's cross-process exclusion domain. Its writer fence
-is the data file's OS permissions, which must remain non-writable to every
-potential writer for the full open lifetime. Changing permissions, privileged
+is the data file's OS permissions or the read-only mount, which must remain
+non-writable to every potential writer for the full open lifetime. Changing
+permissions, remounting the volume writable, privileged
 writers, and participants that can bypass that fence are outside this fallback's
 guarantee. It creates no lock directory/file in a read-only directory.
 Admission does not support external removal/replacement of its
