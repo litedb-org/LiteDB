@@ -114,9 +114,11 @@ namespace LiteDB.Tests.Issues
 
         [Theory]
         [InlineData(2, true)]
+        [InlineData(0, false)]
+        [InlineData(1, false)]
         [InlineData(3, false)]
         [InlineData(ushort.MaxValue, false)]
-        public void Vector_key_longer_than_its_node_is_reported_as_damage(int storedLength, bool valid)
+        public void Vector_key_whose_length_does_not_match_its_node_is_reported_as_damage(int storedLength, bool valid)
         {
             // The key node sits inside a larger page buffer.
             var key = new BufferSlice(new byte[8192], 100, 11);

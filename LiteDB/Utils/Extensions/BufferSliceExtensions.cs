@@ -181,7 +181,15 @@ namespace LiteDB
             var typeByte = buffer[offset++];
 
             // Vector (100) does not fit in the 6 type bits used by string/binary lengths
-            if (typeByte == (byte)BsonType.Vector) return buffer.ReadVector(offset);
+            if (typeByte == (byte)BsonType.Vector)
+            {
+                var vector = buffer.ReadVector(offset);
+
+                // an index node is allocated for exactly this key, so bytes left over mean a damaged length
+                ENSURE(offset + 2 + (vector.Length * 4) == buffer.Count, "vector length does not match the index node");
+
+                return vector;
+            }
 
             ExtendedLengthHelper.ReadLength(typeByte, buffer[offset], out var type, out var len);
 
