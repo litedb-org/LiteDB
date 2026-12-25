@@ -421,6 +421,31 @@
           "proves": "A storage failure that stops the core after the rebuild call began and before it closes the core is reported by the rebuild and by the next read; the core is not opened again, and a cold open reads both rows."
         },
         {
+          "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_call_that_slept_through_the_rebuild_is_refused_and_leaves_no_transaction",
+          "model": "exception",
+          "proves": "A call paused after it read the engine state resumes while the rebuild has the core closed, or after the new services are published and before the new state is, for a rebuild that fails and one that succeeds: eight kinds of calls report 137, no transaction stays registered, the same thread's next insert is saved, the next rebuild works and a cold open shows every row."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_refused_rebuild_keeps_the_open_transaction",
+          "model": "exception",
+          "proves": "Direct, lease-file and one-file Shared, after a transaction handle: a rebuild refused for the open transaction or for conflicting options leaves that transaction whole; Commit returns true and a cold open shows the rows written before and after the refusal."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#Only_a_failed_device_sync_of_the_log_keeps_the_engine_closed",
+          "model": "exception",
+          "proves": "An injected EIO from the log sync of the close checkpoint, followed by a failed build, keeps the Direct engine closed with that reason; the same failure on the data file does not. A cold open shows the confirmed rows. Which frames a real device lost is not modelled."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_rebuild_that_waits_in_an_engine_which_a_failure_stops_reports_that_failure",
+          "model": "exception",
+          "proves": "A storage failure that stops the engine while the rebuild waits for another thread's transaction is what the rebuild reports; the files are neither rebuilt nor opened again, and a cold open shows only the committed row."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedReplacedFile_Tests.cs#A_connection_that_rebuilt_the_file_refuses_to_write",
+          "model": "exception",
+          "proves": "A one-file Shared engine keeps its native admission across its own rebuild: when the file is deleted, moved or replaced afterwards, the next write and checkpoint are refused and the file at the path is untouched."
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedOneFileRebuildGuardInput_Tests.cs#Read_only_storage_and_explicit_upgrade_do_not_authorize_guard_recovery",
           "model": "process-death",
           "proves": "Plain/encrypted interrupted installs refuse read-only storage before changing bundle bytes or coordination bytes, even with explicit upgrade; writable recovery verifies documents and indexes."

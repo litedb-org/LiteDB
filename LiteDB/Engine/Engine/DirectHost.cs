@@ -21,9 +21,20 @@ namespace LiteDB.Engine
             _monitor = monitor;
             if (_lifetime != null) _lifetime.Owner = _monitor;
             _systemCollections = new Lazy<System.Collections.Generic.Dictionary<string, SystemCollection>>(this.CreateSystemCollections);
-            // Last: a call on another thread that sees the new state finds the new services.
+#if TESTING
+            BeforeStatePublished?.Invoke();
+#endif
+            // Last: a call on another thread that sees the new state finds the new services. One that still has
+            // the old state can find them too: it looks at its state again once it is admitted (EnterTransaction).
             System.Threading.Volatile.Write(ref _state, core._state);
         }
 
+#if TESTING
+        /// <summary>The new services of this facade are set, its new state is not.</summary>
+        internal System.Action BeforeStatePublished;
+
+        /// <summary>A call has read this facade's state, and none of its services yet.</summary>
+        internal System.Action AfterStateRead;
+#endif
     }
 }

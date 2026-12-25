@@ -25,8 +25,7 @@ namespace LiteDB.Engine
         {
             this.ValidatePublicDispatch();
             this.RefuseHandleMaintenance();
-            _state.Validate();
-            _monitor.EnsureWriteAllowed();
+            this.EnsureWriteAllowed();
             using (TransactionContext.Dispatch(this))
                 if (this.Pragma(name) == value) return false;
 

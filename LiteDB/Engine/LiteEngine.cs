@@ -444,7 +444,7 @@ namespace LiteDB.Engine
             _state.Validate();
             if (_host != null)
             {
-                _monitor.EnsureWriteAllowed();
+                this.EnsureWriteAllowed();
                 return _host.Maintain(() => _host.Engine.Checkpoint(), _lifetime);
             }
             // Fail before a checkpoint journals the header into a caller's log it cannot finish.
@@ -460,6 +460,9 @@ namespace LiteDB.Engine
                 throw;
             }
         }
+
+        /// <summary>This engine's state now: a rebuild that opens the engine again replaces it.</summary>
+        internal EngineState State => _state;
 
         internal bool StorageUncertain => _state.Stopped || _state.WriteFailure != null;
         /// <summary>See <see cref="WalIndexService.DataFileComplete"/>.</summary>
