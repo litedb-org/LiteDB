@@ -147,7 +147,7 @@ namespace LiteDB.Engine
             }
         }
 
-        private T Execute<T>(Func<LiteEngine, T> local, Func<CoordinatorClient, T> remote, bool retrySafe)
+        private T Execute<T>(Func<LiteEngine, T> local, Func<CoordinatorClient, T> remote, bool retrySafe, bool commits = false)
         {
             while (true)
             {
@@ -168,7 +168,8 @@ namespace LiteDB.Engine
                 catch (CoordinatorLostException)
                 {
                     this.Lost(client);
-                    if (_transaction.Value != 0)
+                    // A Commit can have been stored before the coordinator exited.
+                    if (_transaction.Value != 0 && !commits)
                     {
                         _transaction.Value = 0;
                         Reachability.Sometimes("refusal:coordinator-transaction-aborted");
@@ -224,7 +225,7 @@ namespace LiteDB.Engine
         private bool EndTransaction(string op, Func<LiteEngine, bool> local)
         {
             var ended = true;
-            try { return this.Execute(local, c => c.Call(new BsonDocument { ["op"] = op }).AsBoolean, false); }
+            try { return this.Execute(local, c => c.Call(new BsonDocument { ["op"] = op }).AsBoolean, false, commits: op == "commit"); }
             catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE)
             {
                 ended = false;
@@ -240,11 +241,14 @@ namespace LiteDB.Engine
         public IBsonDataReader Query(string collection, Query query)
         {
             var writes = query.ForUpdate || query.Into != null;
-            return this.Execute(e => writes
+            return this.Execute(e =>
+                {
+                    var reader = e.Query(collection, query);
                     // A write query performs its writes while reading, so it completes under the gate.
-                    ? new Client.Shared.BufferedDataReader(
-                        CoordinatorProtocol.Values(CoordinatorProtocol.Rows(e.Query(collection, query))), collection)
-                    : e.Query(collection, query),
+                    return writes
+                        ? new Client.Shared.BufferedDataReader(CoordinatorProtocol.Values(CoordinatorProtocol.Rows(reader)), reader.Collection)
+                        : reader;
+                },
                 client =>
                 {
                     // Inside a transaction only the coordinator sees this thread's uncommitted writes.

@@ -236,6 +236,9 @@ namespace LiteDB.Client.Coordinated
             foreach (var row in rows)
             {
                 var size = row.GetBytesCount(true);
+                // The peer would take a larger message for a broken connection. The rest of a frame needs little.
+                if (size > MaxMessageBytes - 1024)
+                    throw new LiteException(0, $"A result row of {size} bytes is too large for a reply of the coordinator.");
                 if (current.Count > 0 && bytes + size > MaxRowChunkBytes)
                 {
                     chunks.Add(current);

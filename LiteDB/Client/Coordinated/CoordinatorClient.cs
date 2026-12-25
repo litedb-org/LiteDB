@@ -192,7 +192,7 @@ namespace LiteDB.Client.Coordinated
                 session.Dispose();
                 throw new CoordinatorLostException(ex);
             }
-            var reader = new BufferedDataReader(rows, result["c"].IsNull ? collection : result["c"].AsString);
+            var reader = new BufferedDataReader(rows, result["c"].IsNull ? null : result["c"].AsString);
             // Of an INTO only the count arrives here, which is no document to transform.
             return _settings.ReadTransform == null || query.SkipReadTransform || query.Into != null
                 ? reader

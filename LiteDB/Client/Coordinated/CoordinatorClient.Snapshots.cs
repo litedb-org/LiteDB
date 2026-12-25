@@ -87,8 +87,9 @@ namespace LiteDB.Client.Coordinated
         /// <summary>Caller holds <c>_leaseLock</c>.</summary>
         private Snapshot AcquireSnapshot()
         {
-            // Dispose unmaps the page under the same lock.
-            if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(CoordinatorClient));
+            // Dispose unmaps the page under the same lock. Another thread that notices a lost coordinator disposes
+            // this client too: the read then starts again with the next one.
+            if (Volatile.Read(ref _disposed) != 0) throw new CoordinatorLostException(null);
             if (_page != null && _page.TryRead(out var status) && status.Instance != 0)
             {
                 var current = _current;

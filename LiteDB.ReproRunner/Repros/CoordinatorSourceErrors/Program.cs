@@ -78,7 +78,7 @@ internal static class Program
 
         // Waits for the lock of the interrupted insert, which has to be rolled back first.
         try { host.Insert("rows", new[] { new BsonDocument { ["_id"] = 4 } }, BsonAutoId.Int32); }
-        catch (Exception stopped)
+        catch (Exception stopped) when (stopped.Message.Contains("Engine closed"))
         {
             Console.WriteLine("Stopped: " + stopped.Message);
             return true;
@@ -100,8 +100,9 @@ internal static class Program
         {
             if (!db.FileStorage.Delete("file")) throw new InvalidOperationException("The file was not found.");
         }
-        catch (Exception error) when (error is not InvalidOperationException)
+        catch (Exception error) when (error is NullReferenceException || error.Message.Contains("NullReferenceException"))
         {
+            // The coordinator took the nested request for a document of the source.
             Console.WriteLine("Refused: " + error.Message);
             return true;
         }

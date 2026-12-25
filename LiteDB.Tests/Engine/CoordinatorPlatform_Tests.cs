@@ -1,6 +1,7 @@
 #if !NETFRAMEWORK
 #pragma warning disable LITEDB_EXPERIMENTAL_COORDINATOR
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -108,6 +109,12 @@ namespace LiteDB.Tests.Engine
         /// Query replies over IPC are sent in bounded chunks, so a result larger than the
         /// per-message limit still arrives complete and in order.
         /// </summary>
+        public class Listed
+        {
+            public int Id { get; set; }
+            public List<string> Parts { get; set; }
+        }
+
         [Fact]
         public void Large_ipc_query_results_arrive_in_bounded_chunks()
         {
@@ -124,7 +131,7 @@ namespace LiteDB.Tests.Engine
                 using var hostDb = new LiteDatabase(host, disposeOnClose: false);
                 using var clientDb = new LiteDatabase(client, disposeOnClose: false);
                 hostDb.GetCollection("docs").Insert(Enumerable.Range(1, 300)
-                    .Select(i => new BsonDocument { ["_id"] = i, ["payload"] = new string('p', 300) }));
+                    .Select(i => new BsonDocument { ["_id"] = i, ["payload"] = new string('p', 300), ["Parts"] = new BsonArray { new string('q', 50) } }));
 
                 var chunks = CoordinatorProtocol.Chunk(new BsonArray(hostDb.GetCollection("docs").FindAll()));
                 chunks.Count.Should().BeGreaterThan(10);
@@ -133,8 +140,16 @@ namespace LiteDB.Tests.Engine
                 // Inside a transaction the client reads over IPC.
                 clientDb.BeginTrans().Should().BeTrue();
                 var ids = clientDb.GetCollection("docs").FindAll().Select(doc => doc["_id"].AsInt32).ToList();
-                clientDb.Rollback();
+                // A projected value keeps its flag in every frame, or the mapper returns an empty list.
+                var lists = clientDb.GetCollection<Listed>("docs").Query().OrderBy(x => x.Id).Select(x => x.Parts).ToList();
                 ids.Should().Equal(Enumerable.Range(1, 300));
+                lists.Should().HaveCount(300).And.OnlyContain(list => list.Count == 1);
+
+                // One row that no frame can hold is an error of this query only.
+                Action tooLarge = () => clientDb.Execute("SELECT { all: ARRAY(*.payload) } FROM docs").ToList();
+                tooLarge.Should().Throw<LiteException>().WithMessage("*too large*");
+                clientDb.GetCollection("docs").Count().Should().Be(300);
+                clientDb.Rollback().Should().BeTrue();
             }
             finally
             {

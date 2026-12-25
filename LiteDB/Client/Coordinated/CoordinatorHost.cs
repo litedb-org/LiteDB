@@ -53,6 +53,9 @@ namespace LiteDB.Client.Coordinated
 #if DEBUG || TESTING
         /// <summary>Test hook: runs before the accept loop creates a pipe instance (database filename, stop token).</summary>
         internal static Action<string, CancellationToken> BeforeCreatePipe;
+
+        /// <summary>Test hook: runs after an operation and before its reply is sent (operation).</summary>
+        internal static Action<string> BeforeReply;
 #endif
 
         internal CoordinatorHost(EngineSettings settings, CoordinatorMutex mutex)
@@ -158,6 +161,9 @@ namespace LiteDB.Client.Coordinated
                 {
                     var request = Read(stream);
                     var reply = this.Dispatch(stream, request);
+#if DEBUG || TESTING
+                    BeforeReply?.Invoke(request["op"].AsString);
+#endif
                     if (reply != null) Write(stream, FrameReply(reply));
                 }
             }

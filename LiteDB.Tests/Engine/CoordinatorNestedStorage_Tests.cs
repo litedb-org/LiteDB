@@ -49,9 +49,9 @@ namespace LiteDB.Tests.Engine
             Filename = file.Filename,
             ReadTransform = (collection, value) =>
             {
-                if (!(value is BsonDocument document) || !document.ContainsKey("by")) return value;
+                if (!(value is BsonDocument document)) return value;
                 var marked = new BsonDocument(document.ToDictionary(x => x.Key, x => x.Value));
-                marked["by"] = document["by"].AsString + mark + collection;
+                if (document.ContainsKey("by")) marked["by"] = document["by"].AsString + mark + collection;
                 return marked;
             }
         };
@@ -106,9 +106,12 @@ namespace LiteDB.Tests.Engine
                     docs.Count().ToString()
                 };
                 foreach (var sql in new[] { "SELECT $ FROM docs", "SELECT $ INTO copy FROM docs", "SELECT $ FROM copy", "SELECT by, _id FROM docs WHERE _id > 1",
-                    "SELECT COUNT(*) AS n, FIRST(*.by) AS by FROM docs", "SELECT { by: 'plan' } FROM docs LIMIT 1" })
+                    "SELECT COUNT(*) AS n, FIRST(*.by) AS by FROM docs", "SELECT { by: 'plan' } FROM docs LIMIT 1",
+                    "SELECT $ FROM docs WHERE _id = 2 FOR UPDATE", "SELECT $ FROM docs WHERE _id = 9" })
                 {
                     using var reader = database.Execute(sql);
+                    found.Add(reader.Collection + " " + reader.HasValues);
+                    if (reader.Current is BsonDocument && !sql.Contains("INTO")) found.Add(reader["by"].ToString());
                     while (reader.Read()) found.Add(JsonSerializer.Serialize(reader.Current));
                 }
                 if (transaction) database.Commit().Should().BeTrue();
@@ -148,6 +151,33 @@ namespace LiteDB.Tests.Engine
             }
             db.Commit();
         }
+
+#if DEBUG || TESTING
+        [Theory]
+        [InlineData("commit", "*outcome is unknown*")]
+        [InlineData("insert", "*transaction was aborted*")]
+        public void A_commit_whose_reply_is_lost_is_not_reported_as_aborted(string lost, string message)
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var docs = db.GetCollection("docs");
+            docs.Insert(Doc(1));
+            db.BeginTrans().Should().BeTrue();
+            // The collection of these tests runs alone, so no other coordinator meets the hook.
+            CoordinatorHost.BeforeReply = operation => { if (operation == lost) throw new EndOfStreamException(); };
+            try
+            {
+                Action write = () => { docs.Insert(Doc(2)); db.Commit(); };
+                write.Should().Throw<LiteException>().WithMessage(message);
+            }
+            finally { CoordinatorHost.BeforeReply = null; }
+            docs.Count().Should().Be(lost == "commit" ? 2 : 1);
+            db.BeginTrans().Should().BeTrue("the lost transaction has ended");
+            db.Rollback();
+        }
+#endif
 
         [Fact]
         public void A_client_replaces_a_file_without_its_own_read_transform()

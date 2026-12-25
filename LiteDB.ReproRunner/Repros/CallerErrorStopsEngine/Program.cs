@@ -85,7 +85,7 @@ internal static class Program
 
         int count;
         try { count = db.GetCollection("rows").FindAll().Count(); }
-        catch (Exception stopped)
+        catch (Exception stopped) when (stopped.Message.Contains("Engine closed"))
         {
             Console.WriteLine("Stopped: " + stopped.Message);
             return true;

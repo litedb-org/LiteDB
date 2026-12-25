@@ -58,8 +58,8 @@ thread, so its commits are durable before the reply returns, as in direct mode.
   result, because only the coordinator sees what was written. Vector queries always use the snapshot,
   so they do not see the operation's own writes.
 - **`ReadTransform`:** a read uses the one of the connection that asks. Two cases use the one of the
-  coordinator: `SELECT ... INTO` for the documents it copies, and, inside a transaction or a document
-  source, the inner query of `$query(...)`. Set the same `ReadTransform` everywhere if you use these.
+  coordinator: `SELECT ... INTO` for the documents it copies, and the inner query of `$query(...)`
+  whenever the read runs on the coordinator, as in a transaction, in a document source or `FOR UPDATE`. Set the same `ReadTransform` everywhere if you use these.
 - **A lost coordinator:** if the coordinator exits while it reads a source, every further call of that
   source is refused, because a new coordinator would store it outside its operation.
 - **Errors of the source:** an error of the client's source, or a client that disappears during an
@@ -153,7 +153,8 @@ The earlier negative control remains: removing the lease file makes
 - **Coordinator is killed:**
   - Every acknowledged write was committed and survives.
   - A write whose reply was lost fails with *"outcome is unknown"*. It may or may not have
-    committed, and it is **not** retried automatically.
+    committed, and it is **not** retried automatically. The same goes for the `Commit` of an
+    explicit transaction.
   - An open explicit transaction fails with *"transaction was aborted"*.
   - Reads are retried after re-election.
 - **Client is killed:** its sessions close, and the coordinator rolls back their transactions.
