@@ -197,19 +197,19 @@ namespace LiteDB.Engine
 
             if (this.IncludeBefore.Count > 0)
             {
-                doc["includeBefore"] = new BsonArray(this.IncludeBefore.Select(x => new BsonValue(x.Source)));
+                doc["includeBefore"] = new BsonArray(this.IncludeBefore.Select(x => new BsonValue(x.ExactSource)));
             }
 
             if (this.Filters.Count > 0)
             {
-                doc["filters"] = new BsonArray(this.Filters.Select(x => new BsonValue(x.Source)));
+                doc["filters"] = new BsonArray(this.Filters.Select(x => new BsonValue(x.ExactSource)));
             }
 
             if (this.OrderBy != null)
             {
                 doc["orderBy"] = new BsonArray(this.OrderBy.Segments.Select(x => new BsonDocument
                 {
-                    ["expr"] = x.Expression.Source,
+                    ["expr"] = x.Expression.ExactSource,
                     ["order"] = x.Order,
                 }));
             }
@@ -226,23 +226,23 @@ namespace LiteDB.Engine
 
             if (this.IncludeAfter.Count > 0)
             {
-                doc["includeAfter"] = new BsonArray(this.IncludeAfter.Select(x => new BsonValue(x.Source)));
+                doc["includeAfter"] = new BsonArray(this.IncludeAfter.Select(x => new BsonValue(x.ExactSource)));
             }
 
             if (this.GroupBy != null)
             {
                 var group = new BsonDocument
                 {
-                    ["expr"] = this.GroupBy.Expression.Source,
-                    ["having"] = this.GroupBy.Having?.Source,
-                    ["select"] = this.GroupBy.Select?.Source
+                    ["expr"] = this.GroupBy.Expression.ExactSource,
+                    ["having"] = this.GroupBy.Having?.ExactSource,
+                    ["select"] = this.GroupBy.Select?.ExactSource
                 };
 
                 if (this.GroupBy.OrderBy != null)
                 {
                     group["orderBy"] = new BsonArray(this.GroupBy.OrderBy.Segments.Select(x => new BsonDocument
                     {
-                        ["expr"] = x.Expression.Source,
+                        ["expr"] = x.Expression.ExactSource,
                         ["order"] = x.Order
                     }));
                 }
@@ -253,7 +253,7 @@ namespace LiteDB.Engine
             {
                 doc["select"] = new BsonDocument
                 {
-                    ["expr"] = this.Select.Expression.Source,
+                    ["expr"] = this.Select.Expression.ExactSource,
                     ["all"] = this.Select.All
                 };
             }

@@ -58,9 +58,9 @@ namespace LiteDB.Tests.Expressions
         {
             var copied = new[]
             {
-                "Expression", "Fields", "GroupKeyAliases", "IsANY", "IsImmutable", "IsScalar",
-                "IsVolatile", "Left", "Parameters", "RequiresExactSort", "Right", "Source", "Type",
-                "UseSource", "_funcEnumerable", "_funcScalar"
+                "ConvertsOnlyInput", "Expression", "Fields", "GroupKeyAliases", "IsANY", "IsImmutable", "IsScalar",
+                "IsVolatile", "Left", "OperatorPrecedence", "Parameters", "RangeText", "RequiresExactSort", "Right", "Source", "Type",
+                "UseSource", "_exactSource", "_funcEnumerable", "_funcScalar", "_operandText"
             };
             var parseOnly = new[] { "SelectAliases", "SelectContext", "_selectAliasCompiled" };
             var expected = copied.Concat(parseOnly).OrderBy(x => x).ToArray();
