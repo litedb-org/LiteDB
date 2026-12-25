@@ -1,5 +1,19 @@
 # Release notes
 
+## Dates keep their value in upgrades and rebuilds
+
+On a machine whose time zone repeats a local hour, usually at the end of summer time, dates in
+the first pass of that hour were stored one hour later by the v4 upgrade, `Rebuild()` and
+`AutoRebuild`. No error was reported. Dates within a few hours of both ends of the range changed too. All of them now
+keep their exact value. The automatic index migration of 5.x files had the same fault: it could
+write index keys that no longer matched the documents, or refuse a unique index with a false
+duplicate. Dates that an earlier upgrade already moved cannot be recognized or restored; compare
+with the `-backup` file if they matter. If a prerelease migrated the indexes of a file in such a
+time zone, run `Rebuild()` once to generate them from the documents.
+
+Reading a document with local dates (the default) and writing it back now also keeps an hour that
+summer time repeats. `UtcDate = true` remains the setting that is exact in every zone.
+
 ## Shared mode excludes processes with different named mutexes on Unix
 
 .NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and
