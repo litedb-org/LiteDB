@@ -164,6 +164,20 @@
       "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     },
     {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_failed_rebuild_keeps_the_folder_and_the_connection",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_rebuild_leaves_a_foreign_file_at_the_path_alone",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
       "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_folder_that_takes_the_name_of_a_renamed_folder_is_not_joined",
       "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
@@ -2598,6 +2612,64 @@
       "coveredBy": [
         "LiteDB.Tests/Issues/Issue3197_Tests.cs#Changing_scans_read_each_entry_once",
         "LiteDB.Tests/Engine/ScanChangesAhead_Tests.cs#A_query_goes_on_when_the_documents_ahead_of_it_change"
+      ]
+    },
+    {
+      "id": "v6-1958-header-written-again",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.CompactPromotionPowerLoss_Tests.Recovery_keeps_a_valid_header_when_the_journal_is_only_OS_cached"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Fourth review of #3238 (orchestrating agent, 2026-12-25)",
+      "invariant": "The journal is durable before the header is written, so a power loss that tears this write is repaired from it.",
+      "reason": "The test asserted that recovery does not write a header that reads back valid. After a failed sync that header can exist in the OS cache only: a later sync succeeds without saving it, and commits under its salt are lost with the power. Recovery now writes the same bytes again, after it synced the journal. The new test asserts that order and tears the write; FailedHeaderSync_Tests shows the loss without the write.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/CompactPromotionPowerLoss_Tests.cs#Recovery_syncs_an_OS_cached_journal_before_it_writes_a_valid_header_again",
+        "LiteDB.Tests/Engine/FailedHeaderSync_Tests.cs#Commits_after_a_reopen_survive_a_power_loss"
+      ]
+    },
+    {
+      "id": "v6-1958-marker-taken-away",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.RebuildRecoveryMarker_Tests.Marker_flush_failure_leaves_the_original_pair_untouched_and_access_blocked"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Fourth review of #3238 (orchestrating agent, 2026-12-25)",
+      "invariant": "A rebuild whose marker could not be saved has moved no file and leaves the original pair as it was. A marker that is there blocks every open.",
+      "reason": "The marker of a rebuild that failed before its first rename guarded an untouched database, and the connection and every later open were refused until someone deleted it by hand (#1958). It is deleted now. The new test also covers one that cannot be deleted, which still blocks with the former assertions.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/RebuildRecoveryMarker_Tests.cs#Marker_flush_failure_leaves_the_original_pair_untouched_and_takes_the_marker_away"
+      ]
+    },
+    {
+      "id": "v6-1958-header-written-again-evidence",
+      "kind": "fault-evidence-removed",
+      "subjects": [
+        "process-crash:promotion-after-journal-page-write"
+      ],
+      "disposition": "replaced",
+      "decision": "Fourth review of #3238 (orchestrating agent, 2026-12-25)",
+      "invariant": "The journal is durable before the header is written, so a power loss that tears this write is repaired from it.",
+      "reason": "The evidence row names the test that replaces it. The test asserted that recovery does not write a header that reads back valid. After a failed sync that header can exist in the OS cache only: a later sync succeeds without saving it, and commits under its salt are lost with the power. Recovery now writes the same bytes again, after it synced the journal. The new test asserts that order and tears the write; FailedHeaderSync_Tests shows the loss without the write.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/CompactPromotionPowerLoss_Tests.cs#Recovery_syncs_an_OS_cached_journal_before_it_writes_a_valid_header_again",
+        "LiteDB.Tests/Engine/FailedHeaderSync_Tests.cs#Commits_after_a_reopen_survive_a_power_loss"
+      ]
+    },
+    {
+      "id": "v6-1958-marker-taken-away-evidence",
+      "kind": "fault-evidence-removed",
+      "subjects": [
+        "rebuild-install:before-recovery-marker-flush"
+      ],
+      "disposition": "replaced",
+      "decision": "Fourth review of #3238 (orchestrating agent, 2026-12-25)",
+      "invariant": "A rebuild whose marker could not be saved has moved no file and leaves the original pair as it was. A marker that is there blocks every open.",
+      "reason": "The evidence row names the test that replaces it. The marker of a rebuild that failed before its first rename guarded an untouched database, and the connection and every later open were refused until someone deleted it by hand (#1958). It is deleted now. The new test also covers one that cannot be deleted, which still blocks with the former assertions.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/RebuildRecoveryMarker_Tests.cs#Marker_flush_failure_leaves_the_original_pair_untouched_and_takes_the_marker_away"
       ]
     }
   ]
