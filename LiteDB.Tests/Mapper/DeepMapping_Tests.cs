@@ -35,8 +35,10 @@ namespace LiteDB.Tests.Mapper
             NestedDocuments.RunWithStack(16 * 1024, () =>
             {
                 Action map = () => new BsonMapper().Deserialize<Node>(document);
-                map.Should().Throw<LiteException>().WithMessage(
-                    "Error deserializing 'Node.next (x" + (containers - 2) + ") > Node.leaf' from Document: *");
+                var error = map.Should().Throw<LiteException>().WithMessage(
+                    "Error deserializing 'Node.next (x" + (containers - 2) + ") > Node.leaf' from Document: *").Which;
+                // copying the exception in every entity takes quadratic time
+                error.Mapping.IsExtended.Should().Be(containers > 100);
             });
         }
 
@@ -46,7 +48,7 @@ namespace LiteDB.Tests.Mapper
         [InlineData(typeof(ConstructedNode))]
         public void Mapping_error_is_reported_at_every_depth_up_to_the_stack_limit(Type type)
         {
-            NestedDocuments.RunWithStack(384, () =>
+            NestedDocuments.RunAboveLowStack(256, () =>
             {
                 var mapper = new BsonMapper();
                 var edge = 0;
@@ -135,7 +137,7 @@ namespace LiteDB.Tests.Mapper
         [Fact]
         public void Error_below_callbacks_that_switch_direction_is_reported()
         {
-            NestedDocuments.RunWithStack(384, () =>
+            NestedDocuments.RunAboveLowStack(256, () =>
             {
                 var mapper = new BsonMapper();
                 var left = 0;
