@@ -59,6 +59,8 @@ namespace LiteDB.Engine
             var writer = _logPool.OpensByPath && _logPool.Writer.IsValueCreated ? _logPool.Writer.Value : new object();
             using (UninterruptedLock.Enter(writer))
             {
+                // An incomplete page that is still there was not looked at: an open that refused this log keeps the file.
+                if (_logTrailingLength != 0 && !_logPool.Writer.IsValueCreated) return false;
                 return _checksums.JournalBytes == 0 && _logFactory.Exists() &&
                     (_logPool.Writer.IsValueCreated ? _logPool.Writer.Value.Length : _logFactory.GetLength()) == 0;
             }

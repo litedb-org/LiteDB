@@ -99,7 +99,7 @@ with `Upgrade` or `AutoRebuild` that has to rebuild the file is refused in the s
 
 A `LogStream` that cannot be written makes the database read-only: `Rebuild` then throws `IOException`. If the stream has
 commits, open the database with a writable copy of the stream and call `Checkpoint()`; then rebuild without a `LogStream`.
-An open with `Upgrade` or `AutoRebuild` does rebuild the file, with the commits of the stream.
+An open with `AutoRebuild` does rebuild the file, with the commits of the stream, and so does `Upgrade` for a v4 file.
 
 ## Databases without a file
 
@@ -132,7 +132,8 @@ and collation apply from then on. In Direct mode every later call says that the 
 not be opened.
 
 If the engine closes with a failed checkpoint, for example because the disk is full, the log still has every
-commit. The rebuild goes on, and after its failure the database is opened with that log, as after any reopen.
+commit. The rebuild goes on, and after its failure the database is opened with that log, as after any reopen. With a caller's
+`LogStream` the rebuild is refused instead, with an `AggregateException`, and no file is changed.
 
 A rebuild that is refused before the engine closes changes nothing: an open transaction, conflicting options,
 a second connection, or a Direct connection whose file was moved, deleted or replaced. In Shared mode too the

@@ -472,16 +472,21 @@ namespace LiteDB.Tests.Engine
             using (var db = Open(_live, "old")) db.GetCollection("rows").Count().Should().Be(2);
         }
 
-        [Fact]
-        public void A_foreign_log_shorter_than_a_page_is_named_too()
+        [Theory]
+        [InlineData(100)]
+        [InlineData(8191)]
+        [InlineData(9000)]
+        [InlineData(16383)]
+        [InlineData(16384)]
+        public void A_foreign_log_with_content_is_named_and_kept(int length)
         {
             using (var db = Open(_live, "old")) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
             var log = FileHelper.GetLogFile(_live);
-            var foreign = Enumerable.Repeat((byte)7, 100).ToArray();
+            var foreign = Enumerable.Repeat((byte)7, length).ToArray();
             File.WriteAllBytes(log, foreign);
             Action open = () => Open(_live, "old").Dispose();
             var failure = open.Should().Throw<LiteException>().Which;
-            failure.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
+            failure.ErrorCode.Should().Be(length < 8192 ? LiteException.INVALID_DATABASE : LiteException.NOT_ENCRYPTED);
             failure.Message.Should().Contain(log);
             File.ReadAllBytes(log).Should().Equal(foreign);
         }

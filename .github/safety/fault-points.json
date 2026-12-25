@@ -3025,7 +3025,7 @@
     },
     {
       "protocol": "caller streams at a password change",
-      "transition": "A rebuild that changes the password empties a caller's LogStream without commits, and the TempStream, before it builds the replacement. No hook interrupts it: neither holds a commit. A power loss that undoes the emptying leaves the first page of the log or sort pages of the old password: the first write, or the first sort that needs the stream, then fails with 217 until the stream is emptied. The flush before the replacement is built prevents that on a FileStream."
+      "transition": "A rebuild that changes the password empties a caller's LogStream without commits, and the TempStream, before it builds the replacement. No hook interrupts it: neither holds a commit. A power loss that undoes the emptying leaves the first page of the log or sort pages of the old password: the first write, or the first sort that needs the stream, then fails with 217 until the stream is emptied, unless the password was removed. The flush before the replacement is built prevents that on a FileStream."
     }
   ],
   "inheritedObserverDescriptions": {

@@ -60,6 +60,12 @@ namespace LiteDB.Engine
             if (_settings.SharedOneFile && (this.StorageUncertain || closeErrors.Count != 0))
                 throw new AggregateException("Mapped rebuild refused after an unsuccessful storage close.", closeErrors);
 
+            // The checkpoint of the close can stop with the journal of the data file's header in the log. A log file is
+            // moved away with it, but in a caller's stream it would refuse every open of the replacement.
+            if (_settings.LogStream != null && closeErrors.Count != 0)
+                throw new AggregateException("Rebuild cannot go on: the database with this LogStream did not close cleanly. " +
+                    "No file was changed.", closeErrors);
+
             this.PrepareCallerStreams(password);
 
             // run build service

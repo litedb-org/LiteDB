@@ -370,9 +370,11 @@ namespace LiteDB.Tests.Engine
                 db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
                 RebuildService.SimulateInstallFailure = stage =>
                 {
-                    if (stage == "before-recovery-marker-delete" || (undone && stage == "after-source-backup")) throw new IOException(stage);
+                    if (stage == "before-recovery-marker-delete" || (undone && stage == "after-source-backup") ||
+                        (!undone && (stage == "before-candidate-rollback" || stage == "before-source-rollback"))) throw new IOException(stage);
                 };
-                Record.Exception(() => db.Rebuild()).Should().BeOfType<IOException>();
+                Record.Exception(() => db.Rebuild()).Data[RebuildService.LiveStateDataKey].Should()
+                    .Be(undone ? RebuildService.LiveStateOriginal : RebuildService.LiveStateReplacement);
                 RebuildService.SimulateInstallFailure = null;
                 Record.Exception(() => db.Dispose());
             }
@@ -382,6 +384,58 @@ namespace LiteDB.Tests.Engine
 
             using (var db = new LiteDatabase(new SharedEngine(OneFile()))) db.GetCollection("rows").Count().Should().Be(1);
             File.Exists(_marker).Should().BeFalse();
+        }
+
+        [Fact]
+        public void The_copy_of_a_callers_log_stays_when_the_end_of_the_undo_is_not_synced()
+        {
+            var settings = Settings(null);
+            using var log = new MemoryStream();
+            settings.LogStream = log;
+            using var db = new LiteDatabase(new LiteEngine(settings));
+            db.CheckpointSize = 0;
+            db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            var guarded = false;
+            RebuildService.SimulateInstallFailure = stage => { if (stage == "after-temp-install") throw new IOException(stage); };
+            NativeFileSync.SimulateDirectoryErrno = _ =>
+            {
+                guarded |= File.Exists(_marker);
+                return guarded && !File.Exists(_marker) ? EIO : 0;
+            };
+            var failure = Record.Exception(() => db.Rebuild());
+            RebuildService.SimulateInstallFailure = null;
+            NativeFileSync.SimulateDirectoryErrno = null;
+
+            failure.Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateOriginal);
+            File.Exists(_marker).Should().BeFalse();
+            File.Exists(FileHelper.GetSuffixFile(FileHelper.GetLogFile(_live), "-backup", false)).Should()
+                .BeTrue("a power loss can bring back the marker, which names it");
+            db.GetCollection("rows").Count().Should().Be(1);
+        }
+
+        [Theory]
+        [InlineData(null, null)]
+        [InlineData("old", "old")]
+        [InlineData("old", "new")]
+        public void A_failed_close_refuses_the_rebuild_of_a_database_with_a_callers_log(string password, string after)
+        {
+            using var log = new MemoryStream();
+            EngineSettings Over() { var settings = Settings(password); settings.LogStream = log; return settings; }
+            var db = new LiteDatabase(new LiteEngine(Over()));
+            for (var id = 1; id <= 50; id++) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = id });
+            db.Checkpoint();
+            for (var id = 51; id <= 100; id++) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = id });
+            var failed = 0;
+            NativeFileSync.SimulateErrno = path => Path.GetFileName(path) == Path.GetFileName(_live) && failed++ == 0 ? EIO : 0;
+            var failure = Record.Exception(() => db.Rebuild(new RebuildOptions { Password = after }));
+            NativeFileSync.SimulateErrno = null;
+
+            failed.Should().BeGreaterThan(0);
+            failure.Should().BeOfType<AggregateException>().Which.Message.Should().Contain("LogStream");
+            Directory.GetFiles(_directory, "*-*").Should().BeEmpty();
+            Record.Exception(() => db.Dispose());
+            for (var i = 0; i < 2; i++)
+                using (var again = new LiteDatabase(new LiteEngine(Over()))) again.GetCollection("rows").Count().Should().Be(100);
         }
 
         [Fact]
