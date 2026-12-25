@@ -192,7 +192,9 @@ namespace LiteDB.Client.Coordinated
                 session.Dispose();
                 throw new CoordinatorLostException(ex);
             }
-            return new BufferedDataReader(rows, result["c"].IsNull ? collection : result["c"].AsString);
+            var transform = query.SkipReadTransform || query.Into != null || query.ExplainPlan ? null : _settings.ReadTransform;
+            return new BufferedDataReader(transform == null ? rows : rows.ConvertAll(row => transform(collection, row)),
+                result["c"].IsNull ? collection : result["c"].AsString);
         }
 
         private Session GetSession(TimeSpan? connectTimeout)

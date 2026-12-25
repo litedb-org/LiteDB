@@ -53,7 +53,8 @@ thread, so its commits are durable before the reply returns, as in direct mode.
   Such a request runs on the coordinator inside the waiting operation and its transaction. As in
   direct mode, a source that swallows the error of a nested write, or rolls the transaction back,
   makes the whole operation fail. A `Commit` in a source is refused, and so is a call that is nested
-  more than 100 sources deep. Nested reads use a direct snapshot until the operation has
+  more than 100 sources deep.
+- **`ReadTransform`:** every read uses the one of the connection that asks, wherever it runs. Nested reads use a direct snapshot until the operation has
   received its first document or a nested write. After that they run on the coordinator, which
   buffers each result, because only the coordinator sees what was written. Vector queries always
   use the snapshot, so they do not see the operation's own writes.

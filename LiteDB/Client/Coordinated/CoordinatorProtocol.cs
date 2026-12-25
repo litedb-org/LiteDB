@@ -161,7 +161,8 @@ namespace LiteDB.Client.Coordinated
                 ["into"] = query.Into == null ? BsonValue.Null : query.Into,
                 ["intoAutoId"] = (int)query.IntoAutoId,
                 ["explain"] = query.ExplainPlan,
-                ["stored"] = query.SkipReadTransform
+                // The client applies its own ReadTransform, as it does for a snapshot.
+                ["stored"] = true
             };
         }
 

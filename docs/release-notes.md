@@ -13,11 +13,12 @@ The same goes for such an error inside `$query(...)`.
 An operation whose document source ends the operation's transaction (it calls `Rollback`,
 or swallows the error of another write) now fails with an error. Before, it reported
 success for documents that were rolled back, or stopped the engine. What the source writes
-after that rollback is stored on its own, as before. `Commit` is refused
-while a write operation of the same transaction runs: a source could store half of it.
-In shared mode, `Commit` and `Rollback` outside an explicit transaction still return false
-and do nothing. A write that lost pages, because the log failed during a query of its source,
-is no longer committed without them.
+after that rollback is stored on its own, as before.
+
+`Commit` is refused while a write operation of the same transaction runs: a source could store
+half of it. In shared mode, `Commit` and `Rollback` outside an explicit transaction still return
+false and do nothing. A write that lost pages, because the log failed during a query of its
+source, is no longer committed without them.
 
 `BeginTrans` or `Commit` beside an open query of the same transaction, and a refused `Commit`
 in a source, report error code 143 (`TRANSACTION_IN_USE`). The transaction goes on. Before, a
@@ -44,7 +45,8 @@ File storage calls in a source do see it.
 or disposed, and then replaces both together. If the new metadata is refused, the process
 ends or a write fails, the old file stays. After a failed write the stream stores nothing
 any more: open a new one. As for every write, an error of the automatic checkpoint right after
-the commit, for example on a full disk, is reported although the new content is stored.
+the commit, for example on a full disk, is reported although the new
+content is stored, and the database has to be reopened.
 
 The last writer that opens a file wins. If another writer has opened or replaced the file
 since, or it was deleted, or a rollback removed the new content, the next `Write` that stores

@@ -41,6 +41,7 @@ namespace LiteDB
             if (file == null) return null;
 
             file.SetReference(fileId, _db, _files, _chunks, _records);
+            file.StoredFilename = (true, file.Filename);
 
             return file;
         }
@@ -62,6 +63,7 @@ namespace LiteDB
                 var fileId = _db.Mapper.Serialize(typeof(TFileId), file.Id);
 
                 file.SetReference(fileId, _db, _files, _chunks, _records);
+                file.StoredFilename = (true, file.Filename);
 
                 yield return file;
             }

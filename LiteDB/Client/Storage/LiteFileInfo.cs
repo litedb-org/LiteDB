@@ -33,10 +33,11 @@ namespace LiteDB
         public BsonDocument Metadata { get; set; } = new BsonDocument();
 
         /// <summary>
-        /// The name as the database returned it after this object was stored: the mapper or a read transform can change it.
+        /// The name as the database returns it, once this object was read or stored. It can differ from the given name:
+        /// a writer renames the file with its next flush, and the mapper or a read transform can change it, also to null.
         /// </summary>
         [BsonIgnore]
-        internal string StoredFilename { get; set; }
+        internal (bool Known, string Name) StoredFilename { get; set; }
 
         // database instances references
         private BsonValue _fileId;

@@ -45,6 +45,34 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Reads_of_a_client_use_its_own_read_transform_wherever_they_run(bool transaction)
+        {
+            using var file = new TempFile();
+            EngineSettings settings(string mark) => new EngineSettings
+            {
+                Filename = file.Filename,
+                ReadTransform = (collection, value) => new BsonDocument { ["_id"] = value["_id"], ["by"] = value["by"].AsString + mark }
+            };
+            using var host = new CoordinatedEngine(settings("host"));
+            using var client = new CoordinatedEngine(settings("client"));
+            client.IsCoordinator.Should().BeFalse();
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var docs = db.GetCollection("docs");
+            docs.Insert(Enumerable.Range(1, 3).Select(id => new BsonDocument { ["_id"] = id, ["by"] = "" }));
+            var seen = new List<string>();
+            if (transaction) db.BeginTrans();
+            db.GetCollection("others").Insert(Enumerable.Range(1, 3).Select(id =>
+            {
+                seen.Add(docs.FindById(id)["by"].AsString);
+                return Doc(id);
+            }));
+            if (transaction) db.Commit();
+            seen.Should().Equal("client", "client", "client");
+        }
+
+        [Theory]
         [InlineData(CoordinatorHost.MAX_NESTED_SOURCES, true)]
         [InlineData(CoordinatorHost.MAX_NESTED_SOURCES + 1, false)]
         public void Sources_nested_too_deep_are_refused_by_the_coordinator(int nested, bool accepted)

@@ -55,7 +55,7 @@ namespace LiteDB
                 // Chunks of a damaged record may be all that is left of the file: then the count is too small for the length.
                 var count = record["chunks"].AsInt32;
                 var length = record["length"].AsInt64;
-                if (count >= 0 && length >= 0 && length <= (long)count * MAX_CHUNK_SIZE) this.DeleteChunks(count, int.MaxValue);
+                if (length >= 0 && length <= (long)count * MAX_CHUNK_SIZE) this.DeleteChunks(count, int.MaxValue);
             }
         }
 
@@ -274,7 +274,7 @@ namespace LiteDB
 
             // As a reader gets them. The name must not replace the given one, which the next flush stores again.
             _published = _files.FindCurrent(_fileId);
-            if (_published != null) (_file.StoredFilename, _file.UploadDate) = (_published.Filename, _published.UploadDate);
+            if (_published != null) (_file.StoredFilename, _file.UploadDate) = ((true, _published.Filename), _published.UploadDate);
 
             if (_disposed && _marked) _chunks.Delete(this.ChunkId(MARKER));
 

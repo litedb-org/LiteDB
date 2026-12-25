@@ -396,6 +396,23 @@ namespace LiteDB.Tests.Engine
             engine.Insert("docs", new[] { Doc(1) }, BsonAutoId.Int32).Should().Be(1);
         }
 
+        [Fact]
+        public void An_error_of_a_source_that_rebuilt_the_database_does_not_stop_it()
+        {
+            using var file = new TempFile();
+            using var engine = new LiteEngine(new EngineSettings { Filename = file.Filename });
+            IEnumerable<BsonDocument> source()
+            {
+                yield return Doc(1);
+                engine.Rollback();
+                engine.Rebuild();
+                throw new IOException("source");
+            }
+            Action insert = () => engine.Insert("docs", source(), BsonAutoId.Int32);
+            insert.Should().Throw<IOException>().WithMessage("source");
+            engine.Insert("docs", new[] { Doc(2) }, BsonAutoId.Int32).Should().Be(1);
+        }
+
         private sealed class FailsTwice : IEnumerable<BsonDocument>, IEnumerator<BsonDocument>
         {
             private readonly Exception _error;

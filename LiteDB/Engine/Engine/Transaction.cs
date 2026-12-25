@@ -47,9 +47,9 @@ namespace LiteDB.Engine
 
             if (transaction != null)
             {
-                // do not accept explicit commit transaction when contains open cursors running
                 if (transaction.RunningOperations > 0)
                     throw new LiteException(LiteException.TRANSACTION_IN_USE, "Cannot commit from code that a write operation of this transaction runs, such as its document source: the operation is not complete.");
+                // do not accept explicit commit transaction when contains open cursors running
                 if (transaction.OpenCursorCount > 0) throw new LiteException(LiteException.TRANSACTION_IN_USE, "Current transaction contains open cursors. Close cursors before run Commit()");
 
                 if (transaction.State == TransactionState.Active)
@@ -109,6 +109,9 @@ namespace LiteDB.Engine
 
             var transaction = _monitor.GetTransaction(true, false, out var isNew);
 
+            // A rebuild inside the operation, possible after a rollback, replaces the state. This one knows its failures.
+            var state = _state;
+
             try
             {
                 T result;
@@ -117,11 +120,11 @@ namespace LiteDB.Engine
                 finally { transaction.RunningOperations--; }
 
                 // Caller code that runs inside the operation (a document source) can use this engine too, and
-                // swallow a failure that rolled this transaction back, or complete it: nothing is left to commit.
+                // swallow a failure that rolled this transaction back, or roll it back itself: nothing is left to commit.
                 if (transaction.State != TransactionState.Active)
                 {
                     _state.Validate();
-                    throw new LiteException(0, "The operation was not stored: its transaction was completed or rolled back by an operation of the document source.");
+                    throw new LiteException(0, "The operation was not stored: its transaction was rolled back by an operation of the document source.");
                 }
 
                 // A failed safepoint discarded pages this transaction changed: never publish the rest.
@@ -135,7 +138,7 @@ namespace LiteDB.Engine
             }
             catch(Exception ex)
             {
-                if (_state.Handle(ex) && transaction.State == TransactionState.Active)
+                if (state.Handle(ex) && transaction.State == TransactionState.Active)
                 {
                     this.RollbackAndReleaseTransaction(transaction);
 
