@@ -65,8 +65,9 @@ namespace LiteDB
         internal LiteFileStream<TFileId> OpenWrite(bool preserveExisting)
         {
             // The file record is written last. Refuse one that cannot be stored before the old content is deleted.
-            // Ask the mapper for it: a registered serializer or a custom mapping can nest the metadata deeper.
-            DocumentWriteCheck.Validate(_mapper.ToDocument(this));
+            // A registered serializer or a custom mapping decides how deep the metadata is there. It expects one call
+            // for each write, so ask only where the metadata is unusually deep already.
+            if (DocumentWriteCheck.IsDeeperThan(this.Metadata, 32)) DocumentWriteCheck.Validate(_mapper.ToDocument(this));
 
             return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, FileAccess.Write, preserveExisting);
         }

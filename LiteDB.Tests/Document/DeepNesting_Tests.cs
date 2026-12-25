@@ -119,8 +119,7 @@ namespace LiteDB.Tests.Document
             db.Checkpoint();
 
             var bytes = stream.ToArray();
-            var magic = BitConverter.GetBytes(CompactDocumentWriter.Magic);
-            var compact = Enumerable.Range(0, bytes.Length - 3).Count(x => bytes.Skip(x).Take(4).SequenceEqual(magic));
+            var compact = Enumerable.Range(0, bytes.Length - 3).Count(x => BitConverter.ToInt32(bytes, x) == CompactDocumentWriter.Magic);
             // a schema is admitted once its shape was seen before
             (compact > documents.Count / 2).Should().Be(!lowStack, "{0} documents are compact", compact);
             if (lowStack) compact.Should().Be(0);

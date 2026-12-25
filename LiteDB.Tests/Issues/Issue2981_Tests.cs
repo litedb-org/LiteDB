@@ -247,6 +247,26 @@ namespace LiteDB.Tests.Issues
             NestedDocuments.Depth(db.FileStorage.FindById("file").Metadata).Should().Be(Limit - 2);
         }
 
+        // Such a serializer may change the metadata in place, so a second call for the same write would change it twice.
+        [Fact]
+        public void Registered_file_serializer_runs_once_for_each_write()
+        {
+            var ordinary = new BsonMapper();
+            var mapper = new BsonMapper();
+            mapper.RegisterType<LiteFileInfo<string>>(file =>
+            {
+                var record = ordinary.ToDocument(file);
+                record["metadata"]["count"] = record["metadata"]["count"].AsInt32 + 1;
+                return record;
+            }, value => ordinary.ToObject<LiteFileInfo<string>>(value.AsDocument));
+            using var db = new LiteDatabase(new MemoryStream(), mapper);
+
+            db.FileStorage.Upload("file", "a.bin", new MemoryStream(new byte[] { 1 }), new BsonDocument { ["count"] = 0 });
+            db.FileStorage.FindById("file").Metadata["count"].AsInt32.Should().Be(1);
+            db.FileStorage.OpenWrite("file", "a.bin", new BsonDocument { ["count"] = 5 }).Dispose();
+            db.FileStorage.FindById("file").Metadata["count"].AsInt32.Should().Be(6);
+        }
+
         // Inside a transaction the refusal acts like the one for any other invalid document.
         [Theory]
         [InlineData("direct")]
