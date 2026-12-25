@@ -57,6 +57,12 @@ without relying on singleton identity or overwriting predicate parameters.
 Built-in aggregate templates need separate bindings because GROUP BY writes its
 key into the parameter document.
 
+The delegate cache is keyed by `Source`. A delegate may only call functions of
+expressions with a shorter `Source`, never one with its own: `AND`/`OR` look their
+text up again on first execution and would find the caller. An expression copied
+from a compiled one without changing `Source` therefore takes over its function
+instead of being compiled again.
+
 ## SQL aliases
 
 Keep explicit `AS` aliases distinct from inferred projection names and explicitly
