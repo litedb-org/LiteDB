@@ -147,7 +147,11 @@ namespace LiteDB.Tests.Issues
                         batch = this.NextBatch();
                         database.BeginTrans();
                         foreach (var row in Rows(batch * Batch, Batch)) rows.Insert(row);
-                        if (random.Next(4) == 0) database.Rollback();
+                        if (random.Next(4) == 0)
+                        {
+                            // "false": a Dispose has overtaken the rollback and is still ending the transaction.
+                            if (!database.Rollback()) this.WaitForDispose(database);
+                        }
                         else if (database.Commit()) _acknowledged[batch] = true;
                         else _wrong.Enqueue("an open transaction could not be committed");
                         break;
@@ -173,10 +177,17 @@ namespace LiteDB.Tests.Issues
                 else _wrong.Enqueue("a call on a disposed database: " + ex);
                 // Its commit had begun when the last database closed; the message says that the outcome is unknown.
                 if (ex is System.IO.IOException || ex.Message.Contains("while a commit was running")) _uncertain[batch] = true;
-                // An open explicit transaction of this thread goes with its database: until that Dispose has
-                // returned, the other databases may refuse this thread. Afterwards none may.
-                if (kind == 3 && !SpinWait.SpinUntil(() => _closed.ContainsKey(database), Quick)) _wrong.Enqueue("Dispose did not return");
+                if (kind == 3) this.WaitForDispose(database);
             }
+        }
+
+        /// <summary>
+        /// An open explicit transaction of this thread goes with its database: until that Dispose has returned, the
+        /// other databases may refuse this thread. Afterwards none may.
+        /// </summary>
+        private void WaitForDispose(LiteDatabase database)
+        {
+            if (!SpinWait.SpinUntil(() => _closed.ContainsKey(database), Quick)) _wrong.Enqueue("Dispose did not return");
         }
 
         private void Replace(LiteDatabase[] databases, bool shared, Random random)
