@@ -91,12 +91,17 @@ namespace LiteDB.Tests.Engine
             Pending(again).Should().BeFalse();
         }
 
-        [Fact]
-        public void A_buffered_write_that_is_refused_is_not_taken_for_a_failed_sync()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)] // the stream of a shared connection on Windows
+        public void A_buffered_write_that_is_refused_is_not_taken_for_a_failed_sync(bool lease)
         {
             const string full = "/dev/full"; // Linux: accepts the open and refuses every write with ENOSPC
             if (!File.Exists(full)) return;
-            var stream = new FileStream(full, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 4096);
+            using var handles = new SharedFileHandles();
+            var stream = lease
+                ? handles.Open(full, FileMode.Open, FileAccess.Write, 4096, FileOptions.None)
+                : new FileStream(full, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 4096);
             GC.SuppressFinalize(stream);
             var handle = stream.SafeFileHandle; // asking later would flush
             stream.Write(new byte[17], 0, 17);
@@ -154,6 +159,8 @@ namespace LiteDB.Tests.Engine
             var failed = 0;
             // .NET Framework expands a short folder name such as RUNNER~1 in the name of the stream.
             var data = Path.GetFileName(file.Filename);
+            // The cached handles of a shared connection on Windows have no file name to fail.
+            SharedFileHandles.SimulatePosixDelete = path => Path.GetFileName(path) == data ? false : (bool?)null;
             NativeFileSync.SimulateErrno = name => Path.GetFileName(name) == data && failed++ == 0 ? (Windows ? 19 : 30) : 0;
             try
             {
@@ -163,7 +170,11 @@ namespace LiteDB.Tests.Engine
                 failed.Should().BeGreaterThan(0);
                 error.Should().BeAssignableTo<IOException>();
             }
-            finally { NativeFileSync.SimulateErrno = null; }
+            finally
+            {
+                NativeFileSync.SimulateErrno = null;
+                SharedFileHandles.SimulatePosixDelete = null;
+            }
         }
 
 #if NET8_0_OR_GREATER
