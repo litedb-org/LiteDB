@@ -127,6 +127,28 @@ namespace LiteDB.Tests.Issues
         [InlineData("($.a + 1) = 2", "($.a + 1) ")]
         [InlineData("UPPER ($.a) in $.b", "UPPER ($.a)")]
         [InlineData("$.a)", "$.a")]
+        [InlineData("$.a != 1", "$.a ")]
+        [InlineData("$.a < 1", "$.a ")]
+        [InlineData("$.a<=1", "$.a")]
+        [InlineData("$.a || $.b", "$.a ")]
+        [InlineData("$.a[*] $.b", "$.a[*]")]
+        [InlineData("$.x[*].y $.b", "$.x[*].y")]
+        [InlineData("UPPER($.s) 'x'", "UPPER($.s)")]
+        [InlineData("$.a @.b", "$.a")]
+        [InlineData("$.a [1]", "$.a")]
+        [InlineData("$.a {x:1}", "$.a")]
+        [InlineData("$ $.a", "$")]
+        [InlineData("{x:$.a} $.b", "{x:$.a}")]
+        [InlineData("{x:$.a}}", "{x:$.a}")]
+        [InlineData("{x:$.a, y:$.b = 1}", "{x:$.a, y:$.b = 1}")]
+        [InlineData("{a:$.a,b:{c:$.b}}", "{a:$.a,b:{c:$.b}}")]
+        [InlineData("$.s + 'x' 'y'", "$.s + 'x'")]
+        [InlineData("$.l[*]. name", "$.l[*]")]
+        [InlineData("$.l[*].a .b", "$.l[*].a")]
+        [InlineData("$. a", "$")]
+        [InlineData("@ .a", "@")]
+        [InlineData("$.l[0] .a", "$.l[0]")]
+        [InlineData("$.d. a", "$.d")]
         [InlineData("$.a[@.b like 'x' and @.c != 1].d", "$.a[@.b like 'x' and @.c != 1].d")]
         public void Expressions_keep_their_v4_meaning(string source, string expected)
         {
@@ -203,6 +225,21 @@ namespace LiteDB.Tests.Issues
             var indexes = NamesV7.GetIndexes(names);
             indexes.Should().OnlyHaveUniqueItems().And.OnlyContain(x => x.IsWord() && x.Length <= 32 && x != "_id");
             indexes[299].Should().Be(new string('n', 28) + "_300");
+        }
+
+        [Fact]
+        public void Name_that_only_the_page_of_a_collection_still_has_is_not_given_to_another_one()
+        {
+            using var file = new Issue2823_Tests.V4File("names.db");
+
+            var bytes = file.Source.ToArray();
+            bytes[Issue2823_Tests.FindAll(bytes, "my_data").First(x => x < 4096) + 6] = (byte)'3';
+            file.Write(bytes);
+
+            using var db = file.Open();
+            db.GetCollection("my_dat3").FindAll().Single()["name"].AsString.Should().Be("my_data");
+            db.GetCollection("my_data_2").FindAll().Single()["name"].AsString.Should().Be("my-data");
+            db.CollectionExists("my_data").Should().BeFalse();
         }
 
         [Fact]

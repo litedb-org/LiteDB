@@ -22,8 +22,8 @@ namespace LiteDB.Engine
             @"(?<close>\])(\.(?<field>" + FIELD + @"))*|" +
             @"(?<close>[\)\}])|" +
             @"(?<minus>-)(?=-)|" +
-            // what ends an expression in v4: a comparison, or a value behind a value
-            @"(?<end>[=!<>&\|,]|(?<=[\w\]\)\}'\$])\s+(?=[\w'\$@\[\{]))", RegexOptions.ExplicitCapture);
+            // what ends an expression in v4: a comparison, a value behind a value, or a dot with whitespace beside it
+            @"(?<end>[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<=[\$@\w\]])\.(?=\s))", RegexOptions.ExplicitCapture);
 
         /// <exception cref="LiteException">The expression has a field that the current syntax cannot name</exception>
         public static string Translate(string expression)

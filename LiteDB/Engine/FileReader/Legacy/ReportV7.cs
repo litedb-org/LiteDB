@@ -55,7 +55,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void AddCount(string collection, long expected, long copied)
         {
-            _counts.Add(new KeyValuePair<string, string>(collection, $"v4 counted {expected} documents in collection `{collection}`, and {copied} were copied"));
+            _counts.Add(new KeyValuePair<string, string>(collection, $"v4 counted {expected} documents in collection `{collection}`, and {copied} were read"));
         }
 
         /// <summary>

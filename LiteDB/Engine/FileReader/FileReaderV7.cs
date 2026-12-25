@@ -123,7 +123,7 @@ namespace LiteDB.Engine
 
                 if (name != index.Name && name != NamesV7.CleanIndex(index.Name))
                 {
-                    _report.Add(source, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` of collection `{collection}` was imported with the name `{name}`",
+                    _report.Add(source, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` of collection `{collection}` has the name `{name}` in this version",
                         LiteException.InvalidIndexName(ReportV7.Shorten(index.Name), collection, "it is not valid or belongs to another index in this version"));
                 }
 
@@ -225,7 +225,8 @@ namespace LiteDB.Engine
         /// </summary>
         private void RenameCollections()
         {
-            var names = NamesV7.GetCollections(_names);
+            // a name can be lost in the header and still be on its page: no other collection may take it
+            var names = NamesV7.GetCollections(_names, _collections.Values.Select(x => x.CollectionName).Where(x => x != null));
 
             foreach (var name in _names) _sources.Add(names[name], name);
 

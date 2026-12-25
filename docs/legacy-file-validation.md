@@ -61,8 +61,8 @@ unreadable documents do not stop the copy. After an upgrade, check the
 `_rebuild_errors` collection. It exists only if there is something to report: a
 document that was not copied, an index that was not created, damage that lost
 nothing, or a change to an intact file, see [duplicate keys](v4-upgrade-duplicates.md)
-and [names](v4-upgrade-names.md). If fewer documents of a collection were copied
-than v4 counted, a row gives both numbers.
+and [names](v4-upgrade-names.md). If fewer documents of a collection could be read
+than v4 counted, a row gives both numbers. Duplicates count as read.
 
 - v7 pages do not name their collection, and v4 never checks a page. The reader
   therefore uses what two places of the file confirm: a document must have the
@@ -89,8 +89,7 @@ file is removed, and the upgrade can be repeated:
 - a `<name>-journal` file of LiteDB v3 next to the database. v3 did not finish a
   write, and only v3 can undo it: open the database once with v3;
 - an intact document larger than the limit of v5 (about 16.7 MB; v4 accepts
-  slightly more);
-- a collection name that v5 refuses, and duplicate keys in a unique index.
+  slightly more).
 
 See [Issue2826_Tests](../LiteDB.Tests/Issues/Issue2826_Tests.cs) and the other
 `Issue2826` tests next to it.

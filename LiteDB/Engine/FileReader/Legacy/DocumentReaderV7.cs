@@ -242,7 +242,11 @@ namespace LiteDB.Engine
 
             _searches[page.PageID] = count + 1;
 
-            foreach (var block in page.Blocks.Where(x => _accounted.Contains(x.Place) == false))
+            // A block with its own entry is not lost: a damaged key can be equal to the _id of another document.
+            // Only if two blocks have the same index, one of them can still be the document of this entry.
+            bool HasOwnEntry(DataBlockV7 block) => _indexes.IsReferenced(block.Position) && page.FindBlocks(block.Position.Index).Count == 1;
+
+            foreach (var block in page.Blocks.Where(x => _accounted.Contains(x.Place) == false && HasOwnEntry(x) == false))
             {
                 var content = _contents.GetKnown(block) ?? this.ReadContent(state, block, key);
 

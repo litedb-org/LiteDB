@@ -18,13 +18,13 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// New name of each collection. A v4 name can have dashes, which become underscores, and a digit in front,
-        /// which gets an underscore before it.
+        /// which gets an underscore before it. No new name is one of the reserved ones.
         /// </summary>
-        public static Dictionary<string, string> GetCollections(IEnumerable<string> collections)
+        public static Dictionary<string, string> GetCollections(IEnumerable<string> collections, IEnumerable<string> reserved = null)
         {
             var names = collections.ToList();
             var valid = names.Where(x => x.IsWord() && !x.StartsWith("$")).ToList();
-            var used = new HashSet<string>(valid.Concat(_reserved), StringComparer.OrdinalIgnoreCase);
+            var used = new HashSet<string>(valid.Concat(_reserved).Concat(reserved ?? new string[0]), StringComparer.OrdinalIgnoreCase);
             var result = valid.ToDictionary(x => x, x => x);
 
             foreach (var name in names.Where(x => !result.ContainsKey(x)).ToList())

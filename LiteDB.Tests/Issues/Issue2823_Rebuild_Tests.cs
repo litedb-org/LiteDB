@@ -184,6 +184,22 @@ namespace LiteDB.Tests.Issues
             });
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(10)]
+        [InlineData(20)]
+        [InlineData(30)]
+        public void Space_for_an_index_is_checked_with_the_expression_that_is_stored(int excess)
+        {
+            // $.f[*].b is stored as MAP($.f[*]=>@.b)
+            for (var i = excess; i < excess + 10; i++)
+            {
+                var indexes = Enumerable.Range(10, 15).Select(x => Index("i" + x, "$.f" + x + new string('x', 575 + i) + "[*].b")).ToArray();
+
+                Rebuild(new[] { Row(1) }, indexes, (db, names) => names.Count.Should().BeInRange(10, 15));
+            }
+        }
+
         [Fact]
         public void Duplicate_outside_of_the_stored_files_has_no_hint_about_chunks()
         {

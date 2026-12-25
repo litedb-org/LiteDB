@@ -96,6 +96,11 @@ namespace LiteDB.Engine
         public bool IsContested(AddressV7 block) => _owners.IsContested(block);
 
         /// <summary>
+        /// An _id index entry names this data block
+        /// </summary>
+        public bool IsReferenced(AddressV7 block) => _owners.IsReferenced(block);
+
+        /// <summary>
         /// Tell whether a data page belongs to the collection. v4 never puts documents of two collections into one page.
         /// </summary>
         /// <param name="collection">Collection name</param>

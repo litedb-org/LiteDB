@@ -277,7 +277,7 @@ The current engine is expected to upgrade each file, to keep one copy per key an
 
 `names.db`, written by the LiteDB 4.1.4 package with the same program. It has collection names with a dash or a leading
 digit, indexes on fields with a dash, index names that become equal, and an index with `MinValue` and `MaxValue` keys.
-Nothing was patched; two tests replace a few bytes in their own copy.
+Nothing was patched; some tests replace a few bytes in their own copy.
 
 The current engine is expected to import every document and to follow `docs/v4-upgrade-names.md`. Consumers:
 `Issue2823_Names_Tests` and `Issue2823_Tests`.

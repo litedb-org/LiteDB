@@ -231,6 +231,23 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Damaged_key_does_not_take_the_document_of_an_intact_entry()
+        {
+            using var file = new V4File("collisions.db");
+
+            // the key of the entry for "big" becomes the _id of the next one
+            var bytes = file.Source.ToArray();
+            var key = FindAll(bytes, "big").First(x => bytes[x / 4096 * 4096 + 4] == 3);
+            System.Text.Encoding.ASCII.GetBytes("BIG").CopyTo(bytes, key);
+            file.Write(bytes);
+
+            using var db = file.Open();
+            db.GetCollection("rows").FindAll().Select(x => x["n"].AsInt32).Should().BeEquivalentTo(new[] { 2, 4, 5 });
+            Errors(db).Where(x => x["collection"] == "rows" && x.ContainsKey("document")).Select(x => x["document"]["n"].AsInt32)
+                .Should().BeEquivalentTo(new[] { 1, 3 });
+        }
+
+        [Fact]
         public void Rebuild_of_a_v5_file_still_refuses_a_collation_that_makes_ids_equal()
         {
             using var file = new TempFile();
@@ -258,15 +275,25 @@ namespace LiteDB.Tests.Issues
 
                 // Windows ignores the variable: there the test is meaningful in a zone with this repeated hour only
                 var reader = new Issue2823_Rebuild_Tests.FakeReader();
-                reader.Collections["rows"] = new[] { early, early.AddHours(1), early }
-                    .Select(x => new BsonDocument { ["_id"] = "a", ["date"] = x }).ToList();
+                var names = Enumerable.Range(0, 40).Select(x => "a field with a long name " + x).ToList();
+
+                BsonDocument Doc(BsonValue id, DateTime date)
+                {
+                    var doc = new BsonDocument { ["_id"] = id, ["date"] = date };
+                    foreach (var name in names) doc[name] = 1;
+                    return doc;
+                }
+
+                // "b" follows many documents with the same fields, so it is stored in the compact format
+                reader.Collections["rows"] = new[] { early, early.AddHours(1), early }.Select(x => new BsonDocument { ["_id"] = "a", ["date"] = x })
+                    .Concat(Enumerable.Range(0, 300).Select(x => Doc(x, early)))
+                    .Concat(new[] { early, early.AddHours(1), early }.Select(x => Doc("b", x))).ToList();
 
                 Issue2823_Rebuild_Tests.Rebuild(reader, db =>
                 {
                     var errors = Errors(db);
-                    errors.Should().HaveCount(2);
-                    errors[0].ContainsKey("document").Should().BeTrue("one hour is a difference");
-                    errors[1].ContainsKey("document").Should().BeFalse();
+                    errors.Select(x => x["documentId"].AsString).Should().Equal("a", "a", "b", "b");
+                    errors.Select(x => x.ContainsKey("document")).Should().Equal(new[] { true, false, true, false }, "one hour is a difference");
                 });
             }
             finally

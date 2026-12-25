@@ -98,7 +98,7 @@ namespace LiteDB.Tests.Issues
             result.Ids("second").Should().Equal(Enumerable.Range(1, 10));
             result.Messages().Should().Contain(x => x.Contains("(_id 5)") && x.Contains("a document of another collection"))
                 .And.Contain(x => x.Contains(first[4].Address + " (_id 5)"))
-                .And.Contain("v4 counted 10 documents in collection `first`, and 9 were copied")
+                .And.Contain("v4 counted 10 documents in collection `first`, and 9 were read")
                 .And.HaveCount(3);
             result[Issue2826_Fixture.Errors].Select(x => x["collection"].AsString ?? "").OrderBy(x => x).Should().Equal("", "first", "first");
         }
@@ -216,7 +216,7 @@ namespace LiteDB.Tests.Issues
 
             var copied = result["rows"].Count;
             copied.Should().Be(type == "index" ? 4 : 5);
-            result.Messages().Should().Contain($"v4 counted 10 documents in collection `rows`, and {copied} were copied");
+            result.Messages().Should().Contain($"v4 counted 10 documents in collection `rows`, and {copied} were read");
             foreach (var row in rows.Skip(copied))
                 result.Messages().Should().Contain(x => x.Contains($"(_id {row.Key})") || x.Contains($"Data page {row.Page} is damaged"));
         }
@@ -276,7 +276,7 @@ namespace LiteDB.Tests.Issues
             result["rows"].Should().BeEmpty();
             var messages = result.Messages();
             messages.Should().Contain($"The file is truncated: it has {half.Length / V7Image.PageSize} of {bytes.Length / V7Image.PageSize} pages")
-                .And.Contain("v4 counted 300 documents in collection `rows`, and 0 were copied");
+                .And.Contain("v4 counted 300 documents in collection `rows`, and 0 were read");
             foreach (var row in rows.Where(x => x.Page < rows[200].Page)) messages.Should().Contain(x => x.Contains($" {row.Address} (_id {row.Key})"));
         }
 
