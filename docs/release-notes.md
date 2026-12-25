@@ -765,22 +765,25 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
 - When a query fails, or a document of it cannot be mapped to your class, and its end fails too, that error is in
   `Exception.Data["LiteDB.QueryRelease"]`. The end of the sequence that you passed to a failed `Insert`, `Update`,
   `Upsert` or `Delete` is in `Exception.Data["LiteDB.InputRelease"]`, the end of a failed checkpoint in
-  `Exception.Data["LiteDB.CheckpointRelease"]`, and for the file of
-  a `SELECT ... INTO $file` in `Exception.Data["LiteDB.OutputFile"]`, for example on a full disk.
+  `Exception.Data["LiteDB.CheckpointRelease"]`, and the close of the file of a `SELECT ... INTO $file`, for example on
+  a full disk, in `Exception.Data["LiteDB.OutputFile"]`.
 - A failed `Checkpoint()` of a Shared connection throws the failure itself, as a Direct one does, not a later "Engine
   closed after ..." around it.
 - When a Shared connection also fails to give the database back after a failed call, that error is in
-  `Exception.Data["LiteDB.SharedRelease"]`; it used to replace the first error.
+  `Exception.Data["LiteDB.SharedRelease"]`; it used to replace the first error. The same holds for a result that is
+  disposed after a call failed on this thread, for example by the end of a loop around that call. LiteDB cannot see
+  whether your code handled the error in between: only when a later call or read succeeded (a `Rollback()` does not
+  count) does the `Dispose` throw its own error again.
 - An upload whose source stream fails still throws a `LiteException` that names both errors when the rollback fails too,
   with both inside an `AggregateException`.
-- A stream from `FileStorage.OpenWrite` whose write failed takes no more: `Write` and `Flush` throw an `IOException` with
-  the first error inside, and `Dispose` no longer writes. Before, the `Dispose` of a `using` block tried again: its error
-  replaced the first one, or it saved a file with a missing chunk.
+- A stream from `FileStorage.OpenWrite` whose write failed takes no more: `Write` and `Flush` throw the first error
+  again, and `Dispose` no longer writes. Before, the `Dispose` of a `using` block tried again: its error replaced the
+  first one, or it saved a file with a missing chunk.
 - `OpenWrite` on an existing file removes the old content when it opens, as before. Until the stream is flushed or
   disposed, and after a write that failed, a file that had content keeps its old name and metadata, but `OpenRead`
   throws; before, the old record could describe a mix of old and new chunks. Write the file again from the start, or
-  delete it. What an earlier `Flush` saved stays readable up to there. In a transaction, a failed write rolls back and
-  brings the old file back. `Upload` keeps the old file when it fails.
+  delete it. What an earlier `Flush` saved stays readable up to there; a `BufferedStream` around the stream flushes on its own.
+  In a transaction, a failed write rolls back and brings the old file back. `Upload` keeps the old file when it fails.
 - The stream does not see that another statement in its `using` block failed: its `Dispose` still saves what was
   written, as before. When that statement stopped the engine, the `Dispose` throws the "Engine closed after ..." error in
   its place; when it rolled your transaction back, chunks written before the rollback are missing. Do not mix other

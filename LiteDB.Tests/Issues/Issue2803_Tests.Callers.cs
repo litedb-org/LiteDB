@@ -116,6 +116,36 @@ namespace LiteDB.Tests.Issues
             file.Verify();
         }
 
+        /// <summary>The documents are made from a query of the caller, and making one fails: also then that is the first error.</summary>
+        [Theory]
+        [InlineData("insert")]
+        [InlineData("upsert")]
+        [InlineData("update")]
+        public void Failed_end_of_the_input_does_not_hide_why_a_document_could_not_be_made(string statement)
+        {
+            var first = new FormatException("the conversion failed");
+            var release = new InvalidOperationException("injected failure of the source");
+            using var db = new LiteDatabase(new MemoryStream());
+            db.GetCollection("mapped").Insert(new BsonDocument { ["_id"] = 1 });
+            var mapped = db.GetCollection<Mapped>("mapped");
+            db.Mapper.RegisterType<Guid>(value => throw first, value => Guid.Empty);
+            IEnumerable<Mapped> Input()
+            {
+                try { yield return new Mapped { Id = 1 }; }
+                finally { throw release; }
+            }
+
+            var failure = Record.Exception(() =>
+            {
+                if (statement == "insert") mapped.Insert(Input());
+                else if (statement == "upsert") mapped.Upsert(Input());
+                else mapped.Update(Input());
+            });
+
+            failure.Should().BeOfType<LiteException>("the mapper names the member").Which.InnerException.Should().BeSameAs(first);
+            Attached(failure, release, "LiteDB.InputRelease");
+        }
+
         /// <summary>The database is closed while a result is open: reading on says so.</summary>
         [Theory]
         [InlineData(false)]
@@ -222,8 +252,8 @@ namespace LiteDB.Tests.Issues
 
         private sealed class FailingSignals : ICoordinationSignals
         {
-            internal Exception Release;
-            public void StructuralBegin() { }
+            internal Exception Release, Begin;
+            public void StructuralBegin() { if (Begin != null) throw Begin; }
             public void StructuralEnd(int readVersion) { if (Release != null) throw Release; }
             public void SlotReused() { }
             public void Committed(int readVersion) { }
@@ -309,7 +339,7 @@ namespace LiteDB.Tests.Issues
                 closes.Should().BeGreaterThan(0);
                 failure.Should().BeSameAs(inner);
                 failure.ToString().Should().Contain(first.Message);
-                Attached(first, release, ReleaseKey);
+                Attached(failure, release, ReleaseKey);
                 engine.OwnershipStage = null;
                 db.Rollback();
                 db.GetCollection("rows").Insert(Row(21));

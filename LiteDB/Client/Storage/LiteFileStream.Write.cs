@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -31,7 +32,8 @@ namespace LiteDB
         private void ThrowIfClosed()
         {
             if (!this.CanWrite) throw new NotSupportedException();
-            if (_failure != null) throw new IOException("The file is not complete: an earlier write of this stream failed. " + _failure.Message, _failure);
+            // The same error again: a StreamWriter around this stream flushes it in its Dispose, on the way out of a using block.
+            if (_failure != null) ExceptionDispatchInfo.Capture(_failure).Throw();
             if (_disposed) throw new ObjectDisposedException(nameof(LiteFileStream<TFileId>));
         }
 

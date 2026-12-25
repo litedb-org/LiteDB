@@ -17,9 +17,12 @@ namespace LiteDB.Tests
 
         public SharedLayoutsAttribute(params object[] arguments) => _arguments = arguments;
 
+        /// <summary>For what only one file does; without a row where that is refused.</summary>
+        public bool OneFileOnly { get; set; }
+
         public override IEnumerable<object[]> GetData(MethodInfo testMethod)
         {
-            yield return _arguments.Concat(new object[] { false }).ToArray();
+            if (!this.OneFileOnly) yield return _arguments.Concat(new object[] { false }).ToArray();
 #if NET8_0_OR_GREATER
             if (OneFileTestPlatform.Reason == null) yield return _arguments.Concat(new object[] { true }).ToArray();
 #endif

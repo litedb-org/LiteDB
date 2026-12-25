@@ -302,7 +302,7 @@ namespace LiteDB
 #endif
                 }
                 var result = new SharedDataReader(continued, () => this.ReleaseCached(snapshot, local),
-                    ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
+                    ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles, calls: _callFailure);
                 // The escaping result now owns disposal; a lease finalizer must
                 // not unregister it before the cursor releases its pages.
                 GC.SuppressFinalize(snapshot.Lease);

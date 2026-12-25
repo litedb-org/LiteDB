@@ -11,12 +11,11 @@ namespace LiteDB.Tests.Issues
     public partial class Issue2803_Tests
     {
         /// <summary>The export writes its buffered rows when it closes the file, which fails again on a full disk. Only Linux has one: see the next tests for the others.</summary>
-        [Theory]
+        [FullDiskTheory]
         [InlineData("json")]
         [InlineData("csv")]
         public void Failed_export_to_a_full_disk_reports_why_the_query_failed(string format)
         {
-            if (!File.Exists("/dev/full")) return;
             using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             var first = new FormatException("the source failed");
@@ -132,6 +131,14 @@ namespace LiteDB.Tests.Issues
             Attached(first, disk, "LiteDB.OutputFile");
             target.CanWrite.Should().BeFalse();
             Record.Exception(() => Output.Close(target, null)).Should().BeOfType<IOException>("without another failure it is thrown");
+        }
+
+        public sealed class FullDiskTheoryAttribute : TheoryAttribute
+        {
+            public FullDiskTheoryAttribute()
+            {
+                if (!File.Exists("/dev/full")) Skip = "Only Linux has a file that is always full.";
+            }
         }
 
         private sealed class Output : SystemCollection

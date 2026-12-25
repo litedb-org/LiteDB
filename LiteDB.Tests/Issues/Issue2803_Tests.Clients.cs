@@ -61,8 +61,7 @@ namespace LiteDB.Tests.Issues
                 failure.Should().BeSameAs(written);
                 fault.Hits.Should().Be(rollbackFails ? 1 : 0);
                 if (rollbackFails) Attached(failure, fault.Error);
-                foreach (var later in new[] { again, flushed })
-                    later.Should().BeOfType<IOException>().Which.InnerException.Should().BeSameAs(written);
+                foreach (var later in new[] { again, flushed }) later.Should().BeSameAs(written);
             }
             using (var db = new LiteDatabase(new LiteEngine(file.Settings())))
             {

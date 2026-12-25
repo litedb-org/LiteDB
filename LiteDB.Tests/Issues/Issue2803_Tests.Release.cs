@@ -64,7 +64,7 @@ namespace LiteDB.Tests.Issues
         /// <summary>A result that fails while it is read is disposed by the using block or foreach around it.</summary>
         [Theory]
         [SharedLayouts(false)]
-        [SharedLayouts(true)]
+        [SharedLayouts(true, OneFileOnly = true)]
         public void Dispose_of_a_result_that_failed_does_not_replace_its_error(bool holderFirst, bool oneFile)
         {
             using var file = new Database(null);
@@ -85,7 +85,7 @@ namespace LiteDB.Tests.Issues
                     Core(engine).SimulateDiskReadFail = _ => throw first;
                     engine.OwnershipStage = stage => { if (stage == "core-closed" && closes++ == 0) throw release; };
                     try { while (reader.Read()) { } }
-                    catch (IOException) when (holderFirst && oneFile)
+                    catch (IOException) when (holderFirst)
                     {
                         // The thread that holds the mutex closes the stopped core by itself: before the Dispose, here.
                         SpinWait.SpinUntil(() => Volatile.Read(ref closes) > 0 && Field(engine, "_engine") == null, Bound).Should().BeTrue();
@@ -196,6 +196,7 @@ namespace LiteDB.Tests.Issues
 
                 first.Hits.Should().Be(1);
                 failure.Should().BeSameAs(first.Error);
+                first.Error.Data.Contains("LiteDB.CheckpointRelease").Should().BeFalse("that would be the same failure again");
             }
             file.Verify(20);
         }
@@ -264,24 +265,10 @@ namespace LiteDB.Tests.Issues
             var release = new IOException("injected release failure");
             using (var engine = new SharedEngine(Sharing(file, false)))
             {
-                var releases = 0;
-                var caller = Thread.CurrentThread;
                 engine.SimulateOpenEngine = () => throw first;
-                SharedOwnershipEvents.Releasing = mutex =>
-                {
-                    if (Thread.CurrentThread != caller || releases++ != 0) return;
-                    mutex.ReleaseMutex();
-                    throw release;
-                };
-                Exception failure;
-                try { failure = Record.Exception(() => engine.Insert("rows", new[] { Row(20) }, BsonAutoId.Int32)); }
-                finally
-                {
-                    engine.SimulateOpenEngine = null;
-                    SharedOwnershipEvents.Releasing = null;
-                }
+                var failure = WithFailingRelease(release, () => engine.Insert("rows", new[] { Row(20) }, BsonAutoId.Int32));
+                engine.SimulateOpenEngine = null;
 
-                releases.Should().BeGreaterThan(0);
                 failure.Should().BeSameAs(first);
                 Attached(failure, release, ReleaseKey);
                 engine.Insert("rows", new[] { Row(21) }, BsonAutoId.Int32);

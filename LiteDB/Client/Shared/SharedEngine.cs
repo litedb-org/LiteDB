@@ -255,7 +255,8 @@ namespace LiteDB
             {
                 this.CaptureHandoffPublication();
                 // A stopped core cannot linger or publish from a later idle close.
-                var stopped = _engine?.StorageUncertain == true || use.CoreStopped;
+                var stopping = _engine?.StorageUncertain == true;
+                var stopped = stopping || use.CoreStopped;
                 if (stopped) use.RequestRelease(force: true);
                 // This write is done, and an idle tenure is no reason for the readers of the cache to make room.
                 if (!hold && this.UsesMappedTenure) this.EndWriterPressure();
@@ -263,7 +264,9 @@ namespace LiteDB
                 use.Exit(hold);
                 // The holder itself, in a callback of its close, cannot wait for its own end.
                 var current = Thread.CurrentThread;
-                if (stopped && waitForStopped && !use.IsHolder(current) && use.CanWaitFrom(current)) use.WaitReleased();
+                if (stopped && waitForStopped && !use.IsHolder(current) && use.CanWaitFrom(current) &&
+                    // The end of a result, or of a transaction, does not wait long for a close that already runs.
+                    (stopping || !hold || use.WaitEnded(DisposeCallWait))) use.WaitReleased();
                 return;
             }
 

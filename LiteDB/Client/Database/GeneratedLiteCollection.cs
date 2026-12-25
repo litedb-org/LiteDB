@@ -98,24 +98,12 @@ namespace LiteDB
                 BsonAutoId.ObjectId;
         }
 
-        private IEnumerable<BsonDocument> SerializeForInsert(IEnumerable<T> entities, GeneratedExecutionOptions options)
-        {
-            foreach (var entity in entities)
-            {
-                foreach (var document in CollectionOperations.WithGeneratedId(entity, _map.Serialize(entity, options), _id, _autoId))
-                {
-                    yield return document;
-                }
-            }
-        }
+        // Unlike a foreach, these leave the end of the entities to the statement, which knows when a conversion failed (#2803).
+        private IEnumerable<BsonDocument> SerializeForInsert(IEnumerable<T> entities, GeneratedExecutionOptions options) =>
+            entities.SelectMany(entity => CollectionOperations.WithGeneratedId(entity, _map.Serialize(entity, options), _id, _autoId));
 
-        private IEnumerable<BsonDocument> SerializeForUpdate(IEnumerable<T> entities, GeneratedExecutionOptions options)
-        {
-            foreach (var entity in entities)
-            {
-                yield return _map.Serialize(entity, options);
-            }
-        }
+        private IEnumerable<BsonDocument> SerializeForUpdate(IEnumerable<T> entities, GeneratedExecutionOptions options) =>
+            entities.Select(entity => _map.Serialize(entity, options));
 
         private static NotSupportedException Unsupported(string operation) => new NotSupportedException(
             $"Generated relationship serialization and hydration are required for operation '{operation}'.");
@@ -224,7 +212,7 @@ namespace LiteDB
             // valid, including values too large to preallocate for a small source.
             var batch = new List<T>();
 
-            foreach (var entity in entities)
+            entities.Consume(SecondaryFailure.InputRelease, entity =>
             {
                 batch.Add(entity);
 
@@ -233,7 +221,7 @@ namespace LiteDB
                     count += _engine.Insert(_collection, SerializeForInsert(batch, options), _autoId);
                     batch.Clear();
                 }
-            }
+            });
 
             if (batch.Count > 0)
             {

@@ -159,7 +159,7 @@ namespace LiteDB
                         try { ownedLease.Dispose(); }
                         finally { this.RemoveLocalReader(owner, ownedSnapshot); }
                     }
-                }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
+                }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles, calls: _callFailure);
                 // The escaping result now owns disposal; a lease finalizer must
                 // not unregister it before the cursor releases its pages.
                 GC.SuppressFinalize(ownedLease);
@@ -183,7 +183,7 @@ namespace LiteDB
                 use?.ToHold();
                 // Any thread may dispose the reader and so end its mutex ownership.
                 var generation = use == null ? _owner.Generation : -1;
-                return this.RetainingReader(reader, () => this.CloseDatabase(use, hold: true, generation), use, generation, _engine);
+                return this.RetainingReader(reader, () => this.CloseDatabase(use, hold: true, generation), use, generation);
             }
             catch (Exception error)
             {
@@ -297,7 +297,7 @@ namespace LiteDB
                     {
                         try { this.CloseMutexSnapshot(locked); }
                         finally { _owner.Exit(generation); }
-                    }, null, generation, locked);
+                    }, null, generation);
                 }
 
                 var ownedSnapshot = snapshot;
@@ -311,7 +311,7 @@ namespace LiteDB
                         try { ownedLease.Dispose(); }
                         finally { this.RemoveLocalReader(owner, ownedSnapshot); }
                     }
-                }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
+                }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles, calls: _callFailure);
                 // The escaping result now owns disposal; a lease finalizer must
                 // not unregister it before the cursor releases its pages.
                 GC.SuppressFinalize(ownedLease);

@@ -96,7 +96,7 @@ namespace LiteDB
 
         public bool Commit() => this.Call(() => CompleteTransaction(commit: true));
 
-        public bool Rollback() => this.Call(() => CompleteTransaction(commit: false));
+        public bool Rollback() => this.Call(() => CompleteTransaction(commit: false), recovers: true);
 
         private bool CompleteTransaction(bool commit)
         {

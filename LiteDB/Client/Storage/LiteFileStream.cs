@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using static LiteDB.Constants;
@@ -51,21 +52,31 @@ namespace LiteDB
                 if (preserveExisting) _chunks.Update(Enumerable.Empty<BsonDocument>());
                 _staged = preserveExisting && _chunks.Exists(CHUNK_RANGE, _fileId, 0, int.MaxValue);
 
-                // The stored record, not this object: that can be older, or changed by an attempt that was rolled back.
-                var old = _staged ? null : _files.FindById(_fileId);
-
                 // Replacement also repairs missing or orphaned chunks. Metadata may
                 // describe an interrupted upload, so its count is not an oracle.
-                if (!_staged) _chunks.DeleteMany(CHUNK_RANGE, _fileId, 0, int.MaxValue);
-                // The old content is gone. When the new one is never completed, the record must not describe the
-                // chunks that did arrive: a length without chunks makes every read refuse the file. Its metadata
-                // stays for the next attempt. An empty file has no content to lose, and its record stays true.
-                // Not the record of another writer that completed the file after the delete.
-                if (old?.Length > 0)
-                    _files.UpdateMany("{ chunks: 0 }", BsonExpression.Create("_id = @0 AND uploadDate = @1", _fileId, old.UploadDate));
+                if (!_staged)
+                {
+                    var removed = false;
+                    _files.Update(this.RemoveOldContent(() => removed = true));
+                    // Without a file collection the update does nothing, but chunks can be left of one that was dropped.
+                    if (!removed) _chunks.DeleteMany(CHUNK_RANGE, _fileId, 0, int.MaxValue);
+                }
                 _file.Length = 0;
                 _file.Chunks = 0;
             }
+        }
+
+        /// <summary>Runs in the transaction of the update that enumerates it: the file is locked, and all of it is done or nothing.</summary>
+        private IEnumerable<LiteFileInfo<TFileId>> RemoveOldContent(Action removing)
+        {
+            removing();
+            _chunks.DeleteMany(CHUNK_RANGE, _fileId, 0, int.MaxValue);
+            // When the new content is never completed, the record must not describe the chunks that did arrive: a
+            // length without chunks makes every read refuse the file. Its name and metadata stay for the next
+            // attempt. An empty file has no content to lose, and its record stays true. The stored record decides:
+            // the info object can be older, or changed by an attempt that was rolled back.
+            _files.UpdateMany("{ chunks: 0 }", BsonExpression.Create("_id = @0 AND length > 0", _fileId));
+            yield break;
         }
 
         /// <summary>

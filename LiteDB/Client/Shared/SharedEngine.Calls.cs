@@ -147,8 +147,13 @@ namespace LiteDB
             catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
         }
 
-        /// <summary>Run a public call; the admission it made, if any, ends when it returns.</summary>
-        private T Call<T>(Func<T> call)
+        private readonly SharedCallFailure _callFailure = new SharedCallFailure();
+
+        /// <summary>
+        /// Run a public call; the admission it made, if any, ends when it returns. <paramref name="recovers"/> is a call
+        /// of a catch block, which often throws again: it leaves the error of the last call as it is.
+        /// </summary>
+        private T Call<T>(Func<T> call, bool recovers = false)
         {
             using var budget = new TransactionWaitBudget(SharedHandleTimeout, _mutexName);
             var readers = default(ConversionTurns);
@@ -163,16 +168,27 @@ namespace LiteDB
                 Exception failure = null;
                 try
                 {
-                    return call();
+                    var result = call();
+                    if (depth == 0 && !recovers) _callFailure.Succeeded();
+                    return result;
                 }
                 // Only an open that would convert a 5.x file and met an open reader is repeated. It ran before
                 // the operation, changed nothing, and has given back the mutex and the fence by now.
                 catch (LiteException error) when (IsReaderRefusal(error))
                 {
                     failure = error;
-                    if (!readers.Next()) throw;
+                    if (!readers.Next())
+                    {
+                        if (depth == 0) _callFailure.Failed(error);
+                        throw;
+                    }
                 }
-                catch (Exception error) { failure = error; throw; }
+                catch (Exception error)
+                {
+                    failure = error;
+                    if (depth == 0) _callFailure.Failed(error);
+                    throw;
+                }
                 finally
                 {
                     frame.Dispose();
@@ -216,7 +232,7 @@ namespace LiteDB
         /// A reader streaming under the ownership of <paramref name="use"/>, or else of the
         /// connection's ownership <paramref name="generation"/>, which it keeps until disposed.
         /// </summary>
-        private SharedDataReader RetainingReader(IBsonDataReader reader, Action dispose, SharedMutexPin use, int generation, LiteEngine core)
+        private SharedDataReader RetainingReader(IBsonDataReader reader, Action dispose, SharedMutexPin use, int generation)
         {
             Func<bool> retains = use != null
                 ? () => ReferenceEquals(_pin, use)
@@ -230,7 +246,7 @@ namespace LiteDB
                     dispose();
                 }
             }, _mutexName, this, retains,
-                () => this.ReadRetained(reader, use, generation), () => core.StopFailure);
+                () => this.ReadRetained(reader, use, generation), _callFailure);
         }
 
         /// <summary>

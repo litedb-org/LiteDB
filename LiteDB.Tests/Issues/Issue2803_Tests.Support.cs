@@ -145,8 +145,18 @@ namespace LiteDB.Tests.Issues
             peer.Insert("rows", new[] { Row(20) }, BsonAutoId.Int32);
         }
 
-        private static void Attached(Exception failure, Exception rollback, string key = RollbackKey) =>
+        private static void Attached(Exception failure, Exception rollback, string key = RollbackKey)
+        {
+#if !NET8_0_OR_GREATER
+            // .NET Framework takes only serializable values, which a LiteException is not.
+            if (rollback is LiteException)
+            {
+                failure.Data[key].Should().BeOfType<string>().Which.Should().Contain(rollback.Message);
+                return;
+            }
+#endif
             failure.Data[key].Should().BeSameAs(rollback);
+        }
 
         private static LiteEngine Core(ILiteEngine engine) => engine as LiteEngine ?? (LiteEngine)Field(engine, "_engine");
 

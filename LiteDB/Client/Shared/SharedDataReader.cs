@@ -22,7 +22,7 @@ namespace LiteDB
 
         private int _disposed;
         private Exception _failure;
-        private readonly Func<Exception> _stopped;
+        private readonly SharedCallFailure _calls;
 
         public SharedDataReader(IBsonDataReader reader, Action dispose)
         {
@@ -30,26 +30,28 @@ namespace LiteDB
             _dispose = dispose;
         }
 
-        internal SharedDataReader(IBsonDataReader reader, Action dispose, bool ownsResources, System.IO.FileStream[] leaseFiles = null)
+        internal SharedDataReader(IBsonDataReader reader, Action dispose, bool ownsResources, System.IO.FileStream[] leaseFiles = null,
+            SharedCallFailure calls = null)
             : this(reader, dispose)
         {
+            _calls = calls;
             if (ownsResources) _cleanup = new SharedReaderCleanup(reader, dispose, leaseFiles: leaseFiles);
         }
 
         /// <summary>
         /// A reader that keeps its connection's native ownership until disposed. Each read, and
         /// the disposal, runs in a frame of that connection, so a callback it invokes cannot wait
-        /// for the ownership through another connection. <paramref name="stopped"/> is the failure that stopped the
-        /// engine it reads from, or null.
+        /// for the ownership through another connection. <paramref name="calls"/> knows what the last
+        /// call of the connection failed with.
         /// </summary>
-        internal SharedDataReader(IBsonDataReader reader, Action dispose, string ns, object connection, Func<bool> retains, Func<bool> read = null, Func<Exception> stopped = null)
+        internal SharedDataReader(IBsonDataReader reader, Action dispose, string ns, object connection, Func<bool> retains, Func<bool> read = null, SharedCallFailure calls = null)
             : this(reader, dispose)
         {
             _read = read;
             _namespace = ns;
             _connection = connection;
             _retains = retains;
-            _stopped = stopped;
+            _calls = calls;
             _cleanup = new SharedReaderCleanup(reader, dispose, ns, connection, retains);
         }
 
@@ -68,6 +70,7 @@ namespace LiteDB
                 var read = this.ReadNext();
                 // Reading went on after a failed row: that error is history when the result is disposed.
                 _failure = null;
+                _calls?.Succeeded();
                 return read;
             }
             catch (Exception error)
@@ -111,12 +114,8 @@ namespace LiteDB
                 }
                 // The caller has the error that ended the reading: the end of its using block does not replace it (#2803).
                 catch (Exception cleanup) when (_failure != null) { _failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
-                // Nor does it replace the error of another call, which stopped the engine and is on its way through this block.
-                catch (Exception cleanup) when (_stopped?.Invoke() is Exception stopped)
-                {
-                    stopped.Attach(SecondaryFailure.SharedRelease, cleanup);
-                    stopped.InnerException?.Attach(SecondaryFailure.SharedRelease, cleanup);
-                }
+                // Nor does it replace the error of another call, which is on its way through this block.
+                catch (Exception cleanup) when (_calls?.Current is Exception failed) { failed.Attach(SecondaryFailure.SharedRelease, cleanup); }
             }
             else _cleanup?.Abandon();
         }
