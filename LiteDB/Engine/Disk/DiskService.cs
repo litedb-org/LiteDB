@@ -108,6 +108,7 @@ namespace LiteDB.Engine
                     try
                     {
                         if (empty != null) ConcurrentStream.ReserveCreation(empty, settings.Password == null ? 1 : 2);
+                        if (_dataFactory.Exists()) ResumeEncryptedCreation(_dataPool.Writer.Value);
                         this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
                             settings.CompactStorage == CompactStorageMode.Auto);
                     }
@@ -121,7 +122,7 @@ namespace LiteDB.Engine
                 }
 
                 if (dataLength < PAGE_SIZE) throw LiteException.InvalidDatabase();
-                if (!isNew) this.ValidateExistingData();
+                if (!isNew) this.ExpectUnsyncedHeader(this.ValidateExistingData());
                 // Compact writes first promote the file format, which storage that cannot be written cannot take.
                 CompactStorage = settings.CompactStorage != CompactStorageMode.Legacy && !_readOnlyStorage;
 
@@ -419,6 +420,7 @@ namespace LiteDB.Engine
             if (origin == FileOrigin.Log)
             {
                 Interlocked.Exchange(ref _logLength, length - PAGE_SIZE);
+                this.LogCut(length);
                 if (length == 0)
                 {
                     _freeLogPositions.Clear();

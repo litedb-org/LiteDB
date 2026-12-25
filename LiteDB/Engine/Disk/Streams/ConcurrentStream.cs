@@ -29,6 +29,9 @@ namespace LiteDB.Engine
             _held = held;
         }
 
+        /// <summary>The caller's stream; use it only under its lock.</summary>
+        internal Stream Stored => _stream;
+
         public override bool CanRead => _stream.CanRead;
 
         public override bool CanSeek => _stream.CanSeek;

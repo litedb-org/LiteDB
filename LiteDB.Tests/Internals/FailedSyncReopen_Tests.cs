@@ -1,0 +1,139 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using LiteDB.Engine;
+using Xunit;
+
+namespace LiteDB.Internals
+{
+    /// <summary>
+    /// A failed sync, a reopen over what the operating system still has cached, more commits, and a power loss:
+    /// every commit that was confirmed after a successful sync must be there.
+    /// </summary>
+    public class FailedSyncReopen_Tests
+    {
+        /// <summary>
+        /// A file as Linux treats it after fsync reported EIO: the written pages count as clean, so they stay
+        /// readable, and no later sync writes them unless they are written again.
+        /// </summary>
+        private sealed class Device : MemoryStream, IDurableStream
+        {
+            private readonly List<(long Position, int Count)> _dirty = new List<(long, int)>();
+            private byte[] _durable = Array.Empty<byte>();
+            internal Func<bool> Fail = () => false;
+
+            public void FlushToDisk()
+            {
+                var fail = this.Fail();
+                var image = new byte[this.Length];
+                Buffer.BlockCopy(_durable, 0, image, 0, (int)Math.Min(_durable.Length, image.Length));
+                if (!fail)
+                {
+                    foreach (var (position, count) in _dirty.Where(x => x.Position < image.Length))
+                        Buffer.BlockCopy(this.GetBuffer(), (int)position, image, (int)position, (int)Math.Min(count, image.Length - position));
+                }
+                // Of a failed sync the new length can arrive without the bytes.
+                _durable = image;
+                _dirty.Clear();
+                if (fail) throw new IOException("The device failed.");
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                _dirty.Add((this.Position, count));
+                base.Write(buffer, offset, count);
+            }
+
+#if NETCOREAPP
+            public override void Write(ReadOnlySpan<byte> buffer) => this.Write(buffer.ToArray(), 0, buffer.Length);
+#endif
+
+            public override void WriteByte(byte value) => this.Write(new[] { value }, 0, 1);
+
+            internal MemoryStream AfterPowerLoss()
+            {
+                var stream = new MemoryStream();
+                stream.Write(_durable, 0, _durable.Length);
+                stream.Position = 0;
+                return stream;
+            }
+        }
+
+        private static LiteDatabase Open(Stream data, Stream log, string password, int syncs) => new LiteDatabase(new LiteEngine(new EngineSettings
+        {
+            DataStream = data, LogStream = log, Password = password, CheckpointSyncs = syncs, CheckpointSyncsExperimental = syncs != 4
+        }));
+
+        [Theory]
+        [InlineData(null, 4)]
+        [InlineData("secret", 4)]
+        [InlineData(null, 2)]
+        public void Commits_after_a_failed_sync_and_a_reopen_survive_a_power_loss(string password, int syncs)
+        {
+            var problems = new List<string>();
+            var failedAt = 1;
+            for (var hit = true; hit; failedAt++)
+            {
+                hit = false;
+                var count = 0;
+                bool Fail() => ++count == failedAt;
+                var data = new Device { Fail = Fail };
+                var log = new Device { Fail = Fail };
+                var confirmed = new List<int>();
+                LiteDatabase db = null;
+
+                void Do(Action action)
+                {
+                    try
+                    {
+                        db ??= Open(data, log, password, syncs);
+                        action();
+                    }
+                    catch (Exception)
+                    {
+                        try { db?.Dispose(); } catch (Exception) { }
+                        db = null;
+                    }
+                    if (count < failedAt) return;
+                    hit = true;
+                    try
+                    {
+                        using var after = Open(data.AfterPowerLoss(), log.AfterPowerLoss(), password, 4);
+                        var found = after.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).ToList();
+                        if (confirmed.Except(found).Any())
+                            problems.Add($"sync {failedAt}: {string.Join(",", confirmed.Except(found))} of {confirmed.Count} missing");
+                    }
+                    catch (Exception ex) when (confirmed.Count > 0)
+                    {
+                        problems.Add($"sync {failedAt}: {confirmed.Count} confirmed, then {ex.GetType().Name}: {ex.Message}");
+                    }
+                    catch (LiteException) { } // nothing was confirmed yet
+                }
+
+                void Insert(int from, int to)
+                {
+                    for (var i = from; i <= to; i++)
+                    {
+                        var id = i;
+                        Do(() =>
+                        {
+                            db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = id, ["x"] = new string('x', 9000) });
+                            confirmed.Add(id);
+                        });
+                    }
+                }
+
+                Insert(1, 3);
+                Do(() => db.Checkpoint());
+                Insert(4, 6);
+                Do(() => { var open = db; db = null; open.Dispose(); });
+                Insert(7, 9);
+                try { db?.Dispose(); } catch (Exception) { }
+                Assert.True(confirmed.Count >= 7, $"sync {failedAt}: only {confirmed.Count} commits");
+            }
+            Assert.True(failedAt > 12, "no failed sync was modeled");
+            Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems.Distinct()));
+        }
+    }
+}

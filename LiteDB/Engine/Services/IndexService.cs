@@ -33,6 +33,8 @@ namespace LiteDB.Engine
         /// </summary>
         internal bool OnWriteSnapshot => _snapshot.Mode == LockMode.Write;
 
+        internal AddedDocuments TrackAdditions() => _snapshot.TrackAdditions();
+
         internal IndexScanPosition OpenScan(CollectionIndex index, int order, PageAddress next) => _snapshot.OpenScan(index, order, next);
 
         /// <summary>
@@ -332,7 +334,6 @@ namespace LiteDB.Engine
 
                     if (node.Slot == slot)
                     {
-                        _snapshot.OnDroppingNode(node.Position);
                         // delete node from page (mark as dirty)
                         node.Page.DeleteIndexNode(node.Position.Index);
                         _snapshot.AddOrRemoveFreeIndexList(node.Page, ref index.FreeIndexPageList);
@@ -378,6 +379,7 @@ namespace LiteDB.Engine
 
             while (!scan.Next.IsEmpty)
             {
+                if (scan.TakeChanged()) counter = 0;
                 // The consumer can change a document between two rows: the limit grows with the new pages, and the
                 // scan can pass the old nodes of a document that it returns later and then its new nodes.
                 ENSURE(counter++ < 2 * this.MaxTraversalItemsCount, "Detected loop in FindAll({0})", index.Name);

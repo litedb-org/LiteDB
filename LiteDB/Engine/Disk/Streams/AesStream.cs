@@ -33,6 +33,9 @@ namespace LiteDB.Engine
 
         public byte[] Salt { get; }
 
+        /// <summary>The stream that holds the encrypted bytes, with the hidden page first.</summary>
+        internal Stream Stored => _stream;
+
         public override bool CanRead => _stream.CanRead;
 
         public override bool CanSeek => _stream.CanSeek;

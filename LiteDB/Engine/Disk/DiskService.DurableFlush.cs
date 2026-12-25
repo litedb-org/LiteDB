@@ -181,16 +181,23 @@ namespace LiteDB.Engine
         /// </summary>
         private void SyncLogBarrier(Stream log)
         {
+            this.SyncCreatedHeader();
             try
             {
                 log.FlushToDisk();
                 if (!this.LogSyncUnverified) _logSyncProven = true;
+                this.LogSynced();
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
                 // The pages were written successfully; only the sync request was refused.
                 log.Flush();
                 this.MarkLogFlushDegraded(ex);
+            }
+            catch (Exception)
+            {
+                this.RewriteUnsyncedLog();
+                throw;
             }
         }
 
@@ -209,15 +216,22 @@ namespace LiteDB.Engine
             if (_logFlushDegraded || this.LogSyncUnverified) return false;
             var stream = this.WalWriter;
             var raw = stream is ChecksummedWalStream wal ? wal.RawStream : stream;
+            this.SyncCreatedHeader();
             try
             {
                 raw.FlushToDisk();
                 _logSyncProven = true;
+                this.LogSynced();
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
                 raw.Flush();
                 this.MarkLogFlushDegraded(ex);
+            }
+            catch (Exception)
+            {
+                this.RewriteUnsyncedLog();
+                throw;
             }
             return _logSyncProven;
         }

@@ -175,10 +175,10 @@ independent mapped snapshot admission or iteration of an accepted committed
 snapshot. Another actual thread can wait and resume after completion.
 
 An abandoned main mutex does not establish process death or free WRITE. A
-successor must lock the real byte. Only an abandonment hint permits its bounded
-five-second retry; a real held byte still excludes storage access. Constructor
-validation and writable query fallback carry that hint as ordinary and pinned
-opens do. Final-dispose checkpoint deliberately defers abandoned recovery to a
+successor must lock the real byte. Every writer retries a held byte for at most
+five seconds, with or without an abandonment hint: the owner can have ended while
+the system still holds its lock. A byte that stays held still excludes storage
+access. Final-dispose checkpoint deliberately defers abandoned recovery to a
 later protected open. A timed-out retry owns no WRITE and can be retried after
 actual release. A live holder releasing during the window is indistinguishable
 from delayed kernel close; this is an exclusivity policy, not liveness proof.
