@@ -47,7 +47,7 @@ namespace LiteDB
             return thread;
         }
 
-        private void RemoveLocalReader(Thread owner)
+        private void RemoveLocalReader(Thread owner, Engine.LiteEngine snapshot)
         {
             lock (_localReaders)
             {
@@ -68,7 +68,7 @@ namespace LiteDB
                 pin.WaitReleased();
                 this.NoteReaderCleanup("pin-released");
             }
-            this.CheckpointAfterLastReader();
+            this.CheckpointAfterLastReader(snapshot);
         }
 
         private bool HasLocalReaders(Thread thread)
@@ -296,10 +296,20 @@ namespace LiteDB
         /// engine here so the data file alone is again the whole database, as it
         /// was after the pre-v13 reader closed its engine. Best effort: it never
         /// waits for another owner of the mutex, whose own close checkpoints.
+        /// Beside a <paramref name="snapshot"/> of a log of 5.x there were no such writes: the first one
+        /// converts the file, which waits for the reader. Closing an engine here would do the same, for a
+        /// caller that only read, and its refusal would reach that caller after the last row. Only a torn log
+        /// has no page to wait for: what a writer adds beside its reader stays in the log until the final
+        /// close, or the next automatic checkpoint.
         /// </summary>
-        private void CheckpointAfterLastReader()
+        private void CheckpointAfterLastReader(Engine.LiteEngine snapshot)
         {
-            if (_settings.ReadOnly || !LogHasContent(_settings.Filename))
+            if (snapshot.ReadsLegacyLog)
+            {
+                this.NoteReaderCleanup("legacy-log");
+                return;
+            }
+            if (_settings.ReadOnly || !this.LogHasContent())
             {
                 this.NoteReaderCleanup(_settings.ReadOnly ? "read-only" : "no-log-content");
                 return;
@@ -336,7 +346,7 @@ namespace LiteDB
                     return;
                 }
                 using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally();
-                this.NoteReaderCleanup(LogHasContent(_settings.Filename) ? "closed-log-left" : "truncated");
+                this.NoteReaderCleanup(this.LogHasContent() ? "closed-log-left" : "truncated");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -368,7 +378,7 @@ namespace LiteDB
             // exclusive DMS. A facade's cleanup must not reopen and bless a core
             // whose holder just failed its close and left an uncertain fence.
             if (_settings.SharedOneFile) return;
-            if (_settings.ReadOnly || !LogHasContent(_settings.Filename)) return;
+            if (_settings.ReadOnly || !this.LogHasContent()) return;
             if (!this.TryEnterForDispose(out var abandoned)) return;
             try
             {
@@ -394,7 +404,9 @@ namespace LiteDB
             while (true)
             {
                 if (this.TryEnterForCleanup(out abandoned)) return true;
-                if (waited.Elapsed >= DisposeCheckpointWait || !LogHasContent(_settings.Filename)) return false;
+                // An open BeginTrans of this thread cannot end while it waits; that connection's close checkpoints.
+                if (SharedTransactionOwnership.IsHeldByOther(_mutexName, this, Thread.CurrentThread)) return false;
+                if (waited.Elapsed >= DisposeCheckpointWait || !this.LogHasContent()) return false;
                 Thread.Sleep(10);
             }
         }
@@ -425,11 +437,12 @@ namespace LiteDB
             this.NoteFinalCloseErrors(errors);
         }
 
-        private static bool LogHasContent(string filename)
+        private bool LogHasContent()
         {
             SharedCoordinationDiagnostics.Operation();
-            var log = new FileInfo(FileHelper.GetLogFile(filename));
-            return log.Exists && log.Length > 0;
+            try { return !_settings.SharedLogIsEmpty(); }
+            // Not a log of this database, or not readable now: the open that needs it says why.
+            catch (Exception ex) when (ex is LiteException || ex is IOException || ex is UnauthorizedAccessException) { return true; }
         }
     }
 }

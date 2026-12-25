@@ -228,7 +228,7 @@ oracle evidence even when the path-filtered Fuzz workflow does not run.
 | `recovery` | dirty-WAL recovery interrupted again by transient and persistent I/O failures |
 | `chaos` | combined CRUD/bulk/index/transaction/SQL/storage/rebuild/reopen/auto-checkpoint model |
 | `boundary` | exact slots, keys, document/page limits, transaction limits, headers, and nesting |
-| `read-only` | byte-identical data/WAL across generated read and read-only workloads |
+| `read-only` | byte-identical data/WAL across generated read and read-only workloads; a 5.0.21 file stays unchanged while its first write waits for an open result, which returns every row |
 | `sql-dml` | SQL DML/DDL/transaction/pragma differential against equivalent API state |
 | `compatibility` | v4 plain/encrypted upgrade plus dirty WAL, index, storage, and read-only states |
 | `api-boundary` | auto IDs, typed storage IDs, names (incl. filling the header's collection-name space: documented refusal, usable/intact database, space freed by a drop), JSON, pragmas, system collections, and dates |

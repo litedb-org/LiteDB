@@ -257,7 +257,9 @@ namespace LiteDB
                     throw new NotSupportedException($"Enums are stored by name, so `{node}` cannot compare an enum with a numeric member.");
                 if (node.NodeType != ExpressionType.Equal && node.NodeType != ExpressionType.NotEqual &&
                     (leftEnum != null || rightEnum != null))
-                    throw new InvalidOperationException("Numeric operations are not supported for enums stored by name.");
+                    throw new InvalidOperationException("Numeric operations are not supported for enums stored by name: " +
+                        $"{(leftEnum ?? rightEnum).Name} values are stored as text, which sorts differently. List the wanted values instead, for example " +
+                        "`x.Level == Level.Mid || x.Level == Level.High` or `levels.Contains(x.Level)`, or store the enum as a number from the start (BsonMapper.EnumAsInteger).");
                 if (leftDependsOnRow && leftEnum != null && !rightDependsOnRow)
                     rightExpression = Expression.Constant(Enum.ToObject(leftEnum, Evaluate(rightExpression)), leftEnum);
                 else if (!leftDependsOnRow && rightDependsOnRow && rightEnum != null)

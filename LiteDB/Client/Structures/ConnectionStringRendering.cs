@@ -58,9 +58,9 @@ namespace LiteDB
                     .Append(';');
             }
 
-            if (connection.LegacyIndexScan)
+            if (connection.LegacyIndexScanOverride is bool legacyIndexScan)
             {
-                bld.Append("legacy index scan=true;");
+                bld.Append(legacyIndexScan ? "legacy index scan=true;" : "legacy index scan=false;");
             }
 
             if (connection.Collation != null)
@@ -132,7 +132,8 @@ namespace LiteDB
             {
                 bld.Append("Cache Size=")
                     .AppendFormat(CultureInfo.InvariantCulture, "{0:D}", connection.CacheSize)
-                    .Append(';');
+                    // Without a unit, a value below 1 MB is parsed as a v4 page count and ignored.
+                    .Append(connection.CacheSize < 1024L * 1024 ? "B;" : ";");
             }
 
             if (explicitTransactionPages)

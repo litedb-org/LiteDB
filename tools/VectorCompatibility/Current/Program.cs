@@ -49,7 +49,7 @@ namespace VectorCompatibility.Current
                     try
                     {
                         using var rejected = new LiteDatabase(new ConnectionString
-                            { Filename = file, Password = password, ReadOnly = true });
+                            { Filename = file, Password = password, ReadOnly = true, LegacyIndexScan = false });
                         throw new Exception("Legacy read-only open must request index migration.");
                     }
                     catch (LiteException error) when (error.Message.Contains("index ordering/collation requires migration")) { }

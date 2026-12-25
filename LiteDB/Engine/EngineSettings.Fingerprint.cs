@@ -24,7 +24,8 @@ namespace LiteDB.Engine
                 this.SharedReaderVersions != null || this.AutoRebuildAllowed != null || this.SharedMaintenance != null ||
                 this.CheckpointBackoff != null || this.SharedReaderFiles != null || this.SharedDurability != null ||
                 this.SharedFileHandles != null || this.CoordinationSignals != null || this.DurableCommitPublication != null ||
-                this.TransactionOwner != null || this.OpenValidated != null || this.SharedAdmission != null) return null;
+                this.TransactionOwner != null || this.OpenValidated != null || this.SharedAdmission != null ||
+                this.ConversionWait != null) return null;
 #if DEBUG || TESTING
             if (this.CheckpointStage != null || this.CheckpointOutcome != null || this.BeforeLogValidationOpen != null) return null;
 #endif
@@ -128,7 +129,7 @@ namespace LiteDB.Engine
             nameof(ReadTransform), nameof(DataStream), nameof(LogStream), nameof(TempStream), nameof(SharedReaderVersions),
             nameof(AutoRebuildAllowed), nameof(SharedMaintenance), nameof(CheckpointBackoff), nameof(SharedReaderFiles),
             nameof(SharedDurability), nameof(SharedFileHandles), nameof(CoordinationSignals), nameof(DurableCommitPublication),
-            nameof(TransactionOwner), nameof(OpenValidated), nameof(SharedAdmission),
+            nameof(TransactionOwner), nameof(OpenValidated), nameof(SharedAdmission), nameof(ConversionWait),
 #if DEBUG || TESTING
             nameof(CheckpointStage), nameof(CheckpointOutcome), nameof(BeforeLogValidationOpen),
 #endif
@@ -137,6 +138,8 @@ namespace LiteDB.Engine
         /// <summary>Properties that only expose another compared property.</summary>
         internal static readonly string[] FingerprintDerived =
         {
+            // What LegacyIndexScan was set to; the compared property is the effective value.
+            nameof(LegacyIndexScanOverride),
             // The same field as SharedLinger.
             nameof(SharedLingerMilliseconds),
             // The requested admission mode acts only through NativeAdmissionOff: on native storage the opt-in

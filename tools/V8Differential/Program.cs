@@ -32,7 +32,9 @@ internal static class Program
     {
         try
         {
-            using var db = Open(file, password, readOnly: true);
+            // As text, because this file is also compiled against 5.0.21, which lacks the property.
+            using var db = new LiteDatabase(new ConnectionString("legacy index scan=false")
+                { Filename = file, Password = password, ReadOnly = true });
             throw new InvalidDataException("Legacy read-only open must request index migration.");
         }
         catch (LiteException error) when (error.Message.Contains("index ordering/collation requires migration")) { }

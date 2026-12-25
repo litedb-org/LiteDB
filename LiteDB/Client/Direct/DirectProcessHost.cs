@@ -128,7 +128,8 @@ namespace LiteDB.Client.Direct
                                     throw new InvalidOperationException("The Direct host is performing maintenance. Retry when it finishes.");
                                 }
                                 host.Engine.ValidateHost();
-                                DirectHostSettings.RequireCompatible(host.Settings, settings, host.Engine.Pragma(Pragmas.COLLATION).AsString);
+                                DirectHostSettings.RequireCompatible(host.Settings, settings, host.Engine.Pragma(Pragmas.COLLATION).AsString,
+                                    legacyScan: !host.Engine.IndexesOrdered);
                                 host._references++;
                                 return host;
                             }

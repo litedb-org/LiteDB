@@ -8,7 +8,14 @@ namespace LiteDB.Engine
         void Stopped(long tenure);
         void BindState(EngineState state, long tenure);
         /// <summary>Try to exclude every process for WAL truncation; null keeps the WAL.</summary>
+        /// <remarks>It says nothing about the readers of this process: see <see cref="LocalReaders"/>.</remarks>
         System.IDisposable TryEnterTruncate();
+        /// <summary>
+        /// The snapshot versions that open readers of this process hold. With
+        /// <see cref="TryEnterTruncate"/> held these are all the readers there are, also before
+        /// this participant published a registry that could be scanned.
+        /// </summary>
+        int[] LocalReaders();
         /// <summary>
         /// A checkpoint may empty the WAL while other processes are attached: no reader lease of
         /// any process under the structural fence is enough, without <see cref="TryEnterTruncate"/>.

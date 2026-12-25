@@ -461,7 +461,18 @@
       },
       "permanentGuard": [
         "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Registered_attributes_survive_database_persistence",
-        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Later_registrations_are_isolated_in_both_directions"
+        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Later_registrations_reach_open_databases_except_those_with_their_own_mapper"
+      ]
+    },
+    {
+      "repro": "Issue_2949_LateGlobalMapper",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Database/LateGlobalMapper_Tests.cs#Late_RegisterType_stores_and_reads_through_the_converter",
+        "LiteDB.Tests/Database/LateGlobalMapper_Tests.cs#Late_ResolveCollectionName_selects_the_collection"
       ]
     },
     {

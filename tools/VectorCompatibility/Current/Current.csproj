@@ -3,6 +3,8 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>VectorCompatibility.Current</AssemblyName>
     <TargetFramework>net8.0</TargetFramework>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>../../../LiteDB/LiteDB.snk</AssemblyOriginatorKeyFile>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../LiteDB/LiteDB.csproj" AdditionalProperties="TestingEnabled=true" />

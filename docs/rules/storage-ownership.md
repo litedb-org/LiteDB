@@ -23,7 +23,9 @@ stop unsafe continuation, and make detected corruption visible.
   lock while closing native admission retained by the callback.
   Work outside a public call that can reach user code under the mutex (result
   disposal, pin and owner-exit cleanup, dispose checkpoints) needs a frame too.
-  Refuse only for frames that execute; idle owners stay waitable (#3073).
+  Refuse only for frames that execute; idle owners stay waitable (#3073), except
+  another connection's explicit transaction on the waiting thread itself: only that
+  thread can complete it, so refuse at once (`SharedTransactionOwnership`).
 - Keep publication, ownership handoff, and cleanup ordered. Cleanup after releasing
   a lock must not erase the next owner's state. Check abandoned-owner paths as
   well as ordinary completion.

@@ -51,5 +51,36 @@ namespace LiteDB.Engine
             }
             return shared;
         }
+
+        /// <summary>
+        /// Whether a drain would change nothing because another connection may read the WAL: it is
+        /// not empty and a shared reader holds a snapshot, or the registry cannot be inspected.
+        /// Open readers get as long to finish as <paramref name="wait"/> says (null: one whole wait),
+        /// within what is left of the call's TIMEOUT. The caller holds the main mutex and the
+        /// structural fence, so no new lease is accepted and the readers seen here can only end;
+        /// ending takes no lock the caller holds, but a reader that needs a second read first does.
+        /// A reader that the calling thread itself holds open costs the whole wait: any thread may
+        /// finish a result, so the thread that opened it does not tell who will.
+        /// </summary>
+        public bool DrainBlocked(bool soleParticipant = false, ConversionWait wait = null)
+        {
+            if (_disk.GetFileLength(FileOrigin.Log) == 0) return false;
+            var hold = wait?.Hold ?? ConversionWait.TOTAL_MILLISECONDS;
+            // A connection does not know the TIMEOUT of a database before it has opened it once.
+            var timeout = (_getCommitLock() as HeaderPage)?.Pragmas.Timeout ?? TimeSpan.MaxValue;
+            var waited = Stopwatch.StartNew();
+            while (true)
+            {
+                // Unknown can be a lease that is just being released: look again as well.
+                var shared = this.SharedReaders(soleParticipant);
+                if (shared != null && shared.Length == 0) return false;
+                var elapsed = waited.ElapsedMilliseconds;
+                var budget = TransactionWaitBudget.Remaining(TimeSpan.MaxValue, timeout);
+                if (budget <= TimeSpan.Zero) wait?.Exhaust();
+                if (elapsed >= hold || budget <= TimeSpan.Zero) return true;
+                _disk.CheckpointStage("conversion-wait");
+                TransactionWaitBudget.Block(() => Thread.Sleep((int)Math.Min(hold - elapsed, elapsed < 20 ? 1 : 10)));
+            }
+        }
     }
 }

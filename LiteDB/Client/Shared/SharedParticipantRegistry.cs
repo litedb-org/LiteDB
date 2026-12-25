@@ -325,7 +325,8 @@ namespace LiteDB.Client.Shared
                 // A sort-spill TempStream belongs to each facade's own core (CreateEngine uses the facade's
                 // settings), as on the lease-file path. Direct's same-stream rule guards one shared engine.
                 opening.TempStream = captured.TempStream;
-                DirectHostSettings.RequireCompatible(captured, opening, captured.Collation.ToString());
+                // LegacyIndexScan is not compared: it acts in each facade's own core, which refuses an unmigrated file itself.
+                DirectHostSettings.RequireCompatible(captured, opening, captured.Collation.ToString(), legacyScan: false);
                 if (captured.SharedLingerMilliseconds != requested.SharedLingerMilliseconds)
                     throw new InvalidOperationException("Shared linger settings differ.");
                 if (captured.SharedMutexNameStrategy != requested.SharedMutexNameStrategy ||

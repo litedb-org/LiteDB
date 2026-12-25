@@ -7,6 +7,35 @@ namespace LiteDB.Client.Shared
     // A rebuild's replacement of the database file under its native admission.
     internal sealed partial class NativeAdmission
     {
+        // The first opener's descriptor holds the locks of this process until the last one closes, also after
+        // the first one did (Shared linger). Linux and macOS grant an exclusive lock only through a descriptor
+        // open for writing (EBADF), and Rebuild and the offline upgrades convert the admission to exclusive.
+        // So a writable connection never joins on a read-only one's descriptor. (Windows needs no write access,
+        // and a folder-keyed lock file is opened for writing where that is possible.)
+        private static bool NeedsWritableLock(Entry entry, DatabaseFileLock file) =>
+            !DatabaseFileIdentity.Windows && entry.Shared && entry.Folder == null && entry.File.ReadOnly && !file.ReadOnly;
+
+        /// <summary>
+        /// Under Gate: takes every shared lock of the entry on <paramref name="file"/> as well, another
+        /// descriptor of the same file, and then closes the entry's own. There is no moment without a lock.
+        /// A failure leaves the entry as it was, and <paramref name="file"/> to the caller.
+        /// </summary>
+        private static void MoveLocks(Entry entry, DatabaseFileLock file)
+        {
+            file.Admit(shared: true);
+            DatabasePathLock.Claim(file, entry.Path);
+            ClaimFamily(file, entry.OneFile);
+            var point = entry.CoordinationUsers > 0 ? DatabaseCoordinationLock.Claim(file, entry.Coordination) : 0;
+            var previous = entry.File;
+            entry.File = file;
+            if (entry.CoordinationUsers > 0)
+            {
+                entry.CoordinationPoint = point;
+                entry.CoordinationFile = file;
+            }
+            previous.Dispose();
+        }
+
         // Called before the recovery marker permits any rename. The path mutex
         // fences openers across the missing-name interval, and both inodes are locked.
         internal static Replacement LockReplacement(EngineSettings settings, string candidate)

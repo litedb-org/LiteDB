@@ -21,11 +21,8 @@ namespace LiteDB.Engine
             this.RefuseHandleMaintenance();
             _state.Validate();
 
-            // Storage opened read-only because it cannot be written accepts explicit transactions,
-            // as released versions did; writes are still rejected.
-            if (_settings.ReadOnly && !_settings.ReadOnlyStorage)
-                throw new IOException("Cannot start a transaction in a read-only database.");
-
+            // A read-only engine accepts explicit transactions, as 5.0.21 did, so that code which
+            // reads in one works on it. Every write is still rejected, when it is made.
             var transacion = _monitor.GetTransaction(true, false, out var isNew);
 
             if (transacion.OpenCursorCount > 0) throw new LiteException(0, "This thread contains an open cursors/query. Close cursors before Begin()");

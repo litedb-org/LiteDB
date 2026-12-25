@@ -1,3 +1,6 @@
+# The assembly version changes only with the major version, so that one binding redirect on
+# .NET Framework covers every 6.x release. File and package versions carry the full version.
+assembly-versioning-scheme: Major
 branches:
   main:
     regex: ^master$|^main$

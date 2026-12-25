@@ -43,6 +43,8 @@ namespace LiteDB.Engine
         // Consulted only when AutoRebuild is about to rebuild an invalid-state file, while
         // the caller holds the database exclusively; null allows the rebuild.
         internal Func<bool> AutoRebuildAllowed { get; set; }
+        // Shared mode: this open's part of the wait for readers of a 5.x log, and why it was refused.
+        internal ConversionWait ConversionWait { get; set; }
         // Mapped replacements hold sole-participant authority through installation and rekey.
         internal Func<IDisposable> SharedMaintenance { get; set; }
         // Shared mode: outlives each short-lived engine; rations close checkpoints too.
@@ -230,8 +232,17 @@ namespace LiteDB.Engine
         /// With <see cref="ReadOnly"/>, open a file whose indexes still need the v11 ordering
         /// migration without changing it. Queries ignore those indexes and use full scans,
         /// so results stay correct but lookups become linear. Writable opens always migrate.
+        /// Defaults to <see cref="ReadOnly"/>, so a 5.0.21 file opens read-only as before; an explicit
+        /// false refuses such a file instead.
         /// </summary>
-        public bool LegacyIndexScan { get; set; } = false;
+        public bool LegacyIndexScan
+        {
+            get => this.LegacyIndexScanOverride ?? this.ReadOnly;
+            set => this.LegacyIndexScanOverride = value;
+        }
+
+        /// <summary>Null until <see cref="LegacyIndexScan"/> is set; it then follows <see cref="ReadOnly"/>.</summary>
+        internal bool? LegacyIndexScanOverride { get; set; }
 
         /// <summary>
         /// After a Close with exception do a database rebuild on next open
@@ -404,7 +415,7 @@ namespace LiteDB.Engine
         /// Create new IStreamFactory for logfile
         /// </summary>
         /// <summary>
-        /// The one definition of an empty WAL file for one-file Shared: its logical length is 0.
+        /// The one definition of an empty WAL file for Shared mode: its logical length is 0.
         /// The file is absent, zero bytes long, or encrypted and no longer than its preamble
         /// (an emptied encrypted log keeps that page). Reads the directory entry only, except
         /// for a short encrypted file.

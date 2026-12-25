@@ -8,7 +8,7 @@ namespace LiteDB
     public interface ILiteDatabase : IDisposable
     {
         /// <summary>
-        /// Get the BsonMapper used by this database instance and all objects it creates.
+        /// Get the BsonMapper used by this database instance and all objects it creates (can be BsonMapper.Global)
         /// </summary>
         BsonMapper Mapper { get; }
 

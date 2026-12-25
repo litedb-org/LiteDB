@@ -92,10 +92,10 @@ can be disposed on any thread. An open explicit transaction is different: a writ
 through another connection on its owning thread throws
 `LiteException.SAME_THREAD_TRANSACTION` immediately. A read through another
 connection on that thread works when it can use a snapshot that connection
-already holds. With default one-file coordination, a read that would have to
-acquire the database first (a cold query, `FindById`, `Count`, a streaming
-result) throws `InvalidOperationException` ("Another connection ... owns the
-writable transaction on this thread") instead; this refusal is new in v6.
+already holds. A read that would have to acquire the database first (a cold
+query, `FindById`, `Count`, a streaming result) throws `InvalidOperationException` ("Another connection ... owns the
+writable transaction on this thread") instead, at once and in both Shared
+protocols; this refusal is new in v6.
 Complete the transaction before such reads. Waits that cross threads (a callback
 waiting for another thread's call) are not detected. Legacy transactions remain
 thread-bound; do not use `await` between `BeginTrans` and `Commit`/`Rollback`.

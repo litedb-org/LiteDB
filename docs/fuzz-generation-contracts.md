@@ -137,6 +137,15 @@ drift on phase 3 only by the added `held-lease-checkpoint` lines and the child s
 every oracle ([run 49718142507](https://github.com/litedb-org/LiteDB/actions/runs/49718142507)). A
 `shared` case recorded under contract 1 (on phases 1 or 2) is therefore re-pinned once more on phase 3.
 
+## Strong name (contract 3)
+
+Change: `v6-strong-name` (version 3), `shared` and `shared-legacy`. LiteDB and `LiteDB.Fuzz` are
+strong-named again ([D-36](v6-decisions.md)). The stack in a killed child's `FailFast` output names
+generic type arguments with their full assembly name, so its `PublicKeyToken=null` became
+`PublicKeyToken=4ee40123013c9f27`. No engine behaviour is involved: for seed 2947, count 30, the traces
+before and after are byte-identical once that token is removed, and every oracle passes. No other
+target traces the output of a child process. Decided by the implementing agent.
+
 ## Limits
 
 - A re-pin trusts the first passing replay under the new contract. It proves that the case still

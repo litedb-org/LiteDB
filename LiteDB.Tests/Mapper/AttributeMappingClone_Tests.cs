@@ -88,13 +88,12 @@ namespace LiteDB.Tests.Mapper
             using var file = new TempFile();
             try
             {
-                // ColdGlobal reaches Clone before this entity has ever been mapped.
+                // ColdGlobal opens the database before this entity has ever been mapped.
                 if (path == MapperPath.WarmGlobal) mapper.ToDocument(row);
                 BsonMapper.Global = mapper;
                 using (var database = new LiteDatabase(file.Filename, path == MapperPath.Explicit ? mapper : null))
                 {
-                    if (path == MapperPath.Explicit) database.Mapper.Should().BeSameAs(mapper);
-                    else database.Mapper.Should().NotBeSameAs(mapper);
+                    database.Mapper.Should().BeSameAs(mapper);
 
                     database.GetCollection<T>("rows").Insert(row);
                     database.GetCollection("unrelated").Insert(new BsonDocument { ["_id"] = 99, ["Value"] = "preserved" });
@@ -120,32 +119,34 @@ namespace LiteDB.Tests.Mapper
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public void Later_registrations_are_isolated_in_both_directions(bool byName)
+        public void Later_registrations_reach_open_databases_except_those_with_their_own_mapper(bool byName)
         {
             var original = BsonMapper.Global;
             var global = new BsonMapper();
+            var own = new BsonMapper();
             Register(global, byName, typeof(CustomIdAttribute), typeof(CustomIgnoreAttribute));
+            Register(own, byName, typeof(CustomIdAttribute), typeof(CustomIgnoreAttribute));
             BsonMapper.Global = global;
             try
             {
-                using var first = new LiteDatabase(":memory:");
+                using var open = new LiteDatabase(":memory:");
+                using var isolated = new LiteDatabase(":memory:", own);
                 Register(global, byName, typeof(LaterIdAttribute), typeof(LaterIgnoreAttribute));
-                using var second = new LiteDatabase(":memory:");
 
-                var initial = first.Mapper.ToDocument(new RegisteredRow { Key = 42, Secret = "private" });
+                var initial = open.Mapper.ToDocument(new RegisteredRow { Key = 42, Secret = "private" });
                 initial["_id"].Should().Be(42);
                 initial.ContainsKey("Secret").Should().BeFalse();
-                AssertLaterMapping(first.Mapper, false);
-                AssertLaterMapping(second.Mapper, true);
+                AssertLaterMapping(open.Mapper, true);
+                AssertLaterMapping(isolated.Mapper, false);
 
-                // Registration on the first clone must neither replace nor mutate the source arrays.
-                Register(first.Mapper, byName, typeof(CloneIdAttribute), typeof(CloneIgnoreAttribute));
-                var row = new CloneRow { Id = 7, Key = 42, Secret = "private" };
-                var local = first.Mapper.ToDocument(row);
+                // Registration on the database's own mapper must neither replace nor mutate Global's arrays.
+                Register(isolated.Mapper, byName, typeof(OwnIdAttribute), typeof(OwnIgnoreAttribute));
+                var row = new OwnRow { Id = 7, Key = 42, Secret = "private" };
+                var local = isolated.Mapper.ToDocument(row);
                 local["_id"].Should().Be(42);
                 local.ContainsKey("Secret").Should().BeFalse();
-                using var third = new LiteDatabase(":memory:");
-                foreach (var mapper in new[] { global, second.Mapper, third.Mapper })
+                using var next = new LiteDatabase(":memory:");
+                foreach (var mapper in new[] { global, open.Mapper, next.Mapper })
                 {
                     var document = mapper.ToDocument(row);
                     document["_id"].Should().Be(7);
@@ -207,12 +208,12 @@ namespace LiteDB.Tests.Mapper
             public string Secret { get; set; }
         }
 
-        public class CloneRow
+        public class OwnRow
         {
             public int Id { get; set; }
-            [CloneId]
+            [OwnId]
             public int Key { get; set; }
-            [CloneIgnore]
+            [OwnIgnore]
             public string Secret { get; set; }
         }
 
@@ -232,11 +233,11 @@ namespace LiteDB.Tests.Mapper
         {
         }
 
-        public sealed class CloneIdAttribute : Attribute
+        public sealed class OwnIdAttribute : Attribute
         {
         }
 
-        public sealed class CloneIgnoreAttribute : Attribute
+        public sealed class OwnIgnoreAttribute : Attribute
         {
         }
     }

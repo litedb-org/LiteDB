@@ -83,7 +83,7 @@ namespace LiteDB.Tests.Regressions
 
             Action open = () => new LiteEngine(settings).Dispose();
             open.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.LOCK_TIMEOUT);
-            stages.Should().BeEmpty("no drain was attempted");
+            stages.Distinct().Should().Equal(new[] { "conversion-wait" }, "it only waited: nothing was validated and no drain was attempted");
         }
 #endif
 

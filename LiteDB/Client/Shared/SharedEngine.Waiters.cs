@@ -1,4 +1,5 @@
 using System.Threading;
+using LiteDB.Client.Shared;
 
 namespace LiteDB
 {
@@ -23,6 +24,9 @@ namespace LiteDB
             // Refuse before waiting at the gate too: another thread of this connection can
             // hold it only while it waits for the same native mutex.
             this.ThrowIfCallerRetainsOwnership();
+            // So can another connection's BeginTrans on this thread, which only this thread can complete.
+            if (SharedTransactionOwnership.IsHeldByOther(_mutexName, this, Thread.CurrentThread))
+                throw ForeignLocalTransaction();
 #if NET8_0_OR_GREATER
             long request = 0;
             if (writing)
@@ -84,6 +88,34 @@ namespace LiteDB
             else _coordination?.EndWriterTurn(request);
         }
 #endif
+
+        // What the open of the engine is told about its wait for readers of a 5.x log, and answers.
+        // One at a time: every open owns the mutex.
+        private readonly Engine.ConversionWait _conversionWait = new Engine.ConversionWait();
+
+        // The refusal of this thread's last open because of such a reader. Compared by reference, once: the
+        // same error out of a nested call must not repeat the outer operation, which has already begun.
+        [System.ThreadStatic] private static System.Exception _readerRefusal;
+
+        /// <summary>A final close takes only what is free: this connection has nothing of its own to lose.</summary>
+        private void BeginConversionWait(bool final) => _conversionWait.Begin(final ? 0 : Engine.ConversionTurns.Take());
+
+        private void EndConversionWait(System.Exception error, bool final)
+        {
+            _readerRefusal = !final && _conversionWait.ReaderOpen && !_conversionWait.Exhausted ? error : null;
+#if NET8_0_OR_GREATER
+            // Opened again, it is still one operation: a one-shot connection creates no coordination
+            // files, whose syncs could take longer than the whole wait.
+            if (_readerRefusal != null && _coordination == null) _coordinationDemand--;
+#endif
+        }
+
+        private static bool IsReaderRefusal(System.Exception error)
+        {
+            if (!ReferenceEquals(error, _readerRefusal)) return false;
+            _readerRefusal = null;
+            return true;
+        }
 
         private bool HasMutexWaiters() => Volatile.Read(ref _mutexWaiters) > 0;
 

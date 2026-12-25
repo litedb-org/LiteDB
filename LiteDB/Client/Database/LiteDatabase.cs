@@ -23,7 +23,8 @@ namespace LiteDB
         private readonly string _closeName;
 
         /// <summary>
-        /// Get the BsonMapper used by this database instance and all objects it creates.
+        /// Get the BsonMapper used by this database instance and all objects it creates:
+        /// the one passed to the constructor, otherwise <see cref="BsonMapper.Global"/> itself.
         /// </summary>
         public BsonMapper Mapper => _context.Mapper;
 
@@ -101,12 +102,10 @@ namespace LiteDB
 
         private static BsonMapper ResolveMapper(BsonMapper mapper)
         {
-            if (mapper != null) return mapper;
-
-            var global = BsonMapper.Global ??
+            // Global itself, never a copy: applications configure it after opening the database, and a
+            // copy would silently store and read their data without that configuration.
+            return mapper ?? BsonMapper.Global ??
                 throw new InvalidOperationException("BsonMapper.Global cannot be null when no mapper is supplied.");
-
-            return global.Clone();
         }
 
         #endregion

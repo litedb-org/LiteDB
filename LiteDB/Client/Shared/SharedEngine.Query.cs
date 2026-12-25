@@ -138,6 +138,8 @@ namespace LiteDB
                     return this.QueryUnderMutex(collection, query, use);
                 }
                 var settings = _settings.Clone();
+                // The snapshot is read-only, but the connection's own answer to a legacy file stands.
+                settings.LegacyIndexScan = _settings.LegacyIndexScan;
                 settings.ReadOnly = true;
                 settings.Upgrade = false;
                 settings.AutoRebuild = false;
@@ -154,7 +156,7 @@ namespace LiteDB
                     finally
                     {
                         try { ownedLease.Dispose(); }
-                        finally { this.RemoveLocalReader(owner); }
+                        finally { this.RemoveLocalReader(owner, ownedSnapshot); }
                     }
                 }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
                 // The escaping result now owns disposal; a lease finalizer must
@@ -313,7 +315,7 @@ namespace LiteDB
                     finally
                     {
                         try { ownedLease.Dispose(); }
-                        finally { this.RemoveLocalReader(owner); }
+                        finally { this.RemoveLocalReader(owner, ownedSnapshot); }
                     }
                 }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
                 // The escaping result now owns disposal; a lease finalizer must

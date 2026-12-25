@@ -6,10 +6,10 @@ is readable. This requires a file-format boundary, not just a package version bu
 
 New databases use **format v11**, including databases without vectors. Writable
 opens of v8/v9/v10 databases automatically migrate their indexes before exposing the
-connection. Read-only opens requiring migration fail with instructions to open
-writable once, unless the connection sets `legacy index scan=true`: the file then
-opens unchanged and queries use full scans instead of its unmigrated indexes (see
-[connection-string parsing](connection-string-parsing.md#reading-files-that-await-index-migration-read-only)). `Upgrade=true` retains the separate v7 rebuild/backup path, including
+connection. Read-only opens leave the file unchanged, and queries use full scans
+instead of its unmigrated indexes. With `legacy index scan=false` they fail instead,
+with instructions to open writable once (see
+[connection-string parsing](connection-string-parsing.md#read-only-files-from-5x)). `Upgrade=true` retains the separate v7 rebuild/backup path, including
 explicit v7 upgrades requested together with `ReadOnly=true`.
 
 ## Automatic migration

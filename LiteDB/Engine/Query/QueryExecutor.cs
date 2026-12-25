@@ -88,11 +88,14 @@ namespace LiteDB.Engine
 
             IEnumerable<BsonDocument> RunQuery()
             {
-                var snapshot = transaction.CreateSnapshot(_query.ForUpdate ? LockMode.Write : LockMode.Read, _collection, false);
+                // Nothing can be written here, so there is no writer to keep out either. A write snapshot would
+                // make Commit write a commit record to the log of a file that is open for reading only.
+                var forUpdate = _query.ForUpdate && !_disk.IsReadOnly;
+                var snapshot = transaction.CreateSnapshot(forUpdate ? LockMode.Write : LockMode.Read, _collection, false);
 
                 // Standalone FOR UPDATE queries release rather than commit their
                 // transaction. Cover its pending view before exposing any result.
-                if (_query.ForUpdate && transaction.QueryOnly)
+                if (forUpdate && transaction.QueryOnly)
                     _disk.CompleteCommitTicket(transaction.Pages.CommitTicket);
 
                 // no collection, no documents

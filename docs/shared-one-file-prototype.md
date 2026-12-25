@@ -28,7 +28,7 @@ retirement in place. Interrupted retirement is retryable; ephemeral
 entries may reappear after power loss and are revalidated on the next open.
 
 Facades in one process using ABI-2 must match Password, DurableCommits,
-CompactStorage, LegacyIndexScan, effective CacheSize, TransactionPageLimit,
+CompactStorage, effective CacheSize, TransactionPageLimit,
 InitialSize, IndexMigrationLimitSize, Upgrade, AutoRebuild, RejectInvalidLocalTime,
 LocalTimeZone, ReadTransform delegate identity, SharedMutexNameStrategy and the
 internal SharedReaderFiles delegate identity. An explicit Collation must match the

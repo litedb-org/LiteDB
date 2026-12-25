@@ -300,6 +300,8 @@ namespace LiteDB.Client.Coordinated
         private LiteEngine OpenSnapshotEngine()
         {
             var settings = _settings.Clone();
+            // The snapshot is read-only, but the connection's own answer to a legacy file stands.
+            settings.LegacyIndexScan = _settings.LegacyIndexScan;
             settings.ReadOnly = true;
             settings.Upgrade = false;
             settings.AutoRebuild = false;

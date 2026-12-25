@@ -60,7 +60,7 @@ namespace LiteDB.Internals
             try
             {
                 var connection = new ConnectionString { Filename = file.Filename, Password = Password, ReadOnly = true };
-                AssertReadOnly(() => new LiteDatabase(connection), legacy);
+                using (var db = new LiteDatabase(connection)) AssertRows(db);
                 File.ReadAllBytes(file.Filename).Should().Equal(data);
                 File.ReadAllBytes(wal).Should().Equal(prefix);
                 connection.ReadOnly = false;
@@ -151,42 +151,17 @@ namespace LiteDB.Internals
         {
             using var data = ChecksumTestFiles.Copy(dataBytes);
             using var log = ChecksumTestFiles.Copy(logBytes);
-            bool migrationRequired;
-            using (var copy = ChecksumTestFiles.Copy(dataBytes))
-            using (var factory = new StreamFactory(copy, Password))
-            using (var plain = factory.GetStream(false, false))
-            {
-                var header = new byte[PAGE_SIZE];
-                plain.ReadRequired(header, 0, header.Length);
-                migrationRequired = header[HeaderPage.P_FILE_VERSION] < HeaderPage.INDEX_FILE_VERSION ||
-                    header[EnginePragmas.P_INDEX_ORDER_VERSION] != EnginePragmas.INDEX_ORDER_VERSION;
-            }
             foreach (var readOnly in new[] { true, false, true })
             {
                 var beforeData = data.ToArray();
                 var beforeLog = log.ToArray();
-                if (readOnly) AssertReadOnly(() => Open(data, log, true), migrationRequired);
-                else
-                {
-                    using (var db = Open(data, log)) AssertRows(db);
-                    migrationRequired = false;
-                }
+                using (var db = Open(data, log, readOnly)) AssertRows(db);
                 if (readOnly)
                 {
                     data.ToArray().Should().Equal(beforeData);
                     log.ToArray().Should().Equal(beforeLog);
                 }
             }
-        }
-
-        private static void AssertReadOnly(Func<LiteDatabase> open, bool migrationRequired)
-        {
-            if (migrationRequired)
-            {
-                Action attempt = () => { using var db = open(); };
-                attempt.Should().Throw<LiteException>().WithMessage("*index ordering/collation requires migration*");
-            }
-            else using (var db = open()) AssertRows(db);
         }
 
         internal static byte[] LegacyData(bool legacy = true)

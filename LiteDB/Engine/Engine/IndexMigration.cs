@@ -9,43 +9,27 @@ namespace LiteDB.Engine
 {
     public partial class LiteEngine
     {
-        private void MigrateIndexOrdering()
+        /// <summary>
+        /// Validate everything a migration depends on and empty the WAL of a legacy file, before
+        /// anything persistent changes. In two-file Shared a cached snapshot starts reads without the
+        /// main mutex. The structural fence sends them back to it, so the readers of the WAL can only
+        /// become fewer from here until it is empty: a read that starts during the validation cannot
+        /// refuse the conversion, and short reads that follow each other without a gap cannot keep the
+        /// file busy. A mapped table admits no such read before the open that converts has completed.
+        /// A Shared call gives this open only a part of its wait and opens again after a pause without
+        /// any lock (<see cref="ConversionWait"/>). Nothing found here outlives the open.
+        /// </summary>
+        private void PrepareMigration(bool sole)
         {
-            if (_header.Pragmas.IndexOrderVersion == EnginePragmas.INDEX_ORDER_VERSION)
-            {
-                this.ValidateLegacyCollation();
-                return;
-            }
-
-            if (_settings.ReadOnlyStorage && !_settings.ReadOnly) throw new ReadOnlyOpenRequiredException();
-            if (_settings.ReadOnly)
-            {
-                // The stale ordering stays visible through EnginePragmas.IndexesOrdered;
-                // queries then use full scans instead of seeking these indexes.
-                if (_settings.LegacyIndexScan) return;
-                Reachability.Sometimes("refusal:readonly-open-needs-index-migration");
-                throw new LiteException(0, "Database index ordering/collation requires migration. " +
-                    "Open the database writable once to automatically rebuild its indexes, or add " +
-                    "`legacy index scan=true` (LegacyIndexScan) to this read-only connection to query " +
-                    "it with full scans instead of its indexes.");
-            }
-
-            // Hold sole DMS across the complete legacy-WAL conversion, including
-            // an initially empty WAL. A successful drain alone cannot protect the
-            // subsequent Clear/EnableChecksums from a newly attaching process.
-            using var conversion = !_disk.ChecksumsEnabled && _settings.CoordinationSignals is IWriteAdmissionSignals mapped
-                ? mapped.TryEnterTruncate() : null;
-            if (!_disk.ChecksumsEnabled && _settings.CoordinationSignals is IWriteAdmissionSignals && conversion == null)
-                throw ConversionBlocked();
-            // The lease proves this is the only participant: no other process is attached or can
-            // attach until it ends, and this (bootstrap) core has no published registry, so none
-            // that could be inspected. Its reader set is empty, not unknown.
-            var sole = conversion != null;
+            var signals = _settings.CoordinationSignals;
+            using var fence = new StructuralScope(_disk.ChecksumsEnabled || signals is IWriteAdmissionSignals ? null : signals);
 
             // A drain that cannot run refuses the conversion below, after every document and unique
             // key was validated; in shared mode each operation retries while a lease lasts. Refuse
-            // before validating when it is already known that the drain cannot run.
-            if (!_disk.ChecksumsEnabled && _walIndex.DrainBlocked(sole)) throw ConversionBlocked();
+            // before validating when it is already known that the drain cannot run. Short reads
+            // get a bounded time to finish.
+            var wait = _settings.ConversionWait;
+            if (!_disk.ChecksumsEnabled && _walIndex.DrainBlocked(sole, wait)) throw ReaderOpen();
 
             // Traverse links, never seek using the new comparer in an old skip list.
             // Inspect all structures and unique keys before any persistent mutation.
@@ -111,7 +95,46 @@ namespace LiteDB.Engine
             // A lease-aware checkpoint skips or limits its work while other connections may
             // read the WAL; discarding what it left would lose committed transactions. A
             // refused conversion changes neither file; a drain trims partial pages first.
-            if (!_disk.ChecksumsEnabled && !_walIndex.TryDrain(sole)) throw ConversionBlocked();
+            if (!_disk.ChecksumsEnabled && !_walIndex.TryDrain(sole)) throw ReaderOpen();
+
+            LiteException ReaderOpen()
+            {
+                if (wait != null) wait.ReaderOpen = true;
+                return ConversionBlocked();
+            }
+        }
+
+        private void MigrateIndexOrdering()
+        {
+            if (_header.Pragmas.IndexOrderVersion == EnginePragmas.INDEX_ORDER_VERSION)
+            {
+                this.ValidateLegacyCollation();
+                return;
+            }
+
+            if (_settings.ReadOnlyStorage && !_settings.ReadOnly) throw new ReadOnlyOpenRequiredException();
+            if (_settings.ReadOnly)
+            {
+                // The stale ordering stays visible through EnginePragmas.IndexesOrdered;
+                // queries then use full scans instead of seeking these indexes.
+                if (_settings.LegacyIndexScan) return;
+                Reachability.Sometimes("refusal:readonly-open-needs-index-migration");
+                throw IndexMigrationRequired();
+            }
+
+            // Hold sole DMS across the complete legacy-WAL conversion, including
+            // an initially empty WAL. A successful drain alone cannot protect the
+            // subsequent Clear/EnableChecksums from a newly attaching process.
+            using var conversion = !_disk.ChecksumsEnabled && _settings.CoordinationSignals is IWriteAdmissionSignals mapped
+                ? mapped.TryEnterTruncate() : null;
+            if (!_disk.ChecksumsEnabled && _settings.CoordinationSignals is IWriteAdmissionSignals && conversion == null)
+                throw ConversionBlocked();
+            // The lease proves this is the only process: no other one is attached or can attach
+            // until it ends. This (bootstrap) core has no published registry, so the drain asks
+            // for the readers of this process instead; one that stays open refuses the conversion.
+            var sole = conversion != null;
+
+            this.PrepareMigration(sole);
             _disk.TrimTrailingPages();
             if (!_disk.ChecksumsEnabled)
             {
@@ -211,10 +234,19 @@ namespace LiteDB.Engine
             snapshot.CollectionPage.IsDirty = true;
         }
 
+        internal static LiteException IndexMigrationRequired() => new LiteException(0,
+            "Database index ordering/collation requires migration. " +
+            "Open the database writable once to automatically rebuild its indexes, or set " +
+            "`legacy index scan=true` (LegacyIndexScan), the default, on this read-only connection " +
+            "to query it with full scans instead of its indexes.");
+
         private static LiteException ConversionBlocked() => new LiteException(LiteException.LOCK_TIMEOUT,
-            "Cannot convert this legacy database while another connection may still read its log " +
-            "file (a shared reader holds a snapshot, another mapped process is attached, or the reader registry cannot be inspected). " +
-            "Close the other connections, or make the registry readable, and open it again.");
+            "Cannot convert this legacy database while another connection may still read its log file. " +
+            "LiteDB 5.x wrote it last, and the first writable open converts it, which needs the file alone. " +
+            "Another process has it open in Shared mode (a read-only connection counts), a query result or snapshot of this " +
+            "process is still open, or the reader registry cannot be inspected. Dispose the open results of this process. " +
+            "Close the other connections in every process, or make the registry readable, and open it writable again. " +
+            "Read-only connections can be opened again after that.");
 
         private void ValidateVectorMigration(Snapshot snapshot, IndexService indexer, CollectionIndex index, IndexMigrationCapacity capacity)
         {

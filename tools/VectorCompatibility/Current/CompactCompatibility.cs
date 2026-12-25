@@ -19,6 +19,9 @@ namespace VectorCompatibility.Current
                 {
                     var original = File.ReadAllBytes(path);
                     connection.ReadOnly = true;
+                    using (var scanned = new LiteDatabase(connection))
+                        if (scanned.GetCollection("docs").FindAll().Count() == 0) throw new Exception("Legacy read-only open lost data");
+                    connection.LegacyIndexScan = false;
                     try
                     {
                         using var rejected = new LiteDatabase(connection);

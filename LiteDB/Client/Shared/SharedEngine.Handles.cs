@@ -78,6 +78,7 @@ namespace LiteDB
         {
             var settings = _settings.Clone();
             var weak = new WeakReference(this, true);
+            settings.ConversionWait = _conversionWait;
             settings.AutoRebuildAllowed = () => (weak.Target as SharedEngine)?._readers.OldestVersion().HasValue == false;
             if (_settings.ReadTransform != null)
             {

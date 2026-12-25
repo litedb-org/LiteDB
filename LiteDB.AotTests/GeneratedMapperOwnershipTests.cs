@@ -10,7 +10,7 @@ namespace LiteDB.AotTests
     public sealed class GeneratedMapperOwnershipTests
     {
         [TestMethod]
-        public void DefaultDatabaseMapper_PreservesGeneratedRegistrationsAndIsolatesMetadata()
+        public void DefaultDatabaseMapper_UsesTheGeneratedRegistrationsOfGlobal()
         {
             var previous = BsonMapper.Global;
             var path = SourceGeneratedMappingTestHelper.GetDatabasePath();
@@ -24,12 +24,20 @@ namespace LiteDB.AotTests
                 {
                     var collection = database.GetGeneratedCollection<GeneratedRecord>("records");
                     var otherCollection = other.GetGeneratedCollection<GeneratedRecord>("records");
-                    Assert.AreNotSame(global, database.Mapper);
-                    Assert.AreNotSame(collection.EntityMapper, otherCollection.EntityMapper);
-                    Assert.AreNotSame(collection.EntityMapper.Id, otherCollection.EntityMapper.Id);
+                    Assert.AreSame(global, database.Mapper);
+                    Assert.AreSame(global, other.Mapper);
+                    Assert.AreSame(collection.EntityMapper, otherCollection.EntityMapper);
                     collection.Insert(new GeneratedRecord { Name = "preserved" });
                     Assert.AreEqual("preserved", collection.Query().Where(x => x.Id == 1).Select(x => x.Name).First());
-                    otherCollection.EntityMapper.Id.AutoId = false;
+                    Assert.AreEqual(0, otherCollection.Count());
+
+                    // A database with its own mapper keeps its own metadata.
+                    var own = new BsonMapper();
+                    LiteDbGeneratedMappings.Register(own);
+                    using var isolated = new LiteDatabase(new MemoryStream(), own);
+                    var isolatedCollection = isolated.GetGeneratedCollection<GeneratedRecord>("records");
+                    Assert.AreNotSame(collection.EntityMapper, isolatedCollection.EntityMapper);
+                    isolatedCollection.EntityMapper.Id.AutoId = false;
                     Assert.IsTrue(collection.EntityMapper.Id.AutoId);
                 }
                 using var reopened = new LiteDatabase(path);

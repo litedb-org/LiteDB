@@ -50,6 +50,7 @@ internal sealed class ReadOnlyFuzzer : IFuzzTarget
                 $"A {(readOnly ? "read-only" : "read/write")} read workload changed persistent bytes.");
             context.ObserveNovelty("read-workload", readOnly, context.Steps % 5);
             reads++;
+            if (ConversionWaitScenario.Due(context)) ConversionWaitScenario.Run(context);
         }
 
         DatabaseIntegrityVerifier.Verify(context, file);

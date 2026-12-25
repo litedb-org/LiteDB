@@ -7,7 +7,7 @@ namespace LiteDB.Client.Shared
     /// <summary>
     /// Process-local visibility for legacy, thread-bound Shared transactions. The
     /// native mutex still orders storage access; this registry only prevents a
-    /// same-thread peer write from waiting on an owner that only that thread can
+    /// same-thread peer from waiting on an owner that only that thread can
     /// complete.
     /// </summary>
     internal static class SharedTransactionOwnership
@@ -66,12 +66,17 @@ namespace LiteDB.Client.Shared
 
         internal static void EnsureWriteAllowed(string ns, object facade, Thread thread)
         {
+            if (IsHeldByOther(ns, facade, thread)) throw LiteDB.LiteException.SameThreadTransaction();
+        }
+
+        /// <summary>Whether another facade's transaction on <paramref name="thread"/> owns the database.</summary>
+        internal static bool IsHeldByOther(string ns, object facade, Thread thread)
+        {
             lock (Gate)
             {
                 RemoveDeadOwnerLocked(ns);
-                if (Entries.TryGetValue(ns, out var entry) && !ReferenceEquals(entry.Facade, facade) &&
-                    ReferenceEquals(entry.Thread, thread))
-                    throw LiteDB.LiteException.SameThreadTransaction();
+                return Entries.TryGetValue(ns, out var entry) && !ReferenceEquals(entry.Facade, facade) &&
+                    ReferenceEquals(entry.Thread, thread);
             }
         }
 

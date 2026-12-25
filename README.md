@@ -126,7 +126,7 @@ public class Order
     public List<Product> Products { get; set; }
 }        
 
-// Configure the global template. Mapper-less databases clone this configuration.
+// Configure the global mapper: every database opened without its own mapper uses it.
 var mapper = BsonMapper.Global;
 
 // "Products" and "Customer" are from other collections (not embedded document)

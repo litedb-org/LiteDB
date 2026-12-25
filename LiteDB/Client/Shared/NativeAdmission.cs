@@ -137,6 +137,12 @@ namespace LiteDB.Client.Shared
                             DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
                             throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.");
                         if (entry.Faulted) throw new LocalConflictException("Native replacement failed. Close all local connections before reopening.");
+                        if (NeedsWritableLock(entry, file))
+                        {
+                            MoveLocks(entry, file);
+                            file = null;
+                        }
+                        // Last: its finalizer gives back a reference, also one that was never counted.
                         var reference = new NativeAdmission(entry);
                         entry.References++;
                         return reference;

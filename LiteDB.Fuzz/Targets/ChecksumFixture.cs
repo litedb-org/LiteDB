@@ -30,12 +30,16 @@ internal sealed class ChecksumFixture : IDisposable
         db.Checkpoint();
     }
 
-    internal static LiteDatabase Open(Stream data, Stream log, string password, bool readOnly = false) =>
-        new(new LiteEngine(new EngineSettings
+    internal static LiteDatabase Open(Stream data, Stream log, string password, bool readOnly = false, bool? legacyIndexScan = null)
+    {
+        var settings = new EngineSettings
         {
             CompactStorage = CompactStorageMode.Legacy, DataStream = data, LogStream = log, Password = password, ReadOnly = readOnly,
             DurableCommits = true, TransactionPageLimit = 1
-        }));
+        };
+        if (legacyIndexScan.HasValue) settings.LegacyIndexScan = legacyIndexScan.Value;
+        return new(new LiteEngine(settings));
+    }
 
     internal static MemoryStream Copy(byte[] bytes)
     {

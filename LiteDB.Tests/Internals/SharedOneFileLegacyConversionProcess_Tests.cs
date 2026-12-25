@@ -96,7 +96,9 @@ namespace LiteDB.Internals
                 for (var open = 0; open < 2; open++)
                 {
                     Action convert = () => SharedOneFileLegacyConversion_Tests.Reopen(filename, password, "default");
-                    convert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.LOCK_TIMEOUT);
+                    var refused = convert.Should().Throw<LiteException>().Which;
+                    refused.ErrorCode.Should().Be(LiteException.LOCK_TIMEOUT);
+                    refused.Message.Should().Contain("a read-only connection counts").And.Contain("Close the other connections in every process");
                     File.ReadAllBytes(filename).Should().Equal(data, "a refused conversion changes neither file");
                     File.ReadAllBytes(log).Should().Equal(wal);
                 }
@@ -128,7 +130,9 @@ namespace LiteDB.Internals
                 for (var open = 0; open < 2; open++)
                 {
                     Action convert = () => SharedOneFileLegacyConversion_Tests.Reopen(filename, password, "default");
-                    convert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.LOCK_TIMEOUT);
+                    var refused = convert.Should().Throw<LiteException>().Which;
+                    refused.ErrorCode.Should().Be(LiteException.LOCK_TIMEOUT);
+                    refused.Message.Should().Contain("a read-only connection counts").And.Contain("Close the other connections in every process");
                     File.ReadAllBytes(filename).Should().Equal(data, "a refused conversion changes neither file");
                     // An empty legacy log and a missing one are the same state; nothing was written to it.
                     (File.Exists(log) ? new FileInfo(log).Length : 0).Should().Be(0);

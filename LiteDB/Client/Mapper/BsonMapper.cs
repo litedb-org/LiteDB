@@ -43,7 +43,9 @@ namespace LiteDB
         private Func<Type, string> _resolveCollectionName;
 
         /// <summary>
-        /// Global mapper whose configuration is cloned when no mapper is supplied to LiteDatabase.
+        /// The mapper of every LiteDatabase opened without one. Configuration made here also reaches
+        /// databases that are already open. Configure a type before its first use, and pass a separate
+        /// mapper to a database that needs its own configuration.
         /// </summary>
         public static BsonMapper Global = new BsonMapper();
 
@@ -109,11 +111,6 @@ namespace LiteDB
         #endregion
 
         public BsonMapper(Func<Type, object> customTypeInstantiator = null, ITypeNameBinder typeNameBinder = null)
-            : this(customTypeInstantiator, typeNameBinder, registerDefaults: true)
-        {
-        }
-
-        private BsonMapper(Func<Type, object> customTypeInstantiator, ITypeNameBinder typeNameBinder, bool registerDefaults)
         {
             this.SerializeNullValues = false;
             this.TrimWhitespace = true;
@@ -131,10 +128,6 @@ namespace LiteDB
             _typeNameBinder = typeNameBinder ?? DefaultTypeNameBinder.Instance;
 
             #region Register CustomTypes
-
-            // A clone copies its source's exact registrations, including replaced
-            // defaults. Do not construct registrations only to clear them again.
-            if (!registerDefaults) return;
 
             _registeringBuiltInTypes = true;
             try
