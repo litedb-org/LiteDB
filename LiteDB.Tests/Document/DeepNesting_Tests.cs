@@ -98,6 +98,35 @@ namespace LiteDB.Tests.Document
             });
         }
 
+        // The compact encoder recurses, so it could end the process where the stack is low.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Documents_are_stored_as_bson_where_the_stack_is_low(bool lowStack)
+        {
+            using var stream = new MemoryStream();
+            using var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, CompactStorage = CompactStorageMode.Compact }));
+            var documents = Enumerable.Range(1, 10).Select(x => NestedDocuments.Create(x, 60)).ToList();
+            // names worth a schema, which is what makes the compact form smaller
+            foreach (var document in documents)
+            {
+                for (var i = 0; i < 20; i++) document["RepeatedPropertyName" + i] = i;
+            }
+
+            Action insert = () => db.GetCollection("rows").Insert(documents).Should().Be(documents.Count);
+            if (lowStack) NestedDocuments.RunWithLowStack(insert);
+            else insert();
+            db.Checkpoint();
+
+            var bytes = stream.ToArray();
+            var magic = BitConverter.GetBytes(CompactDocumentWriter.Magic);
+            var compact = Enumerable.Range(0, bytes.Length - 3).Count(x => bytes.Skip(x).Take(4).SequenceEqual(magic));
+            // a schema is admitted once its shape was seen before
+            (compact > documents.Count / 2).Should().Be(!lowStack, "{0} documents are compact", compact);
+            if (lowStack) compact.Should().Be(0);
+            db.GetCollection("rows").FindAll().Select(x => x.ToString()).Should().Equal(documents.Select(x => x.ToString()));
+        }
+
         // new BsonValue(object) wraps the container in a plain value. The size cached by an earlier count was written
         // for it, which stored a document that could not be read.
         [Fact]
