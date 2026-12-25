@@ -80,12 +80,14 @@ namespace LiteDB.Tests.Engine
         }
 
         // A bounded search answers from the vectors in the index; row 1 is stored as [2, 1].
-        private static int[] Nearest(ILiteDatabase db)
+        private static int[] Nearest(ILiteDatabase db) =>
+            NearestQuery(db).ToArray().Select(x => x["_id"].AsInt32).OrderBy(x => x).ToArray();
+
+        private static ILiteQueryableResult<BsonDocument> NearestQuery(ILiteDatabase db)
         {
             var vector = BsonExpression.Create(OrderedIndexFixtures.Vector);
             var target = new[] { 1f, 1f };
-            return db.GetCollection("rows").Query().WhereNear(vector, target, 0.5).TopKNear(vector, target, 2)
-                .ToArray().Select(x => x["_id"].AsInt32).OrderBy(x => x).ToArray();
+            return db.GetCollection("rows").Query().WhereNear(vector, target, 0.5).TopKNear(vector, target, 2);
         }
 
         private static string IndexName(ILiteCollection<BsonDocument> rows, string predicate) =>
@@ -123,6 +125,7 @@ namespace LiteDB.Tests.Engine
             {
                 Verify(db);
                 Nearest(db).Should().Equal(1, 3);
+                NearestQuery(db).GetPlan()["index"]["mode"].AsString.Should().Contain("REBUILD PENDING");
                 Pending(db).Should().BeTrue();
                 var rows = db.GetCollection("rows");
                 IndexName(rows, Distinct + " = 1").Should().NotBe("distinct");

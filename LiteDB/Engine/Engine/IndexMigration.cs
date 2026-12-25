@@ -43,7 +43,7 @@ namespace LiteDB.Engine
             // Traverse links, never seek using the new comparer in an old skip list.
             // Inspect all structures and unique keys before any persistent mutation.
             this.ValidateLegacyCollation(migrating: true);
-            this.PreflightIndexMigration(_settings.IndexMigrationLimitSize, computedOnly: false);
+            var collections = this.PreflightIndexMigration(_settings.IndexMigrationLimitSize, computedOnly: false);
 
             // Conversion replaces the legacy WAL, so it must be drained completely first.
             // A lease-aware checkpoint skips or limits its work while other connections may
@@ -63,12 +63,16 @@ namespace LiteDB.Engine
             _disk.PromoteFileFormat(HeaderPage.INDEX_FILE_VERSION);
             _header.EnsureVersion(HeaderPage.INDEX_FILE_VERSION);
 
-            this.CommitIndexMigration(_settings.IndexMigrationLimitSize, computedOnly: false);
+            this.CommitIndexMigration(_settings.IndexMigrationLimitSize, collections);
         }
 
-        /// <summary>Checks unique keys, key sizes and LIMIT_SIZE before anything is written.</summary>
-        private void PreflightIndexMigration(long? limitSize, bool computedOnly)
+        /// <summary>
+        /// Checks unique keys, key sizes and LIMIT_SIZE before anything is written, and returns the
+        /// collections that have an index to rebuild.
+        /// </summary>
+        private List<string> PreflightIndexMigration(long? limitSize, bool computedOnly)
         {
+            var collections = new List<string>();
             var capacity = new IndexMigrationCapacity(_header, limitSize);
             var validation = _monitor.GetTransaction(true, true, out _);
             try
@@ -77,14 +81,15 @@ namespace LiteDB.Engine
                 {
                     var snapshot = validation.CreateSnapshot(LockMode.Read, collection.Key, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
+                    if (computedOnly)
+                    {
+                        if (snapshot.CollectionPage.GetCollectionIndexes().All(x => IndexExpressionIdentity.IsMemberPath(x.BsonExpr))) continue;
+                        this.PreflightComputedCollection(snapshot, indexer);
+                    }
+                    collections.Add(collection.Key);
                     foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
                     {
-                        if (computedOnly)
-                        {
-                            if (IndexExpressionIdentity.IsMemberPath(index.BsonExpr)) continue;
-                            // Rewriting this collection page would drop metadata of its other vector indexes.
-                            snapshot.CollectionPage.ThrowIfDamagedVectorMetadata(collection.Key);
-                        }
+                        if (computedOnly && IndexExpressionIdentity.IsMemberPath(index.BsonExpr)) continue;
                         if (index.IndexType != 0)
                         {
                             this.ValidateVectorMigration(snapshot, indexer, index, capacity);
@@ -129,21 +134,23 @@ namespace LiteDB.Engine
                     if (!computedOnly) this.FindStaleMemberPathDocuments(snapshot, indexer, capacity);
                 }
                 capacity.Validate(validation.CreateSnapshot(LockMode.Read, "$migration_capacity", false), _header);
+                return collections;
             }
             finally { _monitor.ReleaseTransaction(validation); }
         }
 
         /// <summary>Rebuilds the indexes and publishes the new revision in one transaction.</summary>
-        private void CommitIndexMigration(long? limitSize, bool computedOnly)
+        private void CommitIndexMigration(long? limitSize, List<string> collections)
         {
+            var computedOnly = _header.Pragmas.IndexesOrdered;
             this.BeginTrans();
             try
             {
                 var transaction = _monitor.GetTransaction(true, false, out _);
                 transaction.Pages.IndexMigrationLimitSize = limitSize;
-                foreach (var collection in _header.GetCollections())
+                foreach (var collection in collections)
                 {
-                    var snapshot = transaction.CreateSnapshot(LockMode.Write, collection.Key, false);
+                    var snapshot = transaction.CreateSnapshot(LockMode.Write, collection, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
                     if (!computedOnly) this.ReorderMemberPathIndexes(snapshot, indexer);
                     var indexes = snapshot.CollectionPage.GetCollectionIndexes()
@@ -163,8 +170,8 @@ namespace LiteDB.Engine
                                 snapshot.CollectionPage.GetCollectionIndex(index.Name));
                         else
                         {
-                            this.DropIndex(collection.Key, index.Name);
-                            this.EnsureVectorIndex(collection.Key, index.Name, index.Expression,
+                            this.DropIndex(collection, index.Name);
+                            this.EnsureVectorIndex(collection, index.Name, index.Expression,
                                 new VectorIndexOptions(index.Vector.Dimensions, index.Vector.Metric));
                         }
                     }

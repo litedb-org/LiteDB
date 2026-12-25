@@ -400,7 +400,7 @@
         "LiteDB/Engine/Engine/IndexMigration.Computed.cs"
       ],
       "targets": [
-        "LiteDB.Tests/Engine/ComputedIndexMigrationFaults_Tests.cs#Keys_that_now_collide_leave_the_file_usable_until_the_index_is_dropped"
+        "LiteDB.Tests/Engine/ComputedIndexMigrationRefusal_Tests.cs#Keys_that_now_collide_leave_the_file_usable_until_the_index_is_dropped"
       ],
       "doc": "docs/collation-runtime-compatibility.md",
       "gate": "advisory",

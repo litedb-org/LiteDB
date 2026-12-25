@@ -135,10 +135,14 @@ namespace LiteDB.Engine
 
         internal BsonValue GetScore(PageAddress rawId) => this.TryGetScore(rawId, out var score) ? score : BsonValue.Null;
 
+        /// <summary>The stored vectors may be outdated, so the documents answer.</summary>
+        internal bool OutdatedKeys { get; set; }
+
         internal LiteDB.Vector.VectorDistanceMetric Metric => _metadata.Metric;
 
         public override string ToString()
         {
+            if (this.OutdatedKeys) return "VECTOR EXACT SCAN (INDEX REBUILD PENDING)";
             return _index.VectorRepairDeferred ? "VECTOR EXACT SCAN (REPAIR DEFERRED)" : "VECTOR INDEX SEARCH";
         }
     }

@@ -95,6 +95,11 @@ namespace LiteDB.Engine
                 _settings.LegacyIndexScan = true;
                 this.Open();
             }
+            catch (Exception ex) when (this.CanOpenWithoutRebuild(ex))
+            {
+                this.PostponeComputedRebuild(ex);
+                this.Open();
+            }
         }
 
         #endregion

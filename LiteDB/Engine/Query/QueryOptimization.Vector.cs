@@ -62,7 +62,8 @@ namespace LiteDB.Engine
                     (_terms.Count == 0 || (_terms.Count == 1 && _terms[0] == consumedTerm)) &&
                     (_query.OrderBy.Count == 0 || _vectorOrderConsumed) ? _query.Limit : (int?)null;
 
-                index = new VectorIndexQuery(candidate.Name, _snapshot, candidate, metadata, target, maxDistance, limit, _collation);
+                index = new VectorIndexQuery(candidate.Name, _snapshot, candidate, metadata, target, maxDistance, limit, _collation)
+                    { OutdatedKeys = !this.HasCurrentKeys(candidate) };
                 _vectorOrderConsumed &= limit.HasValue;
 
                 return true;

@@ -6,104 +6,103 @@ using FluentAssertions;
 using LiteDB.Engine;
 using LiteDB.Internals;
 using LiteDB.Tests.Regressions;
+using LiteDB.Vector;
 using Xunit;
 using static LiteDB.Tests.Engine.OrderedIndexFixtures;
 
 namespace LiteDB.Tests.Engine
 {
-    /// <summary>An impossible or interrupted rebuild of computed indexes leaves the file usable (#3191).</summary>
+    /// <summary>Interruption, damage and failing storage during the rebuild of computed indexes leave the file usable (#3191).</summary>
     public class ComputedIndexMigrationFaults_Tests
     {
         [Theory]
-        [InlineData(null, ConnectionType.Direct)]
-        [InlineData(null, ConnectionType.Shared)]
-        [InlineData(Password, ConnectionType.Direct)]
-        [InlineData(Password, ConnectionType.Shared)]
-        public void Keys_that_now_collide_leave_the_file_usable_until_the_index_is_dropped(string password, ConnectionType connection)
+        [InlineData("Index")]
+        [InlineData("VectorIndex")]
+        public void Any_damaged_index_page_leaves_the_documents_usable(string pageType)
         {
-            using var file = Create(password, engine => AddStaleRows(engine, "rows", unique: true));
-            var before = Bytes(file.Filename);
-            var settings = new ConnectionString { Filename = file.Filename, Password = password, Connection = connection };
-            for (var open = 0; open < 2; open++)
+            using var source = Create(null, engine =>
             {
-                using (var db = new LiteDatabase(settings))
-                {
-                    Pending(db).Should().BeTrue();
-                    Ids(db.GetCollection("rows"), 1).Should().Equal(1, 3);
-                    Ids(db.GetCollection("rows"), 2).Should().BeEmpty();
-                }
-                Bytes(file.Filename).Should().Equal(before, "a rebuild that cannot succeed must not write");
-            }
-            using (var db = new LiteDatabase(settings))
-            {
-                var rows = db.GetCollection("rows");
-                rows.Insert(Row(7, new BsonArray { 1 }, new BsonArray { 2 }, new BsonArray { 3 }));
-                rows.DeleteMany(Distinct + " = 3").Should().Be(1);
-                rows.Update(Row(3, new BsonArray { 6 })).Should().BeTrue();
-                rows.DropIndex("distinct").Should().BeTrue();
-            }
-            using (var db = new LiteDatabase(settings))
-            {
-                Pending(db).Should().BeFalse();
-                var rows = db.GetCollection("rows");
-                rows.EnsureIndex("distinct", Distinct);
-                Ids(rows, 1).Should().Equal(1, 3);
-                rows.FindById(3)["L"][0]["T"][0].AsInt32.Should().Be(6);
-            }
-            Revision(file.Filename, password).Should().Be(EnginePragmas.INDEX_ORDER_VERSION);
-        }
-
-        [Fact]
-        public void A_collision_is_found_before_an_earlier_collection_is_written()
-        {
-            using var file = Create(null, engine =>
-            {
-                engine.Insert("large", Enumerable.Range(1, 2000).Select(i => new BsonDocument { ["_id"] = i, ["Name"] = "n" + i }), BsonAutoId.Int32);
-                engine.EnsureIndex("large", "upper", "UPPER($.Name)", false);
-                AddStaleRows(engine, "rows", unique: true);
+                engine.Insert("rows", Enumerable.Range(1, 400).Select(i => new BsonDocument { ["_id"] = i, ["Name"] = "n" + i }), BsonAutoId.Int32);
+                engine.EnsureIndex("rows", "Name", "$.Name", false);
+                engine.EnsureIndex("rows", "upper", "UPPER($.Name)", false);
+                engine.EnsureVectorIndex("rows", "vector", "[$._id, 1]", new VectorIndexOptions(2, VectorDistanceMetric.Euclidean));
             });
-            var before = Bytes(file.Filename);
-            new LiteEngine(new EngineSettings { Filename = file.Filename, TransactionPageLimit = 4 }).Dispose();
-            Bytes(file.Filename).SequenceEqual(before).Should().BeTrue();
-        }
-
-        [Fact]
-        public void A_full_database_opens_unchanged_and_migrates_with_a_larger_limit()
-        {
-            const int count = 2000;
-            using var file = Create(count: count);
-            var stored = 4L * Constants.PAGE_SIZE;
-            IndexMigrationFixtures.Rewrite(file.Filename, null, header => Array.Copy(
-                BitConverter.GetBytes(stored), 0, header, EnginePragmas.P_LIMIT_SIZE, 8));
-            var before = Bytes(file.Filename);
-            foreach (var tooSmall in new long?[] { null, stored, stored * 2 })
+            var original = File.ReadAllBytes(source.Filename);
+            var pages = PagesOf(original, (PageType)Enum.Parse(typeof(PageType), pageType));
+            pages.Length.Should().BeGreaterThan(2);
+            foreach (var page in pages)
             {
-                using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, IndexMigrationLimitSize = tooSmall }))
+                // A page of the primary key hides documents at any revision, so compare with the current one.
+                var reachable = new int[2];
+                foreach (var revision in new[] { EnginePragmas.INDEX_ORDER_VERSION, EnginePragmas.INDEX_ORDERED_VERSION })
                 {
-                    Verify(db, count);
-                    Pending(db).Should().BeTrue();
-                    db.LimitSize.Should().Be(stored);
+                    using var file = new TempFile();
+                    var bytes = (byte[])original.Clone();
+                    bytes[page * Constants.PAGE_SIZE + 5000] ^= 1;
+                    File.WriteAllBytes(file.Filename, bytes);
+                    SetRevision(file.Filename, null, revision);
+                    foreach (var shared in new[] { ConnectionType.Direct, ConnectionType.Shared })
+                    {
+                        var settings = new ConnectionString { Filename = file.Filename, Connection = shared };
+                        using (var other = new LiteDatabase(settings)) other.GetCollection("other").Insert(new BsonDocument());
+                        using var db = new LiteDatabase(settings);
+                        try { reachable[revision - 1] += db.GetCollection("rows").FindAll().Count(); }
+                        catch (LiteException ex) when (ex.ErrorCode == LiteException.CHECKSUM_MISMATCH) { }
+                    }
                 }
-                Bytes(file.Filename).SequenceEqual(before).Should().BeTrue();
-            }
-
-            var limit = 64L * 1024 * 1024;
-            using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, IndexMigrationLimitSize = limit }))
-            {
-                Verify(db, count);
-                Pending(db).Should().BeFalse();
-                db.LimitSize.Should().Be(limit);
+                reachable[0].Should().Be(reachable[1], "page {0} must hide no more than at the current revision", page);
             }
         }
 
-        [Fact]
-        public void A_limit_left_over_from_an_earlier_migration_does_not_matter()
+        [Theory]
+        [InlineData(null)]
+        [InlineData(Password)]
+        public void A_full_disk_postpones_the_rebuild(string password)
         {
-            using var file = Create();
-            using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, IndexMigrationLimitSize = 64L << 20 });
-            Verify(db);
+            using var file = Create(password, count: 40);
+            using var data = ChecksumTestFiles.Copy(File.ReadAllBytes(file.Filename));
+            using var log = new FailingLog { DiskFull = true };
+            using (var db = new LiteDatabase(new LiteEngine(Settings(data, log, password))))
+            {
+                Verify(db, 40);
+                Pending(db).Should().BeTrue();
+            }
+            log.Failures.Should().BeGreaterThan(0);
+            log.DiskFull = false;
+            using (var db = new LiteDatabase(new LiteEngine(Settings(data, log, password))))
+            {
+                Verify(db, 40);
+                Pending(db).Should().BeFalse();
+            }
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void A_failing_device_or_sync_is_not_hidden(bool sync)
+        {
+            using var file = Create(count: 40);
+            using var data = ChecksumTestFiles.Copy(File.ReadAllBytes(file.Filename));
+            using var log = new FailingLog { DeviceError = !sync, SyncError = sync };
+            Action open = () => new LiteEngine(Settings(data, log, null)).Dispose();
+            open.Should().Throw<IOException>();
+            log.DeviceError = log.SyncError = false;
+            using var db = new LiteDatabase(new LiteEngine(Settings(data, log, null)));
+            Verify(db, 40);
             Pending(db).Should().BeFalse();
-            db.LimitSize.Should().Be(long.MaxValue);
+        }
+
+        [Fact]
+        public void Damaged_vector_metadata_elsewhere_does_not_stop_the_rebuild()
+        {
+            using var file = new TempFile();
+            VectorMetadataDamageFiles.CreateWithSibling(file.Filename, null, "current");
+            using (var engine = new LiteEngine(file.Filename)) AddStaleRows(engine, "rows");
+            VectorMetadataDamageFiles.DamageEntry(file.Filename, null, "embedding", "metric");
+            SetRevision(file.Filename, null, EnginePragmas.INDEX_ORDERED_VERSION);
+            using var db = new LiteDatabase(file.Filename);
+            Pending(db).Should().BeFalse();
+            Ids(db.GetCollection("rows"), 1).Should().Equal(1, 3);
         }
 
         [Theory]
@@ -166,6 +165,7 @@ namespace LiteDB.Tests.Engine
                     using var log = ChecksumTestFiles.Copy(repeated.Log);
                     using var db = new LiteDatabase(new LiteEngine(Settings(data, log, password)));
                     db.Invoking(x => Verify(x, 40)).Should().NotThrow("{0}, then {1}", image.Event, repeated.Event);
+                    Pending(db).Should().BeFalse("{0}, then {1}", image.Event, repeated.Event);
                 }
             }
             verified.Should().NotBeEmpty();
@@ -195,16 +195,42 @@ namespace LiteDB.Tests.Engine
         private static void DamageLastPage(string filename, PageType type)
         {
             var bytes = File.ReadAllBytes(filename);
-            var page = Enumerable.Range(1, bytes.Length / Constants.PAGE_SIZE - 1)
-                .Last(x => bytes[x * Constants.PAGE_SIZE + BasePage.P_PAGE_TYPE] == (byte)type);
+            var page = PagesOf(bytes, type).Last();
             bytes[page * Constants.PAGE_SIZE + 5000] ^= 1;
             File.WriteAllBytes(filename, bytes);
+        }
+
+        private static int[] PagesOf(byte[] bytes, PageType type) => Enumerable.Range(1, bytes.Length / Constants.PAGE_SIZE - 1)
+            .Where(x => bytes[x * Constants.PAGE_SIZE + BasePage.P_PAGE_TYPE] == (byte)type).ToArray();
+
+        private sealed class FailingLog : MemoryStream, IDurableStream
+        {
+            internal bool DiskFull, DeviceError, SyncError;
+            internal int Failures;
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                if (DiskFull || DeviceError) Fail(DiskFull);
+                base.Write(buffer, offset, count);
+            }
+
+            public void FlushToDisk() { if (SyncError) Fail(true); }
+
+            // The code that .NET reports for a full disk on this system, or for an I/O device error.
+            private void Fail(bool full)
+            {
+                Failures++;
+                var windows = Path.DirectorySeparatorChar == '\\';
+                var code = full ? (windows ? unchecked((int)0x80070070) : 28) : (windows ? unchecked((int)0x8007045D) : 5);
+                throw new IOException("Injected log failure", code);
+            }
         }
 
         private static void Migrate(IndexMigrationCrashDevice device, string password)
         {
             using var db = new LiteDatabase(new LiteEngine(Settings(device.Data, device.Log, password)));
             Verify(db, 40);
+            Pending(db).Should().BeFalse();
             device.Stage = "checkpoint";
             db.Checkpoint();
             device.Armed = false;

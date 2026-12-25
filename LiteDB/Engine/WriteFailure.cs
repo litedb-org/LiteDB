@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 
 namespace LiteDB.Engine
 {
@@ -42,6 +43,27 @@ namespace LiteDB.Engine
         {
             if (!error.Data.Contains(FileDataKey)) error.Data[FileDataKey] = origin == FileOrigin.Log ? "log" : "data";
             return error;
+        }
+
+        private const string SyncDataKey = "LiteDB.FailedSync";
+
+        /// <summary>Exception filter that marks a failed sync and never catches it.</summary>
+        internal static bool MarkSync(Exception error)
+        {
+            error.Data[SyncDataKey] = true;
+            return false;
+        }
+
+        internal static bool IsSync(Exception error) => error.Data.Contains(SyncDataKey);
+
+        /// <summary>The volume or the user's quota has no space left: a refused write, not a failing device.</summary>
+        internal static bool IsDiskFull(Exception error)
+        {
+            if (!(error is IOException)) return false;
+            var code = error.HResult & 0xFFFF;
+            return Path.DirectorySeparatorChar == '\\'
+                ? code == 0x70 || code == 0x27 // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
+                : code == 28 || code == 122 || code == 69; // ENOSPC; EDQUOT on Linux and macOS
         }
 
         /// <summary>

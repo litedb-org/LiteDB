@@ -79,16 +79,26 @@ member paths or scan documents, so results are correct but can be slower. This a
 
 - a read-only open, which needs no writable open first and no `legacy index scan`;
 - a rebuild that cannot succeed because unique keys collide, a key is invalid,
-  `LIMIT_SIZE` leaves no room, a page is damaged, or a vector index of the same collection
-  has damaged metadata. The file opens anyway, for reading and writing.
+  `LIMIT_SIZE` or the disk leaves no room, a page is damaged, or a vector index of the same
+  collection has damaged metadata. Nothing of the rebuild is committed and the file opens
+  anyway. What was damaged before stays unusable: operations that need a damaged page fail,
+  and a collection with damaged vector metadata refuses writes and vector queries.
 
 `SELECT indexRebuildPending FROM $database` is then true, and a writable open also writes a
-trace warning with the reason. Remove the cause: change the colliding documents or drop the
-index, raise the limit with `index migration limit size`, or run `Rebuild()` for damaged
-pages. The next writable open tries again; a Shared connection tries once in its lifetime,
-because every operation can open the file again. Until then a unique computed index still
-checks new keys against its outdated ones: it can reject a key that is free or accept a
-duplicate, which then makes the rebuild collide.
+trace warning with the reason. The next writable open tries again. A Shared connection tries
+once in its lifetime, because every operation can open the file again. The remedy depends on
+the reason:
+
+- Colliding or invalid keys: change the documents or drop the index. `Rebuild()` is refused
+  with the same error.
+- No room: raise `LIMIT_SIZE`, use `index migration limit size`, or free disk space.
+- Damaged page or vector metadata: run `Rebuild()`. It salvages what is readable, so
+  documents or indexes on a damaged page can be missing afterwards. The original file stays
+  as the backup, and the `_rebuild_errors` collection lists what was skipped.
+
+A failing device or a failed sync still fails the open. Until the rebuild has happened, a
+unique computed index checks new keys against its outdated ones: it can reject a key that is
+free or accept a duplicate, which then makes the rebuild collide.
 
 An `index migration limit size` that does not exceed the stored limit, or is smaller than
 the file, is ignored here. Prereleases that only know revision 1 refuse the file once it
