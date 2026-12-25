@@ -88,6 +88,52 @@ namespace LiteDB.Internals
             caller.Join(Bound).Should().BeTrue();
         }
 
+        /// <summary>
+        /// The writer request ends when the mutex is already held. An interrupt while its timer stopped replaced
+        /// the pin of the call: nobody gave the mutex back as long as the interrupted thread lived.
+        /// </summary>
+        [Theory]
+        [InlineData("insert")]
+        [InlineData("transaction")]
+        public void An_interrupt_while_the_writer_request_ends_does_not_keep_the_mutex(string call)
+        {
+            using var one = this.Open(oneFile: true);
+            using var other = this.Open(oneFile: true);
+            using var called = new ManualResetEventSlim();
+            using var end = new ManualResetEventSlim();
+            var interrupts = 0;
+            Exception failure = null, after = null;
+            var caller = new Thread(() =>
+            {
+                // As the lock of the runtime's timers does when another thread holds it.
+                SharedWriterRequests.RequestStage = stage =>
+                {
+                    if (stage != "request-retiring" || interrupts++ != 0) return;
+                    Thread.CurrentThread.Interrupt();
+                    Thread.Sleep(1);
+                };
+                failure = Record.Exception(() =>
+                {
+                    if (call == "transaction") one.BeginTrans();
+                    Insert(one, 1);
+                    if (call == "transaction") one.Commit();
+                });
+                SharedWriterRequests.RequestStage = null;
+                after = Record.Exception(() => Thread.Sleep(1));
+                called.Set();
+                end.Wait(Bound);
+            }) { IsBackground = true };
+            caller.Start();
+            called.Wait(Bound).Should().BeTrue();
+
+            try { OnThread(() => Insert(other, 2)); }
+            finally { end.Set(); }
+            caller.Join(Bound).Should().BeTrue();
+            interrupts.Should().BeGreaterThan(0);
+            // Whether the call goes on or fails is open; the thread learns of its interrupt once.
+            (failure ?? after).Should().BeOfType<ThreadInterruptedException>();
+        }
+
         /// <summary>Issue 3218: a waiter that gave up took the mutex later, for nobody.</summary>
         [Theory]
         [InlineData(false, "insert")]

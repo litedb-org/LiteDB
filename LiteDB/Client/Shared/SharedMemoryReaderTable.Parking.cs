@@ -40,7 +40,7 @@ namespace LiteDB.Client.Shared
                 {
                     if (_closeThread == Thread.CurrentThread)
                         throw new InvalidOperationException("Recursive Shared participant open during release is unsupported.");
-                    Monitor.Wait(_gate);
+                    UninterruptedLock.WaitOn(_gate);
                 }
                 if (_references == 0) return false;
                 if (_idle)
@@ -185,7 +185,7 @@ namespace LiteDB.Client.Shared
                 while (_closing)
                 {
                     if (_closeThread == Thread.CurrentThread) return null;
-                    Monitor.Wait(_gate);
+                    UninterruptedLock.WaitOn(_gate);
                 }
                 if (!_idle || _parked == null || !_parkedFingerprint.Equals(fingerprint)) return null;
                 facade = _parkedFacade;

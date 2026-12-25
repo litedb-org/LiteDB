@@ -55,6 +55,9 @@ stop unsafe continuation, and make detected corruption visible.
   - A release, publication, completion or close, and a commit or rollback that has begun, finishes. Use
     `UninterruptedLock` for its locks, waits, `Join`, `Set` and `Release`: the last two can throw as well. If one
     release needs a lock, take it that way everywhere, except to enter a wait that is long on purpose.
+  - Never use `ReaderWriterLockSlim`: a second interrupt during the clean-up of an interrupted wait leaves it closed to
+    readers for ever. Use `ReadWriteLock`. Use `UninterruptedLock.WaitOn` instead of `Monitor.Wait`. Under Native AOT
+    the runtime's own monitors can lose waiters when threads are interrupted; no code of LiteDB can prevent that.
   - A handler that ends every exception hands the interrupt back (`UninterruptedLock.HandBack`).
   - Never read or write a file opened with `FileOptions.Asynchronous` through plain `FileStream`: it waits like for a
     lock, and an interrupt ends that wait while the system still uses the buffer. On Windows the log's writer is such

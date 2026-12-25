@@ -18,6 +18,22 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// A name can fit for the data file and be too long for its log. Then only the first write would fail, and stop
+        /// the engine, so a new database with such a name is refused before anything is written.
+        /// </summary>
+        internal void RequireLogName()
+        {
+            if (this.LogIsVolatile || this.LogStream != null || this.ReadOnly) return;
+            try { File.GetAttributes(FileHelper.GetLogFile(this.Filename)); }
+            catch (PathTooLongException ex)
+            {
+                throw new PathTooLongException("The database '" + this.Filename + "' cannot be created: the name of its log file is too long.", ex);
+            }
+            catch (IOException) { } // no log yet
+            catch (System.UnauthorizedAccessException) { } // the open reports it
+        }
+
+        /// <summary>
         /// The log is in memory (or in a temporary file) and goes with the engine: a stream database without
         /// a log stream, and a memory or temporary one. The data must never depend on it. Matches
         /// <see cref="CreateLogFactory"/>.

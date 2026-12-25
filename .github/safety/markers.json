@@ -37,6 +37,7 @@
       "gate": "advisory",
       "reason": "Focused SharedOneFileRetryHandoff tests force real abandoned-thread conflicts and native byte release/timeout. Default-mode fuzz does not enable ABI-2 or retain dead-thread native handles."
     },
+    "BeforeReaperStart": {"gate": "advisory", "reason": "TESTING-only seam: SharedLeaseFileFaults_Tests.Reads_go_on_when_the_cleanup_timer_cannot_start throws from it. The timer starts once in a process, so fuzz emits the marker at most once and injects no failure."},
     "BeforeTransactionRegistration": {
       "gate": "advisory",
       "reason": "Deterministic mapped and legacy retry tests install this exception hook; default-mode fuzz does not inject failed registration. Cross-process mapped retry coverage retains complete cold payload/index/sentinel oracles."
