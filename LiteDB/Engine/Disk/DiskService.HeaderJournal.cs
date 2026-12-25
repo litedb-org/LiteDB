@@ -126,7 +126,7 @@ namespace LiteDB.Engine
                     data.Write(header, 0, header.Length);
                     this.CrashPoint("promotion-recovery-after-header-write");
                 }
-                data.FlushToDisk();
+                SyncPublishedHeader(data);
                 this.CrashPoint("promotion-recovery-after-header-flush");
                 if (journal.Legacy && !published) return;
                 var writer = ((ChecksummedWalStream)this.WalWriter).RawStream;
