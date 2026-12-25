@@ -101,6 +101,7 @@ namespace LiteDB.Engine
 
         // Set once this engine made the WAL's directory entry durable. Until then a durable
         // commit is not acknowledged: syncing a new WAL does not persist its name on Unix.
+        // A caller's stream has no name to sync.
         private volatile bool _logDirectorySynced;
 
         // The WAL's directory answered "cannot sync" (#2242): its name is not claimed durable.
@@ -227,6 +228,7 @@ namespace LiteDB.Engine
         private void SyncLogBarrier(Stream log)
         {
             this.RequireNoLogSyncFailure();
+            this.FlushLogBuffer(log);
             Interlocked.Increment(ref _logSyncsRunning);
             try
             {
@@ -247,6 +249,18 @@ namespace LiteDB.Engine
             finally { Interlocked.Decrement(ref _logSyncsRunning); }
             // Also the commits whose own sync is still to come, whatever fails after this.
             if (!this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced();
+        }
+
+        /// <summary>
+        /// Before a device sync: write what the log file's stream still buffers, for example padding. When that
+        /// fails, on a full disk, no sync was tried, so nothing before it is lost. A caller's stream has one
+        /// operation for both.
+        /// </summary>
+        private void FlushLogBuffer(Stream log)
+        {
+            if (!((ChecksummedWalFactory)_logFactory).IsFile) return;
+            this.CrashPoint("log-before-buffer-flush");
+            log.Flush();
         }
 
         /// <summary>
@@ -277,6 +291,7 @@ namespace LiteDB.Engine
             if (_logFlushDegraded || this.LogSyncUnverified) return false;
             var stream = this.WalWriter;
             var raw = stream is ChecksummedWalStream wal ? wal.RawStream : stream;
+            this.FlushLogBuffer(raw);
             Interlocked.Increment(ref _logSyncsRunning);
             try
             {

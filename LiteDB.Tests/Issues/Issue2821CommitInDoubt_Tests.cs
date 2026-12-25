@@ -313,6 +313,63 @@ namespace LiteDB.Tests.Issues
             else file.VerifyRows(2);
         }
 
+        /// <summary>
+        /// The disk is full when the checkpoint writes what the log's stream still buffers, for example the padding
+        /// of an encrypted log. No sync was tried, so nothing says that the commit before it is lost.
+        /// </summary>
+        [Theory]
+        [InlineData(null)]
+        [InlineData("secret")]
+        public void Opted_out_commit_and_a_failed_write_before_the_sync_of_the_checkpoint(string password)
+        {
+            using var file = new SeededFile(password);
+            file.Seed();
+            using (var engine = new LiteEngine(file.Settings(durable: false)))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                var hits = 0;
+                engine.SimulateCrashPoint = point =>
+                {
+                    if (point != "log-before-buffer-flush") return;
+                    hits++;
+                    throw new IOException("No space left on device");
+                };
+                db.GetCollection("rows").Insert(Row(1));
+                hits.Should().Be(1);
+                Action next = () => db.GetCollection("rows").Insert(Row(2));
+                next.Should().Throw<IOException>().WithMessage("*No space left on device*");
+            }
+            file.VerifyRows(1);
+        }
+
+        /// <summary>A caller's log stream has no name to sync: the first flush of a checkpoint that succeeds covers the commit.</summary>
+        [Theory]
+        [InlineData(1, false)]
+        [InlineData(2, true)]
+        public void Opted_out_commit_in_a_log_stream(int failing, bool saved)
+        {
+            using var log = new FlushedStream();
+            var settings = new EngineSettings { DataStream = new MemoryStream(), LogStream = log, DurableCommits = false, CheckpointSyncs = 4 };
+            using (var seed = new LiteDatabase(new LiteEngine(settings))) seed.CheckpointSize = 1;
+            using var engine = new LiteEngine(settings);
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var flushes = 0;
+            var checkpointing = false;
+            engine.CheckpointStage = stage => checkpointing = true;
+            log.Flushing = () => { if (checkpointing && ++flushes == failing) throw new IOException("flush failed"); };
+            var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+            flushes.Should().Be(failing);
+            if (saved) insert.Should().BeNull();
+            else insert.Should().BeAssignableTo<IOException>();
+        }
+
+        private sealed class FlushedStream : MemoryStream
+        {
+            internal Action Flushing { get; set; }
+
+            public override void Flush() => this.Flushing?.Invoke();
+        }
+
         /// <summary>Thread.Interrupt ends the checkpoint, not the saved commit; the thread still gets its interrupt.</summary>
         [Fact]
         public void Interrupt_during_the_checkpoint_is_handed_back()

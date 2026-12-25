@@ -302,11 +302,13 @@ namespace LiteDB.Tests.Internals
         /// <summary>
         /// The same for the sync of the directory that holds the log's name, on an engine that never synced it:
         /// whichever thread gets the failure, the other one's success does not count. Control: none fails, and the
-        /// checkpoint's sync of log and name covers the commit before its own.
+        /// checkpoint's sync of log and name covers the commit before its own. "later": the commit's own sync ends
+        /// first, while the one that fails is still running.
         /// </summary>
         [Theory]
         [InlineData("own")]
         [InlineData("checkpoint")]
+        [InlineData("later")]
         [InlineData(null)]
         public async Task Failed_directory_sync_is_not_undone_by_one_that_succeeds(string failing)
         {
@@ -325,6 +327,7 @@ namespace LiteDB.Tests.Internals
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             using (var held = new ManualResetEventSlim())
             using (var release = new ManualResetEventSlim())
+            using (var ended = new ManualResetEventSlim())
             {
                 Thread waiter = null;
                 var covered = 0;
@@ -335,13 +338,24 @@ namespace LiteDB.Tests.Internals
                     path == file.Filename && Volatile.Read(ref covered) > 0 ? 5 : 0;
                 NativeFileSync.SimulateDirectoryErrno = path =>
                 {
-                    if (Thread.CurrentThread != waiter) { Interlocked.Increment(ref covered); return failing == "checkpoint" ? 5 : 0; }
+                    if (Thread.CurrentThread != waiter)
+                    {
+                        Interlocked.Increment(ref covered);
+                        if (failing == "later")
+                        {
+                            release.Set();
+                            ended.Wait(Bound).Should().BeTrue();
+                        }
+                        return failing == "checkpoint" || failing == "later" ? 5 : 0;
+                    }
                     Hold();
                     return ownFails ? 5 : 0;
                 };
                 engine.SimulateCrashPoint = point =>
                 {
-                    if (failing == null && point == "wal-before-durable-flush" && Thread.CurrentThread == waiter) Hold();
+                    if (Thread.CurrentThread != waiter) return;
+                    if (failing == null && point == "wal-before-durable-flush") Hold();
+                    if (point == "wal-after-durable-flush") ended.Set();
                 };
                 void Hold()
                 {
