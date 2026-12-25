@@ -26,7 +26,7 @@ namespace LiteDB.Engine
                     break;
 
                 case BsonType.Vector:
-                    BufferWriter.RequireVectorLength(value.AsVector);
+                    RequireVectorLength(value.AsVector);
                     break;
             }
         }
@@ -51,6 +51,15 @@ namespace LiteDB.Engine
             {
                 VisitValue(items[i], containerDepth);
             }
+        }
+
+        /// <summary>
+        /// A vector is stored with a two-byte length. A longer one is invalid input, not a damaged data file.
+        /// The document writers call this too, for documents that did not pass <see cref="Validate"/>.
+        /// </summary>
+        internal static void RequireVectorLength(float[] vector)
+        {
+            if (vector.Length > ushort.MaxValue) throw LiteException.VectorTooLong(vector.Length);
         }
 
         // The root document counts as the first container, as in BufferReader. This also ends circular references.

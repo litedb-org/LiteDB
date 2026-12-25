@@ -117,7 +117,7 @@ namespace LiteDB.Engine
                     _writer.Write(Convert.ToInt64((utc - BsonValue.UnixEpoch).TotalMilliseconds));
                     break;
                 case BsonType.Vector:
-                    BufferWriter.RequireVectorLength(value.AsVector);
+                    DocumentWriteCheck.RequireVectorLength(value.AsVector);
                     _writer.Write((ushort)value.AsVector.Length);
                     foreach (var item in value.AsVector) _writer.Write(item);
                     break;

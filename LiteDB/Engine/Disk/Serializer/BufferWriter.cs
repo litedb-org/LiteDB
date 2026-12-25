@@ -300,17 +300,9 @@ namespace LiteDB.Engine
             this.Write(address.Index);
         }
 
-        /// <summary>
-        /// A vector is stored with a two-byte length. A longer one is invalid input, not a damaged data file.
-        /// </summary>
-        internal static void RequireVectorLength(float[] vector)
-        {
-            if (vector.Length > ushort.MaxValue) throw LiteException.VectorTooLong(vector.Length);
-        }
-
         public void Write(float[] vector)
         {
-            RequireVectorLength(vector);
+            DocumentWriteCheck.RequireVectorLength(vector);
 
             this.Write((ushort)vector.Length);
 
