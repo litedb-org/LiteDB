@@ -21,6 +21,9 @@ namespace LiteDB.Engine
         // ids of returned documents that have no _id index entry with this key
         public HashSet<BsonValue> ExtraIds = new HashSet<BsonValue>();
 
+        // keys that several entries have, and that were read
+        public HashSet<BsonValue> Repeated = new HashSet<BsonValue>();
+
         // documents that only their own index entry confirms, although parts of other indexes are lost
         public int Unproven;
         public string FirstUnproven;

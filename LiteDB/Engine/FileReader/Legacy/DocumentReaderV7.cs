@@ -74,7 +74,7 @@ namespace LiteDB.Engine
                 }
             }
 
-            LossV7.Report(state.Losses, state.Collection, _report);
+            LossV7.Report(state, _report);
 
             if (state.LostFields > 0)
             {
@@ -170,6 +170,14 @@ namespace LiteDB.Engine
 
             if (first.Bytes.Data == null && first.Id is null) throw TooLarge(state, node, true, first);
 
+            // the entry of another document can have the _id as its key, because that key was cut as well
+            if (candidates.Count == 1 && ContentReaderV7.IsCutDate(key, first.Id) && this.IsLinkRight(state, page, candidates[0], first))
+            {
+                state.ExtraIds.Add(first.Id);
+
+                return this.ReturnConfirmed(state, node, key, owner, page, candidates[0], this.ReadContent(state, candidates[0], null));
+            }
+
             var id = ReportV7.Shorten(first.Id);
 
             if (candidates[0].IsExtended) _account.Mismatched.Add(candidates[0].Place);
@@ -242,6 +250,15 @@ namespace LiteDB.Engine
         /// </summary>
         private BsonDocument ReturnConfirmed(CollectionStateV7 state, IndexNodeV7 node, BsonValue key, DataOwnerV7 owner, PageV7 page, DataBlockV7 block, ContentV7 content)
         {
+            // Entries of another index can have been written over a part of this one. In a healthy file, two documents with one _id
+            // are no damage of the index, and the user must decide.
+            if (_indexes.IsIntact == false && state.Recovery.CountEntries(key) > 1 && state.Repeated.Add(key) == false)
+            {
+                _account.Blocks.Add(block.Place);
+                this.AddLoss(state, node, true, "a document with this _id was already read, and one of them can belong to another collection");
+                return null;
+            }
+
             // the documents of a healthy file have their own pages, so this costs nothing there
             if (owner == DataOwnerV7.Likely || page.IsMisnamed) state.AddUnproven(block, content);
 
@@ -273,7 +290,7 @@ namespace LiteDB.Engine
 
             if (state.LostAddresses.Contains(address)) return null;
 
-            var page = this.ReadDataPage(state, node, false);
+            var page = this.ReadDataPage(state, node);
 
             if (page == null) return null;
 
@@ -435,13 +452,13 @@ namespace LiteDB.Engine
         private static LiteException TooLarge(CollectionStateV7 state, IndexNodeV7 node, bool primary, ContentV7 content) =>
             new LiteException(0, $"The document of {LossV7.Describe(node, primary)} in collection `{ReportV7.Shorten(state.Collection)}` has {content.Bytes.Length} bytes, and the limit of this version is {MAX_DOCUMENT_SIZE} bytes. Make it smaller or delete it with the version of LiteDB that wrote it (v3 or v4), then upgrade again.");
 
-        private PageV7 ReadDataPage(CollectionStateV7 state, IndexNodeV7 node, bool primary)
+        private PageV7 ReadDataPage(CollectionStateV7 state, IndexNodeV7 node)
         {
             var page = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out var error);
 
             if (page == null)
             {
-                this.AddLoss(state, node, primary, error, isPageLoss: true);
+                this.AddLoss(state, node, false, error, isPageLoss: true);
             }
             else
             {

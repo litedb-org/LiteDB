@@ -154,7 +154,8 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
             result.Ids("bb").Should().Equal(1, 2, 3);
-            result.Messages().Should().ContainSingle(x => x.StartsWith($"Data page {lost.Page} is named by index page {lost.NodePage}, whose collection is unknown"));
+            result.Messages().Should().ContainSingle(x => x.StartsWith($"3 document(s) of a collection that is unknown were not found on page {lost.Page}"))
+                .Which.Should().Contain($"{lost.Address} for index entry").And.Contain("(_id 1)").And.Contain("(_id 3)");
         }
 
         [Fact]

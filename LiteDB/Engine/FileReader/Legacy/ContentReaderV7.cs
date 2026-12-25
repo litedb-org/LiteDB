@@ -37,6 +37,8 @@ namespace LiteDB.Engine
         // how far clocks go back at the end of daylight saving time
         private static readonly TimeSpan[] _repeatedTimes = { TimeSpan.FromMinutes(60), TimeSpan.FromMinutes(30) };
 
+        private static readonly TimeSpan _millisecond = TimeSpan.FromMilliseconds(1);
+
         private readonly DataReaderV7 _data;
 
         // ids of blocks that can be asked for again, so that no document is decoded for each entry that leads to it
@@ -166,6 +168,12 @@ namespace LiteDB.Engine
             return (key.Type == id.Type || (key.IsNumber && id.IsNumber)) && key.CompareTo(id, Collation.Binary) == 0;
         }
 
+        /// <summary>
+        /// v3 keeps parts of a millisecond in the key and rounds the _id. When v4 writes the index page of a v3 file again, it cuts
+        /// them off, so the key can be a millisecond lower than the _id.
+        /// </summary>
+        public static bool IsCutDate(BsonValue key, BsonValue id) => key is object && key.IsDateTime && id.IsDateTime && id.AsDateTime - key.AsDateTime == _millisecond;
+
         private static bool IsEqualDecimal(BsonValue key, BsonValue id)
         {
             try
@@ -205,7 +213,12 @@ namespace LiteDB.Engine
 
             // v4 keeps a date in the index as local time. In the hour that daylight saving time repeats, it is ambiguous, and
             // moves when v4 writes the page again.
-            if (key.IsDateTime && _repeatedTimes.Contains((key.AsDateTime - id.AsDateTime).Duration())) return true;
+            if (key.IsDateTime)
+            {
+                var difference = id.AsDateTime - key.AsDateTime;
+
+                if (_repeatedTimes.Contains(difference.Duration()) || _repeatedTimes.Contains((difference - _millisecond).Duration())) return true;
+            }
 
             // the first and the last date are stored without time zone in the document only
             if (key.IsDateTime && (id.AsDateTime.Date == DateTime.MinValue.Date || id.AsDateTime.Date == DateTime.MaxValue.Date))

@@ -28,12 +28,6 @@ namespace LiteDB.Engine
 
         private static readonly HashSet<TokenType> _pathEnds = new HashSet<TokenType> { TokenType.Word, TokenType.CloseBracket, TokenType.At, TokenType.Dollar, TokenType.Period, TokenType.CloseParenthesis };
 
-        private static readonly HashSet<TokenType> _comparisons = new HashSet<TokenType>
-        {
-            TokenType.Dollar, TokenType.At, TokenType.Period, TokenType.Word, TokenType.String, TokenType.Int, TokenType.Double, TokenType.Minus,
-            TokenType.Equals, TokenType.NotEquals, TokenType.Greater, TokenType.GreaterOrEquals, TokenType.Less, TokenType.LessOrEquals
-        };
-
         /// <summary>
         /// Get the reason why an expression in the current syntax must not run, or null
         /// </summary>
@@ -112,13 +106,15 @@ namespace LiteDB.Engine
 
                     if (start < 0) continue;
 
-                    // a path from the root is the same for each item, and can be as long as the document
-                    var filter = tokens.GetRange(start, i - start);
+                    // a value from the root can be as long as the document, and it would be read for each item
+                    if (tokens.GetRange(start, i - start).Any(x => x.Type == TokenType.Dollar)) return "a filter has a path that starts at the root ($)";
+                }
+                else if (tokens[i].Type == TokenType.Period && i > 0 && tokens[i - 1].Type == TokenType.CloseBracket)
+                {
+                    // v4 has only a field name there, and v5 any expression, which runs for each item
+                    var isField = i + 1 < tokens.Count && tokens[i + 1].Type == TokenType.Word && (i + 2 == tokens.Count || tokens[i + 2].Type != TokenType.OpenParenthesis);
 
-                    if (filter.Any(x => x.Type == TokenType.Dollar) && filter.All(x => _comparisons.Contains(x.Type)) == false)
-                    {
-                        return "a filter does more than compare with a path from the root";
-                    }
+                    if (isField == false) return "what follows the brackets of an array is not the name of a field";
                 }
             }
 

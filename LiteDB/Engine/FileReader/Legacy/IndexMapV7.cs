@@ -30,6 +30,9 @@ namespace LiteDB.Engine
             // pages behind links that the other side does not confirm
             public HashSet<uint> Unconfirmed = new HashSet<uint>();
 
+            // the same on level 0: page of the entry and page of the link => number of links
+            public Dictionary<(uint From, uint To), int> Foreign = new Dictionary<(uint, uint), int>();
+
             // broken links on level 0: page and message
             public List<KeyValuePair<uint, string>> Problems = new List<KeyValuePair<uint, string>>();
 
@@ -98,6 +101,11 @@ namespace LiteDB.Engine
         public bool IsReferenced(AddressV7 block) => _owners.IsReferenced(block);
 
         /// <summary>
+        /// The page is that of a collection that is read
+        /// </summary>
+        public bool HasCollectionPage(uint pageID) => _collections.Exists(x => x.Value.PageID == pageID);
+
+        /// <summary>
         /// The index page is not part of an index of any readable collection
         /// </summary>
         public bool IsUnowned(uint pageID)
@@ -154,6 +162,8 @@ namespace LiteDB.Engine
             {
                 foreach (var problem in index.Groups.SelectMany(x => x.Problems)) _report(index.Name, problem.Key, problem.Value);
 
+                this.ReportForeign(index);
+
                 if (index.Intact == false)
                 {
                     _report(index.Name, index.Info.Head.PageID, $"The start and the end of the _id index of collection `{index.Name}` are not connected, or another index has the same");
@@ -163,6 +173,20 @@ namespace LiteDB.Engine
             this.AddVotes(_primary, true);
 
             if (_owners.HasConflict) this.LoadSecondary();
+        }
+
+        /// <summary>
+        /// One wrong link is a damaged link. Several links from one page into an index of another collection show that entries of
+        /// that index were written over a part of the page.
+        /// </summary>
+        private void ReportForeign(Index index)
+        {
+            foreach (var foreign in index.Groups.SelectMany(x => x.Foreign).Where(x => x.Value > 1))
+            {
+                if (_groups.TryGetValue(foreign.Key.To, out var group) == false || group.Owner == null || group.Owner.Collection == index.Collection) continue;
+
+                _report(index.Name, foreign.Key.From, $"Index page {foreign.Key.From} of collection `{index.Name}` has {foreign.Value} links into an index of collection `{group.Owner.Name}`, so it can have entries of that index. Documents of `{group.Owner.Name}` can be in `{index.Name}`");
+            }
         }
 
         private void LoadSecondary()
@@ -354,7 +378,16 @@ namespace LiteDB.Engine
                 return;
             }
 
-            if (page != null) group.Unconfirmed.Add(link.PageID);
+            if (page != null)
+            {
+                group.Unconfirmed.Add(link.PageID);
+
+                if (level == 0)
+                {
+                    group.Foreign.TryGetValue((node.Position.PageID, link.PageID), out var count);
+                    group.Foreign[(node.Position.PageID, link.PageID)] = count + 1;
+                }
+            }
 
             // All entries are linked on level 0. The upper levels are shortcuts, and losing one loses nothing.
             if (level == 0)

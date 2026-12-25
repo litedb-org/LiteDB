@@ -84,6 +84,11 @@ namespace LiteDB.Engine
 
                     last = pageID;
 
+                    if (page.PageType == PageV7.TYPE_COLLECTION && page.Damage == null && _indexes.HasCollectionPage(pageID) == false)
+                    {
+                        _report.Add(page.CollectionName, pageID, PageType.Collection, $"Page {pageID} behind the last page of the header is that of a collection `{ReportV7.Shorten(page.CollectionName)}`. It was not read. Either it is the rest of an interrupted write, or the header is an old copy and collections are missing");
+                    }
+
                     if (isTailUsed == false) continue;
                 }
 
@@ -98,6 +103,11 @@ namespace LiteDB.Engine
                 if (page.PageType == PageV7.TYPE_DATA) this.ReportUnreachable(page);
                 if (page.PageType == PageV7.TYPE_EXTEND && page.PrevPageID == uint.MaxValue && page.IsMisnamed == false) _starts.Add(pageID);
                 if (page.PageType == PageV7.TYPE_INDEX && _hasLostCollection && _indexes.IsUnowned(pageID)) this.ReportMissing(page);
+            }
+
+            foreach (var part in LossV7.Split(_reader.MovedPages))
+            {
+                _report.Add(null, part[0].Key, PageType.Empty, $"{part.Count} page(s) were read from another place, because the page headers tell where they belong: {string.Join(", ", part.Select(x => $"{x.Key} from {x.Value}"))}");
             }
 
             // their data blocks are lost, or have a damaged link and lead to another document
@@ -129,16 +139,18 @@ namespace LiteDB.Engine
                 if (_missingPages.Contains(group.Key)) continue;
 
                 var page = _reader.ReadPage(group.Key, PageV7.TYPE_DATA, out var error);
+                var missing = page == null ? group.ToList() : group.Where(x => page.FindBlocks(x.DataBlock.Index).Count == 0).ToList();
 
-                if (page != null)
-                {
-                    if (group.All(x => page.FindBlocks(x.DataBlock.Index).Count > 0)) continue;
-
-                    error = "some of its documents are missing";
-                }
+                if (missing.Count == 0) continue;
 
                 _missingPages.Add(group.Key);
-                _report.Add(null, group.Key, PageType.Data, $"Data page {group.Key} is named by index page {indexPage.PageID}, whose collection is unknown, but {error}");
+
+                foreach (var part in LossV7.Split(missing))
+                {
+                    var names = part.Select(x => $"{x.DataBlock} for {LossV7.Describe(x, x.Slot == 0)}");
+
+                    _report.Add(null, group.Key, PageType.Data, $"{part.Count} document(s) of a collection that is unknown were not found on page {group.Key}, because {error ?? "there is no such data block"}: {string.Join(", ", names)}");
+                }
             }
         }
 
@@ -165,7 +177,7 @@ namespace LiteDB.Engine
                     return x.Position + (id == null ? " (unreadable)" : $" (_id {ReportV7.Shorten(id)})");
                 });
 
-                _report.Add(null, page.PageID, PageType.Data, $"{part.Count} document(s) on page {page.PageID} were not copied, because no readable index leads to them, so their collection is unknown: {string.Join(", ", names)}");
+                _report.Add(null, page.PageID, PageType.Data, $"{part.Count} document(s) on page {page.PageID} were not copied, because no index of a known collection leads to them: {string.Join(", ", names)}");
             }
         }
 
@@ -188,7 +200,8 @@ namespace LiteDB.Engine
         {
             if (page.Damage == null || _damagedPages.Add(page.PageID) == false) return;
 
-            _report.Add(collection, page.PageID, PageType.Data, $"Data page {page.PageID} is damaged behind document {page.Blocks.Count} of {page.ItemCount}: {page.Damage}");
+            _report.Add(collection, page.PageID, PageType.Data, $"Data page {page.PageID} is damaged behind document {page.Blocks.Count - page.LastBlocks} of {page.ItemCount}: {page.Damage}" +
+                (page.LastBlocks > 0 ? $". The last {page.LastBlocks} document(s) of the page start behind the damage" : ""));
         }
     }
 }

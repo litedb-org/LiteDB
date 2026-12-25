@@ -72,8 +72,9 @@ entry, these numbers are the only sign.
   documents into another collection.
 - If one value in the frame of a page is damaged (its type, its number of items, or
   the length of one item), the rest of the page or the length of the document shows
-  the right value. The value is repaired in memory and a row says so. The same is
-  true for two pages that were written to each other's place.
+  the right value. The value is repaired in memory and a row says so. Pages at a
+  wrong place are found by the number in their header, for example if two pages were
+  exchanged or a part of the file was moved, and a row says so.
 - If a page is an exact copy of another one, its own content is lost, and a row says
   so. If it names another page and differs from it, it can be an old copy of that
   page or only have a wrong number. It is read where an index confirms it, and a row
@@ -105,9 +106,12 @@ Some losses cannot be avoided:
 - An index on an expression that v4 did not have, or that could take unlimited time
   or memory, is not created, and a row names it. This includes `JSON`, a `JOIN` with
   a separator that is not a short text, a width in `LPAD`, `RPAD` or `FORMAT` that is
-  not a small number, and filters that do more than compare with a path.
-- v7 has no checksums. Changed bytes inside a document that is still valid cannot be
-  found, and neither can two exchanged links of the same kind.
+  not a small number, filters with a path from the root (`$`), and the operators `&&`
+  and `||`. Create such an index again in the syntax of this version.
+- If the header is an old copy, the collections created later are not read, because an
+  interrupted write looks the same. A row names each of them.
+- v7 has no checksums. Changed bytes inside a document that is still valid, or in the
+  name, the field or the unique mark of an index, cannot be found, and neither can two exchanged links of the same kind.
 
 These cases still fail the upgrade. The source is then unchanged, the temporary
 file is removed, and the upgrade can be repeated:

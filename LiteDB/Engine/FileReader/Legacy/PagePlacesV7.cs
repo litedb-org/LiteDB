@@ -1,0 +1,173 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace LiteDB.Engine
+{
+    /// <summary>
+    /// Finds pages of a v7 datafile that were written to a wrong place. Each page header names the page, so if two pages were
+    /// exchanged, or a part of the file was moved by some pages, the content is still there.
+    /// </summary>
+    internal sealed class PagePlacesV7
+    {
+        private const long SEVERAL = -1;
+
+        private readonly PageReaderV7 _reader;
+
+        // pages that name another place => the only place where such a page is
+        private Dictionary<uint, long> _places;
+
+        // place => the page there is the one that its header names
+        private readonly Dictionary<uint, bool> _isPage = new Dictionary<uint, bool>();
+
+        private readonly HashSet<uint> _reported = new HashSet<uint>();
+        private readonly HashSet<uint> _lost = new HashSet<uint>();
+        private readonly SortedDictionary<uint, uint> _moved = new SortedDictionary<uint, uint>();
+
+        public PagePlacesV7(PageReaderV7 reader)
+        {
+            _reader = reader;
+        }
+
+        /// <summary>
+        /// Page => place where its content was read. Exchanged pages have a report of their own.
+        /// </summary>
+        public IEnumerable<KeyValuePair<uint, uint>> Moved => _moved;
+
+        /// <summary>
+        /// Another page was written over the content of this one
+        /// </summary>
+        public bool IsLost(uint pageID) => _lost.Contains(pageID);
+
+        /// <summary>
+        /// Get the content of a page whose place has a page with another name
+        /// </summary>
+        /// <param name="pageID">Page to get</param>
+        /// <param name="buffer">What is at its place</param>
+        /// <param name="isAmbiguous">Only the name is wrong, or this is an old copy of the page that it names</param>
+        public byte[] Find(uint pageID, byte[] buffer, out bool isAmbiguous)
+        {
+            var named = BitConverter.ToUInt32(buffer, 0);
+
+            isAmbiguous = false;
+
+            // a page that was never written is all zero, and has content only if it was moved
+            if (named < 2) return buffer.IsFullZero() ? this.FindMissing(pageID) ?? buffer : buffer;
+            if (named >= _reader.ExpectedPages) return buffer;
+
+            var other = _reader.ReadContent(named);
+            var isInPlace = other != null && BitConverter.ToUInt32(other, 0) == named;
+            var isCopy = isInPlace && other.SequenceEqual(buffer);
+
+            // the content at this place belongs to the page that it names
+            if (isCopy || (isInPlace == false && this.GetPlace(named) == pageID && this.IsPage(buffer, pageID)))
+            {
+                var found = this.FindMissing(pageID, named);
+
+                if (found != null) return found;
+
+                _lost.Add(pageID);
+
+                if (_reported.Add(pageID)) _reader.OnRepaired?.Invoke(new PageV7(named, buffer), $"Page {pageID} has the content of page {named}, so its own content is lost");
+
+                // an empty page
+                return new byte[PageV7.PAGE_SIZE];
+            }
+
+            isAmbiguous = isInPlace && other[4] == buffer[4];
+
+            return buffer;
+        }
+
+        /// <summary>
+        /// Get the content of a page that is not at its place. Returns null if it is nowhere else.
+        /// </summary>
+        /// <param name="pageID">Page to get</param>
+        /// <param name="named">Page whose content is at its place, if known</param>
+        public byte[] FindMissing(uint pageID, uint named = 0)
+        {
+            if (pageID < 2 || pageID >= _reader.ExpectedPages) return null;
+
+            var place = this.GetPlace(pageID);
+
+            if (place < 2) return null;
+
+            var content = _reader.ReadContent((uint)place);
+
+            // only a part of the page can be at the wrong place
+            if (this.IsPage(content, (uint)place) == false) return null;
+
+            if (place != named)
+            {
+                _moved[pageID] = (uint)place;
+            }
+            else if (_reported.Add(Math.Min(pageID, named)))
+            {
+                _reader.OnRepaired?.Invoke(new PageV7(pageID, content), $"Pages {pageID} and {named} were exchanged, as both page headers tell. Each was read from the place of the other");
+            }
+
+            return content;
+        }
+
+        /// <summary>
+        /// Tell if this is the page that its header names. If only the header was exchanged, the content follows no rule, or the
+        /// links between the entries of an index page name the place where it is.
+        /// </summary>
+        private bool IsPage(byte[] buffer, uint place)
+        {
+            if (_isPage.TryGetValue(place, out var result)) return result;
+
+            var isIntact = PageRepairV7.IsIntact(buffer, _reader.MaxPages);
+            var repair = isIntact ? null : PageRepairV7.Find(buffer, _reader.MaxPages);
+
+            if (isIntact || repair != null)
+            {
+                var copy = (byte[])buffer.Clone();
+
+                repair?.Apply(copy);
+
+                var page = new PageV7(place, copy, repair);
+                var links = page.Nodes.SelectMany(x => x.Next.Concat(x.Prev)).ToList();
+
+                result = links.Count(x => x.PageID == page.NamedPageID) >= links.Count(x => x.PageID == place);
+            }
+
+            return _isPage[place] = result;
+        }
+
+        /// <summary>
+        /// Get the only place with a page of this name, which is not its own place. Returns 0 if there is none.
+        /// </summary>
+        private long GetPlace(uint pageID)
+        {
+            if (_places == null) this.Load();
+
+            return _places.TryGetValue(pageID, out var place) ? place : 0;
+        }
+
+        private void Load()
+        {
+            _places = new Dictionary<uint, long>();
+
+            var end = _reader.UsedPages;
+
+            for (long position = 2; position < end; position++) this.AddPlace(position);
+
+            if (end >= _reader.FilePages || end < 3 || _reader.IsInterrupted) return;
+
+            // If pages were added in the middle of the file, the last ones are behind its end. Otherwise, only old copies are there.
+            var moved = end - 1 - BitConverter.ToUInt32(_reader.ReadContent((uint)end - 1), 0);
+
+            for (var position = end; position < Math.Min(end + moved, _reader.FilePages); position++) this.AddPlace(position);
+        }
+
+        private void AddPlace(long position)
+        {
+            var named = BitConverter.ToUInt32(_reader.ReadContent((uint)position), 0);
+
+            if (named < 2 || named == position) return;
+
+            _places[named] = _places.ContainsKey(named) ? SEVERAL : position;
+        }
+    }
+}

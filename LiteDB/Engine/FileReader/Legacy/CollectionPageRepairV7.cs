@@ -12,8 +12,6 @@ namespace LiteDB.Engine
     /// </summary>
     internal sealed class CollectionPageRepairV7
     {
-        private const int COLLECTION_INDEXES = 16;
-
         // more than the definition of an index can have in v4
         private const int MAX_NAME_LENGTH = 612;
 
@@ -29,6 +27,11 @@ namespace LiteDB.Engine
         {
             _buffer = buffer;
         }
+
+        /// <summary>
+        /// Names of collections that v4 accepts
+        /// </summary>
+        public static bool IsValidName(string name) => name != null && Regex.IsMatch(name, @"^[\w-]{1,60}\z");
 
         public bool IsIntact() => this.ReadPage(-1, out _, out _);
 
@@ -85,7 +88,7 @@ namespace LiteDB.Engine
             var length = nameLength >= 0 ? nameLength : BitConverter.ToInt32(_buffer, position);
 
             if (length < 1 || length > 4 * 60) return false;
-            if (Regex.IsMatch(Encoding.UTF8.GetString(_buffer, position + 4, length), @"^[\w-]{1,60}\z") == false) return false;
+            if (IsValidName(Encoding.UTF8.GetString(_buffer, position + 4, length)) == false) return false;
 
             slot = 0;
             position += 4 + length + 8 + 4;
@@ -104,7 +107,7 @@ namespace LiteDB.Engine
         {
             var next = position;
 
-            for (var i = slot; i < COLLECTION_INDEXES; i++)
+            for (var i = slot; i < PageV7.COLLECTION_INDEXES; i++)
             {
                 var start = next;
 

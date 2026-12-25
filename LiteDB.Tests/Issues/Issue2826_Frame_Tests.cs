@@ -113,7 +113,10 @@ namespace LiteDB.Tests.Issues
             var last = rows.Last(x => x.NodePage == rows[0].NodePage);
             builder.Set(last.NodePage, last.LinkOffset + 6, V7Image.None);
 
-            Issue2826_Fixture.UpgradeAny(builder.ToArray())["rows"].Should().HaveCount(200);
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result["rows"].Should().HaveCount(200);
+            result.Messages().Should().NotContain(x => x.Contains("was repaired"));
         }
 
         [Fact]
@@ -393,7 +396,14 @@ namespace LiteDB.Tests.Issues
         [InlineData("COUNT($.a[@.b = 1]) + COUNT($.a[@.b = 1]) + COUNT($.a[@.b = 1])", true)]
         [InlineData("$.a[0].b[*].c[1].d[2]", true)]
         [InlineData("[$.a,[$.b,[$.c,[$.d]]]]", true)]
-        [InlineData("$.a[@.price > $.max].name", true)]
+        [InlineData("$.a[@.price > $.max].name", false)]
+        [InlineData("$.a[$.a = $.a]", false)]
+        [InlineData("$.a[@.price > 5].name", true)]
+        [InlineData("$.a[*].$.a[*]", false)]
+        [InlineData("COUNT($.a[*].($.a[*]))", false)]
+        [InlineData("MAX($.a[*].COUNT($.a[*]))", false)]
+        [InlineData("$.a[*].$id", true)]
+        [InlineData("$.a[@.n = 4].$id", true)]
         [InlineData("$.a[COUNT($.a[*]) = @]", false)]
         [InlineData("$.a[@ = $.b + $.b]", false)]
         [InlineData("RPAD($.a, 1900000000, 'b')", false)]

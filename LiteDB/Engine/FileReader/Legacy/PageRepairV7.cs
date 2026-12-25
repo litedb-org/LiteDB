@@ -61,10 +61,7 @@ namespace LiteDB.Engine
         {
             var type = buffer[TYPE_POSITION];
             var count = BitConverter.ToUInt16(buffer, COUNT_POSITION);
-            var end = buffer.Length;
-
-            // behind the last byte that is not zero
-            while (end > PageV7.PAGE_HEADER_SIZE && buffer[end - 1] == 0) end--;
+            var end = GetEnd(buffer);
 
             if (type == PageV7.TYPE_HEADER && BitConverter.ToUInt32(buffer, 0) == 0) return null;
             if (IsIntact(buffer, type, count, end, pages)) return null;
@@ -88,6 +85,24 @@ namespace LiteDB.Engine
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// The page follows all rules of v4
+        /// </summary>
+        public static bool IsIntact(byte[] buffer, long pages) =>
+            IsIntact(buffer, buffer[TYPE_POSITION], BitConverter.ToUInt16(buffer, COUNT_POSITION), GetEnd(buffer), pages);
+
+        /// <summary>
+        /// Position behind the last byte that is not zero
+        /// </summary>
+        private static int GetEnd(byte[] buffer)
+        {
+            var end = buffer.Length;
+
+            while (end > PageV7.PAGE_HEADER_SIZE && buffer[end - 1] == 0) end--;
+
+            return end;
         }
 
         /// <summary>
@@ -162,22 +177,58 @@ namespace LiteDB.Engine
 
                 if (position + 8 > buffer.Length || indexes.Add(BitConverter.ToUInt16(buffer, position)) == false) return false;
 
-                var extend = position == changed && field == 2 ? uint.MaxValue : BitConverter.ToUInt32(buffer, position + 2);
-                var length = position == changed && field == 6 ? value : BitConverter.ToUInt16(buffer, position + 6);
+                position = GetNextBlock(buffer, position, changed, field, value);
 
-                if (extend != uint.MaxValue)
-                {
-                    if (length != 0 || extend < 2) return false;
-                }
-                else if (length < 5 || position + 8 + length > buffer.Length || BitConverter.ToInt32(buffer, position + 8) != length)
-                {
-                    return false;
-                }
-
-                position += 8 + length;
+                if (position < 0) return false;
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Get the position behind a block, or -1 if it breaks a rule
+        /// </summary>
+        private static int GetNextBlock(byte[] buffer, int position, int changed, int field, int value)
+        {
+            if (position + 8 > buffer.Length) return -1;
+
+            var extend = position == changed && field == 2 ? uint.MaxValue : BitConverter.ToUInt32(buffer, position + 2);
+            var length = position == changed && field == 6 ? value : BitConverter.ToUInt16(buffer, position + 6);
+
+            if (extend != uint.MaxValue) return length == 0 && extend > 1 ? position + 8 : -1;
+            if (length < 5 || position + 8 + length > buffer.Length || BitConverter.ToInt32(buffer, position + 8) != length) return -1;
+
+            return position + 8 + length;
+        }
+
+        /// <summary>
+        /// Find the blocks behind a damaged part of a data page: the longest row of blocks that follows the rules up to the end of
+        /// the content. Returns their positions.
+        /// </summary>
+        public static List<int> FindLastBlocks(byte[] buffer)
+        {
+            var result = new List<int>();
+            var end = GetEnd(buffer);
+
+            if (ReadBlocks(buffer, end, -1, 0, 0, out var items)) return result;
+
+            // position => position behind this block, if the blocks from there reach the end
+            var next = new int[buffer.Length + 1];
+            var first = -1;
+
+            for (var position = end - 1; position > items[items.Count - 1]; position--)
+            {
+                var behind = GetNextBlock(buffer, position, -1, 0, 0);
+
+                if (behind < 0 || (behind < end && next[behind] == 0)) continue;
+
+                next[position] = behind;
+                first = position;
+            }
+
+            for (var position = first; position > 0 && position < end; position = next[position]) result.Add(position);
+
+            return result;
         }
     }
 }

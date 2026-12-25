@@ -48,7 +48,10 @@ namespace LiteDB.Engine
         public const byte TYPE_DATA = 4;
         public const byte TYPE_EXTEND = 5;
 
-        private const int COLLECTION_INDEXES = 16;
+        /// <summary>
+        /// Number of indexes that a collection page has room for
+        /// </summary>
+        public const int COLLECTION_INDEXES = 16;
         private const int MAX_NODE_LEVELS = 32;
 
         /// <summary>
@@ -97,6 +100,11 @@ namespace LiteDB.Engine
         // data page
         public List<DataBlockV7> Blocks { get; } = new List<DataBlockV7>();
 
+        /// <summary>
+        /// Number of blocks that were found behind the damaged part of the page
+        /// </summary>
+        public int LastBlocks { get; private set; }
+
         // extend page
 
         /// <summary>
@@ -139,7 +147,9 @@ namespace LiteDB.Engine
             catch (Exception ex)
             {
                 // only memory is read here, so any failure is caused by the content of the page
-                this.Damage = ex.Message;
+                this.Damage = ex is LiteException ? ex.Message : "a number in it is out of range";
+
+                if (this.PageType == TYPE_DATA) this.ReadLastBlocks(buffer);
             }
         }
 
@@ -204,7 +214,7 @@ namespace LiteDB.Engine
                     Slot = slot,
                     Name = eq > 0 ? field.Substring(0, eq) : field,
                     Expression = eq > 0 ? field.Substring(eq + 1) : "$." + field,
-                    Unique = reader.ReadBoolean(),
+                    UniqueFlag = reader.ReadByte(),
                     Head = ReadAddress(reader),
                     Tail = ReadAddress(reader)
                 };
@@ -240,11 +250,12 @@ namespace LiteDB.Engine
             {
                 var position = new AddressV7(this.PageID, reader.ReadUInt16());
                 var levels = reader.ReadByte();
+                var slot = reader.ReadByte();
 
                 if (levels == 0 || levels > MAX_NODE_LEVELS) throw LiteException.InvalidFormat("node levels");
 
-                // skip Slot + PrevNode + NextNode
-                reader.Skip(1 + 6 + 6);
+                // skip PrevNode + NextNode
+                reader.Skip(6 + 6);
 
                 var keyLength = reader.ReadUInt16();
                 var keyPosition = reader.Position;
@@ -255,6 +266,7 @@ namespace LiteDB.Engine
                 var node = new IndexNodeV7(buffer, keyPosition, keyLength)
                 {
                     Position = position,
+                    Slot = slot,
                     DataBlock = ReadAddress(reader),
                     Prev = new AddressV7[levels],
                     Next = new AddressV7[levels]
@@ -274,19 +286,41 @@ namespace LiteDB.Engine
         {
             for (var i = 0; i < count; i++)
             {
-                var block = new DataBlockV7
-                {
-                    Position = new AddressV7(this.PageID, reader.ReadUInt16()),
-                    Place = new AddressV7(this.PageID, (ushort)i),
-                    ExtendPageID = reader.ReadUInt32(),
-                    Data = reader.ReadBytes(reader.ReadUInt16())
-                };
+                var block = this.ReadBlock(reader);
 
                 // a block can have a damaged link, but a second block with index 0 is only the zeros behind the last one
                 if (block.Data.Length == 0 && block.ExtendPageID == 0 && block.Position.Index == 0 && this.FindBlocks(0).Count > 0) throw Damaged("only zeros follow");
 
                 this.Blocks.Add(block);
             }
+        }
+
+        private DataBlockV7 ReadBlock(ByteReader reader) => new DataBlockV7
+        {
+            Position = new AddressV7(this.PageID, reader.ReadUInt16()),
+            Place = new AddressV7(this.PageID, (ushort)this.Blocks.Count),
+            ExtendPageID = reader.ReadUInt32(),
+            Data = reader.ReadBytes(reader.ReadUInt16())
+        };
+
+        /// <summary>
+        /// Damage of a data page hides the blocks behind it only if nothing tells where they start
+        /// </summary>
+        private void ReadLastBlocks(byte[] buffer)
+        {
+            var positions = PageRepairV7.FindLastBlocks(buffer);
+
+            if (positions.Count == 0) return;
+
+            // what was read from there started in the damaged part
+            var end = PAGE_HEADER_SIZE;
+            var known = this.Blocks.FindIndex(x => (end += 8 + x.Data.Length) > positions[0]);
+
+            if (known >= 0) this.Blocks.RemoveRange(known, this.Blocks.Count - known);
+
+            foreach (var position in positions) this.Blocks.Add(this.ReadBlock(new ByteReader(buffer) { Position = position }));
+
+            this.LastBlocks = positions.Count;
         }
 
         /// <summary>
@@ -308,7 +342,14 @@ namespace LiteDB.Engine
         public int Slot { get; set; }
         public string Name { get; set; }
         public string Expression { get; set; }
-        public bool Unique { get; set; }
+
+        /// <summary>
+        /// 1 for a unique index and 0 for others. Any other value is damaged.
+        /// </summary>
+        public byte UniqueFlag { get; set; }
+
+        public bool IsUnique => this.UniqueFlag == 1;
+
         public AddressV7 Head { get; set; }
         public AddressV7 Tail { get; set; }
     }
@@ -327,6 +368,12 @@ namespace LiteDB.Engine
         }
 
         public AddressV7 Position { get; set; }
+
+        /// <summary>
+        /// Number of the index in its collection. The _id index has number 0.
+        /// </summary>
+        public byte Slot { get; set; }
+
         public AddressV7 DataBlock { get; set; }
         public AddressV7[] Prev { get; set; }
         public AddressV7[] Next { get; set; }

@@ -25,14 +25,21 @@ namespace LiteDB.Engine
         // the key of another index does not tell which document it was
         private const string OTHER_INDEX = ". These are not entries of the _id index: another entry can have led to the document";
 
-        public static void Report(List<LossV7> losses, string collection, ReportV7 report)
+        public static void Report(CollectionStateV7 state, ReportV7 report)
         {
+            var losses = state.Losses;
+            var collection = state.Collection;
+
+            // two entries with one key: the document can have arrived through the other one
+            string DescribeEntry(LossV7 loss) => Describe(loss.Node, loss.Primary) +
+                (loss.Primary && loss.Node.ReadKey() is BsonValue key && state.Recovery.CountEntries(key) > 1 ? " and another entry with the same key" : "");
+
             foreach (var loss in losses.Where(x => x.IsPageLoss == false && x.IsFound == false))
             {
                 var address = loss.Node.DataBlock;
                 var message = loss.Error == null ?
-                    $"The document of {Describe(loss.Node, loss.Primary)} was not found at {address}: {loss.Reason}{(loss.Primary ? "" : OTHER_INDEX)}" :
-                    $"The document of {Describe(loss.Node, loss.Primary)} at {address} cannot be read: {loss.Reason}";
+                    $"The document of {DescribeEntry(loss)} was not found at {address}: {loss.Reason}{(loss.Primary ? "" : OTHER_INDEX)}" :
+                    $"The document of {DescribeEntry(loss)} at {address} cannot be read: {loss.Reason}";
 
                 report.Add(collection, address.PageID, PageType.Data, message, loss.Error);
             }
@@ -41,7 +48,7 @@ namespace LiteDB.Engine
             {
                 foreach (var part in Split(group))
                 {
-                    var names = part.Select(x => $"{x.Node.DataBlock} for {Describe(x.Node, x.Primary)}");
+                    var names = part.Select(x => $"{x.Node.DataBlock} for {DescribeEntry(x)}");
 
                     report.Add(collection, group.Key.PageID, PageType.Data, $"{part.Count} document(s) of collection `{collection}` were not found on page {group.Key.PageID}, because {group.Key.Reason}: {string.Join(", ", names)}{(part.Exists(x => x.Primary) ? "" : OTHER_INDEX)}");
                 }

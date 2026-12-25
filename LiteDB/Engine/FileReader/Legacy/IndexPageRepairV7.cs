@@ -15,7 +15,6 @@ namespace LiteDB.Engine
     {
         private const int MAX_KEY_LENGTH = 512; // of v4
         private const int MAX_LEVELS = 32;
-        private const int INDEXES = 16;
 
         // index, levels, slot, two links, key length and key type
         private const int FRAME_SIZE = 2 + 1 + 1 + 6 + 6 + 2 + 1;
@@ -54,6 +53,8 @@ namespace LiteDB.Engine
         private readonly long _pages;
         private readonly uint _pageID;
 
+        private bool _ignoresUpperLevels;
+
         // position => number of entries from there to the end of the page plus 1, or -1 if they break a rule
         private int[] _rest;
 
@@ -77,6 +78,18 @@ namespace LiteDB.Engine
 
         public PageRepairV7 Find(int count)
         {
+            var result = this.Find(count, out var isReadable);
+
+            if (result != null || isReadable) return result;
+
+            // a second damage can be in a link of an upper level, which is not needed
+            _ignoresUpperLevels = true;
+
+            return this.Find(count, out _);
+        }
+
+        private PageRepairV7 Find(int count, out bool isReadable)
+        {
             var entries = this.ReadEntries(out var isComplete);
             var readings = new List<Reading>();
 
@@ -95,6 +108,8 @@ namespace LiteDB.Engine
 
             var best = readings.OrderByDescending(x => x.Confirmed).ThenBy(x => x.Broken).ToList();
             var asItIs = this.ReadAsItIs(count);
+
+            isReadable = asItIs != null;
 
             // A wrong link in an entry moves nothing. The page can be read without a repair.
             if (asItIs != null && (best.Count == 0 || asItIs.Confirmed >= best[0].Confirmed)) return null;
@@ -258,11 +273,13 @@ namespace LiteDB.Engine
             var type = _buffer[entry.Position + 18];
             var fixedLength = GetKeyLength(type);
 
-            if (_buffer[entry.Position + 3] >= INDEXES || type > (byte)BsonType.MaxValue) return false;
+            if (_buffer[entry.Position + 3] >= PageV7.COLLECTION_INDEXES || type > (byte)BsonType.MaxValue) return false;
             if (fixedLength >= 0 && fixedLength != entry.KeyLength) return false;
 
             // the data block, and two links for each level
-            for (var position = entry.DataBlock; position < entry.End; position += ADDRESS_SIZE)
+            var end = _ignoresUpperLevels ? entry.DataBlock + 3 * ADDRESS_SIZE : entry.End;
+
+            for (var position = entry.DataBlock; position < end; position += ADDRESS_SIZE)
             {
                 if (IsAddress(_buffer, position, _pages) == false) return false;
             }
