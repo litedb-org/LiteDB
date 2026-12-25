@@ -39,7 +39,7 @@ namespace LiteDB.Engine
                 if (_durableCommits && ChecksumsEnabled &&
                     ((!_sharedMode && _signals == null) || _durableCommitPublication != null) && !_logFlushDegraded &&
                     !LogSyncUnverified && ((ChecksummedWalFactory)_logFactory).IsFile &&
-                    ((ChecksummedWalStream)_writer.Value).RawStream.IsPlainFile())
+                    ((ChecksummedWalStream)this.WalWriter).RawStream.IsPlainFile())
                 {
                     var group = Volatile.Read(ref _commitGroup);
                     if (group == null)
@@ -57,7 +57,7 @@ namespace LiteDB.Engine
         // Caller owns the writer monitor: exposing SafeFileHandle flushes buffers.
         internal Microsoft.Win32.SafeHandles.SafeFileHandle CaptureCommitHandle(out string path)
         {
-            var file = (FileStream)((ChecksummedWalStream)_writer.Value).RawStream;
+            var file = (FileStream)((ChecksummedWalStream)this.WalWriter).RawStream;
             path = file.Name;
             return file.SafeFileHandle;
         }

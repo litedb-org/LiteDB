@@ -14,7 +14,7 @@ namespace LiteDB.Engine
         internal bool Running { get { using (UninterruptedLock.Enter(_gate)) return _running; } }
         internal void Enter()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_closing) throw LiteException.EngineDisposed();
                 if (_running) throw new InvalidOperationException("Overlapping handle storage operation.");
@@ -36,7 +36,7 @@ namespace LiteDB.Engine
         private bool _closing;
         internal void Enter(HandleCallLifetime call)
         {
-            lock (_calls)
+            using (UninterruptedLock.Enter(_calls))
             {
                 if (_closing) throw LiteException.EngineDisposed();
                 call.Enter();
