@@ -78,6 +78,14 @@ For offline work, set `LITEDB_ARTIFACTS_DIR` to a
 LiteDB-Artifacts checkout at the pinned revision (or a directory with the same
 layout); the cache is not consulted then.
 
+CI does not download the files one by one. A job that runs `LiteDB.Tests`, the
+5.0.21 fixture script or a repro first runs `.github/actions/pinned-fixtures`,
+which checks out LiteDB-Artifacts at the revision of `artifacts.json` and sets
+`LITEDB_ARTIFACTS_DIR`. With `set: released` it fetches the released databases of
+`tools/ReleaseCompatibility/artifacts-revision.txt`. A new fixture therefore has
+to be under `compatibility/fixtures`. `.github/scripts/test_pinned_fixtures.py`
+fails when such a job lacks the action.
+
 ## Runtime and environment coverage
 
 Validate culture and timezone-sensitive changes outside UTC and invariant culture.

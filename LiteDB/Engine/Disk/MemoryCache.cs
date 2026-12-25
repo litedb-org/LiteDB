@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -28,7 +29,7 @@ namespace LiteDB.Engine
         private int _loadingPages;
         private int _pinnedPages;
         private long _evictedPages;
-        private long _hits;
+        private SplitCounter _hits;
         private long _misses;
 
 #if TESTING
@@ -63,7 +64,7 @@ namespace LiteDB.Engine
 #endif
             {
                 var shared = _sharedReads.TryPin(position, origin);
-                if (shared != null) { Interlocked.Increment(ref _hits); return shared; }
+                if (shared != null) { _hits.Increment(); return shared; }
             }
             var key = this.GetReadableKey(position, origin);
             PageBuffer page;
@@ -95,7 +96,7 @@ namespace LiteDB.Engine
 #endif
                         this.PinLocked(page);
                         _sharedReads.Remember(page);
-                        Interlocked.Increment(ref _hits);
+                        _hits.Increment();
                         return page;
                     }
 
@@ -406,7 +407,7 @@ namespace LiteDB.Engine
         public long OverflowSegments { get { lock (_sync) return _pool.OverflowSegments; } }
         public long FramesExamined { get { lock (_sync) return _reclaimer.FramesExamined; } }
         public long BudgetExceeded { get { lock (_sync) return _reclaimer.BudgetExceeded; } }
-        public long Hits => Interlocked.Read(ref _hits);
+        public long Hits => _hits.Value;
         public long Misses { get { lock (_sync) return _misses; } }
         public long LostFrames
         {
