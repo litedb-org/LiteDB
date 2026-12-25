@@ -315,9 +315,10 @@ namespace LiteDB
                 this.NoteReaderCleanup(_settings.ReadOnly ? "read-only" : "no-log-content");
                 return;
             }
-            if (!this.TryEnterForCleanup(out var abandoned))
+            if (!this.TryEnterForCleanup(out var abandoned, out var refusal))
             {
                 this.NoteReaderCleanup("try-enter-failed");
+                if (refusal != null) CloseReports.Add(_settings, new[] { refusal }, refusal, automatic: true);
                 return;
             }
             if (abandoned)
@@ -346,7 +347,7 @@ namespace LiteDB
                     this.NoteReaderCleanup(_engine != null ? "engine-live" : _transactionRunning ? "transaction-running" : "live-versions");
                     return;
                 }
-                using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally();
+                using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally(disposing: false);
                 this.NoteReaderCleanup(this.LogHasContent() ? "closed-log-left" : "truncated");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
@@ -355,7 +356,7 @@ namespace LiteDB
                 // Reader disposal must not fail because the environment refused this
                 // cleanup. The WAL remains authoritative and the next open recovers
                 // and checkpoints it. Database errors, such as a damaged WAL, surface.
-                CloseReports.Add(_settings, new[] { ex }, automatic: true);
+                CloseReports.Add(_settings, new[] { ex }, ex, automatic: true);
             }
             finally
             {
@@ -381,11 +382,19 @@ namespace LiteDB
             // whose holder just failed its close and left an uncertain fence.
             if (_settings.SharedOneFile) return;
             if (_settings.ReadOnly || !this.LogHasContent()) return;
-            if (!this.TryEnterForDispose(out var abandoned)) return;
+            if (!this.TryEnterForDispose(out var abandoned, out var refusal))
+            {
+                if (refusal != null) CloseReports.Add(_settings, new[] { refusal });
+                return;
+            }
             try
             {
                 if (abandoned || _engine != null || _transactionRunning) return;
-                using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally();
+                using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally(disposing: true);
+            }
+            catch (LiteException ex) when (IsReaderRefusal(ex))
+            {
+                // Nothing failed: the first open after the reader of this 5.x log converts the file.
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is LiteException)
             {
@@ -393,7 +402,7 @@ namespace LiteDB
                 // open refuses (an incomplete rebuild, damage): the WAL remains authoritative
                 // and the next open reports the same condition. A close checkpoint's own
                 // errors are not thrown by Dispose either (#3047).
-                CloseReports.Add(_settings, new[] { ex }, checkpoint: ex);
+                CloseReports.Add(_settings, new[] { ex });
             }
             finally
             {
@@ -401,12 +410,12 @@ namespace LiteDB
             }
         }
 
-        private bool TryEnterForDispose(out bool abandoned)
+        private bool TryEnterForDispose(out bool abandoned, out Exception refusal)
         {
             var waited = Stopwatch.StartNew();
             while (true)
             {
-                if (this.TryEnterForCleanup(out abandoned)) return true;
+                if (this.TryEnterForCleanup(out abandoned, out refusal)) return true;
                 // An open BeginTrans of this thread cannot end while it waits; that connection's close checkpoints.
                 if (SharedTransactionOwnership.IsHeldByOther(_mutexName, this, Thread.CurrentThread)) return false;
                 if (waited.Elapsed >= DisposeCheckpointWait || !this.LogHasContent()) return false;
@@ -418,11 +427,13 @@ namespace LiteDB
         /// Best-effort cleanup takes the mutex like an operation, but when exclusion cannot be
         /// established (an unusable Unix lock file) it skips the checkpoint instead of failing
         /// reader or connection disposal. A failed acquisition holds neither the named mutex
-        /// nor the lock file: the turnstile gives the mutex back before the error propagates.
+        /// nor the lock file: the turnstile gives the mutex back before the error propagates. The caller
+        /// reports the <paramref name="refusal"/>.
         /// </summary>
-        private bool TryEnterForCleanup(out bool abandoned)
+        private bool TryEnterForCleanup(out bool abandoned, out Exception refusal)
         {
             abandoned = false;
+            refusal = null;
             var foundAbandoned = false;
             try
             {
@@ -433,17 +444,18 @@ namespace LiteDB
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is PlatformNotSupportedException)
             {
+                refusal = ex;
                 return false;
             }
         }
 
         /// <summary>Open an engine only to close it with its checkpoint. The caller owns the mutex.</summary>
-        private void CloseFinally()
+        private void CloseFinally(bool disposing)
         {
             this.OpenEngine(false, final: true, writing: true);
             var engine = _engine;
             _engine = null;
-            var errors = this.CloseRetainedCore(engine, final: true);
+            var errors = this.CloseRetainedCore(engine, final: true, automatic: !disposing);
             this.NoteFinalCloseErrors(errors);
         }
 

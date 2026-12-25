@@ -150,6 +150,7 @@ namespace LiteDB.Engine
 
         private T Execute<T>(Func<LiteEngine, T> local, Func<CoordinatorClient, T> remote, bool retrySafe)
         {
+            using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             while (true)
             {
                 var (host, client, generation) = this.Role();

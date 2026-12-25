@@ -21,7 +21,7 @@ namespace LiteDB.Client.Shared
     /// idle moment, another process (seen at the turnstile) once the pin has held for
     /// at least the cost of reopening the engine.
     /// </summary>
-    internal sealed class SharedMutexPin
+    internal sealed partial class SharedMutexPin
     {
         internal static readonly TimeSpan IdleLimit = TimeSpan.FromMilliseconds(100);
         internal static readonly TimeSpan HoldLimit = TimeSpan.FromSeconds(1);
@@ -346,20 +346,6 @@ namespace LiteDB.Client.Shared
         /// <summary>True on the holder thread itself, which can never wait for its own release.</summary>
         public bool IsHolder(Thread thread) => ReferenceEquals(thread, _holder);
 
-        /// <summary>
-        /// Wait up to <paramref name="timeout"/> until the holder has closed, released the mutex and
-        /// (a writer tenure) its participant reference. Unlike <see cref="WaitReleased"/> it reports
-        /// nothing: the close error of a pin that ended on its own is not this caller's.
-        /// </summary>
-        public bool WaitEnded(TimeSpan timeout) => UninterruptedLock.Wait(_released, timeout);
-
-        /// <summary>Wait until the holder closed the engine and released the mutex.</summary>
-        public void WaitReleased()
-        {
-            UninterruptedLock.Wait(_released);
-            if (_error != null) ExceptionDispatchInfo.Capture(_error).Throw();
-        }
-
         [ThreadStatic] private static bool t_onHolder;
         /// <summary>True on any pin's holder thread.</summary>
         internal static bool OnHolderThread => t_onHolder;
@@ -420,10 +406,8 @@ namespace LiteDB.Client.Shared
             }
             catch (Exception ex) { error = error ?? ex; }
 #endif
-            // Everything is given back. A Dispose that waits for this close returns after the report.
-            reports.Dispose();
             _error = error;
-            UninterruptedLock.Set(_released);
+            this.SetReleased(reports);
         }
 
         /// <summary>Returns true for an owner that exited or a forced end.</summary>

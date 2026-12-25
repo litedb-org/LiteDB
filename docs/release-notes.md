@@ -315,8 +315,10 @@ complete; a non-empty `-log` means a checkpoint failed or did not run (for
 example a read-only process left last, another writable process was attached, or
 `CHECKPOINT = 0`). The cause is reported on the `LiteDB.Shared` event source:
 event 1 `IdleCheckpointFailed` (Warning) and event 2 `IdleCheckpointSkipped`
-(Informational, with a reason). Callers that need a hard guarantee call
-`Checkpoint()` themselves, which throws normally. Copying `.db` and `-log`
+(Informational, with a reason). With linger off a failed close is event 7
+`CloseFailed` instead. To be certain, call `Checkpoint()` before `Dispose`, which
+throws when it fails, and still check `-log` afterwards: beside an open reader or
+another writer the log can keep content without a failure. Copying `.db` and `-log`
 together needs no check with durable commits (the default). With
 `durable commits=false` call `ReleaseIdle(file)` first, also for that copy: the
 release at the end of the interval can fall between the two copies.
@@ -739,15 +741,32 @@ the close, disappeared: `Dispose` returned normally, and a copy of the `.db` fil
 Every other step of the close still runs. The failure is raised once as the event `CloseFailed` on
 [`LiteDB.Shared`](#litedbshared-diagnostic-events), for Direct, Shared and stream databases. Its last field says what became of the log:
 
-- `kept`: the log file has content. Keep `.db` and `-log` together: the next open recovers every commit.
-- `empty`: the data file alone is complete. Another step failed, for example removing the empty log.
+- `kept`: the log file has content. Keep `.db` and `-log` together: the next open recovers the commits.
+- `empty`: no commit is missing from the data file because of the log. Another step failed, for example removing the empty log.
 - `lost`: a stream database without a log stream keeps its log in memory. What the data stream does not have yet is gone.
 - `unknown`: the log could not be read. Treat it as `kept`.
 
-The event is raised after the close gave back its locks and before `Dispose` returns, so a listener should return soon.
-For a database that nobody disposed it comes from a background thread. A close can also leave the log without a failure,
-for example with `CHECKPOINT = 0` or while another process has the database open. An application that copies the `.db` file
-alone should call `Checkpoint()` before `Dispose`, which throws, or check that `-log` is absent or empty.
+The next open cannot recover what never reached the disk: a file that is damaged, or commits with `durable commits=false`
+whose log sync failed.
+
+A failed write or sync also stops a Direct engine or the current Shared engine, and the call that met it throws. No
+checkpoint may follow such a failure. If the connection is then disposed and its log still has content, `CloseFailed` names
+that earlier failure. If only the checkpoint at the end of a Shared call failed, the connection goes on and event 6 reports
+it (#2821).
+
+The event is raised after the close gave back its locks, on the thread of the `Dispose` that closes the files, before that
+`Dispose` returns. A listener should therefore return soon. It may use the database, and what it throws is ignored. A second
+`Dispose` that runs at the same time can return before the listener does. A background thread raises the event for a
+database that nobody disposed, and when `Dispose` stopped waiting for the close (events 3 and 5). It is also raised when a
+Shared call or open could not close the files it used itself. Native AOT needs
+`<EventSourceSupport>true</EventSourceSupport>` for all these events.
+
+A close can also leave the log without a failure, for example with `CHECKPOINT = 0`, beside an open reader, or while another
+process has the database open. So an application that copies the `.db` file alone should:
+
+1. close its readers and keep other writers out,
+2. call `Checkpoint()`, which throws when it fails, and then `Dispose`,
+3. check that `-log` is absent or empty. If it is not, copy `.db` and `-log` together.
 
 A transaction whose safepoint failed to write its pages can only roll back: later reads and
 writes in it throw "can only be rolled back", and `Commit` rolls it back and throws. A

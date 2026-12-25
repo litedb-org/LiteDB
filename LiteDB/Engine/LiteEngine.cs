@@ -312,6 +312,10 @@ namespace LiteDB.Engine
         private List<Exception> CloseOwned(bool checkpoint, bool final, bool repairOptOut)
         {
             var tc = new TryCatch();
+            _closeCheckpointFailure = null;
+            // A failure that is still on its way to stop the engine found this close first.
+            var stop = _state.WriteFailure?.Cause ?? _state.Failure;
+            _stopErrors = stop == null ? null : new List<Exception> { stop };
 
             // stop running all transactions
             tc.Catch(() => _monitor?.Dispose());
@@ -338,6 +342,7 @@ namespace LiteDB.Engine
                 if (tc.Exceptions.Count != before) _closeCheckpointFailure = tc.Exceptions[before];
             }
 
+            this.NoteLogBeforeClose();
             // close all disk streams (and delete log if empty)
             tc.Catch(() => _disk?.Dispose());
 
@@ -401,6 +406,7 @@ namespace LiteDB.Engine
                 tc.Catch(() => _disk?.MarkAsInvalidState());
             }
 
+            this.NoteLogBeforeClose();
             // close disks streams
             tc.Catch(() => _disk?.Dispose());
 
@@ -410,6 +416,7 @@ namespace LiteDB.Engine
             // close engine lock service
             tc.Catch(() => _locker?.Dispose());
 
+            _stopErrors = tc.Exceptions;
             _sharedAdmission?.Dispose();
             return tc.Exceptions;
         }
@@ -488,7 +495,7 @@ namespace LiteDB.Engine
         protected virtual void Dispose(bool disposing)
         {
             if (disposing) _monitor?.DrainHandleCalls();
-            if (_host == null) this.ReportClose(this.Close());
+            if (_host == null) this.ReportDispose(this.Close());
             else _lifetime?.Dispose();
         }
     }

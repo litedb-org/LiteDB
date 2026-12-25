@@ -64,7 +64,11 @@ namespace LiteDB.Client.Shared
                 Stage("exclusive");
                 // An interrupted/stopped core's uncertain fence is repaired only by
                 // the next ordinary protected opener, never blessed by its disposal.
-                if (SharedMemoryReaderTable.Scan(authority) == null) return SharedFinalCloseResult.Alone;
+                if (SharedMemoryReaderTable.Scan(authority) == null)
+                {
+                    table.UncertainFinalClose = true;
+                    return SharedFinalCloseResult.Alone;
+                }
                 var abandoned = false;
                 var waited = System.Diagnostics.Stopwatch.StartNew();
                 mainHeld = UninterruptedLock.Finish(() =>

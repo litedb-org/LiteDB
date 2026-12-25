@@ -53,7 +53,9 @@ namespace LiteDB.Client.Shared
         {
             if (Settings.SharedLingerMilliseconds <= 0)
             {
-                if (failure != null) CloseReports.Add(Settings, new[] { failure }, checkpoint: failure);
+                if (failure == null && UncertainFinalClose && WritableFinalClose && !CloseReports.Waiting(Settings.Filename) && this.LogLeft())
+                    failure = new System.IO.IOException("The final checkpoint did not run, because an earlier write, sync or close of this database failed. The next open recovers the log file.");
+                if (failure != null) CloseReports.Add(Settings, new[] { failure });
                 return;
             }
             try
@@ -68,10 +70,20 @@ namespace LiteDB.Client.Shared
                 if (reason == null) return;
                 // WAL truncation's one definition of empty: an emptied encrypted log keeps its preamble.
                 if (Settings.SharedLogIsEmpty()) return;
+                // Event 6 may name the cause already, if it was a checkpoint that a call ran. This one says what is left.
                 Reachability.Sometimes("refusal:linger-close-left-wal");
                 SharedDiagnostics.Skipped(Settings.Filename, reason);
             }
             catch (Exception) { /* A report never fails a close. */ }
+        }
+
+        /// <summary>The final close stopped at a fence that a failed or killed writer left. It is for the next opener to repair.</summary>
+        internal bool UncertainFinalClose;
+
+        private bool LogLeft()
+        {
+            try { return !Settings.SharedLogIsEmpty(); }
+            catch (Exception) { return true; }
         }
 
         private string SkipReason(SharedFinalCloseResult close, SharedLogSweep.Result sweep, string left)

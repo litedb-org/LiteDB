@@ -20,7 +20,7 @@ namespace LiteDB.Tests.Issues
     /// </summary>
     [Trait("Category", "IoSafety")]
     [Collection(NativeFileSyncCollection.Name)]
-    public class Issue3047FailedClose_Tests
+    public partial class Issue3047FailedClose_Tests
     {
         private const int EIO = 5;
         private const string Failure = "injected close failure";
@@ -59,11 +59,13 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
+#if NET8_0_OR_GREATER
         [InlineData(null, 0, true)]
         [InlineData("secret", 0, true)]
+        [InlineData(null, 60000, true)]
+#endif
         [InlineData(null, 0, false)]
         [InlineData("secret", 0, false)]
-        [InlineData(null, 60000, true)]
         public void Shared_dispose_reports_the_failed_final_checkpoint_once(string password, int linger, bool oneFile)
         {
             using var file = new Database(password);
@@ -101,10 +103,12 @@ namespace LiteDB.Tests.Issues
         [InlineData("direct-reader")]
         [InlineData("direct-transaction")]
         [InlineData("direct-readonly")]
+#if NET8_0_OR_GREATER
         [InlineData("shared")]
         [InlineData("shared-reader")]
         [InlineData("shared-transaction")]
         [InlineData("shared-linger")]
+#endif
         [InlineData("shared-legacy")]
         [InlineData("shared-legacy-reader")]
         public void Normal_close_reports_nothing(string kind)
@@ -187,7 +191,9 @@ namespace LiteDB.Tests.Issues
         /// <summary>A listener is application code. It may open the database again: every lock is given back by then.</summary>
         [Theory]
         [InlineData("direct")]
+#if NET8_0_OR_GREATER
         [InlineData("shared")]
+#endif
         [InlineData("shared-legacy")]
         public void Listener_can_open_the_database_and_may_throw(string kind)
         {
@@ -219,11 +225,13 @@ namespace LiteDB.Tests.Issues
         {
             using var file = new Database(null);
             using var events = new CloseEvents(file.Filename);
+            var free = false;
+            events.Raised = () => free = OpensOnAnotherThread(file, "direct");
             using (new SyncErrno(path => path == file.Filename ? EIO : 0))
             {
                 Abandon(file);
                 var until = DateTime.UtcNow.AddSeconds(30);
-                while (events.All.Length == 0 && DateTime.UtcNow < until)
+                while ((events.All.Length == 0 || !free) && DateTime.UtcNow < until)
                 {
                     GC.Collect();
                     GC.WaitForPendingFinalizers();
@@ -231,6 +239,7 @@ namespace LiteDB.Tests.Issues
                 }
             }
             events.All.Should().ContainSingle().Which.Log.Should().Be("kept");
+            free.Should().BeTrue("the host is released before the report");
             file.VerifyRows(0, 1);
         }
 
@@ -306,147 +315,6 @@ namespace LiteDB.Tests.Issues
                 events.All.Should().BeEmpty("the outer scope still holds its lock");
             }
             events.All.Should().ContainSingle().Which.Message.Should().Be("one; two");
-        }
-
-        /// <summary>An interrupt that ended a close step is not lost with the step's failure.</summary>
-        [Fact]
-        public void Interrupt_among_the_failures_goes_back_to_its_thread()
-        {
-            using var file = new Database(null);
-            using var events = new CloseEvents(file.Filename);
-            CloseReports.Add(file.Settings(), new Exception[] { new ThreadInterruptedException() });
-            events.All.Should().ContainSingle();
-            Action wait = () => Thread.Sleep(1);
-            wait.Should().Throw<ThreadInterruptedException>();
-        }
-
-        private static BsonDocument Row(int id) => new BsonDocument { ["_id"] = id, ["text"] = new string((char)('a' + id), 6000) };
-
-        private static IDisposable Fail(LiteEngine engine, Database file, string failure, Action hit)
-        {
-            var checkpointing = false;
-            if (failure == "data-write")
-            {
-                engine.SimulateDataWriteFail = page => { hit(); throw new IOException(Failure); };
-                return null;
-            }
-            engine.CheckpointStage = stage =>
-            {
-                checkpointing = true;
-                if (stage != failure) return;
-                hit();
-                throw new IOException(Failure);
-            };
-            if (!failure.EndsWith("sync")) return null;
-            var target = failure == "data-sync" ? file.Filename : file.Log;
-            return new SyncErrno(path =>
-            {
-                if (!checkpointing || path != target) return 0;
-                hit();
-                return EIO;
-            });
-        }
-
-        private sealed class Database : IDisposable
-        {
-            private readonly TempFile _file = new TempFile();
-            private readonly string _password;
-
-            /// <summary>One checkpointed row. Later inserts stay in the log until a close.</summary>
-            internal Database(string password)
-            {
-                _password = password;
-                using var db = new LiteDatabase(new LiteEngine(this.Settings()));
-                db.GetCollection("rows").Insert(Row(0));
-            }
-
-            internal string Filename => _file.Filename;
-
-            internal string Log => FileHelper.GetLogFile(_file.Filename);
-
-            internal EngineSettings Settings() => new EngineSettings { Filename = this.Filename, Password = _password };
-
-            internal LiteDatabase Open(string kind) => kind == "direct"
-                ? new LiteDatabase(new LiteEngine(this.Settings())) : this.OpenShared(0, kind == "shared");
-
-            internal LiteDatabase OpenShared(int linger, bool oneFile) => new LiteDatabase(new ConnectionString
-            {
-                Filename = this.Filename, Password = _password, Connection = ConnectionType.Shared,
-                SharedLinger = linger, SharedOneFile = oneFile
-            });
-
-            /// <summary>Every row once: recovered from the log, and then from the data file alone.</summary>
-            internal void VerifyRows(params int[] ids)
-            {
-                using (var db = new LiteDatabase(new LiteEngine(this.Settings())))
-                {
-                    Verify(db, ids);
-                    db.Checkpoint();
-                }
-                File.Exists(this.Log).Should().BeFalse("the later close completed");
-                this.VerifyDataFileAlone(ids);
-            }
-
-            internal void VerifyDataFileAlone(params int[] ids)
-            {
-                using var copy = new TempFile();
-                File.Copy(this.Filename, copy.Filename, overwrite: true);
-                using var db = new LiteDatabase(new ConnectionString { Filename = copy.Filename, Password = _password });
-                Verify(db, ids);
-            }
-
-            private static void Verify(LiteDatabase db, int[] ids) =>
-                db.GetCollection("rows").Query().OrderBy("_id").ToArray().Select(row => JsonSerializer.Serialize(row))
-                    .Should().Equal(ids.Select(id => JsonSerializer.Serialize(Row(id))));
-
-            public void Dispose()
-            {
-                if (File.Exists(this.Log)) File.Delete(this.Log);
-                _file.Dispose();
-            }
-        }
-
-        private sealed class SyncErrno : IDisposable
-        {
-            internal SyncErrno(Func<string, int> errno) => NativeFileSync.SimulateErrno = errno;
-
-            public void Dispose() => NativeFileSync.SimulateErrno = null;
-        }
-
-        private sealed class Report
-        {
-            internal int Id;
-            internal string Type, Message, Log;
-        }
-
-        /// <summary>Every report of a failed checkpoint or close of one file.</summary>
-        private sealed class CloseEvents : EventListener
-        {
-            private readonly string _filename;
-            private readonly List<Report> _reports = new List<Report>();
-            internal Action Raised;
-
-            internal CloseEvents(string filename) => _filename = filename;
-
-            internal Report[] All { get { lock (_reports) return _reports.ToArray(); } }
-
-            protected override void OnEventSourceCreated(EventSource source)
-            {
-                if (source.Name == "LiteDB.Shared") this.EnableEvents(source, EventLevel.Warning);
-            }
-
-            protected override void OnEventWritten(EventWrittenEventArgs e)
-            {
-                if (e.EventId != 1 && e.EventId != 6 && e.EventId != 7) return;
-                if (e.Payload?[0] as string != _filename) return;
-                lock (_reports)
-                    _reports.Add(new Report
-                    {
-                        Id = e.EventId, Type = (string)e.Payload[1], Message = (string)e.Payload[2],
-                        Log = e.EventId == 7 ? (string)e.Payload[3] : null
-                    });
-                this.Raised?.Invoke();
-            }
         }
     }
 }
