@@ -141,7 +141,8 @@ namespace LiteDB.Tests.Engine
         }
 
         /// <summary>
-        /// EnsureIndex of 5.0.21 itself stored the date of a repeated hour under the key of the next hour. The _id of these
+        /// EnsureIndex of 5.0.21 itself stored dates of a repeated hour under a key one hour off: later in Vienna, earlier
+        /// in Moscow. The first Moscow case is not one it wrote, but guards the other direction. The _id of these
         /// documents gives no other reason to compare the keys with the document.
         /// </summary>
         [Theory]
@@ -173,6 +174,36 @@ namespace LiteDB.Tests.Engine
                 rows.Query().Where(BsonExpression.Create("$.t = @0", new BsonValue(wrong))).Count().Should().Be(0);
                 rows.Insert(new BsonDocument { ["t"] = wrong });
                 rows.Count().Should().Be(2);
+            }
+        }
+
+        /// <summary>
+        /// Keys of DateTime.MaxValue never equal the document outside UTC. Regenerating all of them would refuse a healthy
+        /// file with a tight LIMIT_SIZE. A file can also come from a machine in another zone.
+        /// </summary>
+        [Theory]
+        [InlineData("Europe/Vienna", "Europe/Vienna")]
+        [InlineData("Europe/Vienna", "UTC")]
+        [InlineData("America/New_York", "UTC")]
+        [InlineData("America/New_York", "Europe/Vienna")]
+        public void Opening_an_older_file_with_minimum_and_maximum_dates_needs_no_extra_space(string written, string opened)
+        {
+            using var file = new TempFile();
+            using (new LocalZone(written))
+            using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, CompactStorage = CompactStorageMode.Legacy }))
+            {
+                var rows = db.GetCollection("rows");
+                rows.EnsureIndex("t", "$.t");
+                rows.Insert(Enumerable.Range(0, 2000).Select(i => new BsonDocument { ["_id"] = "k" + i, ["t"] = i % 2 == 0 ? DateTime.MaxValue : DateTime.MinValue }));
+                db.Checkpoint();
+                db.LimitSize = new FileInfo(file.Filename).Length + 5 * Constants.PAGE_SIZE;
+            }
+            MakeFileOfVersion5(file.Filename, null);
+
+            using (new LocalZone(opened))
+            using (var db = new LiteDatabase(file.Filename))
+            {
+                db.GetCollection("rows").Query().Where("$.t > @0", new DateTime(2020, 1, 1)).Count().Should().Be(1000);
             }
         }
 
@@ -270,6 +301,30 @@ namespace LiteDB.Tests.Engine
             rows.Query().OrderBy("$.t").ThenBy("$.pad").ToEnumerable().Select(x => x["t"].AsDateTime).Should().Equal(expected);
         }
 
+        /// <summary>
+        /// Merging spilled containers compares keys that were written and read again. Local time went wrong there for
+        /// scalar dates with UtcDate, and for dates in documents without it.
+        /// </summary>
+        [Theory]
+        [InlineData("$.t", true, 70000)]
+        [InlineData("$.t", false, 70000)]
+        [InlineData("{t:$.t, pad:$.pad}", true, 4000)]
+        [InlineData("{t:$.t, pad:$.pad}", false, 4000)]
+        public void Order_by_merges_spilled_keys_by_instant(string key, bool utcDate, int count)
+        {
+            using var local = new LocalZone("Europe/Vienna");
+            using var db = new LiteDatabase(":memory:") { UtcDate = utcDate };
+            var rows = db.GetCollection("rows");
+            var first = new DateTime(2020, 10, 24, 23, 0, 0, DateTimeKind.Utc);
+            var pad = count < 10000 ? new string('x', 900) : "";
+            rows.Insert(Enumerable.Range(0, count).Select(i => new BsonDocument { ["_id"] = i, ["t"] = first.AddMinutes(30 * (7 - i % 8)), ["pad"] = pad }));
+
+            var sorted = rows.Query().OrderBy(key).ToEnumerable().Select(x => 7 - x["_id"].AsInt32 % 8).ToArray();
+
+            HasSpilled(db).Should().BeTrue();
+            sorted.Should().HaveCount(count).And.BeInAscendingOrder();
+        }
+
         private static bool HasSpilled(LiteDatabase db)
         {
             const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -331,7 +386,9 @@ namespace LiteDB.Tests.Engine
             {
                 "$", "$.list[0].t", "$.list[-1]", "MAP($.list[*] => @.t)", "MAP($.list[*] => {x:@.t})", "FILTER($.list[*] => @.t = $.t)",
                 "IIF($.t > $.array[0], $.t, $.nested.t)", "IIF($.t = $.nested.t AND $._id > 1, $.t, 1)", "MAX($.list[*].t)", "FIRST($.array[*])",
-                "[$.t, $._id]", "ITEMS($.array)", "DISTINCT($.array[*])", "$.t = $.nested.t", "$.t BETWEEN $.t AND $.nested.t", "COUNT($.array[*])"
+                "[$.t, $._id]", "ITEMS($.array)", "DISTINCT($.array[*])", "$.t = $.nested.t", "$.t BETWEEN $.t AND $.nested.t", "COUNT($.array[*])",
+                "{n:LENGTH($.array), t:$.t}", "IIF(IS_NULL($.t), 1, $.t)", "DATETIME($.t)", "DATETIME('2020-01-01T10:00:00')", "TO_UTC($.t)",
+                "BOOLEAN($.t)", "LOWER($.t)", "$.t * 2", "[ABS($._id), $.t]", "$.list[IS_DATETIME(@.t)].t", "LENGTH($.t)"
             }))
             {
                 IndexDateKind.IsIrrelevant(BsonExpression.Create(source)).Should().BeTrue(source);
@@ -454,6 +511,7 @@ namespace LiteDB.Tests.Engine
             // these pass the date on, so they must not lose it either
             ("coalesce", true, "COALESCE($.missing, $.t)", "COALESCE($.missing, $.t) = @0"),
             ("built", true, "{t:$.t}", "{t:$.t} = {t:@0}"),
+            ("mixed", true, "{s:LOWER('A'), n:IS_NULL($.t), t:$.t}", "{s:LOWER('A'), n:IS_NULL($.t), t:$.t} = {s:'a', n:false, t:@0}"),
             ("filtered", false, "$.list[@.n = 1].t", "$.list[@.n = 1].t ANY = @0")
         };
 

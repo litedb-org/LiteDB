@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using LiteDB.Utils;
@@ -74,8 +75,21 @@ namespace LiteDB.Engine
             var left = stored.OrderBy(x => x, collation).ToArray();
             var right = expected.OrderBy(x => x, collation).ToArray();
             for (var i = 0; i < left.Length; i++)
-                if (left[i].CompareTo(right[i], collation) != 0) return false;
+                if (!IsSentinelKey(left[i], right[i]) && left[i].CompareTo(right[i], collation) != 0) return false;
             return true;
+        }
+
+        /// <summary>
+        /// DateTime.MinValue and MaxValue stand for "no date". Their keys carry the UTC offset of the machine that wrote
+        /// them, so they never equal the document. That is no reason to regenerate every such document, which can need
+        /// more space than LIMIT_SIZE allows.
+        /// </summary>
+        private static bool IsSentinelKey(BsonValue stored, BsonValue expected)
+        {
+            if (!stored.IsDateTime || !expected.IsDateTime) return false;
+            var date = expected.AsDateTime;
+            return (date == DateTime.MinValue || date == DateTime.MaxValue) &&
+                Math.Abs(stored.AsDateTime.Ticks - date.Ticks) < TimeSpan.TicksPerDay;
         }
 
         /// <summary>

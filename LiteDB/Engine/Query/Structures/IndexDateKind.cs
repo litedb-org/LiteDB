@@ -13,8 +13,8 @@ namespace LiteDB.Engine
     internal static class IndexDateKind
     {
         /// <summary>
-        /// Functions that pass dates on or compare them, and never look at their parts or their text. A name that is
-        /// missing here only means that local dates are read.
+        /// Functions that pass dates on, compare them, or give the same result for every date. None looks at the parts or
+        /// the text of a date. A name that is missing here only means that local dates are read.
         /// </summary>
         private static readonly HashSet<string> _neutral = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -24,7 +24,16 @@ namespace LiteDB.Engine
             "EQ_ANY", "NEQ_ANY", "GT_ANY", "GTE_ANY", "LT_ANY", "LTE_ANY", "BETWEEN_ANY", "IN_ANY",
             "EQ_ALL", "NEQ_ALL", "GT_ALL", "GTE_ALL", "LT_ALL", "LTE_ALL", "BETWEEN_ALL", "IN_ALL",
             "COUNT", "MIN", "MAX", "FIRST", "LAST", "ANY", "ARRAY",
-            "EXTEND", "ITEMS", "CONCAT", "KEYS", "VALUES", "IIF", "COALESCE", "TOP", "UNION", "EXCEPT", "DISTINCT"
+            "EXTEND", "ITEMS", "CONCAT", "KEYS", "VALUES", "IIF", "COALESCE", "TOP", "UNION", "EXCEPT", "DISTINCT",
+            "CONTAINSKEY", "LENGTH", "OID_CREATIONTIME", "JSON",
+            "IS_MINVALUE", "IS_NULL", "IS_INT32", "IS_INT64", "IS_DOUBLE", "IS_DECIMAL", "IS_NUMBER", "IS_STRING",
+            "IS_DOCUMENT", "IS_ARRAY", "IS_BINARY", "IS_OBJECTID", "IS_GUID", "IS_BOOLEAN", "IS_DATETIME", "IS_MAXVALUE",
+            "IS_INT", "IS_LONG", "IS_BOOL", "IS_DATE",
+            // these convert strings and numbers. A date becomes null, or stays a date
+            "INT32", "INT64", "INT", "LONG", "DOUBLE", "DECIMAL", "BINARY", "OBJECTID", "GUID", "BOOLEAN", "BOOL",
+            "DATETIME", "DATETIME_UTC", "DATE", "DATE_UTC", "TO_UTC",
+            "LOWER", "UPPER", "LTRIM", "RTRIM", "TRIM", "INDEXOF", "SUBSTRING", "REPLACE", "LPAD", "RPAD", "SPLIT", "IS_MATCH", "MATCH",
+            "MULTIPLY", "DIVIDE", "MOD", "DOUBLE_NEGATE", "ABS", "ROUND", "POW"
         };
 
         /// <summary>The keys of this expression are the same whether the dates of a document are read as UTC or as local time.</summary>

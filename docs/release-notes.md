@@ -20,7 +20,8 @@ Reading a document with local dates (the default) and writing it back now also k
 summer time repeats. Local time still cannot name a few instants: hours repeated because a zone
 changed its UTC offset (Moscow, 2014-10-26), and dates close to the ends of the range. With such
 dates use `UtcDate = true`. This also applies to SQL `UPDATE`, `UpdateMany` and `SELECT ... INTO`,
-and to index expressions that compute with a date, such as `HOUR($.t)` or `DATEADD(...)`.
+and to filters, `ORDER BY` and `GROUP BY` that do not use an index on the date. Index expressions
+that compute with a date, such as `HOUR($.t)` or `DATEADD(...)`, always use local time.
 
 ## Shared mode excludes processes with different named mutexes on Unix
 
