@@ -3,6 +3,19 @@
   "description": "Regression proofs: each ReproRunner repro pinned to a real state in which its bug existed (published package, then a dev commit, then a commit of the originating PR). Pull requests prove added or changed entries (known bad MUST FAIL, candidate MUST PASS), the push to dev proves them once on the integrated revision, then the historical comparison retires while the permanent guard stays in the ordinary suites. Maintained by .github/scripts/regression_proof.py; see docs/rules/safety-evidence.md.",
   "proofs": [
     {
+      "repro": "Issue_1776_RepeatedLocalHour",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Rebuild_keeps_every_instant_and_index_key",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Auto_rebuild_keeps_every_instant_and_index_key",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Opening_an_older_file_keeps_every_index_key",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Upgrade_from_v4_keeps_every_instant"
+      ]
+    },
+    {
       "repro": "Issue_2586_RollbackTransaction",
       "knownBad": {
         "kind": "package",
@@ -539,16 +552,25 @@
       ]
     },
     {
-      "repro": "Issue_1776_RepeatedLocalHour",
+      "repro": "Issue_3198_NestedOrAndOverflow",
       "knownBad": {
         "kind": "package",
         "version": "6.0.0-prerelease.355"
       },
       "permanentGuard": [
-        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Rebuild_keeps_every_instant_and_index_key",
-        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Auto_rebuild_keeps_every_instant_and_index_key",
-        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Opening_an_older_file_keeps_every_index_key",
-        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Upgrade_from_v4_keeps_every_instant"
+        "LiteDB.Tests/Issues/Issue3198_Tests.cs#The_reported_filter_returns_its_rows",
+        "LiteDB.Tests/Issues/Issue3198_Tests.cs#Every_way_to_run_the_filter_agrees",
+        "LiteDB.Tests/Query/RebuiltPredicate_Tests.cs#A_rebuilt_predicate_takes_over_the_functions_of_its_operands"
+      ]
+    },
+    {
+      "repro": "Issue_3198_RebuiltFilterText",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3198_Tests.cs#A_rebuilt_filter_does_not_take_the_text_of_another"
       ]
     }
   ]
