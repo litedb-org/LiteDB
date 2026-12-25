@@ -12,19 +12,19 @@ namespace LiteDB.Engine
         /// <summary>
         /// After the only row there is no other one to test. This is the condition of FindById.
         /// </summary>
-        private static bool SelectsOneRow(BsonExpression condition) => condition.Type == BsonExpressionType.Equal && !condition.IsANY &&
+        private static bool SelectsOneRow(BsonExpression condition) => condition.Type == BsonExpressionType.Equal &&
             condition.Left?.Source == "$._id" && condition.Right?.Type == BsonExpressionType.Parameter;
 
         /// <summary>
-        /// Bind an expression to its own copy of its parameters
+        /// Bind an expression to its own copy of its parameters, with their content if rows can be tested again
         /// </summary>
-        private static BsonExpression IsolateParameters(BsonExpression expression)
+        private BsonExpression IsolateParameters(BsonExpression expression)
         {
             if (expression?.Parameters == null) return expression;
 
             var parameters = new BsonDocument();
 
-            foreach (var parameter in expression.Parameters) parameters[parameter.Key] = Copy(parameter.Value);
+            foreach (var parameter in expression.Parameters) parameters[parameter.Key] = this.TestsRowsAgain ? Copy(parameter.Value) : parameter.Value;
 
             return expression.Bind(parameters);
 

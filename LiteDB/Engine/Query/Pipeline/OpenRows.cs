@@ -31,7 +31,10 @@ namespace LiteDB.Engine
         // Other rows changed since the query opened. A deleted one stays so when an insert reuses the address.
         private Dictionary<PageAddress, Change> _changed;
 
+        /// <param name="snapshot">Write snapshot the query reads</param>
+        /// <param name="transaction">Transaction of the snapshot</param>
         /// <param name="indexConditions">Conditions that the index of the query answers</param>
+        /// <param name="collation">Collation of the database</param>
         public OpenRows(Snapshot snapshot, TransactionService transaction, IReadOnlyList<BsonExpression> indexConditions, Collation collation)
         {
             _snapshot = snapshot;
@@ -54,6 +57,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Called before a document is changed or deleted, or with an empty address before one is added or an index dropped
         /// </summary>
+        /// <param name="address">Address of the document, or empty</param>
         /// <param name="document">New content of a changed document, null for a deleted one</param>
         public void BeforeChange(PageAddress address, BsonDocument document)
         {
@@ -74,7 +78,8 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Test the conditions of the index with the document its keys are made from. The stored one can give others: its
-        /// dates have the kind the database returns, not the one the caller used.
+        /// dates have the kind the database returns, not the one the caller used. DateTime.MaxValue is an exception: east of
+        /// UTC the index reads such a key back as another time than the caller's, so an updated row can be left out.
         /// </summary>
         private bool StaysInIndex(BsonDocument document)
         {
