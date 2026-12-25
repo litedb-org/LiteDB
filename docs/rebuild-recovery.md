@@ -37,6 +37,27 @@ also leaves access blocked, even if a complete database is already live. Removal
 waits up to five seconds for a sharing violation to clear, because virus scanners
 and sync clients briefly open a newly written file on Windows.
 
+## What starts automatic rebuild
+
+A file of the 5.x releases has no page checksums, so damage in it shows only when
+a structure is read. Every reader of stored bytes reports it as
+`LiteException.INVALID_DATAFILE_STATE` (999). That error, and no other, sets the
+mark in the file header (byte 191) when the engine closes; the next open with
+`AutoRebuild` replaces the file by its readable contents and keeps the original as
+`-backup`. A refused open changes nothing else, and a read-only open changes
+nothing at all. I/O errors and wrong arguments keep their own type.
+
+A header whose collation, page identity or collection list is damaged cannot be
+opened, so it cannot be marked either. With `AutoRebuild` it is rebuilt in the
+same open. The collation is stored only there: if it is the damaged part, pass the
+original one as `Collation`, otherwise the open is refused.
+
+The rebuild reads the data pages and then the primary key, which finds documents
+on pages that no longer say what they are. Each document, index, setting or page
+that cannot be read has an entry in the collection `_rebuild_errors`. A collection
+whose name is lost is kept as `col_<page number>`. A damaged value that is still a
+valid value cannot be recognized.
+
 ## Recovering a guarded database
 
 1. Stop users of the database. Preserve copies of the marker and every live,
