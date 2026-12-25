@@ -28,9 +28,10 @@ namespace LiteDB.Client.Coordinated
         private Stream _lease;
         private int _disposed;
 
-        internal long DirectReads;
-        internal long IpcReads;
-        internal long SnapshotOpens;
+        // Only tests read these counts. A 32-bit process does not align a long, which can make counting slow.
+        internal int DirectReads;
+        internal int IpcReads;
+        internal int SnapshotOpens;
 
         private CoordinatorClient(string pipeName, EngineSettings settings)
         {
