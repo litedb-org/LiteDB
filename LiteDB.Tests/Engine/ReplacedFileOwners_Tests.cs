@@ -128,7 +128,8 @@ namespace LiteDB.Tests.Engine
                 this.Replace("b.db");
                 using var other = new DatabaseFileLock(this.Database, false, false, admission: true);
                 other.Admit(shared: false);
-                File.WriteAllBytes(log, new byte[0]);
+                // Windows: the old connection keeps a handle on its log between operations.
+                using (var stream = new FileStream(log, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete)) stream.SetLength(0);
                 FluentActions.Invoking(() => Put(old, 9000, 30)).Should().Throw<IOException>()
                     .WithMessage("Database admission refused: another process*");
                 old.Dispose();
