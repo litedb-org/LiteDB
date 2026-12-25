@@ -99,6 +99,9 @@ namespace LiteDB.Engine
                 // open file reader and ready to import to new temp engine instance
                 reader.Open();
 
+                // Unix: the replacement and its log have the rights of the data file before they hold any data.
+                LiteDB.Client.Shared.DatabaseFileRights.Create(tempFilename, _settings.Filename);
+
                 // open new engine to recive all data readed from FileReader
                 using (var engine = new LiteEngine(new EngineSettings
                 {
