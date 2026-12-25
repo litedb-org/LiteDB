@@ -259,6 +259,8 @@ namespace LiteDB.Engine
                     var document = reader.ReadDocument().GetValue();
                     foreach (var key in this.EvaluateStored(index, dataBlock, () => index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation).ToArray()))
                     {
+                        if (!IndexNode.IsPossibleKey(key)) ENSURE(false, "document at {0} has {1} as key of index '{2}'", dataBlock, key, index.Name);
+
                         if (!IndexNode.IsValidKey(key))
                         {
                             Reachability.Sometimes("refusal:index-migration-invalid-key");
@@ -278,7 +280,7 @@ namespace LiteDB.Engine
             {
                 return evaluate();
             }
-            catch (Exception ex) when (StorageDamage.IsDecodeFailure(ex))
+            catch (Exception ex) when (StorageDamage.IsEvaluationFailure(ex))
             {
                 throw StorageDamage.Report(ex, $"document at {dataBlock}, which index '{index.Name}' cannot evaluate,");
             }

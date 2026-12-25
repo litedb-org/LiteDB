@@ -202,6 +202,8 @@ namespace LiteDB.Tests.Issues
             ["header: negative size limit"] = f => Header(f, header => header.Write(-5L, EnginePragmas.P_LIMIT_SIZE)),
             ["header: two kinds of sort options"] = f => Header(f, header =>
                 header.Write((int)(CompareOptions.Ordinal | CompareOptions.IgnoreCase), EnginePragmas.P_COLLATION_SORT)),
+            ["header: collection page: none"] = f => Header(f, header => header.Write(-1,
+                HeaderPage.P_COLLECTIONS + DamagedLegacyFile.Find(header.Slice(HeaderPage.P_COLLECTIONS, 200), Rows) + Rows.Length + 1)),
             ["header: collection page"] = f => Header(f, header => header.Write(9_999_999,
                 HeaderPage.P_COLLECTIONS + DamagedLegacyFile.Find(header.Slice(HeaderPage.P_COLLECTIONS, 200), Rows) + Rows.Length + 1)),
             ["header: sort options"] = f => Header(f, header => header.Write(0x00400000, EnginePragmas.P_COLLATION_SORT)),

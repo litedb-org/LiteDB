@@ -165,7 +165,7 @@ namespace LiteDB.Engine
 
                 failure = LiteException.InvalidIndexKey("it has no valid key");
             }
-            catch (Exception ex) when (StorageDamage.IsDamage(ex))
+            catch (Exception ex) when (ex is LiteException || StorageDamage.IsEvaluationFailure(ex))
             {
                 failure = ex;
             }

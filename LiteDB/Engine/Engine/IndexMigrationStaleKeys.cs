@@ -41,6 +41,7 @@ namespace LiteDB.Engine
             {
                 // Capture addresses and keys before any safepoint can release these nodes.
                 var position = primary.Position;
+                var dataBlock = primary.DataBlock;
                 var stored = indexer.GetNodeList(position)
                     .Where(x =>
                     {
@@ -51,7 +52,7 @@ namespace LiteDB.Engine
                 if (stored.Any(x => MayHoldStaleKey(x.Value)))
                 {
                     BsonDocument document;
-                    using (var reader = data.OpenReader(primary.DataBlock))
+                    using (var reader = data.OpenReader(dataBlock))
                         document = reader.ReadDocument().GetValue();
                     var keys = memberPaths.Select(index => new KeyValuePair<CollectionIndex, BsonValue[]>(
                         index, index.BsonExpr.GetIndexKeys(document, collation).ToArray())).ToArray();
@@ -62,6 +63,8 @@ namespace LiteDB.Engine
 
                         foreach (var key in keys.SelectMany(x => x.Value))
                         {
+                            if (!IndexNode.IsPossibleKey(key)) ENSURE(false, "document at {0} has {1} in an indexed field", dataBlock, key);
+
                             if (!IndexNode.IsValidKey(key))
                             {
                                 Reachability.Sometimes("refusal:index-migration-invalid-key");

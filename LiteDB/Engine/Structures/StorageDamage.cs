@@ -24,6 +24,12 @@ namespace LiteDB.Engine
             ex is NotImplementedException;
 
         /// <summary>
+        /// What an index expression throws for values that no indexed document had.
+        /// </summary>
+        internal static bool IsEvaluationFailure(Exception ex) =>
+            IsDecodeFailure(ex) || ex is ArithmeticException || ex is NullReferenceException;
+
+        /// <summary>
         /// Whether a rebuild can pass a structure that failed with this error. Every other failure must stop it: a
         /// database without the documents that could not be read just now would replace the file.
         /// </summary>

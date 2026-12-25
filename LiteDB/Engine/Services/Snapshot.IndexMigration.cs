@@ -17,7 +17,7 @@ namespace LiteDB.Engine
         {
             var owners = _collectionPage.GetCollectionIndexesSlots();
 
-            foreach (var index in owners.Where(x => x?.IndexType == 0))
+            foreach (var index in owners.Where(x => x != null))
             {
                 var next = index.FreeIndexPageList;
                 ulong count = 0;

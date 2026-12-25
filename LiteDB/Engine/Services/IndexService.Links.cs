@@ -98,8 +98,14 @@ namespace LiteDB.Engine
         internal void ChangeSlot(CollectionIndex index, byte slot)
         {
             index.Slot = slot;
-            this.GetNode(index.Head).SetSlot(slot);
-            this.GetNode(index.Tail).SetSlot(slot);
+
+            if (index.IndexType == 0)
+            {
+                this.GetNode(index.Head).SetSlot(slot);
+                this.GetNode(index.Tail).SetSlot(slot);
+            }
+            else _snapshot.CollectionPage.GetVectorIndexMetadata(index.Name).Slot = slot;
+
             _snapshot.CollectionPage.IsDirty = true;
         }
 

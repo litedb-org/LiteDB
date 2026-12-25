@@ -223,8 +223,8 @@ namespace LiteDB.Engine
             {
                 if (failure != null) break;
 
-                // Every collection has its own name and page
-                if (!collection.Value.IsInt32 || !pages.Add(collection.Value.AsInt32) || collections.ContainsKey(collection.Key))
+                // Every collection has its own name and page. No page (-1) reads as no such collection.
+                if (!collection.Value.IsInt32 || collection.Value.AsInt32 == -1 || !pages.Add(collection.Value.AsInt32) || collections.ContainsKey(collection.Key))
                 {
                     failure = LiteException.InvalidDatafileState($"collection '{collection.Key}' has no page of its own");
                 }

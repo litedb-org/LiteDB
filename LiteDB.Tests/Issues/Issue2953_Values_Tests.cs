@@ -70,6 +70,64 @@ namespace LiteDB.Tests.Issues
             // Neither does it stop later inserts
             rows.Insert(new BsonDocument { ["_id"] = 100 });
             rows.FindById(100)["_id"].AsInt32.Should().Be(100);
+            var next = new BsonDocument();
+            rows.Insert(next);
+            rows.FindById(next["_id"])["_id"].Should().Be(next["_id"]);
+        }
+
+        [Theory]
+        [InlineData("$.n", 0x7F)]
+        [InlineData("$.n", 0xFF)]
+        [InlineData("$.t[*]", 0x7F)]
+        [InlineData("$.a % $.b", 0)]
+        [InlineData("$.a / $.m", 0)]
+        [InlineData("FIRST($.t[*])", 'x')]
+        [InlineData("IIF($.ok, $.a, 0)", 'x')]
+        public void A_value_that_no_index_can_have_is_damage(string expression, int value)
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+            {
+                db.GetCollection("a").EnsureIndex("x", expression);
+                db.GetCollection("a").Insert(Enumerable.Range(1, 40).Select(x => new BsonDocument
+                {
+                    ["_id"] = x, ["n"] = BsonValue.Null, ["t"] = new BsonArray(BsonValue.Null), ["a"] = 7, ["b"] = 4, ["m"] = 4m, ["ok"] = true
+                }));
+            }, Collation.Default);
+            var page = Issue2953_Reports_Tests.DataPages(bytes).First();
+            var at = expression.StartsWith("$.t") ? DamagedLegacyFile.Find(page, "\n0\0") :
+                expression.EndsWith("$.b") ? DamagedLegacyFile.Find(page, "\u0010b\0") + 3 :
+                expression.EndsWith("$.m") ? DamagedLegacyFile.Find(page, "\u0013m\0") + 3 :
+                expression.StartsWith("FIRST") ? DamagedLegacyFile.Find(page, "\u0004t\0") + 1 :
+                expression.StartsWith("IIF") ? DamagedLegacyFile.Find(page, "ok\0") :
+                DamagedLegacyFile.Find(page, "\nn\0");
+            page[at] = (byte)value;
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            Issue2953_Tests.AssertDamage(Record.Exception(() => Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct).Dispose()));
+
+            using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+            rebuilt.GetCollection("a").Count().Should().Be(40);
+            rebuilt.GetCollection("_rebuild_errors").FindAll().Should().ContainSingle(x => x["message"].AsString.StartsWith("Index 'x' of collection 'a' is not rebuilt"));
+        }
+
+        [Fact]
+        public void An_id_that_swallows_the_next_field_costs_one_document()
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db => db.GetCollection("a").Insert(Enumerable.Range(10, 5)
+                .Select(x => new BsonDocument { ["_id"] = "id-" + x, ["p"] = new string('p', 1100), ["n"] = x })), Collation.Default);
+            var page = Issue2953_Reports_Tests.DataPages(bytes).First();
+            var id = DamagedLegacyFile.Find(page, "id-10\0");
+            page.Write(6 + 1 + 2 + 4 + 1101, id - 4);
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            Issue2953_Reports_Tests.Rebuild(file.Filename).Should().ContainSingle(x => x.StartsWith("Document \"id-10\" at ") && x.Contains("is lost"));
+
+            using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+            rebuilt.GetCollection("a").FindAll().Select(x => x["n"].AsInt32).Should().BeEquivalentTo(new[] { 11, 12, 13, 14 });
         }
 
         private static void Save(string filename, string password, byte[] pages)
