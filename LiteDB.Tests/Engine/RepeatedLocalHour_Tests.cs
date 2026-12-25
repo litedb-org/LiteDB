@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -144,12 +145,15 @@ namespace LiteDB.Tests.Engine
         /// documents gives no other reason to compare the keys with the document.
         /// </summary>
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Opening_an_older_file_repairs_date_keys_that_the_old_engine_shifted(bool unique)
+        [InlineData("Europe/Vienna", "2020-10-25T00:30:00Z", 1, false)]
+        [InlineData("Europe/Vienna", "2020-10-25T00:30:00Z", 1, true)]
+        [InlineData("Europe/Moscow", "2014-10-25T21:30:00Z", 1, true)]
+        [InlineData("Europe/Moscow", "2014-10-25T22:30:00Z", -1, true)]
+        public void Opening_an_older_file_repairs_date_keys_that_the_old_engine_shifted(string zone, string document, int shift, bool unique)
         {
-            var wrong = new DateTime(2020, 10, 25, 1, 30, 0, DateTimeKind.Utc);
-            var right = wrong.AddHours(-1);
+            using var local = new LocalZone(zone);
+            var right = DateTime.Parse(document, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
+            var wrong = right.AddHours(shift);
             foreach (var id in new BsonValue[] { ObjectId.NewObjectId(), "text", Guid.NewGuid() })
             {
                 using var file = new TempFile();
@@ -347,6 +351,23 @@ namespace LiteDB.Tests.Engine
             foreach (var source in new[] { "STRING($.t)", "DATEADD('h', 1, $.t)", "TO_LOCAL($.t)", "'' + $.t", "JSON(STRING($.t))" })
             {
                 IndexDateKind.IsIrrelevant(BsonExpression.Create(source)).Should().BeFalse(source);
+            }
+        }
+
+        /// <summary>Keys of v4 can be whole documents and arrays. The date is one that local time cannot name in Moscow.</summary>
+        [Fact]
+        public void Legacy_document_and_array_keys_keep_every_instant()
+        {
+            using var local = new LocalZone("Europe/Moscow");
+
+            foreach (var instant in new[] { "2014-10-25T21:30:00Z", "2014-10-25T22:30:00Z" }.Select(x => DateTime.Parse(x, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal)))
+            {
+                var document = BsonSerializer.Serialize(new BsonDocument { ["0"] = instant });
+                var fromDocument = new ByteReader(new[] { (byte)BsonType.Document }.Concat(document).ToArray()).ReadBsonValue(0);
+                var fromArray = new ByteReader(new[] { (byte)BsonType.Array }.Concat(document).ToArray()).ReadBsonValue(0);
+
+                fromDocument["0"].AsDateTime.ToUniversalTime().Should().Be(instant);
+                fromArray[0].AsDateTime.ToUniversalTime().Should().Be(instant);
             }
         }
 
