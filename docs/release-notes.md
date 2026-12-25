@@ -835,6 +835,14 @@ the next section; some of them break 5.0.21-compiled callers as well.
   computes the value: `x.Length > end - start` works. A converter registered with
   `BsonMapper.RegisterType` keeps the members and operators of its type available,
   because only the application knows what it stores.
+- **Invalid text in a query throws** `LiteException` instead of becoming null:
+  `x.At > DateTime.Parse(text)`, and the same for the other parsers (`int.Parse`,
+  `Guid.Parse`, `new ObjectId(text)`, `Convert.ToDateTime` and so on). 5.0.21 compared
+  with null, so `>` matched every document, and `DeleteMany` deleted it. Null text is
+  invalid too, also for `Convert`, where C# returns 0. As in C#, only text that a
+  document reaches is parsed: `text == null || x.At > DateTime.Parse(text)` works. The
+  database parses with its own culture, as before. Text of the document, such as
+  `int.Parse(x.Text)`, still gives null for that document.
 - **`x.Code == 'b'` works for a `char` member.** 5.0.21 compared the stored text with a
   number and never matched. `Count` of a dictionary or a `BsonDocument` member is its
   number of entries; it was always 1. `(int)` and `(long)` also convert `float` and

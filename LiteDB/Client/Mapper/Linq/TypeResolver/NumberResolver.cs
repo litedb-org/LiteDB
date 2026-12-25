@@ -30,7 +30,7 @@ namespace LiteDB
                     break;
 
                 // static methods
-                case "Parse": return c => c.Call(_parseMethod, c.Argument(0));
+                case "Parse": return c => c.Parse(_parseMethod);
                 case "Equals": return c => c.Binary("=", c.Object(), c.Argument(0));
             };
 

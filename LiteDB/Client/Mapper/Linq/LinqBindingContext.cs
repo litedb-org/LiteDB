@@ -33,6 +33,20 @@ namespace LiteDB
             internal BsonExpression Items(BsonExpression expression) => BsonExpressionFactory.ConvertToEnumerable(expression);
             internal BsonExpression Call(string name, params BsonExpression[] arguments) =>
                 BsonExpressionFactory.Call(name, arguments, _translator._context, _translator._parameters);
+
+            /// <summary>
+            /// Convert text in the engine, which knows the culture. Text that comes from outside the document must be valid:
+            /// the null for invalid text sorts below every value, so a comparison would match the wrong documents.
+            /// </summary>
+            internal BsonExpression Parse(string function)
+            {
+                var text = Argument(0);
+                var value = Call(function, text);
+                if (ParameterExpressionVisitor.Test(_arguments[0])) return value;
+                _translator._requiresText = true;
+                return Call("PARSED", value, text, Constant(function));
+            }
+
             internal BsonExpression Binary(string operation, BsonExpression left, BsonExpression right) =>
                 BsonExpressionFactory.Binary(operation, left, right, _translator._context, _translator._parameters);
             internal BsonExpression Index(BsonExpression expression, int index) =>
