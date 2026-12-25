@@ -2567,6 +2567,23 @@
         "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_without_write_access_to_the_authority_reads_next_to_a_writer",
         "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#A_reader_without_write_access_that_dies_during_a_read_leaves_the_writer_free"
       ]
+    },
+    {
+      "id": "v6-review-sort-file-name",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Fuzz.Tests.OracleSelfTest_Tests.ScratchLive_holds_for_a_live_spilled_reader_and_fails_when_its_scratch_is_gone"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Fault tests of v6 and the coordinator's request for #3232 (orchestrating agent, 2026-12-25)",
+      "invariant": "Nobody can take the sort file away from a reader that still reads its sort, and closing an engine deletes no other file.",
+      "reason": "The oracle looked for data-tmp.db, whose deletion under a live reader was the defect. The sort file now has a unique name, which Unix removes at once and which Windows opens for nobody else, so there is no name left to look for or to delete. No fuzz target called the oracle; only its self-test did.",
+      "coveredBy": [
+        "LiteDB.Fuzz.Tests/OracleSelfTest_Tests.cs#Quiescent_waits_for_a_spilled_reader_and_leaves_a_file_with_the_former_scratch_name",
+        "LiteDB.Tests/Engine/SharedSortFileRights_Tests.cs#The_sort_file_is_beside_the_database_with_its_rights",
+        "LiteDB.Tests/Engine/SharedSortFileRights_Tests.cs#Another_database_with_the_former_name_of_the_sort_file_stays",
+        "LiteDB.Tests/Engine/SharedSortFileRights_Tests.cs#Two_read_only_engines_sort_without_disturbing_each_other"
+      ]
     }
   ]
 }

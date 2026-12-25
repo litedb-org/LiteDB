@@ -329,6 +329,11 @@ namespace LiteDB
             return new LiteException(INVALID_FORMAT, "{0} cannot convert {1} in this query (culture of the database: '{2}').", function, text, collation.Culture.Name);
         }
 
+        internal static LiteException NotCaptured(string reason)
+        {
+            return new LiteException(INVALID_FORMAT, "This query needs a value that cannot be computed: {0}", reason);
+        }
+
         internal static LiteException DocumentMaxDepth(int depth, Type type)
         {
             return new LiteException(DOCUMENT_MAX_DEPTH, "Document has more than {0} nested documents in '{1}'. Check for circular references (use DbRef).", depth, type == null ? "-" : type.FullName);

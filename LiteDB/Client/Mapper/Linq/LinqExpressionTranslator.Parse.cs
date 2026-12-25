@@ -5,20 +5,20 @@ namespace LiteDB
 {
     internal sealed partial class LinqExpressionTranslator
     {
-        // Set when a translated part refuses invalid text, so it may only be evaluated where the CLR does it.
-        private bool _requiresText;
+        // Set when a translated part can refuse the query, for invalid text or a missing value, so it may only be evaluated where the CLR does it.
+        private bool _isRefusable;
 
         /// <summary>
-        /// COALESCE evaluates both sides. Text on the right is only parsed when the left side is null.
+        /// COALESCE evaluates both sides. Text on the right is only parsed, and a missing value only missed, when the left side is null.
         /// </summary>
         private BsonExpression TranslateCoalesce(BinaryExpression node)
         {
             var left = Translate(node.Left);
-            var outer = _requiresText;
-            _requiresText = false;
+            var outer = _isRefusable;
+            _isRefusable = false;
             var right = Translate(node.Right);
-            var parses = _requiresText;
-            _requiresText |= outer;
+            var parses = _isRefusable;
+            _isRefusable |= outer;
 
             return parses && !left.IsVolatile ?
                 Call("IIF", new[] { Group(Binary("!=", left, Constant(BsonValue.Null, _parameters), _context, _parameters)), left, right }, _context, _parameters) :
