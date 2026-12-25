@@ -58,10 +58,33 @@ namespace LiteDB.Engine
                         bits = bits & ~Group | (bits & Others) << 3;
                         list = null;
                     }
+                    // The directory can have a default access list, whose named entries the new file inherited. A
+                    // wider group mode would be their mask and make them count, so they go first, or nobody gets more.
+                    if (list == null && api.ReadAccessList(file) != null && !api.WriteAccessList(file, WithoutNames(bits))) bits = OwnerReadWrite;
                     api.ChangeMode(file, bits);
-                    if (list != null && list.Length > 0) api.WriteAccessList(file, list);
+                    if (list != null && list.Length > 0) api.WriteAccessList(file, WithOwnerReadWrite(list));
                 }
             }
+        }
+
+        // A list is a version (4 bytes), then 8 bytes per entry: tag, permissions, id.
+        private static byte[] WithOwnerReadWrite(byte[] list)
+        {
+            var copy = (byte[])list.Clone();
+            for (var entry = 4; entry + 8 <= copy.Length; entry += 8)
+            {
+                if (BitConverter.ToUInt16(copy, entry) == 0x01) copy[entry + 2] |= 6; // ACL_USER_OBJ
+            }
+            return copy;
+        }
+
+        // The system stores a list with only these three entries as plain mode bits.
+        private static byte[] WithoutNames(int bits)
+        {
+            return new byte[] { 2, 0, 0, 0,
+                0x01, 0, (byte)(bits >> 6 & 7), 0, 0xff, 0xff, 0xff, 0xff,  // ACL_USER_OBJ
+                0x04, 0, (byte)(bits >> 3 & 7), 0, 0xff, 0xff, 0xff, 0xff,  // ACL_GROUP_OBJ
+                0x20, 0, (byte)(bits & 7), 0, 0xff, 0xff, 0xff, 0xff };     // ACL_OTHER
         }
 
         // Root hands the file to the owner of the data file; any other account may only choose one of its groups.

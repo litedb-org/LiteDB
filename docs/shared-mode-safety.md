@@ -145,8 +145,9 @@ machine-wide `Global\` mutex with a world-accessible ACL and creates no lock fil
 
 Deployment requirements on Unix:
 
-- The log and the sort file get the read and write bits, the group and, on Linux, the
-  access list of the data file, whatever the umask of the account that creates them.
+- A new log or sort file gets the read and write bits, the group and, on Linux, the
+  access list of the data file, whatever the umask of the account that creates it. This holds for Linux (x64, arm64, arm) and
+  macOS; elsewhere the umask decides. A file that is already there keeps its rights.
   An account cannot give a file to a group that it is not a member of; the group of
   the new file then gets no more than everybody gets. Let the accounts share the group
   of the data file, or use a directory with the setgid bit. `<database>-lock` holds no

@@ -80,14 +80,19 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// The POSIX access list of an open file (Linux). Null when it only has mode bits. Empty when it changed
-        /// while it was read.
+        /// The POSIX access list of an open file (Linux). Null when it only has mode bits. Empty when there
+        /// may be one that could not be read, or that changed meanwhile.
         /// </summary>
         internal byte[] ReadAccessList(SafeFileHandle handle)
         {
             if (_getAttribute == null) return null;
             var size = (long)_getAttribute(handle, AccessAcl, null, UIntPtr.Zero);
-            if (size <= 4) return null; // missing, unsupported, or no entries
+            if (size < 0)
+            {
+                var errno = Marshal.GetLastWin32Error();
+                return errno == 61 || errno == 95 || errno == 38 ? null : new byte[0]; // ENODATA, EOPNOTSUPP, ENOSYS
+            }
+            if (size <= 4) return null; // no entries
             var value = new byte[size];
             return (long)_getAttribute(handle, AccessAcl, value, (UIntPtr)value.Length) == size ? value : new byte[0];
         }

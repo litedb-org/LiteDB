@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using FluentAssertions;
 using LiteDB.Engine;
 using Xunit;
@@ -180,6 +181,43 @@ namespace LiteDB.Tests.Engine
             DatabaseFileRights.Create(Log, Filename);
             using (var log = NativeFileRights.Api.OpenExisting(Log)) NativeFileRights.Api.ReadAccessList(log).Should().Equal(acl);
         }
+
+        /// <summary>The owner of the new file may be the account of a named entry, so the owner entry must let it write.</summary>
+        [Fact]
+        public void The_creator_can_write_a_file_with_a_copied_access_list()
+        {
+            if (!OperatingSystem.IsLinux()) return;
+            byte[] Acl(ushort owner) => new byte[] { 2, 0, 0, 0 }.Concat(Entry(0x01, owner)).Concat(Entry(0x02, 6, 1002))
+                .Concat(Entry(0x04, 4)).Concat(Entry(0x10, 6)).Concat(Entry(0x20, 0)).ToArray();
+            using (var data = NativeFileRights.Api.OpenExisting(Filename))
+            {
+                if (!NativeFileRights.Api.WriteAccessList(data, Acl(4))) return; // a volume without access lists
+            }
+            DatabaseFileRights.Create(Log, Filename);
+            using (var log = NativeFileRights.Api.OpenExisting(Log)) NativeFileRights.Api.ReadAccessList(log).Should().Equal(Acl(6));
+        }
+
+        /// <summary>A directory's default access list may name accounts that have no rights to the data file.</summary>
+        [Fact]
+        public void Accounts_named_by_the_directory_get_no_rights()
+        {
+            if (!OperatingSystem.IsLinux()) return;
+            // Owner rwx, account 1002 rwx, group rwx, mask rwx, others nothing: a new file inherits these entries.
+            var acl = new byte[] { 2, 0, 0, 0 }.Concat(Entry(0x01, 7)).Concat(Entry(0x02, 7, 1002)).Concat(Entry(0x04, 7))
+                .Concat(Entry(0x10, 7)).Concat(Entry(0x20, 0)).ToArray();
+            if (SetAttribute(_directory, "system.posix_acl_default", acl, (UIntPtr)acl.Length, 0) != 0) return; // no access lists here
+            var inherited = Path.Combine(_directory, "inherited");
+            File.WriteAllText(inherited, "");
+            using (var file = NativeFileRights.Api.OpenExisting(inherited)) NativeFileRights.Api.ReadAccessList(file).Should().NotBeNull();
+
+            File.SetUnixFileMode(Filename, Octal("640"));
+            DatabaseFileRights.Create(Log, Filename);
+            using (var log = NativeFileRights.Api.OpenExisting(Log)) NativeFileRights.Api.ReadAccessList(log).Should().BeNull();
+            File.GetUnixFileMode(Log).Should().Be(Octal("640"));
+        }
+
+        [DllImport("libc", EntryPoint = "setxattr", SetLastError = true)]
+        private static extern int SetAttribute(string path, string name, byte[] value, UIntPtr size, int flags);
 
         private static byte[] Entry(ushort tag, ushort permissions, uint id = uint.MaxValue) =>
             BitConverter.GetBytes(tag).Concat(BitConverter.GetBytes(permissions)).Concat(BitConverter.GetBytes(id)).ToArray();
