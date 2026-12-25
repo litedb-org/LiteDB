@@ -1,5 +1,17 @@
 # Release notes
 
+## Shared mode excludes processes with different named mutexes on Unix
+
+.NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and
+containers with a private `/tmp` never shared them, so two Shared processes could
+hold "the" database mutex at once. Shared connections on Unix now also take an
+exclusive flock on a new `<database>-lock` file with every mutex acquisition.
+The empty file is persistent (LiteDB never deletes it, like `-readers`); give every
+participating account read access to it, and delete it together with the database
+only after every participant has closed. A read-only account in a directory it
+cannot write needs the file to exist already: pre-create it (empty, readable by every
+participating account) or grant create rights; the refusal says so. See [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
+
 ## Unix: the log has the rights of the data file
 
 The log, the sort file and the replacement that a rebuild writes were created with
@@ -13,18 +25,6 @@ defect. File formats are unchanged.
 Only new files are touched. Correct a log that is already there, and backups of
 earlier rebuilds, once: `chmod 600 test-log.db test-backup*.db`. After you change the
 rights of a data file, change those of its log too.
-
-## Shared mode excludes processes with different named mutexes on Unix
-
-.NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and
-containers with a private `/tmp` never shared them, so two Shared processes could
-hold "the" database mutex at once. Shared connections on Unix now also take an
-exclusive flock on a new `<database>-lock` file with every mutex acquisition.
-The empty file is persistent (LiteDB never deletes it, like `-readers`); give every
-participating account read access to it, and delete it together with the database
-only after every participant has closed. A read-only account in a directory it
-cannot write needs the file to exist already: pre-create it (empty, readable by every
-participating account) or grant create rights; the refusal says so. See [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
 
 ## Shared mapped reads
 
