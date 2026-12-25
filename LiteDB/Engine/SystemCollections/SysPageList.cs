@@ -30,6 +30,9 @@ namespace LiteDB.Engine
 
             _collections = _header.GetCollections().ToDictionary(x => x.Value, x => x.Key);
 
+            // As in $dump, a page that the file does not have gives no rows
+            if (pageID != null && (uint)pageID.AsInt32 > _header.LastPageID) yield break;
+
             var result = pageID != null ?
                 this.GetList((uint)pageID.AsInt32, null, transaction, snapshot) :
                 this.GetAllList(transaction, snapshot);
@@ -83,9 +86,12 @@ namespace LiteDB.Engine
             if (pageID == uint.MaxValue) yield break;
 
             var page = snapshot.GetPage<BasePage>(pageID);
+            var visited = new HashSet<uint>();
 
             while (page != null)
             {
+                if (!visited.Add(page.PageID)) ENSURE(false, "Detected loop in the page list of page {0}", pageID);
+
                 _collections.TryGetValue(page.ColID, out var collection);
 
                 yield return new BsonDocument

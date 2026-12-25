@@ -58,6 +58,34 @@ namespace LiteDB.Engine
         /// </summary>
         public void Open()
         {
+            this.OpenStreams();
+
+            // Each part repairs what it can by itself: a damaged list of collections must not cost the documents
+            this.Load(this.LoadPragmas);
+            this.Load(this.LoadDataPages);
+            if (!_checksums.Enabled || _dataChecksums.Mixed) this.Load(this.CorrectOwners);
+            this.Load(this.LoadCollections);
+            this.Load(this.LoadIndexes);
+        }
+
+        private void Load(Action part)
+        {
+            try
+            {
+                part();
+            }
+            catch (Exception ex)
+            {
+                this.HandleError(ex, new PageInfo());
+            }
+        }
+
+        /// <summary>
+        /// Without the checksum settings or the log map nothing can be read correctly: a failure stops the rebuild,
+        /// which then leaves the original files in place instead of installing an empty database.
+        /// </summary>
+        private void OpenStreams()
+        {
             try
             {
                 var dataFactory = _settings.CreateDataFactory();
@@ -81,20 +109,11 @@ namespace LiteDB.Engine
                     }
                     else this.LoadIndexMap();
                 }
-
-                this.LoadPragmas();
-
-                this.LoadDataPages();
-
-                if (!_checksums.Enabled || _dataChecksums.Mixed) this.CorrectOwners();
-
-                this.LoadCollections();
-
-                this.LoadIndexes();
             }
             catch (Exception ex)
             {
-                this.HandleError(ex, new PageInfo());
+                this.Report(ex, new PageInfo());
+                throw;
             }
         }
 
@@ -148,8 +167,10 @@ namespace LiteDB.Engine
         /// </summary>
         private void LoadDataPages()
         {
-            var header = this.ReadPage(0, out var pageInfo).GetValue();
-            var lastPageID = header.Buffer.ReadUInt32(HeaderPage.P_LAST_PAGE_ID); //TOFO: tentar não usar esse valor como referencia (varrer tudo)
+            var header = this.ReadPage(0, out var pageInfo);
+
+            // LoadPragmas reported a header that cannot be read
+            var lastPageID = header.Ok ? header.Value.Buffer.ReadUInt32(HeaderPage.P_LAST_PAGE_ID) : 0; //TOFO: tentar não usar esse valor como referencia (varrer tudo)
 
             if (lastPageID > _maxPageID)
             {
@@ -226,11 +247,29 @@ namespace LiteDB.Engine
         /// </summary>
         private void LoadCollections()
         {
-            var header = this.ReadPage(0, out var pageInfo).GetValue();
+            var header = this.ReadPage(0, out var pageInfo);
 
-            var area = header.Buffer.Slice(HeaderPage.P_COLLECTIONS, HeaderPage.COLLECTIONS_SIZE);
+            if (header.Ok) this.LoadCollectionList(header.Value.Buffer.Slice(HeaderPage.P_COLLECTIONS, HeaderPage.COLLECTIONS_SIZE), pageInfo);
 
-            using (var r = new BufferReader(new[] { area }, false) { AllowZeroLengthDocument = true })
+            // for each collection loaded by datapages, check if exists in _collections
+            foreach (var colID in _collectionsDataPages.Keys)
+            {
+                if (_collections.ContainsValue(colID)) continue;
+
+                var name = "col_" + colID;
+
+                // The list can hold a collection of this name: its documents must not get mixed with these
+                while (_collections.Keys.Any(x => x.Equals(name, StringComparison.OrdinalIgnoreCase))) name += "_";
+
+                _collections[name] = colID;
+
+                this.HandleError($"The name of collection page {colID} is lost, its documents are in '{name}'", new PageInfo { PageID = colID, ColID = colID });
+            }
+        }
+
+        private void LoadCollectionList(BufferSlice area, PageInfo pageInfo)
+        {
+            using (var r = new BufferReader(new[] { area }, false) { AllowZeroLengthDocument = HeaderPage.IsUnusedCollectionList(area) })
             {
                 var result = r.ReadDocument();
 
@@ -243,102 +282,29 @@ namespace LiteDB.Engine
                     // collections.value = collection PageID
                     var colID = collections[key];
 
-                    if (colID.IsNumber == false)
+                    if (colID.IsInt32 == false)
                     {
-                        this.HandleError($"ColID expect a number but get {colID}", pageInfo);
+                        this.HandleError($"ColID of collection '{key}' expect an Int32 but get {colID}", pageInfo);
                     }
                     else if (!IsCollectionName(key))
                     {
                         // its documents follow under the name of their collection page
                         this.HandleError($"Invalid collection name '{key}'", pageInfo);
                     }
+                    else if (_collections.FirstOrDefault(x => x.Value == (uint)colID.AsInt32).Key is string other)
+                    {
+                        // One of the two numbers is damaged. The documents must not be imported twice
+                        this.HandleError($"Collections '{other}' and '{key}' have the same collection page {(uint)colID.AsInt32}: its documents are in '{other}'", pageInfo);
+                    }
                     else
                     {
-                        _collections[key] = (uint)collections[key].AsInt32;
+                        _collections[key] = (uint)colID.AsInt32;
                     }
                 }
 
                 if (result.Fail)
                 {
                     this.HandleError(result.Exception, pageInfo);
-                }
-            }
-
-            // for each collection loaded by datapages, check if exists in _collections
-            foreach(var collection in _collectionsDataPages)
-            {
-                if (!_collections.ContainsValue(collection.Key))
-                {
-                    _collections["col_" + collection.Key] = collection.Key;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Load all indexes for all collections
-        /// </summary>
-        private void LoadIndexes()
-        {
-            foreach (var collection in _collections)
-            {
-                var result = this.ReadPage(collection.Value, out var pageInfo);
-
-                if (result.Fail)
-                {
-                    this.HandleError(result.Exception, pageInfo);
-                    continue;
-                }
-
-                try
-                {
-                    var page = result.Value;
-                    var collectionPage = new CollectionPage(page.Buffer);
-
-                    foreach (var index in collectionPage.GetCollectionIndexes())
-                    {
-                        if (index.Name == "_id") continue;
-
-                        try
-                        {
-                            ValidateIndex(index);
-                        }
-                        catch (LiteException ex)
-                        {
-                            this.HandleError(StorageDamage.Report(ex, $"Index '{index.Name}' of collection '{collection.Key}', which is not rebuilt,"), pageInfo);
-                            continue;
-                        }
-
-                        var vector = index.IndexType == 1 ? collectionPage.GetVectorIndexMetadata(index.Name) : null;
-                        if (index.IndexType == 1 && vector == null)
-                        {
-                            // Never rebuild a vector index as an ordinary one.
-                            this.HandleError($"Vector index '{index.Name}' has no vector metadata and is not rebuilt.", pageInfo);
-                            continue;
-                        }
-
-                        var info = new IndexInfo
-                        {
-                            Collection = collection.Key,
-                            Name = index.Name,
-                            Expression = index.Expression,
-                            Unique = index.Unique,
-                            IndexType = index.IndexType,
-                            VectorMetadata = vector
-                        };
-
-                        if (_indexes.TryGetValue(collection.Key, out var indexInfos))
-                        {
-                            indexInfos.Add(info);
-                        }
-                        else
-                        {
-                            _indexes[collection.Key] = new List<IndexInfo> { info };
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    this.HandleError(ex, pageInfo);
                 }
             }
         }
@@ -361,7 +327,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Read page from data/log stream (checks in logIndexMap file/position). Capture any exception here, but don't call HandleError
         /// </summary>
-        private Result<BasePage> ReadPage(uint pageID, out PageInfo pageInfo)
+        private Result<BasePage> ReadPage(uint pageID, out PageInfo pageInfo, bool anyPageID = false)
         {
             pageInfo = new PageInfo { PageID = pageID };
 
@@ -401,7 +367,7 @@ namespace LiteDB.Engine
                 pageInfo.ColID = page.ColID;
 
                 // The position and the signature identify the header; without it no page can be found
-                ENSURE(page.PageID == pageID || pageID == 0, "Expect read pageID: {0} but header contains pageID: {1}", pageID, page.PageID);
+                ENSURE(page.PageID == pageID || pageID == 0 || anyPageID, "Expect read pageID: {0} but header contains pageID: {1}", pageID, page.PageID);
 
                 return page;
             }
@@ -412,10 +378,18 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Handle any error avoiding throw exceptions during process. If exception must stop process (ioexceptions), throw exception
+        /// Handle any error avoiding throw exceptions during process. If exception must stop process (everything that
+        /// says nothing about the stored bytes: I/O, access rights, memory), throw exception
         /// Add errors to log and continue reading data file
         /// </summary>
         private void HandleError(Exception ex, PageInfo pageInfo)
+        {
+            this.Report(ex, pageInfo);
+
+            if (!StorageDamage.IsDamage(ex)) ExceptionDispatchInfo.Capture(ex).Throw();
+        }
+
+        private void Report(Exception ex, PageInfo pageInfo)
         {
             var collection = _collections.FirstOrDefault(x => x.Value == pageInfo.ColID).Key;
 
@@ -429,17 +403,9 @@ namespace LiteDB.Engine
                 Message = ex.Message,
                 Exception = ex,
             });
-
-            if (ex is IOException)
-            {
-                // Código de erros HResult do IOException
-                // https://learn.microsoft.com/pt-br/windows/win32/debug/system-error-codes--0-499-
-
-                ExceptionDispatchInfo.Capture(ex).Throw();
-            }
         }
 
-        private void HandleError(string message, PageInfo pageInfo) => this.HandleError(new Exception(message), pageInfo);
+        private void HandleError(string message, PageInfo pageInfo) => this.Report(new Exception(message), pageInfo);
 
         protected virtual void Dispose(bool disposing)
         {

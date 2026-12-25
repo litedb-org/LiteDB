@@ -138,7 +138,8 @@ namespace LiteDB.Engine
         {
             get
             {
-                if (_indexes.TryGetValue("_id", out var index)) return index;
+                // Every release creates it with this expression
+                if (_indexes.TryGetValue("_id", out var index) && index.Unique && index.Expression == "$._id") return index;
 
                 throw LiteException.InvalidDatafileState($"collection page {this.PageID} has no primary key index");
             }
@@ -170,6 +171,8 @@ namespace LiteDB.Engine
         /// </summary>
         public CollectionIndex[] GetCollectionIndexesSlots()
         {
+            ENSURE(_indexes.Count > 0, "collection page {0} has no index", this.PageID);
+
             var indexes = new CollectionIndex[_indexes.Max(x => x.Value.Slot) + 1];
 
             foreach (var index in _indexes.Values)

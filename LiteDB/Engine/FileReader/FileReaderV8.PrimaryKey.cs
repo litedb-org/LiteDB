@@ -85,7 +85,8 @@ namespace LiteDB.Engine
 
             if (result.Fail)
             {
-                if (result.Exception is IOException) this.HandleError(result.Exception, pageInfo);
+                // LoadIndexes reports a damaged collection page
+                if (!StorageDamage.IsDamage(result.Exception)) this.HandleError(result.Exception, pageInfo);
                 return pages;
             }
 
@@ -97,7 +98,7 @@ namespace LiteDB.Engine
                     pages.Add(index.Tail.PageID);
                 }
             }
-            catch (LiteException)
+            catch (Exception ex) when (StorageDamage.IsDamage(ex))
             {
                 // LoadIndexes reports a damaged collection page
             }
@@ -113,7 +114,7 @@ namespace LiteDB.Engine
             {
                 return this.ReadDocument("", colID, result.GetValue().Buffer, address, ref pageInfo, out var extend)["_id"] == id && !extend;
             }
-            catch (Exception ex) when (!(ex is IOException))
+            catch (Exception ex) when (StorageDamage.IsDamage(ex))
             {
                 return false;
             }
@@ -124,13 +125,21 @@ namespace LiteDB.Engine
         /// them is damaged it passes whole documents without an error. The primary key still lists every document with
         /// its address: read what the scan did not reach, and report what cannot be read.
         /// </summary>
-        private IEnumerable<BsonDocument> GetMissedDocuments(string collection, uint colID, HashSet<PageAddress> visited, HashSet<BsonValue> uniqueIDs)
+        private IEnumerable<BsonDocument> GetMissedDocuments(string collection, uint colID, HashSet<PageAddress> visited, HashSet<PageAddress> lost, HashSet<BsonValue> uniqueIDs)
         {
             if (!_collectionsIndexPages.TryGetValue(colID, out var indexPages)) yield break;
 
             foreach (var entry in indexPages.SelectMany(this.ReadPrimaryKeys))
             {
-                if (visited.Contains(entry.Value) || uniqueIDs.Contains(entry.Key)) continue;
+                if (uniqueIDs.Contains(entry.Key)) continue;
+
+                if (visited.Contains(entry.Value))
+                {
+                    // The scan could tell only the address of what it could not read
+                    if (lost.Contains(entry.Value)) this.HandleError($"Document {entry.Key} at {entry.Value} is lost", new PageInfo { PageID = entry.Value.PageID, PageType = PageType.Data, ColID = colID });
+
+                    continue;
+                }
 
                 visited.Add(entry.Value);
 
@@ -181,7 +190,8 @@ namespace LiteDB.Engine
 
         private BsonDocument ReadMissedDocument(string collection, uint colID, BsonValue id, PageAddress address)
         {
-            var result = this.ReadPage(address.PageID, out var pageInfo);
+            // The key tells what the page must hold, whatever page ID it stores
+            var result = this.ReadPage(address.PageID, out var pageInfo, true);
 
             if (result.Ok && result.Value.PageType == PageType.Data && this.GetOwner(result.Value) != colID)
             {
@@ -205,7 +215,7 @@ namespace LiteDB.Engine
 
                 return doc;
             }
-            catch (Exception ex) when (!(ex is IOException))
+            catch (Exception ex) when (StorageDamage.IsDamage(ex))
             {
                 this.HandleError(new LiteException(LiteException.INVALID_DATAFILE_STATE, ex,
                     "Document {0} at {1} is lost: {2}", id, address, ex.Message), pageInfo);

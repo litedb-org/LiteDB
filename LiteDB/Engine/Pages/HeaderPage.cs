@@ -161,7 +161,7 @@ namespace LiteDB.Engine
             // create new buffer area to store BsonDocument collections
             var area = _buffer.Slice(P_COLLECTIONS, COLLECTIONS_SIZE);
 
-            using (var r = new BufferReader(new[] { area }, false) { AllowZeroLengthDocument = true })
+            using (var r = new BufferReader(new[] { area }, false) { AllowZeroLengthDocument = IsUnusedCollectionList(area) })
             {
                 var collections = this.ReadCollections(r);
                 lock (this.PublicationLock) _collections = collections;
@@ -171,6 +171,11 @@ namespace LiteDB.Engine
 
             return creationTime;
         }
+
+        /// <summary>
+        /// The list is all zero until the first collection is created. A zero length before other bytes hides collections.
+        /// </summary>
+        internal static bool IsUnusedCollectionList(BufferSlice area) => area[0] == 0 && area.All(0);
 
         /// <summary>
         /// Exception.Data key on header damage that a rebuild repairs: the collation, or an empty string when it is the
@@ -197,10 +202,23 @@ namespace LiteDB.Engine
             }
         }
 
-        private LiteException RecoverableDamage(LiteException damage)
+        private LiteException RecoverableDamage(LiteException damage) => RecoverableDamage(damage, this.Pragmas.Collation);
+
+        internal static LiteException RecoverableDamage(LiteException damage, Collation collation)
         {
-            damage.Data[CollationDataKey] = this.Pragmas.Collation.ToString();
+            damage.Data[CollationDataKey] = collation?.ToString() ?? string.Empty;
             return damage;
+        }
+
+        /// <summary>
+        /// The first byte of an encrypted file is 1, and so is the one of a header with a damaged page ID.
+        /// </summary>
+        internal static void EnsureNotEncrypted(BufferSlice header)
+        {
+            if (header[0] == 1 && string.CompareOrdinal(header.ReadString(P_HEADER_INFO, HEADER_INFO.Length), HEADER_INFO) != 0)
+            {
+                throw new LiteException(LiteException.INVALID_PASSWORD, "This data file is encrypted and needs a password to open");
+            }
         }
 
         public override PageBuffer UpdateBuffer()

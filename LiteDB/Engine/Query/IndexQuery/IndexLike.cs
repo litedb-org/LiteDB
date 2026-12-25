@@ -143,7 +143,7 @@ namespace LiteDB.Engine
         /// </summary>
         private static IndexNode FindLast(IndexService indexer, CollectionIndex index, Func<BsonValue, bool> match)
         {
-            var node = indexer.GetNode(index.Head);
+            var node = indexer.GetEdge(index, Query.Ascending);
             var counter = 0ul;
 
             for (int level = MAX_LEVEL_LENGTH - 1; level >= 0; level--)

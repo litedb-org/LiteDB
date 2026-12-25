@@ -113,6 +113,20 @@ namespace LiteDB.Engine
                     // rebuild all content from reader into new engine
                     engine.RebuildContent(reader);
 
+                    var pragmas = reader.GetPragmas();
+                    var limit = pragmas[Pragmas.LIMIT_SIZE].AsInt64;
+
+                    if (limit < engine.AllocatedSize)
+                    {
+                        // The same documents can need more pages than before, and the limit itself can be damaged
+                        options.Errors.Add(new FileReaderError
+                        {
+                            PageID = 0,
+                            Message = $"LIMIT_SIZE {limit} is raised to the size of the rebuilt file",
+                            Exception = new LiteException(LiteException.FILE_SIZE_EXCEEDED, "LIMIT_SIZE {0} is less than the size of the rebuilt file", limit)
+                        });
+                    }
+
                     // insert error report
                     if (options.IncludeErrorReport && options.Errors.Count > 0)
                     {
@@ -122,11 +136,9 @@ namespace LiteDB.Engine
                     }
 
                     // update pragmas
-                    var pragmas = reader.GetPragmas();
-
                     engine.Pragma(Pragmas.CHECKPOINT, pragmas[Pragmas.CHECKPOINT]);
                     engine.Pragma(Pragmas.TIMEOUT, pragmas[Pragmas.TIMEOUT]);
-                    engine.Pragma(Pragmas.LIMIT_SIZE, pragmas[Pragmas.LIMIT_SIZE]);
+                    engine.Pragma(Pragmas.LIMIT_SIZE, Math.Max(limit, engine.AllocatedSize));
                     engine.Pragma(Pragmas.UTC_DATE, pragmas[Pragmas.UTC_DATE]);
                     engine.Pragma(Pragmas.USER_VERSION, pragmas[Pragmas.USER_VERSION]);
 

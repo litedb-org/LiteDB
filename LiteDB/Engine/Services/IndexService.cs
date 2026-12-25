@@ -138,7 +138,7 @@ namespace LiteDB.Engine
             var node = indexPage.InsertIndexNode(index.Slot, insertLevels, key, dataBlock, bytesLength);
 
             // now, let's link my index node on right place
-            var leftNode = this.GetLinkedNode(index.Head);
+            var leftNode = this.GetEdge(index, Query.Ascending);
             var counter = 0ul;
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
@@ -379,8 +379,8 @@ namespace LiteDB.Engine
             }
 
             // removing head/tail index nodes
-            var headPage = this.GetLinkedNode(index.Head).Page;
-            var tailPage = this.GetLinkedNode(index.Tail).Page;
+            var headPage = this.GetEdge(index, Query.Ascending).Page;
+            var tailPage = this.GetEdge(index, Query.Descending).Page;
             headPage.DeleteIndexNode(index.Head.Index);
             tailPage.DeleteIndexNode(index.Tail.Index);
 
@@ -400,7 +400,7 @@ namespace LiteDB.Engine
         /// </summary>
         public IEnumerable<IndexNode> FindAll(CollectionIndex index, int order, Func<BsonValue, bool> match = null)
         {
-            var cur = order == Query.Ascending ? this.GetLinkedNode(index.Head) : this.GetLinkedNode(index.Tail);
+            var cur = this.GetEdge(index, order);
             var next = cur.GetNextPrev(0, order);
             var counter = 0ul;
 
@@ -447,7 +447,7 @@ namespace LiteDB.Engine
         /// </summary>
         public IndexNode Find(CollectionIndex index, BsonValue value, bool sibling, int order, bool skipEqual = false)
         {
-            var leftNode = order == Query.Ascending ? this.GetLinkedNode(index.Head) : this.GetLinkedNode(index.Tail);
+            var leftNode = this.GetEdge(index, order);
             var counter = 0ul;
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 

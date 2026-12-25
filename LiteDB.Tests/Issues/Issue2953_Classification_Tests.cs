@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FluentAssertions;
@@ -36,15 +37,19 @@ namespace LiteDB.Tests.Issues
             File.Exists(Issue2953_Tests.BackupName(file.Filename)).Should().BeFalse();
         }
 
-        [Fact]
-        public void A_failing_read_is_an_IO_error_and_does_not_mark_the_file()
+        [Theory]
+        [InlineData(typeof(IOException))]
+        [InlineData(typeof(NotSupportedException))]
+        [InlineData(typeof(ArgumentException))]
+        [InlineData(typeof(InvalidDataException))]
+        public void A_failing_read_keeps_its_error_and_does_not_mark_the_file(Type type)
         {
             var source = new DamagedLegacyFile();
             var reported = 0;
             // Every read of the file fails once, one per open
             for (var failure = 1; ; failure++)
             {
-                var stream = new FailingStream(source.Bytes, failure);
+                var stream = new FailingStream(source.Bytes, failure, type);
                 var error = Record.Exception(() =>
                 {
                     using var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, LogStream = new MemoryStream(), AutoRebuild = true }));
@@ -78,7 +83,10 @@ namespace LiteDB.Tests.Issues
                 var damaged = (byte[])bytes.Clone();
                 damaged[i] ^= 0x80;
                 var error = Record.Exception(() => BsonSerializer.Deserialize(damaged));
-                (error?.Message ?? "").Should().NotContain("data block", "no data file is involved");
+                if (error == null) continue;
+
+                error.Message.Should().NotContain("data block", "no data file is involved");
+                error.Data.Contains(HeaderPage.CollationDataKey).Should().BeFalse();
             }
         }
 
@@ -111,6 +119,112 @@ namespace LiteDB.Tests.Issues
 
             File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
             File.Exists(Issue2953_Tests.BackupName(file.Filename)).Should().BeFalse();
+        }
+
+        [Theory]
+        [InlineData("insert")]
+        [InlineData("update")]
+        [InlineData("upsert")]
+        public void Damage_or_an_IO_error_in_the_documents_of_the_caller_only_rolls_back(string operation)
+        {
+            var damaged = new DamagedLegacyFile();
+            damaged.RowBytes(23).Write(-1, DataBlock.P_BUFFER);
+            using var sourceFile = new TempFile();
+            using var file = new TempFile();
+            damaged.Save(sourceFile.Filename, null);
+            new DamagedLegacyFile().Save(file.Filename, null);
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct))
+            {
+                var rows = db.GetCollection(DamagedLegacyFile.Rows);
+
+                using (var sourceDb = Issue2953_Tests.Open(sourceFile.Filename, null, ConnectionType.Direct, readOnly: true))
+                {
+                    var documents = sourceDb.GetCollection(DamagedLegacyFile.Rows).FindAll().Select(x => x.With("name", x["name"].AsString + "x"));
+                    if (operation == "insert") documents = documents.Select(x => x.With("_id", x["_id"].AsInt32 + 1000));
+                    Issue2953_Tests.AssertDamage(Record.Exception(() => Write(rows, documents)));
+                }
+
+                Record.Exception(() => Write(rows, Failing())).Should().BeOfType<IOException>().Which.Message.Should().Be(FailingStream.Message);
+
+                rows.FindAll().OrderBy(x => x["_id"].AsInt32).Select(x => x.ToString())
+                    .Should().Equal(Enumerable.Range(1, DamagedLegacyFile.RowCount).Select(x => DamagedLegacyFile.Row(x).ToString()));
+                rows.Insert(DamagedLegacyFile.Row(500));
+            }
+
+            File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+
+            void Write(ILiteCollection<BsonDocument> rows, IEnumerable<BsonDocument> documents)
+            {
+                if (operation == "insert") rows.Insert(documents);
+                else if (operation == "update") rows.Update(documents);
+                else rows.Upsert(documents);
+            }
+
+            IEnumerable<BsonDocument> Failing()
+            {
+                yield return DamagedLegacyFile.Row(operation == "insert" ? 2000 : 1).With("name", "changed");
+                throw new IOException(FailingStream.Message);
+            }
+        }
+
+        [Fact]
+        public void Damage_that_an_operation_reads_from_its_own_database_still_marks_the_file()
+        {
+            var source = new DamagedLegacyFile();
+            source.RowBytes(23).Write(-1, DataBlock.P_BUFFER);
+            using var file = new TempFile();
+            source.Save(file.Filename, null);
+
+            // The indexes are up to date, so the open reads no document
+            Issue2953_Tests.AssertDamage(Record.Exception(() =>
+            {
+                using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+                db.GetCollection("copy").Insert(db.GetCollection(DamagedLegacyFile.Rows).FindAll());
+            }));
+
+            File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().NotBe(0);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Pages_that_no_transaction_wrote_are_not_damage(bool blank)
+        {
+            var source = new DamagedLegacyFile();
+            var last = source.PageCount - 1;
+            // The process ended after the header counted them
+            source.Header.Write(last + 3, HeaderPage.P_LAST_PAGE_ID);
+            using var file = new TempFile();
+            source.Save(file.Filename, null);
+            if (blank)
+            {
+                using var stream = new FileStream(file.Filename, FileMode.Open);
+                stream.SetLength(stream.Length + 2 * PAGE_SIZE);
+            }
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true))
+            {
+                db.Execute("SELECT $ FROM $dump").ToArray().Count(x => x["pageID"].AsInt32 > 0).Should().BeGreaterOrEqualTo((int)last);
+                db.Execute($"SELECT $ FROM $dump({last + 3})").ToArray().Should().BeEmpty();
+                db.Execute("SELECT $ FROM $page_list").ToArray().Should().NotBeEmpty();
+                db.Execute("SELECT $ FROM $page_list(100000)").ToArray().Should().BeEmpty();
+                db.Execute("SELECT $ FROM $page_list(-5)").ToArray().Should().BeEmpty();
+                db.GetCollection(DamagedLegacyFile.Rows).Count().Should().Be(DamagedLegacyFile.RowCount);
+            }
+
+            File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+            File.Exists(Issue2953_Tests.BackupName(file.Filename)).Should().BeFalse();
+        }
+
+        [Fact]
+        public void A_timeout_that_no_lock_accepts_is_refused_before_it_is_stored()
+        {
+            using var db = new LiteDatabase(new MemoryStream());
+
+            Record.Exception(() => db.Timeout = TimeSpan.FromDays(100)).Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(0);
+            db.Timeout = TimeSpan.FromDays(20);
+            db.GetCollection("a").Insert(new BsonDocument());
         }
 
         [Fact]
@@ -148,15 +262,17 @@ namespace LiteDB.Tests.Issues
         {
             internal const string Message = "the disk does not answer";
             private readonly int _failure;
+            private readonly Type _type;
             private int _reads;
 
             internal bool Failed { get; private set; }
 
-            internal FailingStream(byte[] bytes, int failure)
+            internal FailingStream(byte[] bytes, int failure, Type type)
             {
                 this.Write(bytes, 0, bytes.Length);
                 this.Position = 0;
                 _failure = failure;
+                _type = type;
             }
 
             public override int Read(byte[] buffer, int offset, int count)
@@ -164,7 +280,7 @@ namespace LiteDB.Tests.Issues
                 if (++_reads == _failure)
                 {
                     this.Failed = true;
-                    throw new IOException(Message);
+                    throw (Exception)Activator.CreateInstance(_type, Message);
                 }
 
                 return base.Read(buffer, offset, count);

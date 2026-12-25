@@ -35,6 +35,12 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>No version of this page exists: it is blank or missing in the data file and not in the log.</summary>
+        internal bool IsUnwrittenPage(uint pageID) =>
+            !_transPages.DirtyPages.ContainsKey(pageID) &&
+            _walIndex.GetPageIndex(pageID, _readVersion, out _) == long.MaxValue &&
+            _disk.IsBlankDataPage(pageID);
+
         /// <summary>
         /// Move a page of a dropped collection to the deleted pages of this transaction. A page can be reclaimed only
         /// once, so a circular page list ends here.

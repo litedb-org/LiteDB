@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using LiteDB.Engine;
 using LiteDB.Tests.Engine;
@@ -13,8 +14,18 @@ namespace LiteDB.Tests.Issues
     internal static class Issue2953_Damages
     {
         private const int Victim = 23;
+        private const int BigRow = 10; // has a second data block
         private static readonly int[] Nothing = Array.Empty<int>();
         private static readonly int[] TheRow = { Victim };
+
+        // A read-only open scans without the index order, and uses neither the free space nor these fields
+        internal static readonly string[] HarmlessToRead =
+        {
+            "index key: invalid text", "index key: invalid text in a secondary index", "index node: slot without index",
+            "document's index nodes: loop", "document's index nodes: data page", "secondary index link: data page",
+            "index page: type", "index page: page ID", "index page: other collection", "index page: no collection",
+            "index page: page format", "collection page: index expression", "collection page: end of a secondary index"
+        };
 
         internal static readonly Dictionary<string, Func<DamagedLegacyFile, int[]>> All = new Dictionary<string, Func<DamagedLegacyFile, int[]>>
         {
@@ -75,7 +86,28 @@ namespace LiteDB.Tests.Issues
             ["document: invalid decimal"] = f => Document(f, "price", (row, at) => row.Write(-1, at + 6 + 12)),
             ["document: size"] = f => Document(f, "_id", (row, at) => row.Write(int.MaxValue, DataBlock.P_BUFFER)),
             ["document: next block is an index page"] = f =>
-                Document(f, "_id", (row, at) => row.Write(f.Node(Rows, "_id", Victim).Position, DataBlock.P_NEXT_BLOCK)),
+            {
+                // The document ends before this link
+                f.RowBytes(Victim).Write(f.Node(Rows, "_id", Victim).Position, DataBlock.P_NEXT_BLOCK);
+                return Nothing;
+            },
+            ["second block: page type"] = f => SecondBlock(f, page => page[BasePage.P_PAGE_TYPE] = (byte)PageType.Index),
+            ["second block: page ID"] = f => SecondBlock(f, page => page.Write(7777u, BasePage.P_PAGE_ID)),
+            ["second block: no collection"] = f => SecondBlock(f, page => page.Write(888_888u, BasePage.P_COL_ID)),
+            ["second block: item count"] = f => SecondBlock(f, page => page[BasePage.P_ITEMS_COUNT] = 0),
+            ["second block: extend flag"] = f =>
+            {
+                f.Segment(f.Blocks(f.RowAddress(BigRow)).ElementAt(1))[DataBlock.P_EXTEND] = 0;
+                return Nothing;
+            },
+            ["second block: link to another document"] = f =>
+            {
+                // That block is intact and in use, so the text of this document must not come from it
+                f.RowBytes(BigRow).Write(f.Blocks(f.RowAddress(BigRow + 10)).ElementAt(1), DataBlock.P_NEXT_BLOCK);
+                f.Segment(f.Blocks(f.RowAddress(BigRow + 10)).ElementAt(1))[DataBlock.P_EXTEND] = 0;
+                f.Segment(f.Blocks(f.RowAddress(BigRow + 10)).ElementAt(1)).Write(300, DataBlock.P_BUFFER);
+                return new[] { BigRow, BigRow + 10 };
+            },
             ["document: slot past the page"] = f =>
             {
                 var address = f.RowAddress(Victim);
@@ -84,10 +116,12 @@ namespace LiteDB.Tests.Issues
             },
 
             // pages
-            ["data page: type"] = f => Page(f, PageType.Data, page => page[BasePage.P_PAGE_TYPE] = (byte)PageType.Index),
-            ["data page: unknown type"] = f => Page(f, PageType.Data, page => page[BasePage.P_PAGE_TYPE] = 99),
-            ["data page: page ID"] = f => Page(f, PageType.Data, page => page.Write(7777u, BasePage.P_PAGE_ID)),
-            ["data page: collection"] = f => Page(f, PageType.Data, page => page.Write(f.CollectionPageID(DamagedLegacyFile.Others), BasePage.P_COL_ID)),
+            ["data page: type"] = f => DataPage(f, page => page[BasePage.P_PAGE_TYPE] = (byte)PageType.Index),
+            ["data page: unknown type"] = f => DataPage(f, page => page[BasePage.P_PAGE_TYPE] = 99),
+            ["data page: page ID"] = f => DataPage(f, page => page.Write(7777u, BasePage.P_PAGE_ID)),
+            ["data page: collection"] = f => DataPage(f, page => page.Write(f.CollectionPageID(DamagedLegacyFile.Others), BasePage.P_COL_ID)),
+            ["data page: item count"] = f => DataPage(f, page => page[BasePage.P_ITEMS_COUNT] = 0),
+            ["data page: highest slot"] = f => DataPage(f, page => page[BasePage.P_HIGHEST_INDEX] = 0),
             ["index page: type"] = f => IndexPage(f, page => page[BasePage.P_PAGE_TYPE] = (byte)PageType.Data),
             ["index page: page ID"] = f => IndexPage(f, page => page.Write(7777u, BasePage.P_PAGE_ID)),
             ["index page: other collection"] = f => IndexPage(f, page => page.Write(f.CollectionPageID(DamagedLegacyFile.Others), BasePage.P_COL_ID)),
@@ -98,6 +132,15 @@ namespace LiteDB.Tests.Issues
             ["collection page: index name"] = f => Collection(f, "name", (page, at) => page[at] = 0xFF),
             ["collection page: index expression"] = f => Collection(f, "UPPER", (page, at) => page[at] = (byte)'('),
             ["collection page: no primary key"] = f => Collection(f, "_id", (page, at) => page[at] = (byte)'x'),
+
+            ["collection page: no index"] = f =>
+            {
+                f.Page(f.CollectionPageID(Rows))[96] = 0;
+                return Nothing;
+            },
+            ["collection page: start of the primary key"] = f => IndexEnd(f, "_id", index => index.Head),
+            ["collection page: end of the primary key"] = f => IndexEnd(f, "_id", index => index.Tail),
+            ["collection page: end of a secondary index"] = f => IndexEnd(f, "name", index => index.Tail),
 
             // the file header
             ["header: page type"] = f => Header(f, header => header[BasePage.P_PAGE_TYPE] = (byte)PageType.Data),
@@ -111,6 +154,15 @@ namespace LiteDB.Tests.Issues
             },
             ["header: collection list"] = f => Header(f, header => header[HeaderPage.P_COLLECTIONS + 4] = 0x77),
             ["header: collection list length"] = f => Header(f, header => header.Write(-1, HeaderPage.P_COLLECTIONS)),
+            ["header: collection list without length"] = f => Header(f, header => header.Write(0, HeaderPage.P_COLLECTIONS)),
+            ["header: collection list with an Int64"] = f => Header(f, header => header[HeaderPage.P_COLLECTIONS + 4] = 0x12),
+            ["header: collection list with a Double"] = f => Header(f, header => header[HeaderPage.P_COLLECTIONS + 4] = 0x01),
+            ["header: timeout"] = f => Header(f, header => header.Write(-1, EnginePragmas.P_TIMEOUT)),
+            ["header: timeout past every lock"] = f => Header(f, header => header.Write(int.MaxValue, EnginePragmas.P_TIMEOUT)),
+            ["header: size limit"] = f => Header(f, header => header.Write(5L, EnginePragmas.P_LIMIT_SIZE)),
+            ["header: negative size limit"] = f => Header(f, header => header.Write(-5L, EnginePragmas.P_LIMIT_SIZE)),
+            ["header: two kinds of sort options"] = f => Header(f, header =>
+                header.Write((int)(CompareOptions.Ordinal | CompareOptions.IgnoreCase), EnginePragmas.P_COLLATION_SORT)),
             ["header: collection page"] = f => Header(f, header => header.Write(9_999_999,
                 HeaderPage.P_COLLECTIONS + DamagedLegacyFile.Find(header.Slice(HeaderPage.P_COLLECTIONS, 200), Rows) + Rows.Length + 1)),
             ["header: sort options"] = f => Header(f, header => header.Write(0x00400000, EnginePragmas.P_COLLATION_SORT)),
@@ -137,12 +189,30 @@ namespace LiteDB.Tests.Issues
             return TheRow;
         }
 
-        private static int[] Page(DamagedLegacyFile file, PageType type, Action<BufferSlice> damage)
+        private static int[] DataPage(DamagedLegacyFile file, Action<BufferSlice> damage)
         {
-            var pageID = file.RowAddress(Victim).PageID;
-            var lost = file.RowsOnPage(pageID);
-            damage(file.Page(pageID));
-            return lost;
+            // The primary key still leads to every document
+            damage(file.Page(file.RowAddress(Victim).PageID));
+            return Nothing;
+        }
+
+        private static int[] SecondBlock(DamagedLegacyFile file, Action<BufferSlice> damage)
+        {
+            damage(file.Page(file.Blocks(file.RowAddress(BigRow)).ElementAt(1).PageID));
+            return Nothing;
+        }
+
+        private static int[] IndexEnd(DamagedLegacyFile file, string name, Func<CollectionIndex, PageAddress> end)
+        {
+            // Its address in the collection page becomes the one of a node inside of the index
+            var page = file.Page(file.CollectionPageID(Rows));
+            var address = end(file.Collection(Rows).GetCollectionIndex(name));
+            var node = file.Nodes(Rows, name).ElementAt(30).Position;
+            var position = DamagedLegacyFile.Find(page, name);
+            while (page.ReadPageAddress(position) != address) position++;
+            page.Write(node, position);
+            if (end(file.Collection(Rows).GetCollectionIndex(name)) != node) throw new InvalidOperationException("wrong field");
+            return Nothing;
         }
 
         private static int[] IndexPage(DamagedLegacyFile file, Action<BufferSlice> damage)

@@ -14,6 +14,23 @@ namespace LiteDB.Engine
             return node;
         }
 
+        /// <summary>
+        /// Get the node before the first key in this order. A damaged address can lead to another node of the index, and
+        /// a scan from there silently leaves out all keys before it.
+        /// </summary>
+        internal IndexNode GetEdge(CollectionIndex index, int order)
+        {
+            var ascending = order == Query.Ascending;
+            var node = this.GetLinkedNode(ascending ? index.Head : index.Tail);
+
+            if (node.Slot != index.Slot || !(ascending ? node.Key.IsMinValue : node.Key.IsMaxValue))
+            {
+                ENSURE(false, "index '{0}' starts at node {1}, which is not one of its ends", index.Name, node.Position);
+            }
+
+            return node;
+        }
+
         /// <summary>Get the index that owns this node.</summary>
         internal static CollectionIndex GetOwner(CollectionIndex[] slots, IndexNode node)
         {

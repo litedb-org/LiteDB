@@ -47,7 +47,8 @@ namespace LiteDB.Tests.Issues
 
             // Reading never changes the file
             var error = Record.Exception(() => ReadEverything(file.Filename, password, connection, readOnly: true));
-            if (error != null) AssertDamage(error);
+            if (Issue2953_Damages.HarmlessToRead.Contains(damage)) error.Should().BeNull();
+            else AssertDamage(error);
             File.ReadAllBytes(file.Filename).Should().Equal(bytes);
 
             // A writable open is refused, twice with the same error, and leaves at most the mark
@@ -66,14 +67,15 @@ namespace LiteDB.Tests.Issues
                 var rows = db.GetCollection(collection).FindAll().ToDictionary(x => x["_id"].AsInt32);
                 var missing = expected.Where(x => !rows.ContainsKey(x["_id"])).Select(x => x["_id"].AsInt32).ToArray();
 
-                missing.Should().BeSubsetOf(lost, "every other document can be read");
+                missing.Should().Equal(lost, "every other document can be read");
                 foreach (var row in expected.Where(x => rows.ContainsKey(x["_id"])))
                 {
-                    if (!lost.Contains(row["_id"].AsInt32)) rows[row["_id"]].ToString().Should().Be(row.ToString());
+                    rows[row["_id"]].ToString().Should().Be(row.ToString());
                 }
-                if (missing.Length != 0)
+                var reports = db.GetCollection("_rebuild_errors").FindAll().Select(x => x["message"].AsString).ToArray();
+                foreach (var id in lost)
                 {
-                    db.GetCollection("_rebuild_errors").Count().Should().BeGreaterThan(0, "a lost document must be reported");
+                    reports.Should().Contain(x => x.StartsWith($"Document {id} at "), "a lost document must be reported");
                 }
 
                 db.GetCollection(others).FindAll().OrderBy(x => x["value"].AsInt32)

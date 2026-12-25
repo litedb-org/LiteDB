@@ -1,4 +1,5 @@
 using System;
+using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
@@ -21,7 +22,8 @@ namespace LiteDB.Engine
                 {
                     _header.FreeEmptyPageList = uint.MaxValue;
                 }
-                else if (free.PageType == PageType.Empty && !_header.Allocations.IsReserved(free.PageID))
+                else if (free.PageType == PageType.Empty && free.GetType() == typeof(BasePage) &&
+                    !_transPages.DirtyPages.ContainsKey(free.PageID) && !_header.Allocations.IsReserved(free.PageID))
                 {
                     // Consume one verified page at a time. This keeps a valid
                     // prefix reusable without scanning the whole list on open.
@@ -29,12 +31,14 @@ namespace LiteDB.Engine
                     free.NextPageID = uint.MaxValue;
                     pageID = free.PageID;
                     buffer = free.Buffer;
+                    // Some releases left the old content on a deleted page
+                    buffer.Clear(PAGE_HEADER_SIZE, PAGE_SIZE - PAGE_HEADER_SIZE);
                     // The new page owns the buffer now; a circular list must not find the empty view again.
                     _localPages.Remove(pageID);
                 }
                 else
                 {
-                    // Legacy databases can point the tail at a live page.
+                    // Legacy databases can point the tail at a live page, which this transaction can have emptied.
                     // Drop only the invalid suffix; never reuse that page.
                     _header.FreeEmptyPageList = uint.MaxValue;
                     this.ForgetUntypedPage(free);

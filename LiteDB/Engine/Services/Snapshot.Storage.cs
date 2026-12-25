@@ -16,7 +16,7 @@ namespace LiteDB.Engine
         private SchemaCatalog LoadSchemas()
         {
             try { return SchemaCatalog.Load(_collectionPage, id => GetPage<SchemaPage>(id)); }
-            catch (Exception ex) when (ex is InvalidDataException || ex is LiteException || ex is IOException || ex is ArgumentException || ex is InvalidCastException)
+            catch (Exception ex) when (ex is InvalidDataException || ex is LiteException || ex is EndOfStreamException || ex is ArgumentException || ex is InvalidCastException)
             {
                 throw new LiteException(LiteException.CORRUPT_DOCUMENT, ex,
                     "Corrupt schema catalog for collection '{0}', schema root {1}; document address unavailable: {2}",

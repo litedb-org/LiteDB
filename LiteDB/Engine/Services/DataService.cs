@@ -162,7 +162,7 @@ namespace LiteDB.Engine
 
                     lastBlock.SetNextBlock(PageAddress.Empty);
 
-                    this.DeleteBlocks(nextBlockAddress, false);
+                    this.DeleteBlocks(nextBlockAddress, false, extends);
                 }
             }
 
@@ -186,7 +186,7 @@ namespace LiteDB.Engine
 
             while (address != PageAddress.Empty)
             {
-                ENSURE(counter++ < maxItemsCount, "Detected loop in data Read({0})", address);
+                if (counter++ >= maxItemsCount) ENSURE(false, "Detected loop in data Read({0})", address);
 
                 var dataPage = _snapshot.GetPage<DataPage>(address.PageID);
 
@@ -213,7 +213,7 @@ namespace LiteDB.Engine
 
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
-            ENSURE(counter++ < maxItemsCount, "Detected loop in data Read({0})", address);
+            if (counter++ >= maxItemsCount) ENSURE(false, "Detected loop in data Read({0})", address);
 
             var dataPage = _snapshot.GetPage<DataPage>(address.PageID);
             var block = dataPage.GetBlock(address.Index);
@@ -228,7 +228,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Delete all datablock that contains a document (can use multiples data blocks)
         /// </summary>
-        public void Delete(PageAddress blockAddress) => this.DeleteBlocks(blockAddress, true);
+        public void Delete(PageAddress blockAddress) => this.DeleteBlocks(blockAddress, true, null);
 
         /// <summary>
         /// A damaged link can lead into another document: only its first block has no extend flag
@@ -238,7 +238,10 @@ namespace LiteDB.Engine
             if (block.Extend == isFirst) ENSURE(false, "data block {0} is {1} block of a document", block.Position, isFirst ? "not the first" : "the first");
         }
 
-        private void DeleteBlocks(PageAddress blockAddress, bool isFirst)
+        /// <summary>
+        /// Delete a chain, or the rest of one whose <paramref name="kept"/> blocks were just written with new content.
+        /// </summary>
+        private void DeleteBlocks(PageAddress blockAddress, bool isFirst, HashSet<PageAddress> kept)
         {
             var counter = 0ul;
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
@@ -246,7 +249,8 @@ namespace LiteDB.Engine
             // delete all document blocks
             while(blockAddress != PageAddress.Empty)
             {
-                ENSURE(counter++ < maxItemsCount, "Detected loop in data Delete({0})", blockAddress);
+                if (counter++ >= maxItemsCount) ENSURE(false, "Detected loop in data Delete({0})", blockAddress);
+                if (kept != null && kept.Contains(blockAddress)) ENSURE(false, "data block {0} is linked twice in one document", blockAddress);
 
                 var page = _snapshot.GetPage<DataPage>(blockAddress.PageID);
                 var block = page.GetBlock(blockAddress.Index);

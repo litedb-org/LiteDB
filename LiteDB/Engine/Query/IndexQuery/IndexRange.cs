@@ -71,7 +71,7 @@ namespace LiteDB.Engine
             {
                 // last node before all keys equal to start, or the head/tail
                 var before = indexer.Find(index, start, true, -this.Order, skipEqual: true) ??
-                    indexer.GetNode(this.Order == Query.Ascending ? index.Head : index.Tail);
+                    indexer.GetEdge(index, this.Order);
 
                 next = before.GetNextPrev(0, this.Order);
             }
@@ -128,8 +128,8 @@ namespace LiteDB.Engine
 
             // find first indexNode (or get from head/tail if Min/Max value)
             var first = 
-                start.Type == BsonType.MinValue ? indexer.GetNode(index.Head) :
-                start.Type == BsonType.MaxValue ? indexer.GetNode(index.Tail) :
+                start.Type == BsonType.MinValue ? indexer.GetEdge(index, Query.Ascending) :
+                start.Type == BsonType.MaxValue ? indexer.GetEdge(index, Query.Descending) :
                 indexer.Find(index, start, true, this.Order, skipEqual: !startEquals);
 
             var node = first;

@@ -177,6 +177,8 @@ namespace LiteDB.Engine
         {
             LOG(ex.Message, "ERROR");
 
+            if (CallerItems.Failed(ex) && !this.Stopped) return true;
+
             if (ex is IOException ||
                 (ex is LiteException lex && !lex.PreserveStorageOnRefusal &&
                     (lex.ErrorCode == LiteException.INVALID_DATAFILE_STATE || lex.ErrorCode == LiteException.CHECKSUM_MISMATCH)))

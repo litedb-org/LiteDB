@@ -15,6 +15,7 @@ namespace LiteDB.Engine
             var colID = _collections[collection];
             var uniqueIDs = new HashSet<BsonValue>();
             var visited = new HashSet<PageAddress>();
+            var lost = new HashSet<PageAddress>();
 
             if (!_collectionsDataPages.TryGetValue(colID, out var dataPages)) dataPages = new List<uint>();
 
@@ -63,6 +64,7 @@ namespace LiteDB.Engine
                     catch (Exception ex)
                     {
                         visited.Add(address);
+                        lost.Add(address);
                         this.HandleError(ex, pageInfo);
                         doc = null;
                     }
@@ -74,7 +76,7 @@ namespace LiteDB.Engine
                 }
             }
 
-            foreach (var doc in this.GetMissedDocuments(collection, colID, visited, uniqueIDs))
+            foreach (var doc in this.GetMissedDocuments(collection, colID, visited, lost, uniqueIDs))
             {
                 yield return doc;
             }
@@ -98,6 +100,7 @@ namespace LiteDB.Engine
 
                 var visited = new HashSet<PageAddress> { address };
                 Exception damagedLink = null;
+                var damagedPage = pageInfo;
 
                 try
                 {
@@ -105,27 +108,27 @@ namespace LiteDB.Engine
                     {
                         if (!visited.Add(nextBlock) || mem.Length > MAX_DOCUMENT_SIZE) throw new InvalidDataException("Document block cycle/size limit.");
                         // read next page block
-                        var nextPage = this.ReadPage(nextBlock.PageID, out pageInfo).GetValue();
-
-                        // make page validations
-                        ENSURE(nextPage.PageType == PageType.Data, "Invalid PageType (excepted Data, get {0})", nextPage.PageType);
-                        ENSURE(this.GetOwner(nextPage) == colID, "Invalid ColID in this page (expected {0}, get {1})", colID, nextPage.ColID);
-                        ENSURE(nextPage.ItemsCount > 0, "Page with no items count");
-
+                        var nextPage = this.ReadPage(nextBlock.PageID, out var nextInfo, true).GetValue();
                         var current = nextBlock;
 
                         data = ReadBlock(nextPage.Buffer, current, out var isExtend, out nextBlock);
 
-                        ENSURE(isExtend, "Next datablock always be an extend. Invalid data block {0}", current);
+                        var damage = this.CheckContinuation(nextPage, current, colID, isExtend, data);
+
+                        if (damage != null && damagedLink == null)
+                        {
+                            damagedLink = damage;
+                            damagedPage = nextInfo;
+                        }
 
                         // write data on memorystream
                         mem.Write(data.Array, data.Offset, data.Count);
                     }
                 }
-                catch (Exception ex) when (!(ex is IOException))
+                catch (Exception ex) when (StorageDamage.IsDamage(ex))
                 {
                     // The document can end before the damaged link
-                    damagedLink = ex;
+                    damagedLink ??= ex;
                 }
 
                 // read all data array in bson document
@@ -135,6 +138,8 @@ namespace LiteDB.Engine
 
                     if (damagedLink != null)
                     {
+                        pageInfo = damagedPage;
+
                         if (result.Fail) ExceptionDispatchInfo.Capture(damagedLink).Throw();
 
                         this.HandleError(damagedLink, pageInfo);
@@ -143,6 +148,50 @@ namespace LiteDB.Engine
                     return result.GetValue();
                 }
             }
+        }
+
+        /// <summary>
+        /// A continuation block is used although one field around it is damaged, as long as the others tell that it belongs
+        /// to this document. Returns that damage, or null for an intact block, and throws when the block can be another one.
+        /// </summary>
+        private Exception CheckContinuation(BasePage page, PageAddress address, uint colID, bool isExtend, BufferSlice data)
+        {
+            var damages = new List<string>();
+
+            if (page.PageID != address.PageID) damages.Add($"stores page ID {page.PageID}");
+            if (page.PageType != PageType.Data) damages.Add($"is a {page.PageType} page");
+            if (page.ItemsCount == 0) damages.Add("counts no items");
+
+            var owner = this.GetOwner(page);
+
+            if (owner != colID)
+            {
+                // The page of another collection holds the documents of that one
+                ENSURE(!_collections.ContainsValue(owner), "Invalid ColID in this page (expected {0}, get {1})", colID, owner);
+                damages.Add($"belongs to collection page {owner}");
+            }
+
+            if (!isExtend)
+            {
+                // Without the flag it can be the first block of another document
+                ENSURE(!IsDocumentStart(data), "Next datablock always be an extend. Invalid data block {0}", address);
+                damages.Add($"has no extend flag at {address}");
+            }
+
+            if (damages.Count == 0) return null;
+
+            ENSURE(damages.Count == 1, "Data block {0} is not a block of this document: its page {1}", address, string.Join(", ", damages));
+
+            return new LiteException(LiteException.INVALID_DATAFILE_STATE, $"Page {address.PageID} {damages[0]}, but it holds a block of a document");
+        }
+
+        private static bool IsDocumentStart(BufferSlice data)
+        {
+            if (data.Count < 5) return false;
+
+            var length = data.ReadInt32(0);
+
+            return length == CompactDocumentWriter.Magic || (length >= 5 && length <= MAX_DOCUMENT_SIZE);
         }
 
         private static BufferSlice ReadBlock(BufferSlice page, PageAddress address, out bool extend, out PageAddress nextBlock)

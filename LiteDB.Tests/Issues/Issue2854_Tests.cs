@@ -77,6 +77,170 @@ namespace LiteDB.Tests.Issues
             }
         }
 
+        /// <summary>
+        /// The new text ends with one of the blocks, and the damaged link of that block leads back into the document.
+        /// </summary>
+        [Theory]
+        [InlineData(2, 2, 1)]
+        [InlineData(3, 1, 1)]
+        [InlineData(3, 2, 1)]
+        [InlineData(3, 3, 1)]
+        [InlineData(3, 3, 2)]
+        [InlineData(4, 2, 1)]
+        [InlineData(4, 3, 2)]
+        public void Updating_a_document_never_frees_a_block_that_it_just_wrote(int blocks, int newBlocks, int target)
+        {
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            var source = new DamagedLegacyFile();
+            var full = DataService.MAX_DATA_BYTES_PER_PAGE;
+            source.Save(file.Filename, null);
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct)) db.GetCollection("chain").Insert(Sized(blocks * full, 'a'));
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct))
+            {
+                var error = Bounded(() => db.GetCollection("chain").Update(Sized(newBlocks * full, 'b')));
+                error.Should().BeNull("the healthy chain can shrink to any length");
+                db.GetCollection("chain").Update(Sized(blocks * full, 'a')).Should().BeTrue();
+            }
+
+            DamageStoredChain(file.Filename, blocks, target);
+
+            Issue2953_Tests.AssertDamage(Bounded(() =>
+            {
+                using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+                db.GetCollection("chain").Update(Sized(newBlocks * full, 'b'));
+            }));
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true))
+            {
+                db.GetCollection("chain").FindById(1).ToString().Should().Be(Sized(blocks * full, 'a').ToString());
+                AssertOriginalDocuments(db);
+            }
+        }
+
+        /// <summary>A document of exactly this many bytes.</summary>
+        private static BsonDocument Sized(int length, char text)
+        {
+            var document = new BsonDocument { ["_id"] = 1, ["p"] = "" };
+            document["p"] = new string(text, length - document.GetBytesCount(true));
+            document.GetBytesCount(true).Should().Be(length);
+            return document;
+        }
+
+        /// <summary>Let the last block of the only document in "chain" lead to the block with this number.</summary>
+        private static void DamageStoredChain(string filename, int blocks, int target)
+        {
+            var bytes = File.ReadAllBytes(filename);
+            var header = new HeaderPage(new PageBuffer(bytes.Take(PAGE_SIZE).ToArray(), 0, 0));
+            var colID = header.GetCollectionPageID("chain");
+            var pages = Enumerable.Range(1, bytes.Length / PAGE_SIZE - 1).Select(x => new BufferSlice(bytes, x * PAGE_SIZE, PAGE_SIZE))
+                .Where(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Data && x.ReadUInt32(BasePage.P_COL_ID) == colID && x[BasePage.P_ITEMS_COUNT] != 0).ToArray();
+            pages.Length.Should().Be(blocks);
+            BufferSlice Block(BufferSlice page) => page.Slice(page.ReadUInt16(BasePage.CalcPositionAddr(0)), page.ReadUInt16(BasePage.CalcLengthAddr(0)));
+
+            var chain = new System.Collections.Generic.List<BufferSlice> { pages.Single(x => !Block(x).ReadBool(DataBlock.P_EXTEND)) };
+            while (chain.Count < blocks)
+            {
+                var next = Block(chain.Last()).ReadPageAddress(DataBlock.P_NEXT_BLOCK);
+                chain.Add(pages.Single(x => x.ReadUInt32(BasePage.P_PAGE_ID) == next.PageID));
+            }
+
+            var last = chain.Last();
+            Block(last).Write(new PageAddress(chain[target].ReadUInt32(BasePage.P_PAGE_ID), 0), DataBlock.P_NEXT_BLOCK);
+            if (last[BasePage.P_PAGE_FORMAT] != PageChecksum.Legacy) PageChecksum.Write(last);
+            File.WriteAllBytes(filename, bytes);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void A_segment_that_reaches_into_its_neighbour_never_clears_it(bool delete)
+        {
+            var source = new DamagedLegacyFile();
+            var address = source.RowAddress(3);
+            var page = source.Page(address.PageID);
+            var length = page.ReadUInt16(BasePage.CalcLengthAddr(address.Index));
+            page.Write((ushort)(length + 200), BasePage.CalcLengthAddr(address.Index));
+
+            VerifyRefusedAndRebuilt(source, null, ConnectionType.Direct, db =>
+            {
+                if (delete) db.GetCollection(Rows).Delete(3);
+                else db.GetCollection(Rows).Update(new BsonDocument { ["_id"] = 3, ["name"] = "short" });
+            });
+        }
+
+        [Fact]
+        public void Empty_pages_that_kept_their_old_content_are_reused()
+        {
+            var source = new DamagedLegacyFile();
+            for (var next = source.Header.ReadUInt32(HeaderPage.P_FREE_EMPTY_PAGE_ID); next != uint.MaxValue; next = source.Page(next).ReadUInt32(BasePage.P_NEXT_PAGE_ID))
+            {
+                for (var i = PAGE_HEADER_SIZE; i < PAGE_SIZE; i++) source.Page(next)[i] = 0x55;
+            }
+
+            VerifyAccepted(source);
+        }
+
+        [Fact]
+        public void The_free_list_never_gives_a_page_that_the_same_transaction_emptied()
+        {
+            var source = new DamagedLegacyFile();
+            source.Header.Write(source.RowAddress(3).PageID, HeaderPage.P_FREE_EMPTY_PAGE_ID);
+            using var file = new TempFile();
+            source.Save(file.Filename, null);
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct))
+            {
+                Bounded(() =>
+                {
+                    db.BeginTrans();
+                    db.GetCollection(Rows).DeleteMany("_id > 0").Should().Be(DamagedLegacyFile.RowCount);
+                    db.GetCollection(Rows).Insert(Enumerable.Range(1, DamagedLegacyFile.RowCount).Select(DamagedLegacyFile.Row));
+                    db.Commit();
+                }).Should().BeNull();
+            }
+
+            VerifyDocuments(file.Filename);
+        }
+
+        [Fact]
+        public void Listing_a_circular_page_list_reports_damage()
+        {
+            var source = new DamagedLegacyFile();
+            var page = source.Pages(Rows, PageType.Data).First();
+            source.Page(page).Write(page, BasePage.P_NEXT_PAGE_ID);
+
+            VerifyRefusedAndRebuilt(source, null, ConnectionType.Direct, db => db.Execute($"SELECT $ FROM $page_list({page})").ToArray());
+        }
+
+        [Theory]
+        [InlineData(5, 0)] // no levels
+        [InlineData(5, 9)] // more levels than a node has
+        [InlineData(6, 200)] // more neighbours than a level has
+        [InlineData(170, 255)] // vector past the node
+        public void A_damaged_vector_node_is_reported(int position, byte value)
+        {
+            var buffer = new PageBuffer(new byte[PAGE_SIZE], 0, 0) { ShareCounter = BUFFER_WRITABLE };
+            var page = new VectorIndexPage(buffer, 1) { ColID = 2 };
+            var length = VectorIndexNode.GetLength(3, out _);
+            page.InsertNode(new PageAddress(9, 0), new float[] { 1, 2, 3 }, length, 1, PageAddress.Empty);
+            page.GetNode(0).ReadVector().Should().Equal(1, 2, 3);
+            page.GetNode(0).GetNeighbors(0).Should().BeEmpty();
+
+            buffer[PAGE_HEADER_SIZE + position] = value;
+
+            var error = Record.Exception(() => page.GetNode(0).GetNeighbors(0));
+            buffer.ShareCounter = 0; // a buffer must not be collected while it is in use
+            Issue2953_Tests.AssertDamage(error);
+        }
+
+        private static void VerifyDocuments(string filename)
+        {
+            using var db = Issue2953_Tests.Open(filename, null, ConnectionType.Direct);
+            AssertOriginalDocuments(db);
+        }
+
         [Fact]
         public void Changing_a_document_never_frees_a_block_of_another_one()
         {

@@ -419,6 +419,7 @@ namespace LiteDB.Engine
             ENSURE(this.IsValidLen(position, length), "invalid segment length");
 
             ENSURE(this.ItemsCount > 0 && length <= this.UsedBytes, "page counters do not cover the deleted segment");
+            this.EnsureSeparateSegments();
 
             // clear both position/length
             _buffer.Write((ushort)0, positionAddr);
@@ -491,6 +492,7 @@ namespace LiteDB.Engine
             ENSURE(this.IsValidLen(position, length), "invalid segment length");
 
             ENSURE(this.ItemsCount > 0 && length <= this.UsedBytes, "page counters do not cover the updated segment");
+            this.EnsureSeparateSegments();
 
             // check if deleted segment are at end of page
             var isLastSegment = (position + length == this.NextFreePosition);
@@ -649,9 +651,13 @@ namespace LiteDB.Engine
         /// </summary>
         private byte GetFreeIndex()
         {
-            // check for all slot area to get first empty slot [safe for byte loop]
-            for (byte index = _startIndex; index <= this.HighestIndex; index++)
+            // an empty page has no slot area
+            if (this.HighestIndex == byte.MaxValue) return 0;
+
+            // check for all slot area to get first empty slot
+            for (int i = _startIndex; i <= this.HighestIndex; i++)
             {
+                var index = (byte)i;
                 var positionAddr = CalcPositionAddr(index);
                 var position = _buffer.ReadUInt16(positionAddr);
 
@@ -663,6 +669,8 @@ namespace LiteDB.Engine
                     return index;
                 }
             }
+
+            ENSURE(this.HighestIndex < byte.MaxValue - 1, "page has no free slot");
 
             return (byte)(this.HighestIndex + 1);
         }
