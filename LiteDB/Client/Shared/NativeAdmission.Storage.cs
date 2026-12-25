@@ -108,34 +108,34 @@ namespace LiteDB.Client.Shared
 
         /// <summary>
         /// The opt-in (Admission=unsafe-shared-storage) on storage that cannot hold native admission. Called
-        /// with <see cref="Gate"/> held. A Shared open returns null and keeps the legacy protocol; a Direct open
-        /// gets an unlocked entry, so facades of this process still share one host.
+        /// with <see cref="Gate"/> held. Both opens get an unlocked entry: Direct facades of this process still share
+        /// one host, and Direct and Shared still exclude each other in it. Shared keeps the legacy protocol.
         /// </summary>
         private static NativeAdmission OpenUnqualified(EngineSettings settings, bool shared, UnqualifiedStorageException storage)
         {
             var reason = UnsafeSharedStorage + ": " + storage.Volume + ", " + storage.Reason;
             if (!settings.RebuildCandidate) AdmissionDiagnostics.UnsafeStorage(settings.Filename, storage.Volume.ClassName, storage.Volume.FileSystem, storage.Reason);
             settings.NativeAdmissionOff = reason;
-            return shared ? null : OpenUnlocked(settings, reason);
+            return OpenUnlocked(settings, reason, shared);
         }
 
-        /// <summary>A Direct open on a platform without the native lock ABI: an unlocked entry, no native call.</summary>
-        internal static NativeAdmission OpenPlatformUnlocked(EngineSettings settings, string reason)
+        /// <summary>An open on a platform without the native lock ABI: an unlocked entry, no native call.</summary>
+        internal static NativeAdmission OpenPlatformUnlocked(EngineSettings settings, string reason, bool shared = false)
         {
-            lock (Gate) return OpenUnlocked(settings, reason);
+            lock (Gate) return OpenUnlocked(settings, reason, shared);
         }
 
-        private static NativeAdmission OpenUnlocked(EngineSettings settings, string reason)
+        private static NativeAdmission OpenUnlocked(EngineSettings settings, string reason, bool shared)
         {
             var key = PathKey(settings.Filename);
             if (Entries.TryGetValue(key, out var entry))
             {
-                if (entry.Shared || entry.File != null) throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.");
+                if (entry.Shared != shared || entry.File != null) throw RefusedByThisProcess(new LocalConflictException(Alias));
                 if (entry.Faulted) throw new IOException("Native replacement failed. Close all local connections before reopening.");
                 entry.References++;
                 return new NativeAdmission(entry);
             }
-            entry = new Entry { Key = key, Path = settings.Filename, OffReason = reason, References = 1 };
+            entry = new Entry { Key = key, Path = settings.Filename, OffReason = reason, Shared = shared, References = 1 };
             Entries.Add(key, entry);
             return new NativeAdmission(entry);
         }

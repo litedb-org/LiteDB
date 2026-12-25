@@ -53,7 +53,7 @@ namespace LiteDB
 #endif
             // Storage without native admission is refused unless opted in (D-23). There, and on platforms
             // without native locks, OpenShared refuses an explicit one-file request and falls back to legacy
-            // (null admission) for the default selection.
+            // (an unlocked admission) for the default selection.
             return NativeAdmission.OpenShared(_settings);
         }
 

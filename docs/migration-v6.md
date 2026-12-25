@@ -185,7 +185,8 @@ clients, VMs or mount views. To keep the 5.0.21 behaviour, add
 `Admission=unsafe-shared-storage` to the connection string
 (`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`). The file then
 opens without native admission. Direct connections of one process that use the
-same path still share one engine, but nothing stops another process, host or VM
+same path still share one engine, and Direct and Shared connections of one process
+still refuse each other, but nothing stops another process, host or VM
 from writing the same file, so keep one writer. A warning is written once per
 file with `Trace.TraceWarning` and as event 1 of the `LiteDB.Admission` event
 source ([where it appears](storage-support.md#the-opt-in)). Shared one-file and

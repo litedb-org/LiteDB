@@ -153,7 +153,9 @@ than one process, host or VM writes the file:
   path share one engine (the Direct process host), one transaction monitor and
   one commit group, so they cannot corrupt each other. Two spellings of one
   file (a case variant on a case-insensitive share, two mounts of one export)
-  are two engines, as in LiteDB 5.
+  are two engines, as in LiteDB 5. Direct and Shared connections to one path refuse
+  each other, whichever opens first, as they do on local storage. The same holds
+  on platforms without native lock support.
 - **Across processes, hosts and VMs**, nothing keeps a second writer out beyond
   the runtime's best-effort file-sharing locks (Windows share modes; a shared
   `flock` on Linux and macOS, which does not exclude another writer). Two

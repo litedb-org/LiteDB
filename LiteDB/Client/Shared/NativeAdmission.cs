@@ -78,8 +78,8 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>Takes native admission. Storage that cannot hold it refuses before creating a file, unless the
-        /// settings opt in (Admission=unsafe-shared-storage) and <paramref name="allowUnqualified"/>: then a Direct
-        /// open gets an unlocked entry (process host only) and a Shared open null (legacy protocol), with
+        /// settings opt in (Admission=unsafe-shared-storage) and <paramref name="allowUnqualified"/>: then the open
+        /// gets an unlocked entry, which only this process knows (<see cref="Unlocked"/>), with
         /// <see cref="EngineSettings.NativeAdmissionOff"/> set (D-23).</summary>
         internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true,
             bool readOnlyFallback = false, bool allowUnqualified = false)
