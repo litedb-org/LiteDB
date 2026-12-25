@@ -1,0 +1,57 @@
+# Temporary: fault tests of the v6 stack on hosted runners. Only for this branch, never to be merged.
+name: Fault lab (temporary)
+on:
+  push:
+    branches: ['claude/project-thread-wfnpfb']
+permissions:
+  contents: read
+concurrency:
+  group: fault-lab-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  BUDGET: 40
+  FILES: kill killmix killrebuild compressed second interrupt alias longpath readonly special
+  LOCKS: selftest hold bytelock mapped scanner scannerlog
+  VOLUMES: full fullops detach snapshot volkill
+jobs:
+  lab:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, frameworks: 'net10.0 net481' }
+          - { os: macos-15, frameworks: 'net10.0' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: |
+          for f in ${{ matrix.frameworks }}; do dotnet build tools/FaultLab -c Release -f $f -p:GitVersionEnabled=false -o lab-$f 2>&1 | grep -E "error|Elapsed"; done
+          dotnet build tools/FaultLabProbe -c Release -p:TestingEnabled=true -p:GitVersionEnabled=false -o lab-probe 2>&1 | grep -E "error|Elapsed"
+          mkdir -p out
+      - name: Known bugs
+        run: tools/FaultLabProbe/run.sh lab-probe/FaultLabProbe.dll pw > out/probe.txt 2>&1 || true
+        timeout-minutes: 15
+      - name: Faults
+        if: always()
+        run: |
+          for f in ${{ matrix.frameworks }}; do
+            exe=lab-$f/FaultLab; [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
+            for g in FILES LOCKS VOLUMES; do
+              ( for s in ${!g}; do $exe run $s $BUDGET; done > out/$f-$g.txt 2>&1 ) &
+            done
+            wait
+          done
+      - name: Results
+        if: always()
+        run: grep -h . out/*.txt | cut -c1-600
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'fault-lab-${{ matrix.os }}', path: out }
