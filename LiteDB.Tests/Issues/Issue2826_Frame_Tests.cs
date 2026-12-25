@@ -156,6 +156,72 @@ namespace LiteDB.Tests.Issues
             }
         }
 
+        /// <summary>Every bit of every length on real collection and data pages</summary>
+        [Fact]
+        public void Wrong_length_of_a_name_or_a_document_is_repaired()
+        {
+            var image = new V7Image(false);
+            var missed = new List<string>();
+
+            void Check(uint page, int offset, int size)
+            {
+                for (var bit = 0; bit < size * 8; bit++)
+                {
+                    var damaged = (byte[])image[page].Clone();
+                    damaged[offset + bit / 8] ^= (byte)(1 << (bit % 8));
+
+                    var repair = PageRepairV7.Find(damaged, image.PageCount);
+                    if (repair != null && repair.Items < 0) repair.Apply(damaged);
+                    if (damaged.SequenceEqual(image[page]) == false) missed.Add($"bit {bit} at {page}+{offset}: {repair?.Message}");
+                }
+            }
+
+            foreach (var name in Corpus.Collections)
+            {
+                foreach (var index in image.Indexes(name)) Check(image.CollectionPage(name), index.NameOffset - 4, 4);
+                foreach (var block in image.Documents(name).Values.Where(x => x.Extend == V7Image.None)) Check(block.Page, block.DataOffset - 2, 2);
+            }
+
+            missed.Should().BeEmpty();
+        }
+
+        [Fact]
+        public void Wrong_link_in_the_last_entry_of_a_page_is_no_wrong_length()
+        {
+            var image = new V7Image(false);
+
+            foreach (var index in Corpus.Collections.SelectMany(x => image.Indexes(x)))
+            {
+                var node = image.Nodes(index.HeadPage).Last();
+
+                for (var offset = node.DataBlockOffset; offset < node.NextOffset(node.Levels - 1) + 6; offset++)
+                {
+                    foreach (var value in new byte[] { 0, 1, 5, 200 })
+                    {
+                        var damaged = (byte[])image[index.HeadPage].Clone();
+                        damaged[offset] = value;
+                        PageRepairV7.Find(damaged, image.PageCount)?.Message.Should().BeNull("page {0}, offset {1} = {2}", index.HeadPage, offset, value);
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void Lost_entries_are_no_wrong_count()
+        {
+            var image = new V7Image(false);
+
+            foreach (var index in Corpus.Collections.SelectMany(x => image.Indexes(x)))
+            {
+                var nodes = image.Nodes(index.HeadPage);
+                var damaged = (byte[])image[index.HeadPage].Clone();
+                var first = nodes[nodes.Count - 4].Offset;
+                Array.Clear(damaged, first, damaged.Length - first);
+
+                PageRepairV7.Find(damaged, image.PageCount).Items.Should().Be(nodes.Count - 4);
+            }
+        }
+
         [Theory]
         [InlineData(0)]
         [InlineData(2)]
