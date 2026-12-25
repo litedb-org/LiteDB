@@ -266,12 +266,6 @@ namespace LiteDB.Engine
             {
                 this.CheckpointAfterCommit(state, changed);
             }
-            // The commit is saved. A close that began meanwhile takes the files from this checkpoint and
-            // does its own: only a failure of an engine that is still open can matter to the caller.
-            catch (Exception ex) when (state.ClosedByDispose)
-            {
-                LOG($"checkpoint after a commit ended by a close: {ex.Message}", "CHECKPOINT");
-            }
             catch (Exception ex)
             {
                 // An error here would say that nothing was saved, and a retry would save it twice (#2821).
@@ -282,9 +276,14 @@ namespace LiteDB.Engine
                     if (context != null) context.Outcome = LiteTransactionState.Indeterminate;
                     throw;
                 }
-                Reachability.Sometimes("maintenance:commit-saved-checkpoint-failed");
-                LOG($"checkpoint after a commit failed: {ex.Message}", "CHECKPOINT");
-                SharedDiagnostics.CheckpointFailed(_settings.Filename, ex);
+                // A close that began meanwhile takes the files from this checkpoint and does its own.
+                if (state.ClosedByDispose) LOG($"checkpoint after a commit ended by a close: {ex.Message}", "CHECKPOINT");
+                else
+                {
+                    Reachability.Sometimes("maintenance:commit-saved-checkpoint-failed");
+                    LOG($"checkpoint after a commit failed: {ex.Message}", "CHECKPOINT");
+                    SharedDiagnostics.CheckpointFailed(_settings.Filename, ex);
+                }
                 UninterruptedLock.HandBack(ex);
             }
         }

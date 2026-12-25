@@ -372,6 +372,8 @@
       "targets": [
         "LiteDB.Tests/Issues/Issue2821SavedCommit_Tests.cs#Direct_insert_succeeds_and_the_next_call_reports_the_failed_checkpoint"
       ],
+      "gate": "advisory",
+      "gateReason": "The listed tests fail the checkpoint after the commit on every run; no smoke fuzz target injects a failure into an automatic checkpoint.",
       "reason": "The automatic checkpoint after a saved commit failed; the call reports the commit as saved and raises AutomaticCheckpointFailed (#2821)."
     },
     {

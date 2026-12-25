@@ -105,13 +105,27 @@ namespace LiteDB.Client.Shared
 
         /// <summary>
         /// The directory's POSIX access ACL when a new entry below it would not inherit one: Linux, an
-        /// extended access ACL (a plain mode has none) and no default ACL. Null otherwise. Empty when an ACL
-        /// exists but changed while it was read: nothing is copied, and the group bits are still a mask.
+        /// extended access ACL (a plain mode has none) and no default ACL. Null otherwise. Empty when there
+        /// may be an ACL that could not be read: nothing is copied, and the group bits may still be a mask.
         /// </summary>
-        private static byte[] AccessAclToCopy(SafeFileHandle directory) =>
-            ReadAttribute(directory, DefaultAcl) == null ? ReadAttribute(directory, AccessAcl) : null;
+        private static byte[] AccessAclToCopy(SafeFileHandle directory)
+        {
+            var inherited = ReadAttribute(directory, DefaultAcl);
+            if (inherited == null) return ReadAttribute(directory, AccessAcl);
+            return inherited.Length == 0 ? inherited : null;
+        }
 
-        /// <summary>The POSIX access ACL of an open file (Linux); null when it only has mode bits.</summary>
+        /// <summary>Whether new files in the directory get a default ACL from it (Linux), or may get one.</summary>
+        internal static bool HandsDownAcl(string directory)
+        {
+            using var handle = Open(string.IsNullOrEmpty(directory) ? "." : directory);
+            return handle.IsInvalid || ReadAttribute(handle, DefaultAcl) != null;
+        }
+
+        /// <summary>
+        /// The POSIX access ACL of an open file (Linux). Null when it only has mode bits. Empty when there may
+        /// be one that could not be read, or that changed meanwhile.
+        /// </summary>
         internal static byte[] ReadAccessAcl(SafeFileHandle file) => ReadAttribute(file, AccessAcl);
 
         private static byte[] ReadAttribute(SafeFileHandle handle, string name)
@@ -121,7 +135,12 @@ namespace LiteDB.Client.Shared
             try
             {
                 var size = (long)get(handle, name, null, UIntPtr.Zero);
-                if (size <= 4) return null; // missing (ENODATA), unsupported, or no entries
+                if (size < 0)
+                {
+                    var errno = Marshal.GetLastWin32Error();
+                    return errno == 61 || errno == 95 || errno == 38 ? null : Array.Empty<byte>(); // ENODATA, EOPNOTSUPP, ENOSYS
+                }
+                if (size <= 4) return null; // no entries
                 var value = new byte[size];
                 size = (long)get(handle, name, value, (UIntPtr)value.Length);
                 if (size != value.Length) return Array.Empty<byte>(); // changed meanwhile: copy nothing rather than a torn ACL
@@ -130,11 +149,12 @@ namespace LiteDB.Client.Shared
             catch (EntryPointNotFoundException) { return null; }
         }
 
-        internal static void WriteAcl(SafeFileHandle handle, byte[] acl)
+        /// <summary>False when the ACL was not written; the conservative mode of the caller stays then.</summary>
+        internal static bool WriteAcl(SafeFileHandle handle, byte[] acl)
         {
-            if (acl.Length == 0) return; // a torn read: the conservative mode stays
-            try { DatabaseUnixNative.Api.SetAttribute?.Invoke(handle, AccessAcl, acl, (UIntPtr)acl.Length, 0); }
-            catch (EntryPointNotFoundException) { } // the conservative mode stays
+            if (acl.Length == 0) return false; // it could not be read
+            try { return DatabaseUnixNative.Api.SetAttribute?.Invoke(handle, AccessAcl, acl, (UIntPtr)acl.Length, 0) == 0; }
+            catch (EntryPointNotFoundException) { return false; }
         }
 
         /// <summary>
