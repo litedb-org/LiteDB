@@ -115,7 +115,9 @@ The binding folds case on Windows and macOS, matching the existing mutex identit
 on their normally case-insensitive filesystems. Linux bindings retain case to
 separate distinct names on case-sensitive volumes, even though those names share
 the case-folded mutex. Case folding does not resolve symlink or hard-link aliases;
-those remain unsupported. Close all participants before renaming or replacing a database.
+those remain unsupported. Close all participants before renaming or replacing a database;
+an open connection [refuses to go on](shared-mode-safety.md#replacing-the-file-of-an-open-connection)
+otherwise.
 
 ## Scheduling and retained memory
 

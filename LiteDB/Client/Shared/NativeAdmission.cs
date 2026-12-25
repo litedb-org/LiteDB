@@ -107,6 +107,7 @@ namespace LiteDB.Client.Shared
                 DatabaseFileLock file = null;
                 try
                 {
+                    if (shared && !settings.SharedOneFile) FollowOldEntry(settings, pathGate, create);
                     // Read-only Direct uses a read descriptor and a two-range
                     // handshake on Unix; Windows can lock exclusively with GENERIC_READ.
                     try
@@ -122,6 +123,7 @@ namespace LiteDB.Client.Shared
                         // The database existed when the fence was taken without its lock file: it is being replaced.
                         if (pathGate != null && !pathGate.FencesCreation) throw PathBusy();
                         RefuseRenamedHost(settings.Filename);
+                        RequireNoOldFile(settings.Filename, null);
                         RebuildRecovery.EnsureAvailable(settings);
                         // Qualify the directory first: a refused create must not leave an empty file.
                         var volume = DatabaseVolumePolicy.QualifyDirectory(settings.Filename);
@@ -129,6 +131,7 @@ namespace LiteDB.Client.Shared
                     }
                     Entries.TryGetValue(KeyOf(file), out var entry);
                     RequireOwnPath(file, entry);
+                    if (entry == null && !file.FolderKeyed) RequireNoOldFile(settings.Filename, file.Identity);
                     if (entry != null)
                     {
                         // A folder-keyed host is matched by its file's current name (RequireOwnPath), not by the spelling
@@ -184,21 +187,12 @@ namespace LiteDB.Client.Shared
                 {
                     return OpenUnqualified(settings, shared, ex);
                 }
-                catch (AdmissionConflictException ex)
-                {
-                    throw MarkRefusedByAnotherProcess(new IOException("Database admission refused: another process holds incompatible Direct/Shared access. " +
-                        (file?.FolderKeyed == true ? FolderRule + "; another process has a database in this directory open. " : "") + ex.Message, ex));
-                }
+                catch (AdmissionConflictException ex) { throw RefusedByOther(ex, file); }
                 catch (LocalConflictException ex) when (ex.Message.StartsWith(FolderRule, StringComparison.Ordinal))
                 {
                     throw new IOException("Database admission refused: " + ex.Message, ex);
                 }
-                catch (LocalConflictException ex)
-                {
-                    // The holder is this process: say so, never "another process".
-                    throw new IOException("Database admission refused: this process still has the database open in another mode or " +
-                        "under another path (a connection, an open result, or a Shared close still finishing after Dispose). " + ex.Message, ex);
-                }
+                catch (LocalConflictException ex) { throw RefusedByThisProcess(ex); }
                 catch (IOException ex) when (!(ex is FileNotFoundException) && !(ex is DirectoryNotFoundException))
                 {
                     // Never says "another process". Marked as before (bounded linger handoff), except unqualified storage.

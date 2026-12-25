@@ -230,6 +230,7 @@ namespace LiteDB.Engine
             // Last look before anything is confirmed. From here the commit wins over a Dispose, which
             // leaves the transaction to this call: it completes, and its success is reported.
             transaction.ThrowIfCutOff();
+            if (transaction.HasChanges) this.RequireAdmittedFile();
 
             var state = _state;
             var context = TransactionContext.For(this);

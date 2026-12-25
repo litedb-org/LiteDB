@@ -88,8 +88,9 @@ namespace LiteDB
             try
             {
 #if NET8_0_OR_GREATER
-                // Legacy family: wait for a local idle mapped close before admission, holding nothing.
-                if (!_settings.SharedOneFile) SharedParticipantRegistry.ReleaseIdleBeforeExclusive(_settings);
+                // Legacy family: wait for a local idle mapped close before admission, holding nothing. The mapped
+                // family only when that participant lingers on a file that was replaced or deleted.
+                if (!_settings.SharedOneFile || NativeAdmission.HoldsOldFile(_settings.Filename)) SharedParticipantRegistry.ReleaseIdleBeforeExclusive(_settings);
 #endif
                 if (NativeAdmission.IsFile(_settings))
                 {
@@ -151,7 +152,12 @@ namespace LiteDB
             {
                 if (this.TryEnterPin(pin))
                 {
-                    try { if (writing) this.ValidateMappedWriter(); }
+                    try
+                    {
+                        if (writing) this.ValidateMappedWriter();
+                        // A write is checked at its commit; a read has nothing else that would notice.
+                        else if (!_transactionRunning) _engine.RequireAdmittedFile();
+                    }
                     catch { this.CloseDatabase(pin); throw; }
                     return pin;
                 }
@@ -216,7 +222,8 @@ namespace LiteDB
 
         private LiteEngine CreateEngine(bool recoveredAbandonedOwner, EngineSettings settings = null)
         {
-            _admission?.EnsureValid();
+            if (_settings.SharedOneFile) _admission?.EnsureValid();
+            else _admission?.FollowFile(_settings);
             const int retries = 100;
             for (var attempt = 0; ; attempt++)
             {

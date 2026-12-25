@@ -42,6 +42,7 @@ namespace LiteDB.Engine
         public uint TransactionID => _transPages.TransactionID;
         public TransactionState State => _state;
         public LockMode Mode => _mode;
+        internal bool HasChanges => _mode == LockMode.Write || _transPages.HeaderChanged;
         public TransactionPages Pages => _transPages;
         public DateTime StartTime => _startTime;
         public IEnumerable<Snapshot> Snapshots => _snapshots.Values.Concat(_cursorSnapshots);
@@ -380,7 +381,7 @@ namespace LiteDB.Engine
 
             LOG($"commit transaction ({_transPages.TransactionSize} pages)", "TRANSACTION");
 
-            if ((_mode == LockMode.Write || _transPages.HeaderChanged) &&
+            if (this.HasChanges &&
                 !(_disk.CommitGroup?.TryCommit(this, _header) ?? false))
             {
                 lock (_header)

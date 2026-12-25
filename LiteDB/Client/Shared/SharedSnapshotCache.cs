@@ -32,10 +32,23 @@ namespace LiteDB.Client.Shared
         {
             try
             {
+                // Cached reads look at nothing but mapped memory. This tick bounds how long they can go on with the
+                // database that was at the path before its file was replaced; the next read then opens an engine.
+                var replaced = Volatile.Read(ref Snapshot);
+                if (replaced?.Engine.AdmittedFileReplaced != true) replaced = null;
                 lock (Gate)
                 {
                     var snapshot = Snapshot;
                     if (snapshot == null) return;
+                    if (ReferenceEquals(snapshot, replaced))
+                    {
+                        Snapshot = null;
+                        Idle?.Dispose();
+                        Idle = null;
+                        snapshot.Retired = true;
+                        if (snapshot.Readers == 0) snapshot.Close();
+                        return;
+                    }
                     var now = Environment.TickCount64;
                     var remaining = Math.Max(IdleLimit.TotalMilliseconds - (now - snapshot.LastUse),
                         Interlocked.Read(ref LingerDeadline) - now);

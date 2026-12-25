@@ -33,6 +33,7 @@ namespace LiteDB.Engine
                 }, _lifetime);
             }
             if (_settings.ReadOnly) throw new IOException("Cannot rebuild a read-only database.");
+            this.RequireAdmittedFile();
 
             // Every omitted option keeps its current value; conflicting options fail before the engine closes.
             options = options ?? new RebuildOptions();

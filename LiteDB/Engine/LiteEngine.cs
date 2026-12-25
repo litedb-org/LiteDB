@@ -172,11 +172,14 @@ namespace LiteDB.Engine
                 // A failed rebuild may have left stale data or no canonical file.
                 // Check before upgrade, recovery, or DiskService can create a new file.
                 RebuildRecovery.EnsureAvailable(_settings);
+                _admittedFile = null;
+                this.RequireAdmittedFile();
 
                 // before initilize, try if must be upgrade
                 if (_settings.Upgrade) this.TryUpgrade();
 
                 // initialize disk service (will create database if needed)
+                _admittedFile = _sharedAdmission?.FileKey;
                 _disk = _state.Disk = new DiskService(_settings, _state, MEMORY_SEGMENT_SIZES);
 
                 // read page with no cache ref (has a own PageBuffer) - do not Release() support.
@@ -208,6 +211,7 @@ namespace LiteDB.Engine
                         this.Recovery(_header.Pragmas.Collation);
 
                         // re-initialize disk service
+                        _admittedFile = _sharedAdmission?.FileKey;
                         _disk = _state.Disk = new DiskService(_settings, _state, MEMORY_SEGMENT_SIZES);
 
                         // read buffer header page again
@@ -323,7 +327,7 @@ namespace LiteDB.Engine
             // After a failure (its stop in progress, or recorded) nothing may be written, and no sync
             // retried on the handle that failed.
             if (checkpoint && !repairFailed && !_settings.ReadOnly && !_state.Stopped && _state.WriteFailure == null &&
-                _header != null && this.CheckpointPages > 0 && (final || this.CloseCheckpointDue()))
+                _header != null && this.CheckpointPages > 0 && (final || this.CloseCheckpointDue()) && !this.AdmittedFileReplaced)
             {
                 // Backfill safe pages; reclaim only when all readers have drained.
                 tc.Catch(() => _walIndex?.TryCloseCheckpoint());
@@ -444,6 +448,7 @@ namespace LiteDB.Engine
             if (_settings.ReadOnlyStorage && !_settings.ReadOnly && _disk.GetFileLength(FileOrigin.Log) > 0)
                 throw new NotSupportedException("A stream of this database cannot be written, so its log cannot be checkpointed.");
             if (_settings.ReadOnlyStorage) return 0;
+            this.RequireAdmittedFile();
             try { return _settings.ReadOnly ? 0 : _walIndex.Checkpoint(); }
             catch (Exception ex)
             {

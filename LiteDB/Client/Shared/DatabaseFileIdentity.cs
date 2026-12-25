@@ -54,12 +54,30 @@ namespace LiteDB.Client.Shared
             throw DatabaseFileLock.Error("Opening database directory");
         }
 
-        internal static string Read(SafeFileHandle handle)
+        /// <summary>
+        /// The identity of the file now at <paramref name="path"/>, or null when there is none. Needs no right on the
+        /// file itself on Windows and Linux, and reads nothing from it. A second link, which a backup tool can make
+        /// for a moment, is no other file.
+        /// </summary>
+        internal static string At(string path)
+        {
+            using var handle = Windows ? CreateFileW(WindowsPath(path), 0, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)
+                // O_RDONLY | O_CLOEXEC, on Linux O_PATH | O_CLOEXEC
+                : new SafeFileHandle((IntPtr)DatabaseUnixNative.Api.Open(path, Darwin ? 0x1000000 : 0x280000, 0), true);
+            if (!handle.IsInvalid) return Read(handle, singleLink: false);
+            var code = Marshal.GetLastWin32Error();
+            // Not found, or a part of the path is no directory any more.
+            if (code == 2 || code == (Windows ? 3 : 20)) return null;
+            if (code == (Windows ? 5 : 13)) throw new UnauthorizedAccessException("Database access denied: " + path);
+            throw DatabaseFileLock.Error("Looking for the database file");
+        }
+
+        internal static string Read(SafeFileHandle handle, bool singleLink = true)
         {
             if (Windows)
             {
                 if (!GetFileInformationByHandle(handle, out var info)) throw DatabaseFileLock.Error("File identity");
-                RequireSingleLink(info.Links);
+                if (singleLink) RequireSingleLink(info.Links);
                 // ReFS uses 128-bit IDs; the legacy 64-bit file index is insufficient.
                 var identity = new byte[24]; // FILE_ID_INFO: volume serial + FILE_ID_128
                 if (GetFileInformationByHandleEx(handle, 18, identity, identity.Length)) return BitConverter.ToString(identity);
@@ -73,7 +91,7 @@ namespace LiteDB.Client.Shared
             var bytes = new byte[256];
             var result = DatabaseUnixNative.Stat(handle, bytes);
             if (result != 0) throw DatabaseFileLock.Error("fstat");
-            RequireSingleLink(DatabaseUnixNative.StatLinks(bytes));
+            if (singleLink) RequireSingleLink(DatabaseUnixNative.StatLinks(bytes));
             return DatabaseUnixNative.StatDevice(bytes).ToString("X16") + "-" + DatabaseUnixNative.StatInode(bytes).ToString("X16");
         }
 

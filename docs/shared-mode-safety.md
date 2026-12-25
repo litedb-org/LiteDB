@@ -132,6 +132,41 @@ without its close checkpoint: another process may have committed or checkpointed
 meanwhile, so the engine's WAL index and cache can be stale. The next open
 recovers the WAL as usual.
 
+## Replacing the file of an open connection
+
+Close every connection to a database, in every process, before you replace, move or
+delete its file, and treat `<database>` and `<database>-log` as a pair. Windows
+refuses most of these operations while the file is open. Linux and macOS do not:
+the open connection keeps the old file, which has no name any more. 5.0.21 opened
+the file for every Shared operation and so went on with the new one.
+
+| Connection that was open | What happens |
+| --- | --- |
+| Shared, default (one-file) | Nothing more is written to the old file, and no write is confirmed there. The next commit, checkpoint or rebuild throws `IOException` ("The database file … was replaced, moved or deleted while a Shared connection had it open"); an open transaction is discarded. All further calls throw until every connection of the process to the file is closed. Reads can return the old data for up to the `shared linger` interval (1 second by default, 0.1 seconds without linger), and an open result can be read to its end |
+| Shared with `Shared One File=false` | Goes on with the file now at the path, as 5.0.21 did, together with the other such connections of the process. An open explicit transaction fails |
+| Direct | Keeps the old file until it is closed, as 5.0.21 did |
+
+The same process cannot open the new file while a connection still has the old one:
+both would use the same `-log` file. That open throws `IOException` ("this process
+still has the database open …"). A connection that is closed and only lingers is
+released first, so close, replace, open works. A close after a replacement does not
+touch the `-log` file at the path: it may belong to the new database.
+
+One-file Shared does not follow the new file, because the coordination file
+(`<database>-shm`) and other processes can still belong to the old one.
+
+A `-log` file of the old database that stays behind is not applied to another v6
+database. Next to a file of LiteDB 5.x it makes the open fail, and neither file
+changes. Only one case is not noticed: a backup of the same database, taken since its
+log was last emptied, matches the log, and the commits in the log are applied to it.
+Delete the old `-log` with the old database.
+
+What the check does not cover: a file whose content is overwritten in place is still
+the same file, a replacement in the moment between the check and the write counts as
+one after the commit, and on macOS FAT and exFAT the file cannot be recognised
+([storage support](storage-support.md#macos-fat-and-exfat-one-writer-per-folder)).
+Mounting another volume over the directory counts as a replacement.
+
 ## Cross-process exclusion on Unix
 
 A .NET named mutex on Unix is one object only among processes that share the
@@ -236,6 +271,7 @@ value describes that connection, not every writer that has accessed the file.
 | A pure read executes once on one snapshot: a result at the 100-value / 64 KiB budget completes under the mutex, one past it streams from the same snapshot under a lease registered before the mutex is released. Files that need a writable open (missing, legacy, invalid state with auto-rebuild) are still read through it. A held lease is live for other registries and a closed one leaves no file. Auto-rebuild never replaces files under a live reader. | [SharedReadPath_Tests](../LiteDB.Tests/Engine/SharedReadPath_Tests.cs) |
 | An abandoned explicit transaction's engine is discarded without a checkpoint, and another connection's commits made meanwhile survive. | [Issue3005_AbandonedOrphan_Tests](../LiteDB.Tests/Issues/Issue3005_AbandonedOrphan_Tests.cs): checkpoint stages observed during the discard (none allowed), plain/encrypted, with and without a reader lease held by the other connection; the concurrent-commit variant runs on Unix hosts, where a peer can write while the orphan's handles stay open. |
 | Cached handles are reused only while they name the file at their path: commits, checkpoints that delete the WAL and rebuilds by other connections or processes stay visible, no commit reaches a deleted WAL, and a killed process holding handles blocks no peer. | [SharedFileHandles_Tests](../LiteDB.Tests/Internals/SharedFileHandles_Tests.cs): cached reads compared with a fresh connection, plain and encrypted, real child processes; without the identity check four of seven fail: three lose an acknowledged commit to a deleted WAL, one reads the replaced data file. Direct mode and write-denying readers are refused while a shared connection is open; `File.Copy` works. |
+| No write is confirmed to a file that is no longer at its path, no log of one database is applied to or removed from another, and one process never has two owners for one path. | [SharedReplacedFile_Tests](../LiteDB.Tests/Engine/SharedReplacedFile_Tests.cs) and [ReplacedFileOwners_Tests](../LiteDB.Tests/Engine/ReplacedFileOwners_Tests.cs): replaced, deleted and moved files with idle, writing and reading connections, transactions, linger, legacy Shared across processes and Direct. |
 | Storage that cannot sync never has reclaimed WAL slots reused by later shared engines; a live reader keeps its snapshot and a crash image recovers. | [SharedUnsyncableLog_Tests](../LiteDB.Tests/Internals/SharedUnsyncableLog_Tests.cs): a leased reader across a snapshot checkpoint and later writes on fresh engines; fails with 315 overwritten slots when the reuse probe is removed. |
 | An operation's close checkpoints only a WAL past its threshold; the connection's final close, and the last streamed result's disposal, checkpoint the rest; read-only connections change neither file; the WAL between operations recovers every committed operation. | [SharedLazyCheckpoint_Tests](../LiteDB.Tests/Engine/SharedLazyCheckpoint_Tests.cs): counts reclaiming checkpoints below and past the threshold, a smaller or disabled CHECKPOINT pragma, explicit checkpoint, two connections closing in either order, byte-preserving read-only access and plain/encrypted crash images. Both the old close-every-operation behavior and a missing final checkpoint fail it. |
 | Confirmation respects the durability setting, and fallback cannot be hidden by the next shared operation. | [SharedDurability_Tests](../LiteDB.Tests/Internals/SharedDurability_Tests.cs): observed device syncs, automatic/explicit commits, encrypted wrappers, injected unsupported sync, retry and connection-local diagnostics. |

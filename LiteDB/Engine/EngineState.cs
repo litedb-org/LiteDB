@@ -160,14 +160,15 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Delete the teardown's empty WAL by its path, unless a close already returned without waiting:
-        /// its caller may have reopened the file and committed into that WAL. Under the close gate, so a
+        /// its caller may have reopened the file and committed into that WAL. Nor when a Shared database's file was
+        /// replaced: the WAL at the path may be the new one's. Under the close gate, so a
         /// close that returns early either sees the delete done or prevents it.
         /// </summary>
         internal void DeleteEmptyLog(Action delete)
         {
             lock (_closeGate)
             {
-                if (_closeReturnedEarly) return;
+                if (_closeReturnedEarly || _engine?.AdmittedFileReplaced == true) return;
                 delete();
             }
         }
