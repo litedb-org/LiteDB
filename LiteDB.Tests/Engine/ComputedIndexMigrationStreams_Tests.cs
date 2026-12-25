@@ -62,6 +62,20 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
+        public void A_file_with_a_log_in_memory_is_not_rebuilt()
+        {
+            using var file = Create();
+            var before = Bytes(file.Filename);
+            using (var log = new MemoryStream())
+            using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { Filename = file.Filename, LogStream = log })))
+            {
+                Verify(db);
+                Pending(db).Should().BeTrue();
+            }
+            Bytes(file.Filename).Should().Equal(before);
+        }
+
+        [Fact]
         public void The_migration_of_older_files_accepts_any_stream()
         {
             using var file = Create(storage: CompactStorageMode.Legacy);
@@ -85,7 +99,11 @@ namespace LiteDB.Tests.Engine
             using var data = Failing(file);
             data.WriteError = Windows ? 0x70 : 28;
             data.FailOnce = true;
-            using (var db = Open(data, null, password)) Verify(db);
+            using (var db = Open(data, null, password))
+            {
+                Verify(db);
+                Pending(db).Should().BeTrue();
+            }
             data.Failures.Should().BeGreaterThan(0);
             using (var db = Open(data, null, password))
             {
@@ -202,6 +220,40 @@ namespace LiteDB.Tests.Engine
             Verify(db);
             Pending(db).Should().BeTrue();
             log.Length.Should().Be(0);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Only_a_rebuild_that_is_postponed_is_warned_about(bool committed)
+        {
+            var reason = "Refused " + Guid.NewGuid().ToString("n");
+            using var file = Growing(null);
+            CheckpointEveryCommit(file, null);
+            using var data = Failing(file);
+            using var log = new FailingStream { Reason = reason };
+            data.Reason = reason;
+            if (committed) data.Quota = data.Length + 2 * Constants.PAGE_SIZE;
+            else log.WriteError = Windows ? 0x70 : 28;
+            using var warned = new System.Threading.ManualResetEventSlim();
+            using var listener = new Listener(m => { if (m != null && m.Contains(reason)) warned.Set(); });
+            System.Diagnostics.Trace.Listeners.Add(listener);
+            try
+            {
+                using var db = Open(data, log, null);
+                (data.Failures + log.Failures).Should().BeGreaterThan(0);
+                Pending(db).Should().Be(!committed);
+                warned.Wait(committed ? 500 : 10000).Should().Be(!committed);
+            }
+            finally { System.Diagnostics.Trace.Listeners.Remove(listener); }
+        }
+
+        private sealed class Listener : System.Diagnostics.TraceListener
+        {
+            private readonly Action<string> _write;
+            internal Listener(Action<string> write) => _write = write;
+            public override void Write(string message) => _write(message);
+            public override void WriteLine(string message) => _write(message);
         }
 
         private static int Matches(LiteDatabase db) =>

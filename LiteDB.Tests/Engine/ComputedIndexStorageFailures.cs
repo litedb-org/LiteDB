@@ -38,8 +38,8 @@ namespace LiteDB.Tests.Engine
             return stream;
         }
 
-        internal static IOException Error(int code) =>
-            new IOException("Injected storage failure", Windows ? unchecked((int)0x80070000) | code : code);
+        internal static IOException Error(int code, string reason = "Injected storage failure") =>
+            new IOException(reason, Windows ? unchecked((int)0x80070000) | code : code);
 
         /// <summary>A caller's stream may sync in any flush.</summary>
         internal sealed class SyncingFile : FileStream
@@ -63,6 +63,7 @@ namespace LiteDB.Tests.Engine
         {
             internal int WriteError, SyncError, Failures;
             internal bool FailOnce;
+            internal string Reason = "Injected storage failure";
             internal Exception SyncException;
             internal long Quota = long.MaxValue;
 
@@ -86,7 +87,7 @@ namespace LiteDB.Tests.Engine
             {
                 if (code == 0) return;
                 if (Failures++ != 0 && FailOnce) return;
-                throw Error(code);
+                throw Error(code, Reason);
             }
         }
     }

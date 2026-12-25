@@ -66,10 +66,10 @@ namespace LiteDB.Engine
         private void RequireRepeatableCheckpoint(long maximumLength)
         {
             var stream = _settings.DataStream;
-            if (stream == null) return;
             var log = _settings.LogStream;
+            if (stream == null && log == null) return; // both are files
             var logInMemory = log == null || log is TempStream || log.GetType() == typeof(MemoryStream);
-            if (logInMemory && stream.GetType() != typeof(MemoryStream))
+            if (logInMemory && stream?.GetType() != typeof(MemoryStream))
                 throw new LiteException(0, "The rebuild could not be repeated after an interruption. Open the database " +
                     "once by its file name, or pass a log stream that is stored and kept like the data.");
             if (!(stream is MemoryStream memory)) return;

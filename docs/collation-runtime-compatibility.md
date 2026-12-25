@@ -87,7 +87,8 @@ member paths or scan documents, so results are correct but can be slower. This a
   read, or a vector index of the same collection has damaged metadata;
 - a Shared connection that only reads and may not write the file or its volume;
 - a database opened from a stream whose log is in memory only: no log stream was passed, or a
-  `MemoryStream`. An interrupted rebuild could not be repeated then. If the data stream itself
+  `MemoryStream` or `TempStream`. LiteDB does not recognise other streams that keep the log
+  in memory; do not pass one. An interrupted rebuild could not be repeated then. If the data stream itself
   is a `MemoryStream` (not a derived class) that can grow, it is rebuilt. It reserves the
   memory first, which can be several times what the rebuild needs.
 
@@ -104,8 +105,9 @@ the reason:
   the same reason. That closes a Direct connection, but the file is unchanged.
 - No room: raise `LIMIT_SIZE`, use `index migration limit size`, or free disk space.
 - Opened from a stream: open the file once by its name, or pass a log stream that is stored
-  like the data. Keep that log and pass both again until the database was closed and the log is
-  empty. Copy a `MemoryStream` over an array, which cannot grow, into a new `MemoryStream`.
+  like the data. Keep that log and pass both again until closing the database has emptied
+  the log (an encrypted log keeps one page of 8192 bytes). With the `CHECKPOINT` pragma at 0,
+  call `Checkpoint()` before closing. Copy a `MemoryStream` over an array, which cannot grow, into a new `MemoryStream`.
   `Rebuild()` does nothing for a stream; save the database to a file first.
 - Writing is not permitted: open the file once where the file, its folder and its volume can
   be written. A Direct connection to a file or volume without write access needs
