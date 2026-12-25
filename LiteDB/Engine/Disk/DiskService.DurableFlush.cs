@@ -257,6 +257,8 @@ namespace LiteDB.Engine
             finally { Interlocked.Decrement(ref _logSyncsRunning); }
             // Also the commits whose own sync is still to come, whatever fails after this.
             if (!this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced(alone);
+            // A grouped sync beside this one may have got the failure: this success then proves nothing.
+            this.RequireNoLogSyncFailure();
         }
 
         /// <summary>

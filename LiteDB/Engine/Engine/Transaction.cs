@@ -286,8 +286,10 @@ namespace LiteDB.Engine
                 {
                     Reachability.Sometimes("maintenance:commit-saved-checkpoint-failed");
                     LOG($"checkpoint after a commit failed: {ex.Message}", "CHECKPOINT");
-                    // The stop wraps the cause in advice for the next call on this engine.
-                    SharedDiagnostics.CheckpointFailed(_settings.Filename, ReferenceEquals(ex, state.Failure) ? ex.InnerException ?? ex : ex);
+                    // The stop wraps the cause in advice for the next call on this engine. Another thread's failure
+                    // took a file or lock away from this checkpoint: name that failure.
+                    var cause = ex is ObjectDisposedException ? state.Failure ?? ex : ex;
+                    SharedDiagnostics.CheckpointFailed(_settings.Filename, ReferenceEquals(cause, state.Failure) ? cause.InnerException ?? cause : cause);
                 }
                 UninterruptedLock.HandBack(ex);
             }

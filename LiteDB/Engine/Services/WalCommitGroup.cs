@@ -98,7 +98,8 @@ namespace LiteDB.Engine
         /// <summary>
         /// The log's writer synced the log, and its name, with everything appended so far. Only a stopped engine asks for that: while
         /// it runs, every commit completes through its own barrier, which also moves the readers' limit.
-        /// <paramref name="alone"/>: no sync of this group ran beside it, so none that fails later takes it back.
+        /// <paramref name="alone"/>: no sync of this group ran beside it, so none that fails later takes it back. Otherwise that
+        /// sync's success says the same.
         /// Caller holds the WAL writer monitor.
         /// </summary>
         internal void LogSynced(bool alone)
@@ -189,6 +190,9 @@ namespace LiteDB.Engine
                         _disk.GroupSyncEnded(synced: true);
                         if (EngineState.ShowsDamage(_state.Failure)) _state.ThrowIfStopped();
                         _durable = target;
+                        // A sync by the log's writer beside this one covered later commits too. Both succeeded, so a
+                        // sync that fails after them takes back neither.
+                        Interlocked.Exchange(ref _writerSyncedAlone, Interlocked.Read(ref _writerSynced));
                         var remove = 0;
                         while (remove < _pendingVersions.Count && _pendingVersions[remove] <= version) remove++;
                         _pendingVersions.RemoveRange(0, remove);
