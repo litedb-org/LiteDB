@@ -247,9 +247,10 @@ public class Issue2255_Tests
             var fields = db.GetCollection("rows").FindById(1)["Values"].AsDocument;
             Assert.Equal(new[] { "2024-04-03T15:27:33.1234567+02:00", "2024-04-13T00:00:00.0000000-05:00" }, fields.Keys);
             var values = col.FindById(1).Values;
-            Assert.Equal(keys, values.Keys);
+            // Not Assert.Equal: it has no native code for a sequence of these types (Native AOT).
+            Assert.True(keys.SequenceEqual(values.Keys));
             Assert.All(values, pair => Assert.Equal(pair.Key.Day, pair.Value));
-            Assert.Equal(keys.Select(key => key.Offset), values.Keys.Select(key => key.Offset));
+            Assert.True(keys.Select(key => key.Offset).SequenceEqual(values.Keys.Select(key => key.Offset)));
         });
     }
 

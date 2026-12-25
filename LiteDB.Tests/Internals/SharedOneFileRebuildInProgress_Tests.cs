@@ -40,7 +40,7 @@ namespace LiteDB.Internals
             {
                 using var db = Open(files, kind == Opener.SharedReadOnly ? Opener.Shared : kind);
                 db.Rebuild();
-            }, error => failure = error);
+            }, error => { failure = error; reached.Set(); });
             RebuildService.SimulateInstallFailure = at =>
             {
                 if (at != stage || Thread.CurrentThread != rebuild) return;
@@ -51,6 +51,7 @@ namespace LiteDB.Internals
             {
                 rebuild.Start();
                 reached.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+                failure.Should().BeNull("the rebuild reached the stage");
                 File.Exists(RebuildRecovery.GetMarkerFilename(files.Filename)).Should().BeTrue();
 
                 OpensAfter(files, kind, go.Set);
