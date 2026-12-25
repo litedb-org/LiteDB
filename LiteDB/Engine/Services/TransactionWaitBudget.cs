@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Engine
 {
@@ -106,7 +107,7 @@ namespace LiteDB.Engine
                 TransactionBeginScope.Check();
                 if (TransactionBeginScope.Token.CanBeCanceled && remaining > TimeSpan.FromMilliseconds(20))
                     remaining = TimeSpan.FromMilliseconds(20);
-                Monitor.Wait(gate, remaining);
+                UninterruptedLock.WaitOn(gate, remaining);
                 TransactionBeginScope.Check();
             }
             finally

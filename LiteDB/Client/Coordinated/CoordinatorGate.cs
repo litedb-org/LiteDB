@@ -31,7 +31,7 @@ namespace LiteDB.Client.Coordinated
             }
             lock (_sync)
             {
-                while (_closed) Monitor.Wait(_sync);
+                while (_closed) UninterruptedLock.WaitOn(_sync);
                 _active++;
             }
             _depth.Value = 1;
@@ -63,7 +63,7 @@ namespace LiteDB.Client.Coordinated
                 while (_active > 0 || _closed)
                 {
                     var remaining = deadline - DateTime.UtcNow;
-                    if (remaining <= TimeSpan.Zero || !Monitor.Wait(_sync, remaining)) return false;
+                    if (remaining <= TimeSpan.Zero || !UninterruptedLock.WaitOn(_sync, remaining)) return false;
                 }
                 _closed = true;
                 return true;

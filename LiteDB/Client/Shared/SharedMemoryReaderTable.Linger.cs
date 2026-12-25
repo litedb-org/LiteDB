@@ -257,10 +257,10 @@ namespace LiteDB.Client.Shared
                         var remaining = deadline - Environment.TickCount64;
                         if (!waitForIdleClose || !_closeFromIdle || remaining <= 0) return false;
                         Reachability.Sometimes("situation:linger-idle-close-waited");
-                        Monitor.Wait(_gate, TimeSpan.FromMilliseconds(remaining));
+                        UninterruptedLock.WaitOn(_gate, TimeSpan.FromMilliseconds(remaining));
                         continue;
                     }
-                    Monitor.Wait(_gate);
+                    UninterruptedLock.WaitOn(_gate);
                 }
                 if (!_idle) return false;
                 stamp = this.BeginIdleClose();
