@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using LiteDB.Client.Shared;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -13,12 +14,16 @@ namespace LiteDB.Engine
         private Stream _stream = new MemoryStream();
         private string _filename = null;
         private readonly long _maxMemoryUsage;
+        private string _database;
 
         public TempStream(string filename = null, long maxMemoryUsage = 10485760 /* 10MB */)
         {
             _maxMemoryUsage = maxMemoryUsage;
             _filename = filename;
         }
+
+        /// <summary>For the sort of a snapshot of a database file: each has a file of its own beside the database.</summary>
+        internal static TempStream Beside(string database) => new TempStream { _database = database };
 
         /// <summary>
         /// Indicate that stream are all in memory
@@ -71,10 +76,7 @@ namespace LiteDB.Engine
             // when offset pass limit first time, change current _stream from MemoryStrem to FileStream with TempFilename()
             if (position > _maxMemoryUsage && this.InMemory)
             {
-                // create new filename if not passed on ctor (must be unique
-                _filename = _filename ?? Path.Combine(Path.GetTempPath(), "litedb_" + Guid.NewGuid() + ".db");
-
-                var file = new FileStream(_filename, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, PAGE_SIZE, FileOptions.RandomAccess);
+                var file = _filename != null ? Open(_filename, FileMode.CreateNew) : this.OpenBeside() ?? this.OpenTemporary();
 
                 // copy data from memory to disk
                 _stream.Position = 0;
@@ -88,6 +90,34 @@ namespace LiteDB.Engine
             }
 
             return _stream.Seek(offset, origin);
+        }
+
+        private static FileStream Open(string filename, FileMode mode, FileOptions options = FileOptions.None) =>
+            new FileStream(filename, mode, FileAccess.ReadWrite, FileShare.None, PAGE_SIZE, FileOptions.RandomAccess | options);
+
+        // Null without a database, or where this account cannot create a file beside it.
+        private FileStream OpenBeside()
+        {
+            if (!File.Exists(_database)) return null;
+            var filename = FileHelper.GetSuffixFile(_database, "-tmp-" + Guid.NewGuid().ToString("N"), false);
+            try
+            {
+                DatabaseFileRights.Create(filename, _database);
+                // Windows deletes it with the last handle, also after a kill.
+                var file = Open(filename, FileMode.OpenOrCreate, FileOptions.DeleteOnClose);
+                // Unix keeps the content until the handle closes. So a killed process leaves nothing there either.
+                if (!DatabaseFileIdentity.Windows) File.Delete(filename);
+                _filename = filename;
+                return file;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return null; }
+        }
+
+        private FileStream OpenTemporary()
+        {
+            _filename = Path.Combine(Path.GetTempPath(), "litedb_" + Guid.NewGuid() + ".db");
+            DatabaseFileRights.CreatePrivate(_filename); // the temp folder is open to every account
+            return Open(_filename, FileMode.OpenOrCreate);
         }
 
         protected override void Dispose(bool disposing)

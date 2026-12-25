@@ -50,15 +50,21 @@ namespace LiteDB.Client.Shared
             if ((source.Mode & Kind) != Regular) return;
             // Exclusive, so this never follows a link at the name and never changes a file made by somebody else.
             var bits = source.Mode & 0x1b6 | OwnerReadWrite; // read and write bits, and always those of the owner
-            // With an access list, its own or one that the directory hands down, the group bits are a mask and not
-            // the rights of the group. Until the final rights are there the file belongs to its owner alone.
-            var lists = AdmissionDirectory.ReadAccessAcl(data) != null || AdmissionDirectory.HandsDownAcl(Path.GetDirectoryName(path));
-            using var file = Open(path, AdmissionDirectory.CreateNewFlags, lists ? OwnerReadWrite : bits);
+            // For its owner alone until it has its final group and access list: until then its group is that of the
+            // creator, and with an access list the group bits are a mask and not the rights of the group.
+            using var file = Open(path, AdmissionDirectory.CreateNewFlags, OwnerReadWrite);
             if (file.IsInvalid) return;
 #if DEBUG || TESTING
             Created?.Invoke(path);
 #endif
             Apply(file, data, source, bits);
+        }
+
+        /// <summary>Creates the file, empty and for this account alone, when it is missing. Best effort, as above.</summary>
+        internal static void CreatePrivate(string path)
+        {
+            if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported) return;
+            using (Open(path, AdmissionDirectory.CreateNewFlags, OwnerReadWrite)) { }
         }
 
         /// <summary>Gives a file that this process has just created the rights of the data file it will replace.</summary>

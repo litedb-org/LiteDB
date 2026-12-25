@@ -454,7 +454,7 @@ namespace LiteDB.Engine
         {
             if (this.SharedReadSnapshot)
             {
-                return new StreamFactory(new TempStream(), this.Password, true);
+                return new StreamFactory(Engine.TempStream.Beside(this.Filename), this.Password, true);
             }
             if (this.TempStream != null)
             {
