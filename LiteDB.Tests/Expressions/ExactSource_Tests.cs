@@ -89,6 +89,15 @@ namespace LiteDB.Tests.Expressions
             compared.GetPlan()["index"]["name"].AsString.Should().Be("own");
             compared.ToEnumerable().Single().Id.Should().Be(1);
 
+            // The optimizer turns this into `(T ANY = A) IN [..]`.
+            var wanted = new[] { true };
+            rows.Find(BsonExpression.Create("$.T ANY = $.A IN ARRAY(ITEMS(@p0))", new BsonDocument { ["p0"] = new BsonArray { true } }))
+                .Should().BeEmpty("the text without parentheses is another filter");
+            var contains = rows.Query().Where(x => wanted.Contains(x.T.Contains(x.A)));
+            contains.ToEnumerable().Select(x => x.Id).Should().BeEquivalentTo(new[] { 2, 3 });
+            BsonExpressionFactory.NormalizeContains(mapper.GetExpression<LinqRow, bool>(x => wanted.Contains(x.T.Contains(x.A))))
+                .ExactSource.Should().Be("($.T ANY=$.A) IN ARRAY(ITEMS(@p0))");
+
             // The text without parentheses is another filter, whichever of the two runs first.
             rows.Count("$.T ANY = $.A = $.B").Should().Be(0);
             rows.Count(x => x.T.Contains(x.A) == x.B).Should().Be(3);
