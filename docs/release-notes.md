@@ -454,18 +454,19 @@ Rebuild requires shared readers to be closed. See
 
 ## Rebuild: refused changes and leftovers (v6 migration note)
 
-`Rebuild` of a database in a caller's stream does nothing and returns 0, as in 5.x. **Behavior change:** when its
+`Rebuild` of a database in a caller's stream does nothing and returns 0, as in 5.0.18 to 5.0.21. **Behavior change:** when its
 options ask for another password or collation, or give any `CompactStorage` value, it now throws
-`NotSupportedException`. 5.x ignored the request and reported success, so an application could take readable data for
-encrypted. `:memory:` and `:temp:` behave the same way; there 5.0.18 to 5.0.21 failed on every `Rebuild` and lost the
-database, and earlier versions ignored the options.
+`NotSupportedException`. Those versions ignored the request and reported success, so an application could take readable data for
+encrypted. `:memory:` and `:temp:` behave the same way; there they failed on every `Rebuild` and lost the database.
+Up to 5.0.17 a database without a file was really rebuilt. Code that copies the bytes of a stream after `Rebuild()`
+has to call `Checkpoint()` or `Dispose()` instead ([#2549](https://github.com/litedb-org/LiteDB/issues/2549)).
 
 SQL `REBUILD` throws `ArgumentException` for an unknown option, such as a misspelled `password`, and for a value of
 the wrong type, and 203 for text between the options and the end of the statement. 5.x ignored all of them.
 
 `Rebuild` keeps the password of an encrypted database unless the options name another one or say
 `RemovePassword = true` (`REBUILD {removePassword: true}`). 5.x removed the encryption whenever it got options without
-a password, also for `REBUILD {collation: 'en-US'}`; 5.0.19 to 5.0.21 then threw 216 as well. Check files that such a
+a password, also for `REBUILD {collation: 'en-US'}`; 5.0.18 to 5.0.21 then threw 216 as well. Check files that such a
 rebuild ran on. A `null` value keeps what the database has.
 
 On Unix a rebuild now syncs the directory after every rename. A failed sync fails the rebuild, and when the syncs go

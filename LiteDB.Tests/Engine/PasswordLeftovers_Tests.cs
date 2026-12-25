@@ -113,7 +113,7 @@ namespace LiteDB.Tests.Engine
                     var failure = sort.Should().Throw<LiteException>().Which;
                     failure.ErrorCode.Should().Be(LiteException.INVALID_PASSWORD);
                     failure.Message.Should().Contain(scratch).And.Contain("open");
-                    sort.Should().Throw<LiteException>("the second try opens it again");
+                    sort.Should().Throw<LiteException>("a second refusal must not be the last try");
                     TempFile.ReadAllBytesShared(scratch).Should().Equal(bytes);
                 }
                 db.GetCollection("big").Count().Should().Be(SortedRows);
@@ -165,7 +165,7 @@ namespace LiteDB.Tests.Engine
             pool.BeforeOpen = () => { opening.Set(); go.Wait(30_000); };
             Stream first = null;
             Exception interrupted = null;
-            var opener = new System.Threading.Thread(() => first = pool.Writer.Value) { IsBackground = true };
+            var opener = new System.Threading.Thread(() => Record.Exception(() => first = pool.Writer.Value)) { IsBackground = true };
             var waiter = new System.Threading.Thread(() => interrupted = Record.Exception(() => pool.Writer.Value)) { IsBackground = true };
             opener.Start();
             opening.Wait(30_000).Should().BeTrue();
@@ -223,7 +223,7 @@ namespace LiteDB.Tests.Engine
         [Theory]
         [InlineData(null, "new")]
         [InlineData("old", "new")]
-        [InlineData("old", null)]
+        [InlineData("old", null)] // a control: a plain log starts over by itself
         public void A_callers_log_stream_works_after_the_password_changed(string before, string after)
         {
             using var log = new MemoryStream();
@@ -233,12 +233,42 @@ namespace LiteDB.Tests.Engine
                 db.CheckpointSize = 0;
                 db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
                 log.Length.Should().BeGreaterThan(0);
-                db.Rebuild(new RebuildOptions { Password = after, RemovePassword = after == null });
+                var options = new RebuildOptions { Password = after, RemovePassword = after == null };
+                Action rebuild = () => db.Rebuild(options);
+                rebuild.Should().Throw<InvalidOperationException>("the stream has the only copy of the commit").WithMessage("*Checkpoint()*");
+                db.GetCollection("rows").Count().Should().Be(1);
+                db.Checkpoint();
+                db.Rebuild(options);
                 db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
                 db.GetCollection("rows").Count().Should().Be(2);
                 db.Checkpoint();
             }
             using (var db = Open(_live, after)) db.GetCollection("rows").Count().Should().Be(2);
+        }
+
+        [Fact]
+        public void A_sort_stream_of_an_engine_that_was_never_disposed_can_be_used_again()
+        {
+            using var scratch = new MemoryStream();
+            Abandon(scratch);
+            for (var i = 0; i < 5; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+            using var engine = new LiteEngine(new EngineSettings { Filename = _live, Password = "new", TempStream = scratch });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            Fill(db);
+            VerifySort(db);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void Abandon(Stream scratch)
+        {
+            var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), Password = "old", TempStream = scratch });
+            var db = new LiteDatabase(engine, disposeOnClose: false);
+            Fill(db);
+            VerifySort(db);
         }
 
         [Theory]

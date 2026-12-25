@@ -2,8 +2,10 @@
 
 Reproduces [LiteDB issue #2549](https://github.com/litedb-org/LiteDB/issues/2549).
 
-A database in a stream is never rebuilt: `Rebuild()` answers 0, which #2549 describes for a plain rebuild. The same
-happened when the options asked for a password, so the caller took readable data for encrypted.
+Since 5.0.18 `Rebuild()` does nothing for a database in a stream. #2549 reports that for a plain rebuild, after which
+the copied bytes of the stream lack the documents. This repro covers what it means for a password: the call answered
+success, so the caller took readable data for encrypted. The fix refuses the password. A plain `Rebuild()` still does
+nothing (D-45), so #2549 itself is not fixed by it.
 
 ## Expected outcome
 

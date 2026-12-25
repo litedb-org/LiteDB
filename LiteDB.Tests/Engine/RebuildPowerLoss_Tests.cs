@@ -207,6 +207,8 @@ namespace LiteDB.Tests.Engine
 
         [Theory]
         [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
         [InlineData(5)]
         [InlineData(6)]
         public void After_one_sync_worked_no_later_one_may_be_unsupported(int failing)
@@ -221,6 +223,63 @@ namespace LiteDB.Tests.Engine
             RebuildService.SimulateInstallFailure = null;
             NativeFileSync.SimulateDirectoryErrno = null;
             Rows(_live, failing == 6 ? "new" : "old").Should().Equal(1, 2);
+        }
+
+        [Theory]
+        [InlineData(false, 1)] // the candidate, the source and the log go back, then the marker
+        [InlineData(false, 2)]
+        [InlineData(false, 3)]
+        [InlineData(false, 4)]
+        [InlineData(true, 3)]  // the source is retracted, the candidate published again, then the marker
+        [InlineData(true, 4)]
+        [InlineData(true, 5)]
+        public void A_rollback_reports_a_sync_that_became_unsupported(bool republish, int failing)
+        {
+            this.Seed("old");
+            var rollback = false;
+            var syncs = 0;
+            RebuildService.SimulateInstallFailure = stage =>
+            {
+                if (stage == "after-temp-install")
+                {
+                    rollback = true;
+                    throw new IOException("drive the rollback");
+                }
+                if (republish && stage == "before-log-rollback") throw new IOException("keep the log away");
+            };
+            NativeFileSync.SimulateDirectoryErrno = _ => rollback && ++syncs == failing ? EROFS : 0;
+            var failure = Record.Exception(() => new RebuildService(Settings("old")).Rebuild(new RebuildOptions { Password = "new" }));
+            RebuildService.SimulateInstallFailure = null;
+            NativeFileSync.SimulateDirectoryErrno = null;
+
+            failure.Data[RebuildService.RollbackErrorsDataKey].Should().BeOfType<AggregateException>()
+                .Which.InnerExceptions.OfType<FileSyncException>().Should().ContainSingle().Which.Errno.Should().Be(EROFS);
+            failure.Data[RebuildService.LiveStateDataKey].Should().Be(republish ? RebuildService.LiveStateReplacement : RebuildService.LiveStateOriginal);
+            File.Exists(_marker).Should().Be(failing == (republish ? 5 : 4), "only the last sync decides about the marker");
+            File.Delete(_marker);
+            Rows(_live, republish ? "new" : "old").Should().Equal(1, 2);
+        }
+
+        [Fact]
+        public void A_callers_log_stream_follows_a_replacement_that_a_failed_rebuild_left()
+        {
+            using var log = new MemoryStream();
+            using (var engine = new LiteEngine(new EngineSettings { Filename = _live, Password = "old", LogStream = log }))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                var guarded = false;
+                NativeFileSync.SimulateDirectoryErrno = _ =>
+                {
+                    guarded |= File.Exists(_marker);
+                    return guarded && !File.Exists(_marker) ? EIO : 0;
+                };
+                Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new" });
+                rebuild.Should().Throw<FileSyncException>().Which.Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateReplacement);
+                NativeFileSync.SimulateDirectoryErrno = null;
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
+            }
+            Rows(_live, "new").Should().Equal(1, 2);
         }
 
         [Fact]

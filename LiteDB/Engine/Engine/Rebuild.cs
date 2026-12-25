@@ -55,6 +55,8 @@ namespace LiteDB.Engine
             if (_settings.SharedOneFile && (this.StorageUncertain || closeErrors.Count != 0))
                 throw new AggregateException("Mapped rebuild refused after an unsuccessful storage close.", closeErrors);
 
+            this.RequireEmptyCallerLog(password);
+
             // run build service
             var rebuilder = new RebuildService(_settings);
 
@@ -70,17 +72,17 @@ namespace LiteDB.Engine
                 // failed inner engine. Match it to a replacement left at the live path.
                 if (ex.Data[RebuildService.LiveStateDataKey] as string == RebuildService.LiveStateReplacement)
                 {
+                    this.EmptyCallerLog(password != _settings.Password);
                     _settings.Password = password;
                     _settings.Collation = collation;
-                    this.EmptyCallerLog();
                 }
                 throw;
             }
 
             // SharedEngine retains this same settings instance for subsequent opens.
+            this.EmptyCallerLog(password != _settings.Password);
             _settings.Password = password;
             _settings.Collation = collation;
-            this.EmptyCallerLog();
 
             // re-open engine
             try { this.OpenExistingFile(); }
@@ -189,15 +191,27 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// A log file is moved away with the original data file. A caller's log stream stays, and the replacement has
-        /// its commits already: with another password it would refuse to open. A stream that cannot be emptied is
-        /// left for that open to judge.
+        /// A log file is moved away with the original data file, a caller's log stream stays. With another password
+        /// it would refuse to open, and emptying it could destroy the only copy of a commit the rebuild cannot read.
+        /// The engine is closed here: the caller of the rebuild opens the original again.
         /// </summary>
-        private void EmptyCallerLog()
+        private void RequireEmptyCallerLog(string password)
         {
-            if (_settings.LogStream == null) return;
+            if (_settings.LogStream == null || password == _settings.Password) return;
+            if (_settings.CreateLogFactory().GetLength() == 0) return;
+            throw new InvalidOperationException("Rebuild cannot change the password while the LogStream of this database " +
+                "holds commits, and nothing was changed. Call Checkpoint() first.");
+        }
+
+        /// <summary>
+        /// Remove what an encrypted log without commits still holds: its preamble, made for the old password.
+        /// Whatever goes wrong here, the open that follows reports.
+        /// </summary>
+        private void EmptyCallerLog(bool passwordChanged)
+        {
+            if (_settings.LogStream == null || !passwordChanged) return;
             try { _settings.LogStream.SetLength(0); }
-            catch (Exception error) when (error is NotSupportedException || error is IOException) { }
+            catch (Exception) { }
         }
 
         // Callers match on codes such as REBUILD_INCOMPLETE.
@@ -215,7 +229,7 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// A database without a file is never rebuilt and answers 0, as 5.x did for a caller's stream. A request for a
+        /// A database without a file is never rebuilt and answers 0, as 5.0.18 to 5.0.21 did for a caller's stream. A request for a
         /// change that only a rebuild makes is refused: the caller of a password change would take readable data for
         /// encrypted. Naming a document storage always asks for a change: the documents may be stored in either way.
         /// </summary>

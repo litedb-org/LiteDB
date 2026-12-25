@@ -9,7 +9,7 @@ using LiteDB.ReproRunner.Shared.Messaging;
 namespace Issue_2549_StreamRebuildIgnoresPassword;
 
 /// <summary>
-/// A stream database is never rebuilt (#2549), so Rebuild cannot set a password there. The known-bad engine
+/// Since 5.0.18 a stream database is never rebuilt (#2549), so Rebuild cannot set a password there. The known-bad engine
 /// answers 0 as after a successful rebuild and leaves the documents readable (exit 0). The fix refuses the
 /// password with NotSupportedException, keeps the documents, and still answers 0 to a plain Rebuild (exit 10,
 /// required by repro.json). Any other outcome exits 2.

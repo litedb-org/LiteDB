@@ -176,7 +176,8 @@ namespace LiteDB.Engine
         public Stream DataStream { get; set; } = null;
 
         /// <summary>
-        /// Get/Set custom stream to be used as log file. If is null, use a new TempStream (for TempStream datafile) or MemoryStream (for MemoryStream datafile)
+        /// Get/Set custom stream to be used as log file. If is null, use a new TempStream (for TempStream datafile) or MemoryStream (for MemoryStream datafile).
+        /// A rebuild of a database file keeps no backup of this stream: call Checkpoint before it.
         /// </summary>
         public Stream LogStream { get; set; } = null;
 

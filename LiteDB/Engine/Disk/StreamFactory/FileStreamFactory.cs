@@ -189,6 +189,7 @@ namespace LiteDB.Engine
                 });
                 return true;
             }
+            catch (FileNotFoundException) { return true; }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 cause = ex;
