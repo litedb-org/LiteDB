@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -9,6 +10,7 @@ using LiteDB;
 //   dotnet run --project tools/VectorKeysFixture -- <empty-output-directory>
 // That package could write a vector as a key of an ordinary index, but not read it again. An index it wrote therefore
 // holds one vector at most; inside documents and arrays it could read vectors, and sorted them after MaxValue.
+// The collation is ordinal, because a file with a culture's order opens only where the runtime sorts the same way.
 // Index node levels are random and the header holds the creation time, so the hash differs from run to run.
 internal static class Program
 {
@@ -29,7 +31,7 @@ internal static class Program
         LiteDBPragmas.I_AM_AWARE_MY_DATABASE_BREAKS_WHEN_I_USE_THIS();
 
         var file = Path.Combine(directory, "keys.db");
-        using (var db = new LiteDatabase(file))
+        using (var db = new LiteDatabase(new ConnectionString { Filename = file, Collation = new Collation(127, CompareOptions.Ordinal) }))
         {
             var ids = db.GetCollection("ids");
             for (var i = 1; i <= 5; i++) ids.Insert(new BsonDocument { ["_id"] = i, ["n"] = i });
