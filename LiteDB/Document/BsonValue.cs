@@ -180,37 +180,15 @@ namespace LiteDB
             else
             {
                 // test for array or dictionary (document)
-                var enumerable = value as System.Collections.IEnumerable;
-                var dictionary = value as System.Collections.IDictionary;
-
-                // test first for dictionary (because IDictionary implements IEnumerable)
-                if (dictionary != null)
+                var lowStack = NestingGuard.Enter();
+                try
                 {
-                    var dict = new Dictionary<string, BsonValue>(StringComparer.OrdinalIgnoreCase);
-
-                    foreach (var key in dictionary.Keys)
-                    {
-                        dict[key.ToString()] = new BsonValue(dictionary[key]);
-                    }
-
-                    this.Type = BsonType.Document;
-                    this.RawValue = new BsonDocument(dict, true);
+                    this.RawValue = ConvertCollection(value, out var type);
+                    this.Type = type;
                 }
-                else if (enumerable != null)
+                finally
                 {
-                    var list = new List<BsonValue>();
-
-                    foreach (var x in enumerable)
-                    {
-                        list.Add(new BsonValue(x));
-                    }
-
-                    this.Type = BsonType.Array;
-                    this.RawValue = new BsonArray(list, true);
-                }
-                else
-                {
-                    throw new InvalidCastException("Value is not a valid BSON data type - Use Mapper.ToDocument for more complex types converts");
+                    if (lowStack) NestingGuard.Exit();
                 }
             }
         }

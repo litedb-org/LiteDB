@@ -152,7 +152,7 @@ namespace LiteDB
         {
             if (this.TryWriteDeepContainer(obj)) return;
 
-            var lowStack = NestingGuard.Enter();
+            var lowStack = this.Pretty && NestingGuard.Enter();
             try
             {
                 var length = obj.Keys.Count();
@@ -215,7 +215,7 @@ namespace LiteDB
         {
             if (this.TryWriteDeepContainer(arr)) return;
 
-            var lowStack = NestingGuard.Enter();
+            var lowStack = this.Pretty && NestingGuard.Enter();
             try
             {
                 var hasData = arr.Count > 0;

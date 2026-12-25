@@ -73,8 +73,13 @@ namespace LiteDB
             return true;
         }
 
-        private static Level Open(BsonValue container) => container.IsArray
-            ? new Level { Container = container, Count = container.AsArray.Count }
-            : new Level { Container = container, Count = container.AsDocument.Count, Elements = container.AsDocument.GetElements().GetEnumerator() };
+        // new BsonValue(object) wraps a container in a plain value; the size is cached on the container itself.
+        private static Level Open(BsonValue value)
+        {
+            if (value.IsArray) return new Level { Container = value.AsArray, Count = value.AsArray.Count };
+
+            var document = value.AsDocument;
+            return new Level { Container = document, Count = document.Count, Elements = document.GetElements().GetEnumerator() };
+        }
     }
 }

@@ -116,6 +116,44 @@ namespace LiteDB.Tests.Mapper
             });
         }
 
+        [Fact]
+        public void Custom_serializer_that_calls_the_mapper_is_refused_as_well()
+        {
+            var mapper = new BsonMapper();
+            mapper.RegisterType<CustomNode>(node => new BsonDocument { ["next"] = mapper.Serialize(node.Next) }, _ => null);
+            var circular = new CustomNode();
+            circular.Next = circular;
+
+            NestedDocuments.RunWithStack(1024, () =>
+            {
+                Action map = () => mapper.Serialize(circular);
+                map.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+            });
+        }
+
+        // Each switch between reading and writing starts a new member path, and none may hold the stack of its throw for long.
+        [Theory]
+        [InlineData(10)]
+        [InlineData(300)]
+        public void Error_below_callbacks_that_switch_direction_is_reported(int switches)
+        {
+            NestedDocuments.RunWithStack(1024, () =>
+            {
+                var mapper = new BsonMapper();
+                var left = 0;
+                mapper.RegisterType<CustomNode>(
+                    _ => { mapper.Deserialize<Holder>(new BsonDocument { ["first"] = 1 }); return 1; },
+                    _ => { if (left-- == 0) throw new InvalidOperationException("bottom"); mapper.ToDocument(new Holder { first = new CustomNode() }); return null; });
+
+                for (var i = 0; i < 2; i++)
+                {
+                    left = switches;
+                    var error = Assert.Throws<LiteException>(() => mapper.Deserialize<Holder>(new BsonDocument { ["first"] = 1 }));
+                    error.ErrorCode.Should().BeOneOf(LiteException.MAPPING_ERROR, LiteException.DOCUMENT_MAX_DEPTH);
+                }
+            });
+        }
+
         // Outer members go into a new exception, so one that a callback keeps does not change behind its back.
         [Fact]
         public void Failure_kept_by_a_callback_is_not_modified()

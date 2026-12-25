@@ -4,8 +4,8 @@ using System.Collections.Generic;
 namespace LiteDB
 {
     /// <summary>
-    /// The members a mapping error passed through. Its text is built on demand, because members are also added while the
-    /// failed call still occupies most of the stack.
+    /// The members a mapping error passed through. Members are also added after the exception was created, while the
+    /// failed call still occupies most of the stack; the text for those is built when it is read.
     /// </summary>
     internal sealed class MappingFailure
     {
@@ -35,7 +35,21 @@ namespace LiteDB
 
         public int Depth => _path.Count;
 
-        public void AddOuter(string member) => _path.Add(member);
+        /// <summary>Members were added since the exception took its message.</summary>
+        public bool IsExtended { get; private set; }
+
+        public void AddOuter(string member)
+        {
+            _path.Add(member);
+            this.IsExtended = true;
+        }
+
+        /// <summary>The message of a new exception.</summary>
+        public string CreateMessage(Exception cause)
+        {
+            this.IsExtended = false;
+            return this.Describe(cause);
+        }
 
         public string Describe(Exception cause)
         {
