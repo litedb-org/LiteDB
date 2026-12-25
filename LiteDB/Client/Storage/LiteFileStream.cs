@@ -47,7 +47,7 @@ namespace LiteDB
                 _length = _file.Length;
                 _chunkCount = _file.Chunks;
                 _uploadDate = _file.UploadDate;
-                _filename = _file.Filename;
+                _filename = _file.StoredFilename ?? _file.Filename;
 
                 // initialize first data block
                 _currentChunkData = this.GetChunkData(_currentChunkIndex, 0);

@@ -49,9 +49,14 @@ namespace LiteDB
             this.DeleteChunks(MARKER, -1);
 
             var record = FindStored(_records, _fileId);
-            var count = record == null ? 0 : record["chunks"].IsNumber ? record["chunks"].AsInt32 : -1;
-            // Chunks of a damaged record may be all that is left of the file.
-            if (record == null || count > 0 || (count == 0 && record["length"] == 0)) this.DeleteChunks(count, int.MaxValue);
+            if (record == null) this.DeleteChunks(0, int.MaxValue);
+            else if (record["chunks"].IsNumber && record["length"].IsNumber)
+            {
+                // Chunks of a damaged record may be all that is left of the file: then the count is too small for the length.
+                var count = record["chunks"].AsInt32;
+                var length = record["length"].AsInt64;
+                if (count >= 0 && length >= 0 && length <= (long)count * MAX_CHUNK_SIZE) this.DeleteChunks(count, int.MaxValue);
+            }
         }
 
         /// <summary>
@@ -188,7 +193,7 @@ namespace LiteDB
             var length = _file.Length;
             var chunks = _file.Chunks;
             var uploadDate = _file.UploadDate;
-            var filename = _file.Filename;
+            var filename = _file.StoredFilename;
             var stored = false;
             try
             {
@@ -206,7 +211,7 @@ namespace LiteDB
                     _file.Length = length;
                     _file.Chunks = chunks;
                     _file.UploadDate = uploadDate;
-                    _file.Filename = filename;
+                    _file.StoredFilename = filename;
                 }
             }
 
@@ -267,9 +272,9 @@ namespace LiteDB
 
             _records.Upsert(record["_id"], record);
 
-            // As stored: the mapper can change the name, and the database the date.
+            // As a reader gets them. The name must not replace the given one, which the next flush stores again.
             _published = _files.FindCurrent(_fileId);
-            if (_published != null) (_file.Filename, _file.UploadDate) = (_published.Filename, _published.UploadDate);
+            if (_published != null) (_file.StoredFilename, _file.UploadDate) = (_published.Filename, _published.UploadDate);
 
             if (_disposed && _marked) _chunks.Delete(this.ChunkId(MARKER));
 

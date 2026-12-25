@@ -163,26 +163,29 @@ namespace LiteDB.Tests.Database
             db.GetCollection("_chunks").Count("_id.n >= 0").Should().Be(1);
         }
 
-        [Fact]
-        public void A_writer_that_stores_nothing_keeps_the_chunks_of_a_damaged_record()
+        [Theory]
+        [InlineData("0")]
+        [InlineData("1")]
+        [InlineData("-1")]
+        public void A_writer_that_stores_nothing_keeps_the_chunks_of_a_damaged_record(string count)
         {
             using var db = new LiteDatabase(":memory:");
             db.FileStorage.Upload("file", "old.bin", new MemoryStream(new byte[2 * Chunk]));
-            db.Execute("UPDATE _files SET chunks = 0");
+            db.Execute("UPDATE _files SET chunks = " + count);
             var first = db.FileStorage.OpenWrite("file", "first.bin");
             first.Discard();
             db.GetCollection("_chunks").Count().Should().Be(2);
         }
 
         [Fact]
-        public void The_info_of_an_upload_has_the_name_as_stored()
+        public void A_file_whose_name_the_mapper_trims_can_be_read_through_the_info_of_its_upload()
         {
             using var db = new LiteDatabase(":memory:");
             var read = new MemoryStream();
             var info = db.FileStorage.Upload("file", " a.txt ", new MemoryStream(new byte[] { 1 }));
             info.CopyTo(read);
             read.ToArray().Should().Equal(1);
-            info.Filename.Should().Be(db.FileStorage.FindById("file").Filename);
+            db.FileStorage.FindById("file").Filename.Should().Be("a.txt");
         }
     }
 }

@@ -66,7 +66,15 @@ namespace LiteDB.Tests.Engine
             if (accepted) error.Should().BeNull();
             else error.Should().BeOfType<LiteException>().Which.Message.Should().Contain("nested deeper");
             docs.Count().Should().Be(accepted ? nested + 1 : 0);
-            docs.Insert(Doc(-1));
+
+            // The limit is for the depth, not for the number of calls, also after a refusal.
+            var others = db.GetCollection("others");
+            docs.Insert(Enumerable.Range(1000, CoordinatorHost.MAX_NESTED_SOURCES + 1).Select(id =>
+            {
+                others.Insert(Doc(id));
+                return Doc(id);
+            }));
+            others.Count().Should().Be(CoordinatorHost.MAX_NESTED_SOURCES + 1);
         }
     }
 }

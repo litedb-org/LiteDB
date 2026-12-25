@@ -32,6 +32,12 @@ namespace LiteDB
         [BsonField("metadata")]
         public BsonDocument Metadata { get; set; } = new BsonDocument();
 
+        /// <summary>
+        /// The name as the database returned it after this object was stored: the mapper or a read transform can change it.
+        /// </summary>
+        [BsonIgnore]
+        internal string StoredFilename { get; set; }
+
         // database instances references
         private BsonValue _fileId;
         private ILiteDatabase _db;

@@ -217,5 +217,34 @@ namespace LiteDB.Tests.Database
             }
             read.ToArray().Should().Equal(content.Concat(content));
         }
+
+        [Fact]
+        public void A_name_that_a_read_transform_hides_is_stored_as_given()
+        {
+            var hide = true;
+            using var engine = new LiteEngine(new EngineSettings
+            {
+                DataStream = new MemoryStream(),
+                ReadTransform = (collection, value) =>
+                {
+                    if (!hide || collection != "_files" || !(value is BsonDocument document) || !document.ContainsKey("filename")) return value;
+                    var hidden = new BsonDocument(document.ToDictionary(x => x.Key, x => x.Value));
+                    hidden["filename"] = "***";
+                    return hidden;
+                }
+            });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            using (var writer = db.FileStorage.OpenWrite("file", "secret.txt"))
+            {
+                writer.WriteByte(1);
+                writer.Flush();
+                var read = new MemoryStream();
+                writer.FileInfo.CopyTo(read);
+                read.ToArray().Should().Equal(1);
+                writer.WriteByte(2);
+            }
+            hide = false;
+            db.FileStorage.FindById("file").Filename.Should().Be("secret.txt");
+        }
     }
 }

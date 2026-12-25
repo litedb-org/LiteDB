@@ -380,6 +380,22 @@ namespace LiteDB.Tests.Engine
             update.Should().Throw<IOException>().WithMessage("*Engine closed*");
         }
 
+        [Fact]
+        public void An_operation_of_the_sources_dispose_can_fail_with_the_same_exception_object()
+        {
+            using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
+            var error = new IOException("shared");
+            IEnumerable<BsonDocument> failing() => Enumerable.Range(1, 1).Select<int, BsonDocument>(_ => throw error);
+            IEnumerable<int> cleaning()
+            {
+                try { yield return 1; }
+                finally { Record.Exception(() => engine.Insert("log", failing(), BsonAutoId.Int32)).Should().BeSameAs(error); }
+            }
+            Action insert = () => engine.Insert("docs", cleaning().Select<int, BsonDocument>(_ => throw error), BsonAutoId.Int32);
+            insert.Should().Throw<IOException>().Which.Should().BeSameAs(error);
+            engine.Insert("docs", new[] { Doc(1) }, BsonAutoId.Int32).Should().Be(1);
+        }
+
         private sealed class FailsTwice : IEnumerable<BsonDocument>, IEnumerator<BsonDocument>
         {
             private readonly Exception _error;

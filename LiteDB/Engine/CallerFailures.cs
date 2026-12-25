@@ -51,6 +51,7 @@ namespace LiteDB.Engine
         {
             var enumerator = this.Run(source.GetEnumerator);
             var completed = false;
+            Exception failure = null;
             try
             {
                 while (true)
@@ -67,7 +68,7 @@ namespace LiteDB.Engine
                     }
                     catch (Exception ex)
                     {
-                        this.Record(ex);
+                        failure = ex;
                         throw;
                     }
                     yield return item;
@@ -82,6 +83,8 @@ namespace LiteDB.Engine
                     // decides what happens to the engine: one of this Dispose must not replace it.
                     try { enumerator.Dispose(); }
                     catch (Exception) { }
+                    // Last: an operation of that Dispose can report the same exception object and end its record.
+                    if (failure != null) this.Record(failure);
                 }
             }
         }
