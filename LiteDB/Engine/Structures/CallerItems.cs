@@ -4,8 +4,9 @@ using System.Collections.Generic;
 namespace LiteDB.Engine
 {
     /// <summary>
-    /// Marks failures of an enumerable that the caller passes in. It can read a file or another database: its I/O error
-    /// or damage says nothing about this database, which only rolls the operation back. An enumerable that queries this
+    /// Marks failures of an enumerable that the caller passes in. It can read another database: damage in that one says
+    /// nothing about this database, which only rolls the operation back. An I/O error stops the engine like any other,
+    /// but never marks the file. An enumerable that queries this
     /// same engine has already stopped it when its own read failed.
     /// </summary>
     internal static class CallerItems

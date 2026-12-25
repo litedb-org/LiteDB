@@ -177,7 +177,8 @@ namespace LiteDB.Engine
         {
             LOG(ex.Message, "ERROR");
 
-            if (CallerItems.Failed(ex) && !this.Stopped) return true;
+            // Another database that the caller reads from can be damaged; that says nothing about this one
+            if (ex is LiteException && CallerItems.Failed(ex) && !this.Stopped) return true;
 
             if (ex is IOException ||
                 (ex is LiteException lex && !lex.PreserveStorageOnRefusal &&

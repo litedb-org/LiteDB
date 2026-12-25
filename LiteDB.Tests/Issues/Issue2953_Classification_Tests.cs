@@ -125,7 +125,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("insert")]
         [InlineData("update")]
         [InlineData("upsert")]
-        public void Damage_or_an_IO_error_in_the_documents_of_the_caller_only_rolls_back(string operation)
+        public void Damage_in_the_documents_of_the_caller_only_rolls_back(string operation)
         {
             var damaged = new DamagedLegacyFile();
             damaged.RowBytes(23).Write(-1, DataBlock.P_BUFFER);
@@ -145,11 +145,12 @@ namespace LiteDB.Tests.Issues
                     Issue2953_Tests.AssertDamage(Record.Exception(() => Write(rows, documents)));
                 }
 
-                Record.Exception(() => Write(rows, Failing())).Should().BeOfType<IOException>().Which.Message.Should().Be(FailingStream.Message);
-
                 rows.FindAll().OrderBy(x => x["_id"].AsInt32).Select(x => x.ToString())
                     .Should().Equal(Enumerable.Range(1, DamagedLegacyFile.RowCount).Select(x => DamagedLegacyFile.Row(x).ToString()));
                 rows.Insert(DamagedLegacyFile.Row(500));
+
+                // An I/O error stops the engine, as everywhere else, but it is not damage either
+                Record.Exception(() => Write(rows, Failing())).Should().BeOfType<IOException>().Which.Message.Should().Be(FailingStream.Message);
             }
 
             File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
@@ -187,13 +188,11 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
-        [InlineData("delete", true)]
-        [InlineData("delete", false)]
-        [InlineData("dispose", true)]
-        [InlineData("dispose", false)]
-        public void A_failing_enumerable_of_the_caller_never_stops_the_engine(string place, bool damage)
+        [InlineData("delete")]
+        [InlineData("dispose")]
+        public void Damage_in_another_database_of_the_caller_never_stops_the_engine(string place)
         {
-            var error = damage ? LiteException.InvalidDatafileState("another database") : (Exception)new IOException(FailingStream.Message);
+            var error = LiteException.InvalidDatafileState("another database");
             using var file = new TempFile();
             new DamagedLegacyFile().Save(file.Filename, null);
 

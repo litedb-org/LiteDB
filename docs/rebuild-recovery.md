@@ -49,15 +49,16 @@ the damage while it reads changes only the mark. The first writable open of a 5.
 file also rebuilds its indexes: damage that shows only then (a free list, a page
 counter) can leave the file in the new format, with every document and the mark.
 
-I/O errors and wrong arguments keep their own type. So does an error of the
-documents or ids that the caller passes to `Insert`, `Update`, `Upsert` or `Delete`, for example
-when they come from another, damaged database: this one only rolls back.
+I/O errors and wrong arguments keep their own type and never set the mark. Damage in
+another database, from which the caller reads the documents or ids for `Insert`,
+`Update`, `Upsert` or `Delete`, only rolls back the operation in this one.
 
-A header whose collation, timeout, size limit, checkpoint size, page identity or collection list is
-damaged cannot be opened, so it cannot be marked either. With `AutoRebuild` it is
-rebuilt in the same open, if the settings and the file rights allow it. A size
-limit below the size of the rebuilt file is raised and reported. The collation is stored only there: if it is the damaged part, pass the
-original one as `Collation`, otherwise the open is refused.
+A header whose collation, timeout, size limit, checkpoint size, page identity or
+collection list is damaged cannot be opened, so it cannot be marked either. With
+`AutoRebuild` it is rebuilt in the same open, if the settings and the file rights
+allow it. A size limit below the size of the rebuilt file is raised and reported.
+The collation is stored only there: if it is the damaged part, pass the original
+one as `Collation`, otherwise the open is refused.
 
 The rebuild reads the data pages and then the primary key, which finds documents
 on pages that no longer say what they are. Each document, index, setting or page
