@@ -465,6 +465,18 @@
       ]
     },
     {
+      "repro": "Issue_2981_DeepDocument",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue2981_Tests.cs#Refused_document_changes_nothing_and_the_engine_goes_on",
+        "LiteDB.Tests/Issues/Issue2981_Tests.cs#Deepest_supported_document_can_be_read_back",
+        "LiteDB.Tests/Regressions/LegacyDeepDocument_Tests.cs#File_opens_with_every_document_whole"
+      ]
+    },
+    {
       "repro": "SharedSymlinkedTmpfsCoordination",
       "knownBad": {
         "kind": "dev-commit",
@@ -539,15 +551,25 @@
       ]
     },
     {
-      "repro": "Issue_2981_DeepDocument",
+      "repro": "Issue_3198_NestedOrAndOverflow",
       "knownBad": {
         "kind": "package",
         "version": "6.0.0-prerelease.355"
       },
       "permanentGuard": [
-        "LiteDB.Tests/Issues/Issue2981_Tests.cs#Refused_document_changes_nothing_and_the_engine_goes_on",
-        "LiteDB.Tests/Issues/Issue2981_Tests.cs#Deepest_supported_document_can_be_read_back",
-        "LiteDB.Tests/Regressions/LegacyDeepDocument_Tests.cs#File_opens_with_every_document_whole"
+        "LiteDB.Tests/Issues/Issue3198_Tests.cs#The_reported_filter_returns_its_rows",
+        "LiteDB.Tests/Issues/Issue3198_Tests.cs#Every_way_to_run_the_filter_agrees",
+        "LiteDB.Tests/Query/RebuiltPredicate_Tests.cs#A_rebuilt_predicate_takes_over_the_functions_of_its_operands"
+      ]
+    },
+    {
+      "repro": "Issue_3198_RebuiltFilterText",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3198_Tests.cs#A_rebuilt_filter_does_not_take_the_text_of_another"
       ]
     }
   ]
