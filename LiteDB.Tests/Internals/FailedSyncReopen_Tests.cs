@@ -22,9 +22,11 @@ namespace LiteDB.Internals
             private readonly List<(long Position, int Count)> _dirty = new List<(long, int)>();
             private byte[] _durable = Array.Empty<byte>();
             internal Func<bool> Fail = () => false;
+            internal Action BeforeSync = () => { };
 
             public void FlushToDisk()
             {
+                this.BeforeSync();
                 var fail = this.Fail();
                 var image = new byte[this.Length];
                 Buffer.BlockCopy(_durable, 0, image, 0, (int)Math.Min(_durable.Length, image.Length));
@@ -174,6 +176,58 @@ namespace LiteDB.Internals
 
             if (fails) Assert.ThrowsAny<IOException>(Insert);
             Insert();
+        }
+
+        /// <summary>
+        /// The same for every later sync of the data file, for example that of the header which a checkpoint publishes:
+        /// the process is killed right before it, and the next open gets the report of the loss.
+        /// </summary>
+        [Theory]
+        [InlineData(null)]
+        [InlineData("secret")]
+        public void Header_that_a_killed_checkpoint_never_synced_is_not_lost(string password)
+        {
+            var reports = 0;
+            for (var kill = 1; ; kill++)
+            {
+                var data = new Device();
+                var log = new Device();
+                int syncs = 0, failures = 0;
+                var killed = false;
+                data.BeforeSync = () =>
+                {
+                    // Nothing after the kill reaches the device either.
+                    if (killed || ++syncs == kill) { killed = true; throw new InvalidOperationException("killed"); }
+                };
+                log.BeforeSync = () => { if (killed) throw new InvalidOperationException("killed"); };
+                var confirmed = new List<int>();
+
+                void Work(int from, int to, bool checkpoint)
+                {
+                    using var db = Open(data, log, password, 4);
+                    for (var id = from; id <= to; id++)
+                    {
+                        db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = id, ["x"] = new string('x', 9000) });
+                        confirmed.Add(id);
+                        if (checkpoint) db.Checkpoint();
+                    }
+                    if (checkpoint) return;
+                    // Before the close, whose checkpoint would write the header again.
+                    using var after = Open(data.AfterPowerLoss(), log.AfterPowerLoss(), password, 4);
+                    Assert.Empty(confirmed.Except(after.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32)));
+                }
+
+                try { Work(1, 3, checkpoint: true); }
+                catch (Exception) when (killed) { }
+                if (!killed) break;
+                data.BeforeSync = log.BeforeSync = () => { };
+                killed = false;
+                data.Fail = () => failures++ == 0;
+                try { Work(10, 11, checkpoint: false); }
+                catch (IOException) { reports++; }
+                Work(20, 21, checkpoint: false);
+            }
+            Assert.True(reports > 5, $"only {reports} losses were reported");
         }
     }
 }
