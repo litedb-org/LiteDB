@@ -1,0 +1,29 @@
+using System;
+using System.IO;
+
+namespace LiteDB.Engine
+{
+    /// <summary>
+    /// Reports damaged stored bytes as <see cref="LiteException.INVALID_DATAFILE_STATE"/>, the only error that marks
+    /// the file for AutoRebuild. Use it only around decoders of bytes that are already in memory: page reads run
+    /// code of the caller's stream, whose failures are not damage and must keep their type.
+    /// </summary>
+    internal static class StorageDamage
+    {
+        /// <summary>
+        /// What a decoder throws for bytes no writer produces. Disposal, memory and I/O failures are not in the list.
+        /// </summary>
+        internal static bool IsDecodeFailure(Exception ex) =>
+            ex is ArgumentException || // includes DecoderFallbackException and ArgumentOutOfRangeException
+            ex is IndexOutOfRangeException ||
+            ex is OverflowException ||
+            ex is FormatException ||
+            ex is InvalidCastException ||
+            ex is InvalidDataException ||
+            ex is NotSupportedException ||
+            ex is NotImplementedException;
+
+        internal static LiteException Report(Exception cause, string structure) =>
+            new LiteException(LiteException.INVALID_DATAFILE_STATE, cause, "{0} is damaged: {1}", structure, cause.Message);
+    }
+}

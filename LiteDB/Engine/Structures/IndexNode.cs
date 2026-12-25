@@ -111,6 +111,10 @@ namespace LiteDB.Engine
             this.Position = new PageAddress(page.PageID, index);
             this.Slot = segment.ReadByte(P_SLOT);
             this.Levels = segment.ReadByte(P_LEVELS);
+
+            // The shortest key is its type byte
+            ENSURE(this.Levels > 0 && this.Levels <= MAX_LEVEL_LENGTH && P_KEY < segment.Count, "index node has invalid levels");
+
             this.DataBlock = segment.ReadPageAddress(P_DATA_BLOCK);
             this.NextNode = segment.ReadPageAddress(P_NEXT_NODE);
 
@@ -197,7 +201,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void SetPrev(byte level, PageAddress value)
         {
-            ENSURE(level <= this.Levels, "out of index in level");
+            ENSURE(level < this.Levels, "out of index in level");
 
             this.Prev[level] = value;
 
@@ -211,7 +215,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void SetNext(byte level, PageAddress value)
         {
-            ENSURE(level <= this.Levels, "out of index in level");
+            ENSURE(level < this.Levels, "out of index in level");
 
             this.Next[level] = value;
 
@@ -225,6 +229,8 @@ namespace LiteDB.Engine
         /// </summary>
         public PageAddress GetNextPrev(byte level, int order)
         {
+            ENSURE(level < this.Levels, "index node has fewer levels than the link to it");
+
             return order == Query.Ascending ? this.Next[level] : this.Prev[level];
         }
 

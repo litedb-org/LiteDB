@@ -30,6 +30,9 @@ namespace LiteDB.Engine
         public const int P_INDEX_ORDER_VERSION = 165; // 165 (1 byte)
         internal const byte INDEX_ORDER_VERSION = 1;
 
+        // Every CompareOptions flag of every runtime, NumericOrdering of .NET 10 included
+        private const int KNOWN_COMPARE_OPTIONS = 0x7000003F;
+
         /// <summary>
         /// Internal user version control to detect database changes
         /// </summary>
@@ -108,10 +111,22 @@ namespace LiteDB.Engine
                     Set = (v) => this.Collation = new Collation(v.AsString),
                     Read = (b) =>
                     {
-                        try { this.Collation = new Collation(b.ReadInt32(P_COLLATION_LCID), (CompareOptions)b.ReadInt32(P_COLLATION_SORT)); }
+                        try
+                        {
+                            var sort = b.ReadInt32(P_COLLATION_SORT);
+                            if ((sort & ~KNOWN_COMPARE_OPTIONS) != 0) throw new ArgumentException($"Invalid compare options {sort}");
+                            this.Collation = new Collation(b.ReadInt32(P_COLLATION_LCID), (CompareOptions)sort);
+                        }
                         catch (CultureNotFoundException ex)
                         {
                             throw new LiteException(0, ex, "Database collation is unavailable in this globalization runtime. Rebuild in the original environment using Ordinal collation.");
+                        }
+                        catch (ArgumentException ex)
+                        {
+                            // No release writes this value, and nothing else in the file tells the collation
+                            var damage = StorageDamage.Report(ex, "collation in the file header (open with AutoRebuild and the original Collation to recover the file)");
+                            damage.Data[HeaderPage.CollationDataKey] = string.Empty;
+                            throw damage;
                         }
                     },
                     Validate = (v, h) => { throw new LiteException(0, "Pragma COLLATION is read only. Use Rebuild options."); },

@@ -37,12 +37,25 @@ namespace LiteDB.Engine
             {
                 var expression = Volatile.Read(ref _bsonExpr);
                 if (expression != null) return expression;
-                expression = BsonExpression.Create(this.Expression);
+                expression = ParseStored(this.Name, this.Expression);
                 return Interlocked.CompareExchange(ref _bsonExpr, expression, null) ?? expression;
             }
         }
 
         private BsonExpression _bsonExpr;
+
+        /// <summary>An index is created only from an expression that parses, so stored text that does not is damage.</summary>
+        private static BsonExpression ParseStored(string name, string expression)
+        {
+            try
+            {
+                return BsonExpression.Create(expression);
+            }
+            catch (Exception ex) when (ex is LiteException || StorageDamage.IsDecodeFailure(ex))
+            {
+                throw StorageDamage.Report(ex, $"expression of index '{name}'");
+            }
+        }
 
         /// <summary>
         /// Indicate if this index has distinct values only

@@ -55,10 +55,7 @@ namespace LiteDB.Engine
             {
                 var page = GetPage<SchemaPage>(next);
                 next = page.NextPageID;
-                page.MarkAsEmtpy();
-                page.NextPageID = _transPages.FirstDeletedPageID;
-                _transPages.FirstDeletedPageID = page.PageID;
-                _transPages.DeletedPages++;
+                this.ReclaimPage(page, PageType.Schema);
                 safepoint();
             }
         }

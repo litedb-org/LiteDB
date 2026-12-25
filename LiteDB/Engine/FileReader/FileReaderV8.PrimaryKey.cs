@@ -1,0 +1,217 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using static LiteDB.Constants;
+
+namespace LiteDB.Engine
+{
+    internal partial class FileReaderV8
+    {
+        private const byte PRIMARY_KEY_SLOT = 0; // the _id index is always the first index of a collection
+
+        private readonly Dictionary<uint, List<uint>> _collectionsIndexPages = new Dictionary<uint, List<uint>>();
+
+        // data pages that belong to another collection than they say
+        private readonly Dictionary<uint, uint> _correctedOwners = new Dictionary<uint, uint>();
+
+        private uint GetOwner(BasePage page) => _correctedOwners.TryGetValue(page.PageID, out var colID) ? colID : page.ColID;
+
+        /// <summary>
+        /// A data page with a damaged collection number would put its documents into another collection. The primary
+        /// keys tell the owner: the page moves when the collection it names lists nothing on it and another one lists a
+        /// document that is there.
+        /// </summary>
+        private void CorrectOwners()
+        {
+            var stored = new Dictionary<uint, uint>();
+            var confirmed = new HashSet<uint>();
+            var claims = new List<(uint ColID, BsonValue ID, PageAddress Address)>();
+
+            foreach (var pages in _collectionsDataPages)
+            {
+                foreach (var pageID in pages.Value) stored[pageID] = pages.Key;
+            }
+
+            foreach (var pages in _collectionsIndexPages)
+            {
+                var sentinels = this.GetSentinelPages(pages.Key);
+
+                foreach (var indexPage in pages.Value)
+                {
+                    // The collection number of the index page itself can be the damaged one
+                    var trusted = sentinels.Contains(indexPage);
+                    var foreign = claims.Count;
+
+                    foreach (var entry in this.ReadPrimaryKeys(indexPage))
+                    {
+                        if (!stored.TryGetValue(entry.Value.PageID, out var colID)) continue;
+
+                        if (colID != pages.Key) claims.Add((pages.Key, entry.Key, entry.Value));
+                        else
+                        {
+                            confirmed.Add(entry.Value.PageID);
+                            trusted = true;
+                        }
+                    }
+
+                    if (!trusted) claims.RemoveRange(foreign, claims.Count - foreign);
+                }
+            }
+
+            foreach (var claim in claims)
+            {
+                var pageID = claim.Address.PageID;
+
+                if (confirmed.Contains(pageID) || !this.IsDocumentAt(claim.ColID, claim.ID, claim.Address, out var pageInfo)) continue;
+
+                confirmed.Add(pageID);
+                _correctedOwners[pageID] = claim.ColID;
+                _collectionsDataPages[stored[pageID]].Remove(pageID);
+
+                if (!_collectionsDataPages.TryGetValue(claim.ColID, out var pages)) _collectionsDataPages[claim.ColID] = pages = new List<uint>();
+
+                pages.Add(pageID);
+
+                this.HandleError($"Data page {pageID} belongs to collection page {claim.ColID}, not {stored[pageID]}", pageInfo);
+            }
+        }
+
+        /// <summary>The index pages that the collection page itself links to.</summary>
+        private HashSet<uint> GetSentinelPages(uint colID)
+        {
+            var pages = new HashSet<uint>();
+            var result = this.ReadPage(colID, out var pageInfo);
+
+            if (result.Fail)
+            {
+                if (result.Exception is IOException) this.HandleError(result.Exception, pageInfo);
+                return pages;
+            }
+
+            try
+            {
+                foreach (var index in new CollectionPage(result.Value.Buffer).GetCollectionIndexes())
+                {
+                    pages.Add(index.Head.PageID);
+                    pages.Add(index.Tail.PageID);
+                }
+            }
+            catch (LiteException)
+            {
+                // LoadIndexes reports a damaged collection page
+            }
+
+            return pages;
+        }
+
+        private bool IsDocumentAt(uint colID, BsonValue id, PageAddress address, out PageInfo pageInfo)
+        {
+            var result = this.ReadPage(address.PageID, out pageInfo);
+
+            try
+            {
+                return this.ReadDocument("", colID, result.GetValue().Buffer, address, ref pageInfo, out var extend)["_id"] == id && !extend;
+            }
+            catch (Exception ex) when (!(ex is IOException))
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// The scan of the data pages finds documents by the page type, the slot count and the block flags. When one of
+        /// them is damaged it passes whole documents without an error. The primary key still lists every document with
+        /// its address: read what the scan did not reach, and report what cannot be read.
+        /// </summary>
+        private IEnumerable<BsonDocument> GetMissedDocuments(string collection, uint colID, HashSet<PageAddress> visited, HashSet<BsonValue> uniqueIDs)
+        {
+            if (!_collectionsIndexPages.TryGetValue(colID, out var indexPages)) yield break;
+
+            foreach (var entry in indexPages.SelectMany(this.ReadPrimaryKeys))
+            {
+                if (visited.Contains(entry.Value) || uniqueIDs.Contains(entry.Key)) continue;
+
+                visited.Add(entry.Value);
+
+                var doc = this.ReadMissedDocument(collection, colID, entry.Key, entry.Value);
+
+                if (doc == null) continue;
+
+                uniqueIDs.Add(entry.Key);
+
+                yield return doc;
+            }
+        }
+
+        private List<KeyValuePair<BsonValue, PageAddress>> ReadPrimaryKeys(uint pageID)
+        {
+            var keys = new List<KeyValuePair<BsonValue, PageAddress>>();
+            var result = this.ReadPage(pageID, out var pageInfo);
+
+            if (result.Fail)
+            {
+                this.HandleError(result.Exception, pageInfo);
+                return keys;
+            }
+
+            var page = new IndexPage(result.Value.Buffer);
+
+            for (var i = 0; i <= page.HighestIndex && i < byte.MaxValue; i++)
+            {
+                try
+                {
+                    if (page.Buffer.ReadUInt16(BasePage.CalcPositionAddr((byte)i)) == 0) continue;
+
+                    var node = page.GetIndexNode((byte)i);
+
+                    // head and tail have no document
+                    if (node.Slot != PRIMARY_KEY_SLOT || node.DataBlock.IsEmpty) continue;
+
+                    keys.Add(new KeyValuePair<BsonValue, PageAddress>(node.Key, node.DataBlock));
+                }
+                catch (LiteException)
+                {
+                    // Indexes are rebuilt from the documents: a damaged node loses nothing by itself.
+                }
+            }
+
+            return keys;
+        }
+
+        private BsonDocument ReadMissedDocument(string collection, uint colID, BsonValue id, PageAddress address)
+        {
+            var result = this.ReadPage(address.PageID, out var pageInfo);
+
+            if (result.Ok && result.Value.PageType == PageType.Data && this.GetOwner(result.Value) != colID)
+            {
+                // Following the key would copy a document of that collection into this one
+                this.HandleError($"Document {id} at {address} stays with collection page {this.GetOwner(result.Value)}, not {colID}", pageInfo);
+
+                return null;
+            }
+
+            // The slot was emptied: the document was deleted and only its key is left (#2417)
+            if (result.Ok &&
+                result.Value.Buffer.ReadUInt16(BasePage.CalcPositionAddr(address.Index)) == 0 &&
+                result.Value.Buffer.ReadUInt16(BasePage.CalcLengthAddr(address.Index)) == 0) return null;
+
+            try
+            {
+                var doc = this.ReadDocument(collection, colID, result.GetValue().Buffer, address, ref pageInfo, out _);
+
+                // An address can be damaged too, or its block can be in use by another document.
+                ENSURE(doc["_id"] == id, "The primary key leads to document {0}", doc["_id"]);
+
+                return doc;
+            }
+            catch (Exception ex) when (!(ex is IOException))
+            {
+                this.HandleError(new LiteException(LiteException.INVALID_DATAFILE_STATE, ex,
+                    "Document {0} at {1} is lost: {2}", id, address, ex.Message), pageInfo);
+
+                return null;
+            }
+        }
+    }
+}

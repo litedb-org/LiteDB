@@ -1,0 +1,16 @@
+{
+  "id": "Issue_2854_CircularPageList",
+  "title": "Dropping a collection with a circular page list fails with a raw exception that never starts AutoRebuild",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/2854"
+  ],
+  "failingSince": "5.0.21",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof"
+  ],
+  "state": "green"
+}

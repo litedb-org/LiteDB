@@ -10,7 +10,7 @@ namespace LiteDB.Engine
     /// Implement a Index service - Add/Remove index nodes on SkipList
     /// Based on: http://igoro.com/archive/skip-lists-are-fascinating/
     /// </summary>
-    internal class IndexService
+    internal partial class IndexService
     {
         private readonly Snapshot _snapshot;
         private readonly Collation _collation;
@@ -51,7 +51,7 @@ namespace LiteDB.Engine
             {
                 ENSURE(counter++ < this.MaxTraversalItemsCount, "Detected loop in GetFollowing({0})", node.Position);
 
-                var other = this.GetNode(next);
+                var other = this.GetLinkedNode(next);
 
                 if (isPastEnd != null && isPastEnd(other.Key)) return PageAddress.Empty;
 
@@ -138,21 +138,21 @@ namespace LiteDB.Engine
             var node = indexPage.InsertIndexNode(index.Slot, insertLevels, key, dataBlock, bytesLength);
 
             // now, let's link my index node on right place
-            var leftNode = this.GetNode(index.Head);
+            var leftNode = this.GetLinkedNode(index.Head);
             var counter = 0ul;
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
             // scan from top left
             for (int currentLevel = MAX_LEVEL_LENGTH - 1; currentLevel >= 0; currentLevel--)
             {
-                var right = leftNode.Next[currentLevel];
+                var right = leftNode.GetNextPrev((byte)currentLevel, Query.Ascending);
 
                 // while: scan from left to right
                 while (right.IsEmpty == false && right != index.Tail)
                 {
                     ENSURE(counter++ < maxItemsCount, "Detected loop in AddNode({0})", node.Position);
 
-                    var rightNode = this.GetNode(right);
+                    var rightNode = this.GetLinkedNode(right);
 
                     // read next node to compare
                     var diff = rightNode.Key.CompareTo(key, _collation);
@@ -162,7 +162,7 @@ namespace LiteDB.Engine
                     if (diff == 1) break; // stop going right
 
                     leftNode = rightNode;
-                    right = rightNode.Next[currentLevel];
+                    right = rightNode.GetNextPrev((byte)currentLevel, Query.Ascending);
                 }
 
                 if (currentLevel <= (insertLevels - 1)) // level == length
@@ -172,7 +172,7 @@ namespace LiteDB.Engine
                     // next: right node from prev (where left is pointing)
 
                     var prev = leftNode.Position;
-                    var next = leftNode.Next[currentLevel];
+                    var next = leftNode.GetNextPrev((byte)currentLevel, Query.Ascending);
 
                     // if next is empty, use tail (last key)
                     if (next.IsEmpty) next = index.Tail;
@@ -186,7 +186,7 @@ namespace LiteDB.Engine
 
                     right = node.Next[currentLevel]; // next
 
-                    var rightNode = this.GetNode(right);
+                    var rightNode = this.GetLinkedNode(right);
 
                     // mark right page as dirty (after change PrevID)
                     rightNode.SetPrev((byte)currentLevel, node.Position);
@@ -271,7 +271,7 @@ namespace LiteDB.Engine
             {
                 ENSURE(counter++ < maxItemsCount, "Detected loop in DeleteAll({0})", pkAddress);
 
-                this.DeleteSingleNode(node, indexes[node.Slot]);
+                this.DeleteSingleNode(node, GetOwner(indexes, node));
 
                 // move to next node
                 node = this.GetNode(node.NextNode);
@@ -283,7 +283,7 @@ namespace LiteDB.Engine
         /// </summary>
         public IndexNode DeleteList(PageAddress pkAddress, HashSet<PageAddress> toDelete)
         {
-            var last = this.GetNode(pkAddress);
+            var last = this.GetLinkedNode(pkAddress);
             var node = this.GetNode(last.NextNode); // starts in first node after PK
             var indexes = _snapshot.CollectionPage.GetCollectionIndexesSlots();
             var counter = 0ul;
@@ -295,7 +295,7 @@ namespace LiteDB.Engine
 
                 if (toDelete.Contains(node.Position))
                 {
-                    this.DeleteSingleNode(node, indexes[node.Slot]);
+                    this.DeleteSingleNode(node, GetOwner(indexes, node));
 
                     // fix single-linked list from last non-delete delete
                     last.SetNextNode(node.NextNode);
@@ -351,10 +351,13 @@ namespace LiteDB.Engine
             {
                 var next = pkNode.NextNode;
                 var last = pkNode;
+                var counter = 0ul;
 
                 while (next != PageAddress.Empty)
                 {
-                    var node = this.GetNode(next);
+                    ENSURE(counter++ < this.MaxTraversalItemsCount, "Detected loop in DropIndex({0})", index.Name);
+
+                    var node = this.GetLinkedNode(next);
 
                     if (node.Slot == slot)
                     {
@@ -376,8 +379,8 @@ namespace LiteDB.Engine
             }
 
             // removing head/tail index nodes
-            var headPage = this.GetNode(index.Head).Page;
-            var tailPage = this.GetNode(index.Tail).Page;
+            var headPage = this.GetLinkedNode(index.Head).Page;
+            var tailPage = this.GetLinkedNode(index.Tail).Page;
             headPage.DeleteIndexNode(index.Head.Index);
             tailPage.DeleteIndexNode(index.Tail.Index);
 
@@ -397,7 +400,7 @@ namespace LiteDB.Engine
         /// </summary>
         public IEnumerable<IndexNode> FindAll(CollectionIndex index, int order, Func<BsonValue, bool> match = null)
         {
-            var cur = order == Query.Ascending ? this.GetNode(index.Head) : this.GetNode(index.Tail);
+            var cur = order == Query.Ascending ? this.GetLinkedNode(index.Head) : this.GetLinkedNode(index.Tail);
             var next = cur.GetNextPrev(0, order);
             var counter = 0ul;
 
@@ -407,10 +410,18 @@ namespace LiteDB.Engine
                 // scan can pass the old nodes of a document that it returns later and then its new nodes.
                 ENSURE(counter++ < 2 * this.MaxTraversalItemsCount, "Detected loop in FindAll({0})", index.Name);
 
-                cur = this.GetNode(next);
+                cur = this.GetLinkedNode(next);
 
                 // stop if node is head/tail
-                if (cur.Key.IsMinValue || cur.Key.IsMaxValue) yield break;
+                if (cur.Key.IsMinValue || cur.Key.IsMaxValue)
+                {
+                    if (cur.Position != index.Head && cur.Position != index.Tail)
+                    {
+                        ENSURE(false, "index node {0} of index '{1}' has the key of the index ends", cur.Position, index.Name);
+                    }
+
+                    yield break;
+                }
 
                 if (match != null && !match(cur.Key))
                 {
@@ -424,6 +435,9 @@ namespace LiteDB.Engine
                 next = this.GetFollowing(cur, order);
                 yield return cur;
             }
+
+            // A complete list stops at the head/tail node above
+            ENSURE(false, "index '{0}' ends before its last node", index.Name);
         }
 
         /// <summary>
@@ -433,7 +447,7 @@ namespace LiteDB.Engine
         /// </summary>
         public IndexNode Find(CollectionIndex index, BsonValue value, bool sibling, int order, bool skipEqual = false)
         {
-            var leftNode = order == Query.Ascending ? this.GetNode(index.Head) : this.GetNode(index.Tail);
+            var leftNode = order == Query.Ascending ? this.GetLinkedNode(index.Head) : this.GetLinkedNode(index.Tail);
             var counter = 0ul;
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
@@ -445,7 +459,7 @@ namespace LiteDB.Engine
                 {
                     ENSURE(counter++ < maxItemsCount, "Detected loop in Find({0}, {1})", index.Name, value);
 
-                    var rightNode = this.GetNode(right);
+                    var rightNode = this.GetLinkedNode(right);
 
                     var diff = rightNode.Key.CompareTo(value, _collation);
 

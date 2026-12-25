@@ -121,7 +121,7 @@ namespace LiteDB.Engine
                 if (_settings.Upgrade) this.TryUpgrade();
 
                 // initialize disk service (will create database if needed)
-                _disk = _state.Disk = new DiskService(_settings, _state, MEMORY_SEGMENT_SIZES);
+                _disk = _state.Disk = this.OpenDisk();
 
                 // read page with no cache ref (has a own PageBuffer) - do not Release() support.
                 // An existing file's header was just read and validated by the disk service.

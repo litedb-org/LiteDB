@@ -86,6 +86,8 @@ namespace LiteDB.Engine
 
                 this.LoadDataPages();
 
+                if (!_checksums.Enabled || _dataChecksums.Mixed) this.CorrectOwners();
+
                 this.LoadCollections();
 
                 this.LoadIndexes();
@@ -126,11 +128,14 @@ namespace LiteDB.Engine
             {
                 var buffer = result.Value.Buffer;
 
-                _pragmas[Pragmas.USER_VERSION] = buffer.ReadInt32(EnginePragmas.P_USER_VERSION);
-                _pragmas[Pragmas.CHECKPOINT] = buffer.ReadInt32(EnginePragmas.P_CHECKPOINT);
-                _pragmas[Pragmas.TIMEOUT] = buffer.ReadInt32(EnginePragmas.P_TIMEOUT);
-                _pragmas[Pragmas.UTC_DATE] = buffer.ReadBool(EnginePragmas.P_UTC_DATE);
-                _pragmas[Pragmas.LIMIT_SIZE] = buffer.ReadInt64(EnginePragmas.P_LIMIT_SIZE);
+                this.LoadPragma(Pragmas.USER_VERSION, buffer.ReadInt32(EnginePragmas.P_USER_VERSION), pageInfo);
+                this.LoadPragma(Pragmas.CHECKPOINT, buffer.ReadInt32(EnginePragmas.P_CHECKPOINT), pageInfo);
+                this.LoadPragma(Pragmas.TIMEOUT, buffer.ReadInt32(EnginePragmas.P_TIMEOUT), pageInfo);
+                this.LoadPragma(Pragmas.UTC_DATE, buffer.ReadBool(EnginePragmas.P_UTC_DATE), pageInfo);
+
+                // The first 5.x releases store no limit as zero, as EnginePragmas reads it
+                var limit = buffer.ReadInt64(EnginePragmas.P_LIMIT_SIZE);
+                if (limit != 0) this.LoadPragma(Pragmas.LIMIT_SIZE, limit, pageInfo);
             }
             else
             {
@@ -146,33 +151,74 @@ namespace LiteDB.Engine
             var header = this.ReadPage(0, out var pageInfo).GetValue();
             var lastPageID = header.Buffer.ReadUInt32(HeaderPage.P_LAST_PAGE_ID); //TOFO: tentar não usar esse valor como referencia (varrer tudo)
 
-            ENSURE(lastPageID <= _maxPageID, "LastPageID {0} should be less or equals to maxPageID {1}", lastPageID, _maxPageID);
+            if (lastPageID > _maxPageID)
+            {
+                // The number is damaged, the pages are not: find them by the size of the files
+                this.HandleError($"LastPageID {lastPageID} should be less or equals to maxPageID {_maxPageID}", pageInfo);
+                lastPageID = 0;
+            }
 
             for (uint i = 0; i <= lastPageID; i++)
             {
-                var result = this.ReadPage(i, out pageInfo);
-
-                if (result.Ok)
-                {
-                    var page = result.Value;
-
-                    if (page.PageType == PageType.Data)
-                    {
-                        if (_collectionsDataPages.TryGetValue(page.ColID, out var list))
-                        {
-                            list.Add(page.PageID);
-                        }
-                        else
-                        {
-                            _collectionsDataPages[page.ColID] = new List<uint> { page.PageID };
-                        }
-                    }
-                }
-                else
-                {
-                    this.HandleError(result.Exception, pageInfo);
-                }
+                this.LoadPage(i);
             }
+
+            // A header that lost the end of the file hides whole pages of documents. A healthy file has only blank
+            // preallocated pages there.
+            for (var i = lastPageID + 1; i <= _maxPageID; i++)
+            {
+                if (this.IsBlankPage(i)) continue;
+
+                if (lastPageID != 0)
+                {
+                    this.HandleError($"LastPageID {lastPageID} hides used page {i}", pageInfo);
+                    lastPageID = 0;
+                }
+
+                this.LoadPage(i);
+            }
+        }
+
+        private void LoadPage(uint pageID)
+        {
+            var result = this.ReadPage(pageID, out var pageInfo);
+
+            if (result.Fail)
+            {
+                this.HandleError(result.Exception, pageInfo);
+                return;
+            }
+
+            var page = result.Value;
+            var pages =
+                page.PageType == PageType.Data ? _collectionsDataPages :
+                page.PageType == PageType.Index ? _collectionsIndexPages : null;
+
+            if (pages == null) return;
+
+            if (pages.TryGetValue(page.ColID, out var list))
+            {
+                list.Add(page.PageID);
+            }
+            else
+            {
+                pages[page.ColID] = new List<uint> { page.PageID };
+            }
+        }
+
+        private bool IsBlankPage(uint pageID)
+        {
+            if (_logIndexMap.ContainsKey(pageID)) return false;
+
+            var position = BasePage.GetPagePosition(pageID);
+
+            if (position + PAGE_SIZE > _dataStream.Length) return true;
+
+            var page = new byte[PAGE_SIZE];
+
+            _dataStream.Position = position;
+
+            return _dataStream.ReadFully(page, 0, PAGE_SIZE) != PAGE_SIZE || page.All(x => x == 0);
         }
 
         /// <summary>
@@ -200,6 +246,11 @@ namespace LiteDB.Engine
                     if (colID.IsNumber == false)
                     {
                         this.HandleError($"ColID expect a number but get {colID}", pageInfo);
+                    }
+                    else if (!IsCollectionName(key))
+                    {
+                        // its documents follow under the name of their collection page
+                        this.HandleError($"Invalid collection name '{key}'", pageInfo);
                     }
                     else
                     {
@@ -246,6 +297,16 @@ namespace LiteDB.Engine
                     foreach (var index in collectionPage.GetCollectionIndexes())
                     {
                         if (index.Name == "_id") continue;
+
+                        try
+                        {
+                            ValidateIndex(index);
+                        }
+                        catch (LiteException ex)
+                        {
+                            this.HandleError(StorageDamage.Report(ex, $"Index '{index.Name}' of collection '{collection.Key}', which is not rebuilt,"), pageInfo);
+                            continue;
+                        }
 
                         var vector = index.IndexType == 1 ? collectionPage.GetVectorIndexMetadata(index.Name) : null;
                         if (index.IndexType == 1 && vector == null)
@@ -339,7 +400,8 @@ namespace LiteDB.Engine
 
                 pageInfo.ColID = page.ColID;
 
-                ENSURE(page.PageID == pageID, "Expect read pageID: {0} but header contains pageID: {1}", pageID, page.PageID);
+                // The position and the signature identify the header; without it no page can be found
+                ENSURE(page.PageID == pageID || pageID == 0, "Expect read pageID: {0} but header contains pageID: {1}", pageID, page.PageID);
 
                 return page;
             }

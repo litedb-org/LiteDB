@@ -29,6 +29,7 @@ namespace LiteDB.Engine
                 .Where(x => x.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(x.BsonExpr))
                 .ToArray();
             var slots = new HashSet<byte>(memberPaths.Select(x => x.Slot));
+            var owners = snapshot.CollectionPage.GetCollectionIndexesSlots();
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
             var stale = new List<PageAddress>();
             long repairBytes = 0;
@@ -37,12 +38,13 @@ namespace LiteDB.Engine
             {
                 // Capture addresses and keys before any safepoint can release these nodes.
                 var position = primary.Position;
-                var stored = indexer.GetNodeList(position).Where(x => slots.Contains(x.Slot))
+                var stored = indexer.GetNodeList(position)
+                    .Where(x => IndexService.GetOwner(owners, x) != null && slots.Contains(x.Slot))
                     .Select(x => new KeyValuePair<byte, BsonValue>(x.Slot, x.Key)).ToArray();
                 if (stored.Any(x => MayHoldStaleKey(x.Value)))
                 {
                     BsonDocument document;
-                    using (var reader = new BufferReader(data.Read(primary.DataBlock)))
+                    using (var reader = data.OpenReader(primary.DataBlock))
                         document = reader.ReadDocument().GetValue();
                     var keys = memberPaths.Select(index => new KeyValuePair<CollectionIndex, BsonValue[]>(
                         index, index.BsonExpr.GetIndexKeys(document, collation).ToArray())).ToArray();
@@ -104,7 +106,7 @@ namespace LiteDB.Engine
             foreach (var dataBlock in blocks)
             {
                 BsonDocument document;
-                using (var reader = new BufferReader(data.Read(dataBlock)))
+                using (var reader = data.OpenReader(dataBlock))
                     document = reader.ReadDocument().GetValue();
                 var last = indexer.AddNode(col.PK, document["_id"], dataBlock, null);
                 foreach (var name in memberPaths)

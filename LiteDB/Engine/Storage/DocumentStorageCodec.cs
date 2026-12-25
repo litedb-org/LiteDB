@@ -58,6 +58,8 @@ namespace LiteDB.Engine
         {
             var discriminator = reader.ReadInt32();
             if (discriminator >= 5) return reader.ReadDocument(fields, storedLength: discriminator);
+            // Neither format writes this value. Compact pages are checksummed, so it is a damaged BSON length.
+            ENSURE(discriminator == CompactDocumentWriter.Magic || !reader.DocumentAddress.HasValue, "document length must include its header and terminator");
             CompactDocumentReader decoder = null;
             try
             {

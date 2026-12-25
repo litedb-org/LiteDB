@@ -86,6 +86,8 @@ namespace LiteDB.Engine
             ENSURE(_dataSource != null, "only a data-service reader can be reset");
 
             _nextAddress = address;
+            this.DocumentAddress = address;
+            _sourceFailed = false;
             _dataBlockCount = 0;
             _currentPosition = 0;
             _position = 0;
@@ -111,13 +113,7 @@ namespace LiteDB.Engine
             // request new source array if _current all consumed
             if (_currentPosition == _current.Count)
             {
-                if (_source != null && _source.MoveNext())
-                {
-                    _current = _source.Current;
-                    _currentPosition = 0;
-                }
-                else if (_dataSource != null &&
-                    _dataSource.TryRead(ref _nextAddress, ref _dataBlockCount, out _current))
+                if (this.TryNextSegment())
                 {
                     _currentPosition = 0;
                 }
@@ -426,7 +422,7 @@ namespace LiteDB.Engine
             }
             catch (Exception ex)
             {
-                return new Result<BsonDocument>(doc, ex);
+                return new Result<BsonDocument>(doc, this.Classify(ex));
             }
         }
 
@@ -459,7 +455,7 @@ namespace LiteDB.Engine
             }
             catch (Exception ex)
             {
-                return new Result<BsonArray>(arr, ex);
+                return new Result<BsonArray>(arr, this.Classify(ex));
             }
         }
 

@@ -53,8 +53,9 @@ namespace LiteDB.Engine
             {
                 if (page.ReadUInt32(BasePage.P_PAGE_ID) != position / PAGE_SIZE)
                 {
+                    // Nothing protected this page before the conversion, so this is damage of the legacy file.
                     Reachability.Sometimes("refusal:data-page-checksum-mismatch");
-                    throw new PageChecksumException(FileOrigin.Data, position);
+                    throw LiteException.InvalidDatafileState($"page {position / PAGE_SIZE} stores page ID {page.ReadUInt32(BasePage.P_PAGE_ID)}");
                 }
                 return;
             }

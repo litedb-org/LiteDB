@@ -153,18 +153,54 @@ namespace LiteDB.Engine
             // initialize engine pragmas
             this.Pragmas = new EnginePragmas(_buffer, this);
 
+            if (this.PageID != 0 || this.PageType != PageType.Header)
+            {
+                throw this.RecoverableDamage(LiteException.InvalidDatafileState($"the file header is stored as {this.PageType} page {this.PageID}"));
+            }
+
             // create new buffer area to store BsonDocument collections
             var area = _buffer.Slice(P_COLLECTIONS, COLLECTIONS_SIZE);
 
             using (var r = new BufferReader(new[] { area }, false) { AllowZeroLengthDocument = true })
             {
-                var collections = r.ReadDocument().GetValue();
+                var collections = this.ReadCollections(r);
                 lock (this.PublicationLock) _collections = collections;
             }
 
             _isCollectionsChanged = false;
 
             return creationTime;
+        }
+
+        /// <summary>
+        /// Exception.Data key on header damage that a rebuild repairs: the collation, or an empty string when it is the
+        /// damaged part. A rebuild finds the collections without the header, but the collation is stored nowhere else.
+        /// </summary>
+        internal const string CollationDataKey = "LiteDB.Header.Collation";
+
+        private BsonDocument ReadCollections(BufferReader reader)
+        {
+            try
+            {
+                var collections = reader.ReadDocument().GetValue();
+
+                foreach (var collection in collections.GetElements())
+                {
+                    ENSURE(collection.Value.IsInt32, "collection '{0}' has no page ID", collection.Key);
+                }
+
+                return collections;
+            }
+            catch (Exception ex) when (ex is LiteException || StorageDamage.IsDecodeFailure(ex))
+            {
+                throw this.RecoverableDamage(StorageDamage.Report(ex, "collection list in the file header"));
+            }
+        }
+
+        private LiteException RecoverableDamage(LiteException damage)
+        {
+            damage.Data[CollationDataKey] = this.Pragmas.Collation.ToString();
+            return damage;
         }
 
         public override PageBuffer UpdateBuffer()

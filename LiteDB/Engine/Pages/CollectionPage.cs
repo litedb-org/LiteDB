@@ -50,6 +50,18 @@ namespace LiteDB.Engine
 
             this.ReadStorageMetadata();
 
+            try
+            {
+                this.ReadIndexes();
+            }
+            catch (Exception ex) when (StorageDamage.IsDecodeFailure(ex))
+            {
+                throw StorageDamage.Report(ex, $"index list on collection page {this.PageID}");
+            }
+        }
+
+        private void ReadIndexes()
+        {
             // create new buffer area to store BsonDocument indexes
             var area = _buffer.Slice(PAGE_HEADER_SIZE, PAGE_SIZE - PAGE_HEADER_SIZE);
 
@@ -122,7 +134,15 @@ namespace LiteDB.Engine
         /// <summary>
         /// Get PK index
         /// </summary>
-        public CollectionIndex PK { get { return _indexes["_id"]; } }
+        public CollectionIndex PK
+        {
+            get
+            {
+                if (_indexes.TryGetValue("_id", out var index)) return index;
+
+                throw LiteException.InvalidDatafileState($"collection page {this.PageID} has no primary key index");
+            }
+        }
 
         /// <summary>
         /// Get index from index name (index name is case sensitive) - returns null if not found

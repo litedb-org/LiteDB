@@ -30,6 +30,14 @@ namespace LiteDB.Engine
         internal Result<BsonDocument> ReadDocument(BufferReader reader, HashSet<string> fields, bool utcDate, PageAddress address) =>
             DocumentStorageCodec.Read(reader, fields, _readSchemas ??= () => _snapshot.Schemas, utcDate, _snapshot.CollectionName, address);
 
+        /// <summary>Read the document at this address. Bytes that no writer produces are reported as damage.</summary>
+        internal BufferReader OpenReader(PageAddress address)
+        {
+            ENSURE(address != PageAddress.Empty, "data block must be a valid block address");
+
+            return new BufferReader(this.Read(address)) { DocumentAddress = address };
+        }
+
         /// <summary>
         /// Insert BsonDocument into new data pages
         /// </summary>
@@ -92,6 +100,7 @@ namespace LiteDB.Engine
 
             DataBlock lastBlock = null;
             var updateAddress = blockAddress;
+            HashSet<PageAddress> extends = null;
 
             IEnumerable <BufferSlice> source()
             {
@@ -104,6 +113,12 @@ namespace LiteDB.Engine
                     {
                         var dataPage = _snapshot.GetPage<DataPage>(updateAddress.PageID);
                         var currentBlock = dataPage.GetBlock(updateAddress.Index);
+
+                        // A circular chain would overwrite the start of the document that is being written
+                        if (currentBlock.Extend != (lastBlock != null) || (lastBlock != null && !(extends ??= new HashSet<PageAddress>()).Add(updateAddress)))
+                        {
+                            ENSURE(false, "data block {0} is not the next block of document {1}", updateAddress, blockAddress);
+                        }
 
                         // try get full page size content (do not add DATA_BLOCK_FIXED_SIZE because will be added in UpdateBlock)
                         bytesToCopy = Math.Min(bytesLeft, dataPage.FreeBytes + currentBlock.Buffer.Count);
@@ -147,7 +162,7 @@ namespace LiteDB.Engine
 
                     lastBlock.SetNextBlock(PageAddress.Empty);
 
-                    this.Delete(nextBlockAddress);
+                    this.DeleteBlocks(nextBlockAddress, false);
                 }
             }
 
@@ -177,6 +192,8 @@ namespace LiteDB.Engine
 
                 var block = dataPage.GetBlock(address.Index);
 
+                EnsureChain(block, counter == 1);
+
                 yield return block.Buffer;
 
                 address = block.NextBlock;
@@ -201,6 +218,8 @@ namespace LiteDB.Engine
             var dataPage = _snapshot.GetPage<DataPage>(address.PageID);
             var block = dataPage.GetBlock(address.Index);
 
+            EnsureChain(block, counter == 1);
+
             buffer = block.Buffer;
             address = block.NextBlock;
             return true;
@@ -209,13 +228,31 @@ namespace LiteDB.Engine
         /// <summary>
         /// Delete all datablock that contains a document (can use multiples data blocks)
         /// </summary>
-        public void Delete(PageAddress blockAddress)
+        public void Delete(PageAddress blockAddress) => this.DeleteBlocks(blockAddress, true);
+
+        /// <summary>
+        /// A damaged link can lead into another document: only its first block has no extend flag
+        /// </summary>
+        private static void EnsureChain(DataBlock block, bool isFirst)
         {
+            if (block.Extend == isFirst) ENSURE(false, "data block {0} is {1} block of a document", block.Position, isFirst ? "not the first" : "the first");
+        }
+
+        private void DeleteBlocks(PageAddress blockAddress, bool isFirst)
+        {
+            var counter = 0ul;
+            var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
+
             // delete all document blocks
             while(blockAddress != PageAddress.Empty)
             {
+                ENSURE(counter++ < maxItemsCount, "Detected loop in data Delete({0})", blockAddress);
+
                 var page = _snapshot.GetPage<DataPage>(blockAddress.PageID);
                 var block = page.GetBlock(blockAddress.Index);
+
+                EnsureChain(block, isFirst);
+                isFirst = false;
 
                 // delete block inside page
                 page.DeleteBlock(blockAddress.Index);

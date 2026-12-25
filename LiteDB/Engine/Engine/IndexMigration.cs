@@ -54,7 +54,12 @@ namespace LiteDB.Engine
                             continue;
                         }
                         var memberPath = IndexExpressionIdentity.IsMemberPath(index.BsonExpr);
-                        if (memberPath && !index.Unique) continue;
+                        if (memberPath)
+                        {
+                            // Its nodes are reused: reach each one now, not after the file was converted
+                            foreach (var _ in indexer.FindAll(index, LiteDB.Query.Ascending)) snapshot.Safepoint();
+                            if (!index.Unique) continue;
+                        }
                         using (var sort = index.Unique ? new SortService(_sortDisk,
                             new[] { LiteDB.Query.Ascending }, _header.Pragmas) : null)
                         {
@@ -186,7 +191,7 @@ namespace LiteDB.Engine
             {
                 var position = primary.Position;
                 var dataBlock = primary.DataBlock;
-                using (var reader = new BufferReader(data.Read(dataBlock)))
+                using (var reader = data.OpenReader(dataBlock))
                 {
                     var document = reader.ReadDocument().GetValue();
                     var last = indexer.GetNodeList(position).Last();
@@ -212,7 +217,7 @@ namespace LiteDB.Engine
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
             foreach (var node in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
-                using (var reader = new BufferReader(data.Read(node.DataBlock)))
+                using (var reader = data.OpenReader(node.DataBlock))
                     index.BsonExpr.ExecuteScalar(reader.ReadDocument().GetValue(), _header.Pragmas.Collation);
                 capacity.AddVectorDocument(metadata.Dimensions);
                 snapshot.Safepoint();
@@ -227,7 +232,7 @@ namespace LiteDB.Engine
             {
                 // Capture addresses before any safepoint can release this node.
                 var position = node.Position;
-                using (var reader = new BufferReader(data.Read(node.DataBlock)))
+                using (var reader = data.OpenReader(node.DataBlock))
                 {
                     var document = reader.ReadDocument().GetValue();
                     foreach (var key in index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation))

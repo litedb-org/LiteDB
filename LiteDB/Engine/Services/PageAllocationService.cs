@@ -25,6 +25,14 @@ namespace LiteDB.Engine
             return pages;
         }
 
+        // Caller holds the header monitor.
+        internal bool IsReserved(uint pageID)
+        {
+            foreach (var pending in _pending)
+                if (pending.NewPages.Contains(pageID)) return true;
+            return false;
+        }
+
         internal void Reserve(TransactionPages owner, uint pageID)
         {
             if (owner.NewPages.Count == 0) _pending.Add(owner);
