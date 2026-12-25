@@ -318,7 +318,8 @@ namespace LiteDB.Tests.Engine
                     // The space stays short, so the close cannot repair anything either.
                 }
                 var kept = Reopened(storage, storage, password);
-                new[] { 0, 2, 3 }.Should().Contain(saved => kept.SequenceEqual(Expected(saved)), "{0} bytes were available", space);
+                var complete = new[] { 0, 2, 3 }.Any(saved => string.Join("\n", kept) == string.Join("\n", Expected(saved)));
+                complete.Should().BeTrue("{0} bytes were available", space);
             }
             refused.Should().BeGreaterThan(2);
         }
