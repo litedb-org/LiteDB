@@ -31,7 +31,7 @@
         "LiteDB/Client/Storage/**"
       ],
       "evidence": [
-        {"test": "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_commit_refused_by_a_full_disk_leaves_every_earlier_commit", "model": "exception", "proves": "A stream database without a log stream, plain or encrypted, buffered or not, whose disk refuses each half page that the next commits need, at the write or only at the sync: the refused commit throws IOException, the stream is unchanged, and it reopens with every earlier acknowledged commit and takes new ones. Fails before the fix with an unreadable database."},
+        {"test": "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_commit_refused_by_a_full_disk_leaves_every_earlier_commit", "model": "exception", "proves": "A stream database without a log stream, plain or encrypted, buffered or not, whose disk refuses each half page that the next commits need, at the write or only at the sync: the refused commit throws IOException, an unbuffered stream is unchanged, and the stream reopens with every earlier acknowledged commit and takes new ones. Fails before the fix with an unreadable database."},
         {
           "test": "LiteDB.Tests/Engine/DirectHostAdmissionStrength_Tests.cs#Two_processes_that_switch_from_reading_to_writing_never_both_write",
           "model": "exception",

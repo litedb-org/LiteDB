@@ -757,10 +757,9 @@ Commits that returned while a reader or another transaction was open, and with
 may not be in it yet: they are lost, and `Dispose` does not report it. A crash or a
 device error during the copy is still not repairable. Supply a log stream to keep both.
 A full disk can still stop the copy where changed blocks need new space: on btrfs, ZFS
-and APFS clones, with file system compression, and in pages of a file that was copied
-with holes. A commit that makes the stream longer, or uses empty
-pages of `InitialSize`, now syncs it once more. A refused creation leaves an empty
-stream again. A stream that itself buffers (`BufferedStream`, a `FileStream` with more
+and APFS clones, and with file system compression. A commit that makes the stream longer, or uses empty
+pages of `InitialSize`, now syncs it once more. A refused creation leaves the
+stream as empty as it was, if it can be shortened (`SetLength`). A stream that itself buffers (`BufferedStream`, a `FileStream` with more
 than 8 KB on .NET Framework) can keep refused bytes: discard it after a refused
 creation, and delete the file.
 

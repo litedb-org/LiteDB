@@ -58,9 +58,10 @@ namespace LiteDB.Engine
         /// </summary>
         internal void ReserveCheckpointSpace(IReadOnlyList<PagePosition> pages)
         {
-            if (!LogIsVolatile || !_callerData || pages.Count == 0) return;
-            var positions = new long[pages.Count];
-            for (var i = 0; i < positions.Length; i++) positions[i] = BasePage.GetPagePosition(pages[i].PageID);
+            if (!LogIsVolatile || !_callerData) return;
+            // The header, at 0, is written by every checkpoint, whether it is among the pages or not.
+            var positions = new long[pages.Count + 1];
+            for (var i = 0; i < pages.Count; i++) positions[i] = BasePage.GetPagePosition(pages[i].PageID);
             var stream = _dataPool.Writer.Value;
             using (UninterruptedLock.Enter(stream))
             {

@@ -32,7 +32,9 @@ namespace LiteDB.Tests.Engine
         [InlineData(true, 0)]
         [InlineData(false, 65536)]
         [InlineData(true, 65536)]
-        public void Upgrade_of_a_5_0_21_file_can_be_repeated_after_a_full_disk(bool encrypted, int buffer)
+        [InlineData(false, 0, true)]
+        [InlineData(false, 65536, true)]
+        public void Upgrade_of_a_5_0_21_file_can_be_repeated_after_a_full_disk(bool encrypted, int buffer, bool holes = false)
         {
             var original = ConvertedWalFiles.Entry("IndexMigration_5_0_21.zip", encrypted ? "encrypted.db" : "plain.db");
             var password = encrypted ? Password : null;
@@ -41,10 +43,12 @@ namespace LiteDB.Tests.Engine
             using (var db = Open(control, password)) expected = Dump(db);
             control.Length.Should().BeGreaterThan(original.Length, "otherwise the upgrade needs no space");
 
+            using var file = new LimitedStream(original);
+            if (holes) file.LeaveOutZeros();
             var refused = 0;
-            for (long space = original.Length; space <= control.Length; space += Step)
+            for (var space = file.Used; space <= control.Length; space += Step)
             {
-                using var storage = new LimitedStream(original) { Space = space };
+                using var storage = new LimitedStream(file) { Space = space };
                 using var stream = Buffered(storage, buffer);
                 var failure = Record.Exception(() => Open(stream, password).Dispose());
                 if (failure != null)
@@ -183,6 +187,71 @@ namespace LiteDB.Tests.Engine
             refused.Should().BeInRange(2, 11);
         }
 
+        /// <summary>A copy can leave out every block of zeros, also the empty half of a page with data.</summary>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(65536)]
+        public void A_commit_into_a_copy_with_holes_needs_its_space_first(int buffer)
+        {
+            using var full = new LimitedStream(Create(null));
+            using (var db = Open(full, null)) // leaves pages with a header and nothing else
+            {
+                db.GetCollection("dropped").Insert(Enumerable.Range(1, 60).Select(Row));
+                db.DropCollection("dropped");
+            }
+            using var copy = new LimitedStream(full);
+            copy.LeaveOutZeros();
+            copy.Used.Should().BeLessThan(full.Used - 20 * Step);
+
+            var refused = 0;
+            for (var space = copy.Used; space < copy.Used + 12 * Step; space += Step)
+            {
+                using var storage = new LimitedStream(copy) { Space = space };
+                using var stream = Buffered(storage, buffer);
+                Exception failure;
+                using (var db = Open(stream, null))
+                    failure = Record.Exception(() => { db.GetCollection("rows").Insert(Enumerable.Range(1001, 6).Select(Row)); });
+                if (failure != null)
+                {
+                    failure.Should().BeAssignableTo<IOException>();
+                    refused++;
+                }
+                Reopened(stream, storage, null).Should().Equal(Expected(failure == null ? 6 : 0), "{0} bytes were available", space);
+            }
+            refused.Should().BeGreaterThan(2);
+        }
+
+        /// <summary>
+        /// Nothing grows, so nothing is synced first: a buffering stream has to say at once that it cannot fill a hole.
+        /// </summary>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(65536)]
+        public void An_update_in_a_copy_with_holes_needs_its_space_first(int buffer)
+        {
+            using var copy = new LimitedStream(Create(null));
+            copy.LeaveOutZeros();
+            var refused = 0;
+            for (var id = 1; id <= 50; id++)
+            {
+                using var storage = new LimitedStream(copy) { Space = copy.Used };
+                using var stream = Buffered(storage, buffer);
+                var row = Row(id);
+                row["pad"] = row["pad"].AsString.Replace('x', 'y');
+                Exception failure;
+                using (var db = Open(stream, null)) failure = Record.Exception(() => { db.GetCollection("rows").Update(row); });
+                var rows = Enumerable.Range(1, 50).Select(x => x == id && failure == null ? row : Row(x));
+                if (failure != null)
+                {
+                    failure.Should().BeAssignableTo<IOException>();
+                    storage.ToArray().Should().Equal(copy.ToArray());
+                    refused++;
+                }
+                Reopened(stream, storage, null).Should().Equal(Rows(rows), "document {0} was updated", id);
+            }
+            refused.Should().BeGreaterThan(0);
+        }
+
         /// <summary>A memory stream over an array of the caller cannot grow, and the caller can go on with the array.</summary>
         [Theory]
         [InlineData(false)]
@@ -276,6 +345,46 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+        /// <summary>
+        /// Past its limit in memory the stream moves to a file. That must happen before the first page is
+        /// overwritten. A folder that is missing refuses the file like a full disk does.
+        /// </summary>
+        [Fact]
+        public void A_temporary_stream_that_cannot_move_to_disk_keeps_every_earlier_commit()
+        {
+            var original = Create(null);
+            for (var limit = original.Length; limit < original.Length + 12 * PAGE_SIZE; limit += PAGE_SIZE)
+            {
+                var folder = Path.Combine(Path.GetTempPath(), "litedb-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    using var stream = new TempStream(Path.Combine(folder, "data.db"), limit);
+                    stream.Write(original, 0, original.Length);
+                    var saved = 0;
+                    using (var db = Open(stream, null))
+                    {
+                        var failure = Record.Exception(() =>
+                        {
+                            // More than one page behind the end, and pages with data before them.
+                            for (var id = 1001; id < 1100; id += 6, saved += 6) db.GetCollection("rows").Insert(Enumerable.Range(id, 6).Select(Row));
+                        });
+                        failure.Should().BeAssignableTo<IOException>();
+                    }
+                    Directory.CreateDirectory(folder);
+                    using (var db = Open(stream, null))
+                    {
+                        Dump(db).Should().Equal(Expected(saved), "the limit was {0}", limit);
+                        db.GetCollection("later").Insert(Enumerable.Range(1, 20).Select(Row));
+                    }
+                    stream.InDisk.Should().BeTrue();
+                }
+                finally
+                {
+                    if (Directory.Exists(folder)) Directory.Delete(folder, true);
+                }
+            }
+        }
+
         /// <summary>The stream was empty, and part of a first page is no database.</summary>
         [Theory]
         [InlineData(false)]
@@ -291,6 +400,46 @@ namespace LiteDB.Tests.Engine
                 storage.Length.Should().Be(0);
                 Reopened(storage, storage, "another password").Should().BeEmpty();
             }
+        }
+
+        /// <summary>A creation that ended after part of its salt page can be resumed, also after a full disk.</summary>
+        [Theory]
+        [InlineData(17)]
+        [InlineData(64)]
+        [InlineData(PAGE_SIZE)]
+        public void A_resumed_creation_refused_by_a_full_disk_can_be_repeated(int length)
+        {
+            using var created = new LimitedStream(Array.Empty<byte>());
+            Open(created, Password).Dispose();
+            var part = created.ToArray().Take(length).ToArray();
+            for (var blocks = 1; blocks < 4; blocks++)
+            {
+                using var storage = new LimitedStream(part) { Space = blocks * Step };
+                Record.Exception(() => Open(storage, Password)).Should().BeAssignableTo<IOException>();
+                storage.Length.Should().Be(length);
+                Reopened(storage, storage, Password).Should().BeEmpty();
+            }
+        }
+
+        /// <summary>With a password, a file of one page counts as one that has only its salt so far.</summary>
+        [Fact]
+        public void A_wrong_open_of_a_new_database_changes_nothing()
+        {
+            using var stream = new LimitedStream(Array.Empty<byte>());
+            Open(stream, null).Dispose();
+            var original = stream.ToArray();
+            original.Length.Should().Be(PAGE_SIZE);
+            Record.Exception(() => Open(stream, Password)).Should().BeOfType<LiteException>();
+            stream.ToArray().Should().Equal(original);
+        }
+
+        [Fact]
+        public void An_empty_file_stream_without_write_access_is_refused_as_before()
+        {
+            using var file = new TempFile();
+            File.WriteAllBytes(file.Filename, Array.Empty<byte>());
+            using var stream = new FileStream(file.Filename, FileMode.Open, FileAccess.Read);
+            Record.Exception(() => new LiteDatabase(stream)).Should().BeOfType<NotSupportedException>();
         }
 
         [Fact]
@@ -404,11 +553,13 @@ namespace LiteDB.Tests.Engine
 
         private static string[] Expected(int saved) => Rows(Enumerable.Range(1, 50).Concat(Enumerable.Range(1001, saved)));
 
-        private static string[] Rows(IEnumerable<int> ids)
+        private static string[] Rows(IEnumerable<int> ids) => Rows(ids.Select(Row));
+
+        private static string[] Rows(IEnumerable<BsonDocument> rows)
         {
             using var db = new LiteDatabase(new MemoryStream());
             db.GetCollection("rows").EnsureIndex("name", "LOWER($.name)");
-            db.GetCollection("rows").Insert(ids.Select(Row));
+            db.GetCollection("rows").Insert(rows);
             return Dump(db);
         }
 
@@ -465,6 +616,12 @@ namespace LiteDB.Tests.Engine
             internal LimitedStream(LimitedStream other) : this(other.ToArray())
             {
                 _blocks.IntersectWith(other._blocks);
+            }
+
+            internal void LeaveOutZeros()
+            {
+                var bytes = this.ToArray();
+                _blocks.RemoveWhere(x => bytes.Skip((int)x * Step).Take(Step).All(value => value == 0));
             }
 
             internal long Used => (long)_blocks.Count * Step;

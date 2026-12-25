@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections;
 using System.IO;
 using LiteDB.Utils;
 using static LiteDB.Constants;
@@ -18,6 +19,9 @@ namespace LiteDB.Engine
         private readonly bool _canWrite;
         private readonly bool _leaveOpen;
         private readonly HeldWrites _held;
+
+        // Pages that Reserve has looked at. Only the writer's wrapper has them.
+        private BitArray _reserved;
 
         private long _position = 0;
 
@@ -80,6 +84,7 @@ namespace LiteDB.Engine
             using (UninterruptedLock.Enter(_stream))
             {
                 this.BeforeWrite();
+                _reserved = null;
                 try { _stream.SetLength(value); }
                 catch { _held?.Heard(); throw; }
             }
@@ -88,8 +93,8 @@ namespace LiteDB.Engine
         /// <summary>
         /// Make the storage below a caller's stream take the pages at <paramref name="positions"/> now, before
         /// anything it already holds is overwritten. Throws when it cannot. The length alone promises nothing
-        /// (<see cref="EngineSettings.InitialSize"/> and copies leave holes in a file), so zeros are written over
-        /// pages that read as zeros and behind the end, and synced: some file systems report a full disk only then.
+        /// (<see cref="EngineSettings.InitialSize"/> and copies leave holes in a file), so zeros are written behind
+        /// the end and again over what reads as zeros. New pages are synced: some file systems report a full disk only then.
         /// </summary>
         internal void Reserve(long[] positions)
         {
@@ -105,23 +110,23 @@ namespace LiteDB.Engine
                     if (length > current) _stream.SetLength(length);
                     return;
                 }
+                var newPages = length > current;
                 try
                 {
-                    var written = false;
-                    var page = new byte[PAGE_SIZE];
+                    byte[] page = null;
                     foreach (var position in positions)
                     {
-                        if (position + PAGE_SIZE > current || !this.IsEmptyPage(position, page)) continue;
-                        this.WriteZeros(position, position + PAGE_SIZE);
-                        written = true;
+                        if (position + PAGE_SIZE > current || this.IsReserved(position)) continue;
+                        newPages |= this.FillEmptyBlocks(position, page ??= new byte[PAGE_SIZE]);
                     }
                     if (length > current)
                     {
-                        this.WriteZeros(current, length);
-                        written = true;
+                        // This stream takes its file when it is moved past its limit in memory, not when it is written.
+                        if (_stream is TempStream) _stream.Position = length;
+                        this.WriteZeros(current, length, false);
                     }
-                    if (!written) return;
-                    _stream.FlushToDisk();
+                    // Almost every page has empty blocks. They are not worth a sync: a local file system refuses the write.
+                    if (newPages) _stream.FlushToDisk();
                 }
                 catch
                 {
@@ -130,45 +135,85 @@ namespace LiteDB.Engine
                     try { if (_stream.Length > current) _stream.SetLength(current); } catch (Exception) { }
                     throw;
                 }
-                _held?.Flushed();
+                if (newPages) _held?.Flushed();
+                foreach (var position in positions) this.SetReserved(position);
             }
+        }
+
+        private bool IsReserved(long position)
+        {
+            var index = position / PAGE_SIZE;
+            return _reserved != null && index < _reserved.Length && _reserved[(int)index];
+        }
+
+        private void SetReserved(long position)
+        {
+            var index = checked((int)(position / PAGE_SIZE));
+            _reserved ??= new BitArray(1024);
+            if (index >= _reserved.Length) _reserved.Length = (int)Math.Min(int.MaxValue, Math.Max(index + 1L, _reserved.Length * 2L));
+            _reserved[index] = true;
         }
 
         /// <summary>
         /// Find a full disk before the first bytes of a new database go through the buffer of a file stream, which
         /// would keep the refused ones. Other streams write first and are cut back (see <see cref="DiskService"/>).
         /// </summary>
-        internal static void ReserveCreation(Stream empty, int pages)
+        internal static void ReserveCreation(Stream caller, int pages)
         {
-#if NET6_0_OR_GREATER
-            if (empty.GetType() != typeof(FileStream)) return;
-            using (var file = new ConcurrentStream(empty, true, true, null)) file.Reserve(new[] { (pages - 1L) * PAGE_SIZE });
-            empty.SetLength(0);
-#endif
+            if (caller.GetType() != typeof(FileStream)) return;
+            var before = caller.Length;
+            using (var file = new ConcurrentStream(caller, true, true, null)) file.Reserve(new[] { (pages - 1L) * PAGE_SIZE });
+            if (caller.Length > before) caller.SetLength(before);
         }
 
-        private bool IsEmptyPage(long position, byte[] page)
+        /// <summary>
+        /// Write the zeros of a page again: a file that was copied with holes takes space for them only now.
+        /// Returns whether it was a whole page, which may never have been written.
+        /// </summary>
+        private bool FillEmptyBlocks(long position, byte[] page)
         {
+            const int block = 1024; // no usual file system has smaller ones
             _stream.Position = position;
             _stream.ReadRequired(page, 0, PAGE_SIZE);
-            foreach (var value in page)
+            var start = 0;
+            for (var end = 0; end <= PAGE_SIZE; end += block)
             {
-                if (value != 0) return false;
+                if (end < PAGE_SIZE && IsEmpty(page, end, block)) continue;
+                if (end > start)
+                {
+                    this.WriteZeros(position + start, position + end, true);
+                }
+                if (start == 0 && end == PAGE_SIZE) return true;
+                start = end + block;
+            }
+            return false;
+        }
+
+        private static bool IsEmpty(byte[] page, int offset, int count)
+        {
+            for (var i = offset; i < offset + count; i++)
+            {
+                if (page[i] != 0) return false;
             }
             return true;
         }
 
-        private void WriteZeros(long position, long end)
+        /// <summary>
+        /// Between data (<paramref name="inside"/>), what goes through a buffering stream is flushed in parts of one
+        /// block: a BufferedStream repeats a refused write behind the part of it that succeeded, over the next bytes.
+        /// </summary>
+        private void WriteZeros(long position, long end, bool inside)
         {
+            const int block = 4096;
             var zeros = new byte[(int)Math.Min(end - position, 128 * PAGE_SIZE)];
 #if NET6_0_OR_GREATER
             // Past the buffer of the stream, which would keep refused bytes and fail again at its next use or Dispose.
             // A subclass may define its own writes.
             var file = _stream.GetType() == typeof(FileStream) ? ((FileStream)_stream).SafeFileHandle : null;
 #endif
-            for (; position < end; position += zeros.Length)
+            for (int count; position < end; position += count)
             {
-                var count = (int)Math.Min(end - position, zeros.Length);
+                count = (int)Math.Min(end - position, zeros.Length);
 #if NET6_0_OR_GREATER
                 if (file != null)
                 {
@@ -176,8 +221,10 @@ namespace LiteDB.Engine
                     continue;
                 }
 #endif
+                if (inside) count = (int)Math.Min(count, block - position % block);
                 _stream.Position = position;
                 _stream.Write(zeros, 0, count);
+                if (inside) _stream.Flush();
             }
         }
 

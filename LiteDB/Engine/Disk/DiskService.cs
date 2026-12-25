@@ -104,18 +104,19 @@ namespace LiteDB.Engine
                     LOG($"creating new database: '{Path.GetFileName(_dataFactory.Name)}'", "DISK");
 
                     using var structural = new StructuralScope(_signals);
-                    var empty = settings.DataStream?.Length == 0 ? settings.DataStream : null;
+                    var caller = settings.DataStream?.CanWrite == true ? settings.DataStream : null;
+                    var before = caller?.Length ?? 0; // more than 0 when an encrypted creation was interrupted
                     try
                     {
-                        if (empty != null) ConcurrentStream.ReserveCreation(empty, settings.Password == null ? 1 : 2);
+                        if (caller != null) ConcurrentStream.ReserveCreation(caller, settings.Password == null ? 1 : 2);
                         if (_dataFactory.Exists()) ResumeEncryptedCreation(_dataPool.Writer.Value);
                         this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
                             settings.CompactStorage == CompactStorageMode.Auto);
                     }
-                    catch when (empty != null)
+                    catch when (caller != null)
                     {
                         // Part of a first page would never open again, and a salt page only with this password.
-                        try { empty.SetLength(0); } catch (Exception) { }
+                        try { if (caller.Length > before) caller.SetLength(before); } catch (Exception) { }
                         throw;
                     }
                     dataLength = _dataFactory.GetLength();
