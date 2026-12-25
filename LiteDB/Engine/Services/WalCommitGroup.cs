@@ -155,7 +155,8 @@ namespace LiteDB.Engine
                 }
                 // Not caught: a Dispose closed the engine before the sync, and no sync starts after that. Nothing
                 // failed. The commit is in the log, so only the next open decides about it. (A filter, because .NET 8
-                // Native AOT sends the "throw;" of an earlier catch into a later one that contains a lock.)
+                // Native AOT sends an exception that leaves an earlier catch into a later one that contains a lock:
+                // dotnet/runtime#101772, fixed in .NET 9 by dotnet/runtime#104531, not in .NET 8.)
                 catch (Exception error) when (!(error is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED } && _state.ClosedByDispose))
                 {
                     // Publish before another waiter can become leader. Teardown
