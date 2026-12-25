@@ -137,6 +137,9 @@ namespace LiteDB.Client.Shared
                 if (code == (Darwin ? 63 : 36)) throw new PathTooLongException("Database path is too long: " + filename);
                 if (code == 20) throw new DirectoryNotFoundException("Database directory does not exist: " + filename);
                 if (code != 2) throw DatabaseFileLock.Error("realpath");
+#if DEBUG || TESTING
+                PathMissing?.Invoke(filename);
+#endif
                 // A dangling file symlink can point into a guarded rebuild gap.
                 // Treating it as a new filename would create the target while
                 // consulting the alias's unrelated WAL/recovery marker names.
@@ -158,9 +161,16 @@ namespace LiteDB.Client.Shared
                 if (error == 5) throw new UnauthorizedAccessException("Database path access denied: " + filename);
                 if (error == 206) throw new PathTooLongException("Database path is too long: " + filename);
                 if (error != 2 && error != 3) throw DatabaseFileLock.Error("Canonical database path");
+#if DEBUG || TESTING
+                PathMissing?.Invoke(filename);
+#endif
                 using var link = CreateFileW(WindowsPath(filename), 0, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
                 if (!link.IsInvalid)
+                {
+                    // Not a link: another opener created the file since the first look.
+                    if (!IsReparsePoint(link)) return FinalPath(link, filename) ?? filename;
                     throw new IOException("Cannot admit a database through an unresolved reparse point: " + filename);
+                }
                 var linkError = Marshal.GetLastWin32Error();
                 if (linkError != 2 && linkError != 3) throw DatabaseFileLock.Error("Reparse point inspection");
             }
@@ -168,6 +178,13 @@ namespace LiteDB.Client.Shared
             if (string.IsNullOrEmpty(parent) || parent == filename || !Directory.Exists(parent))
                 throw new DirectoryNotFoundException("Database directory does not exist: " + filename);
             return System.IO.Path.Combine(CanonicalPath(parent), System.IO.Path.GetFileName(filename));
+        }
+
+        private static bool IsReparsePoint(SafeFileHandle handle)
+        {
+            var basic = new byte[40]; // FILE_BASIC_INFO: creation, access, write, change, attributes
+            if (!GetFileInformationByHandleEx(handle, 0, basic, basic.Length)) throw DatabaseFileLock.Error("Reparse point inspection");
+            return (BitConverter.ToInt32(basic, 32) & (int)FileAttributes.ReparsePoint) != 0;
         }
 
         /// <summary>
@@ -249,6 +266,8 @@ namespace LiteDB.Client.Shared
         internal static Func<string, bool> IgnoredLocks;
         /// <summary>Test hook: true makes Windows report no path name for that path, as an ImDisk volume does.</summary>
         internal static Func<string, bool> NoFinalPath;
+        /// <summary>Test observer: CanonicalPath found no file, and has not looked for a dangling link yet.</summary>
+        internal static Action<string> PathMissing;
 
         private static Func<string, StorageVolume> ForcedFromEnvironment()
         {

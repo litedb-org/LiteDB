@@ -199,5 +199,28 @@ namespace LiteDB.Tests.Engine
             finally { go.Set(); }
             Task.WaitAll(new[] { first, second }, Limit + Limit).Should().BeTrue();
         }
+
+        // Two processes, or two connections, that create one database at the same moment.
+        [Fact]
+        public void A_file_created_while_its_path_is_resolved_is_not_taken_for_a_link()
+        {
+            var expected = Canonical;
+            DatabaseFileIdentity.PathMissing = path => { if (path == Path.GetFullPath(Filename)) File.WriteAllBytes(path, new byte[0]); };
+            try { DatabaseFileIdentity.CanonicalPath(Filename).Should().Be(expected); }
+            finally { DatabaseFileIdentity.PathMissing = null; }
+            File.Exists(Filename).Should().BeTrue();
+            DatabaseFileIdentity.CanonicalPath(Filename).Should().Be(expected);
+        }
+
+#if !NETFRAMEWORK
+        [Fact]
+        public void A_link_to_a_missing_file_is_refused()
+        {
+            try { File.CreateSymbolicLink(Filename, Path.Combine(_directory, "missing.db")); }
+            catch (IOException) when (DatabaseFileIdentity.Windows) { return; } // an account without the right to create links
+            Action resolve = () => DatabaseFileIdentity.CanonicalPath(Filename);
+            resolve.Should().Throw<IOException>().WithMessage("*unresolved*");
+        }
+#endif
     }
 }
