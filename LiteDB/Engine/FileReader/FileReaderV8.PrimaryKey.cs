@@ -125,7 +125,7 @@ namespace LiteDB.Engine
         /// them is damaged it passes whole documents without an error. The primary key still lists every document with
         /// its address: read what the scan did not reach, and report what cannot be read.
         /// </summary>
-        private IEnumerable<BsonDocument> GetMissedDocuments(string collection, uint colID, HashSet<PageAddress> visited, HashSet<PageAddress> lost, HashSet<BsonValue> uniqueIDs)
+        private IEnumerable<BsonDocument> GetMissedDocuments(string collection, uint colID, HashSet<PageAddress> visited, Dictionary<PageAddress, FileReaderError> lost, HashSet<BsonValue> uniqueIDs)
         {
             if (!_collectionsIndexPages.TryGetValue(colID, out var indexPages)) yield break;
 
@@ -135,8 +135,8 @@ namespace LiteDB.Engine
 
                 if (visited.Contains(entry.Value))
                 {
-                    // The scan could tell only the address of what it could not read
-                    if (lost.Contains(entry.Value)) this.HandleError($"Document {entry.Key} at {entry.Value} is lost", new PageInfo { PageID = entry.Value.PageID, PageType = PageType.Data, ColID = colID });
+                    // The scan knew only the address of what it could not read
+                    if (lost.TryGetValue(entry.Value, out var error)) error.Message = $"Document {entry.Key} at {entry.Value} is lost: {error.Exception.Message}";
 
                     continue;
                 }

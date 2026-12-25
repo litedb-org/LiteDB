@@ -64,8 +64,8 @@ on pages that no longer say what they are. Each document, index, setting or page
 that cannot be read has an entry in the collection `_rebuild_errors`. A collection
 whose name is lost is kept as `col_<page number>`, followed by `_` if that name is
 taken. A failure that says nothing about the stored bytes (an I/O error, missing
-rights, too little memory) stops the rebuild and leaves the original file. A damaged value that is still a
-valid value cannot be recognized.
+rights, too little memory) stops the rebuild and leaves the original file. A
+damaged value that is still a valid value cannot be recognized.
 
 ## Recovering a guarded database
 

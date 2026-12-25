@@ -15,7 +15,7 @@ namespace LiteDB.Engine
             var colID = _collections[collection];
             var uniqueIDs = new HashSet<BsonValue>();
             var visited = new HashSet<PageAddress>();
-            var lost = new HashSet<PageAddress>();
+            var lost = new Dictionary<PageAddress, FileReaderError>();
 
             if (!_collectionsDataPages.TryGetValue(colID, out var dataPages)) dataPages = new List<uint>();
 
@@ -64,8 +64,8 @@ namespace LiteDB.Engine
                     catch (Exception ex)
                     {
                         visited.Add(address);
-                        lost.Add(address);
                         this.HandleError(ex, pageInfo);
+                        lost[address] = _errors[_errors.Count - 1];
                         doc = null;
                     }
 
