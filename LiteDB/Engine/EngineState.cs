@@ -283,6 +283,12 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// The engine closed itself for a rebuild and could not open again: every later call throws
+        /// <paramref name="failure"/> instead of reporting a Dispose that nobody called.
+        /// </summary>
+        internal void RefuseCalls(Exception failure) => Interlocked.CompareExchange(ref _exception, failure, null);
+
+        /// <summary>
         /// Finish teardown for the caller that first published a fatal failure.
         /// </summary>
         internal void CompleteStop(Exception ex, bool ownsFailure)

@@ -14,7 +14,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Implement a full rebuild database. Engine will be closed and re-created in another instance.
         /// A backup copy will be created with -backup extention. All data will be readed and re created in another database
-        /// After run, will re-open database
+        /// After run, will re-open database. Also after a failure, when a complete database is at the live path.
         /// </summary>
         public long Rebuild(RebuildOptions options)
         {
@@ -24,13 +24,10 @@ namespace LiteDB.Engine
 
             if (_host != null)
             {
+                // A stopped or closed engine says why, before its disposed services do.
+                _state.Validate();
                 _monitor.EnsureWriteAllowed();
-                return _host.Maintain(() =>
-                {
-                    var result = _host.Engine.Rebuild(options);
-                    this.CopyHostServices();
-                    return result;
-                }, _lifetime);
+                return _host.Maintain(() => this.RebuildHost(options), _lifetime);
             }
             if (_settings.ReadOnly) throw new IOException("Cannot rebuild a read-only database.");
             this.RequireAdmittedFile();
@@ -84,6 +81,71 @@ namespace LiteDB.Engine
 
             return diff;
         }
+
+        /// <summary>
+        /// Rebuild the core of this facade's host, inside its maintenance. A rebuild that fails after it closed
+        /// the core opens the database it left at the live path again, so the facade keeps working.
+        /// </summary>
+        private long RebuildHost(RebuildOptions options)
+        {
+            var core = _host.Engine;
+            var state = core._state;
+            try
+            {
+                return core.Rebuild(options);
+            }
+            catch (Exception error)
+            {
+                core.ReopenAfterFailedRebuild(state, error, _host.EnsureAdmitted);
+                throw;
+            }
+            finally
+            {
+                // A core that was never closed, or could not open again, keeps the services this facade has:
+                // they carry its transactions, or the failure that later calls report.
+                if (!ReferenceEquals(core._state, state) && !core._state.Closing) this.CopyHostServices();
+            }
+        }
+
+        /// <summary>
+        /// <paramref name="closed"/> is the state this engine had when the rebuild began. The recovery marker and
+        /// the admission decide whether the live path may be opened; <see cref="Rebuild(RebuildOptions)"/> has
+        /// already matched the settings to the file that is there.
+        /// </summary>
+        private void ReopenAfterFailedRebuild(EngineState closed, Exception error, Action ensureAdmitted)
+        {
+            // Refused before the close: the engine is still open. Stopped by a failure of its own: it stays stopped.
+            if (!closed.ClosedByDispose) return;
+
+            var reopenError = error;
+            // Another state: the rebuild itself succeeded, and opening its result is what failed.
+            if (ReferenceEquals(_state, closed))
+            {
+                try
+                {
+                    ensureAdmitted();
+                    this.Open();
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    reopenError = ex;
+                    error.Data[RebuildService.ReopenErrorDataKey] = ex;
+                }
+            }
+
+            var failure = ReferenceEquals(reopenError, error)
+                ? new LiteException(CodeOf(error), error,
+                    "The database was rebuilt, but could not be opened again. Dispose and reopen the database before retrying. {0}", error.Message)
+                : new LiteException(CodeOf(reopenError), new AggregateException(error, reopenError),
+                    "Rebuild failed, and the database could not be opened again. Dispose and reopen the database before retrying. " +
+                    "Rebuild: {0} Reopen: {1}", error.Message, reopenError.Message);
+            closed.RefuseCalls(failure);
+            _state.RefuseCalls(failure);
+        }
+
+        // Callers match on codes such as REBUILD_INCOMPLETE.
+        private static int CodeOf(Exception error) => error is LiteException lite ? lite.ErrorCode : LiteException.ENGINE_DISPOSED;
 
         /// <summary>
         /// Implement a full rebuild database. A backup copy will be created with -backup extention. All data will be readed and re created in another database

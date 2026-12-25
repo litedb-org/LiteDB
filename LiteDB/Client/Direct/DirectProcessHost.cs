@@ -328,6 +328,16 @@ namespace LiteDB.Client.Direct
         }
 
         /// <summary>
+        /// Inside maintenance, before the core opens its files again: a replacement whose locks could not be
+        /// moved leaves the file at the path without this process's admission, and nothing may run on it.
+        /// </summary>
+        internal void EnsureAdmitted()
+        {
+            if (_closed) throw LiteException.EngineDisposed();
+            _admission.EnsureValid();
+        }
+
+        /// <summary>
         /// Run <paramref name="action"/> with the files to itself: only for the last facade, and only while
         /// <paramref name="facade"/>, whose call this is, still holds its reference. A Dispose can overtake
         /// the call; the reference that is left is then another database's, whose engine this would close.
