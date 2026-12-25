@@ -205,6 +205,39 @@ namespace LiteDB.Tests.Engine
             rows.Query().Where(BsonExpression.Create("$.t = @0", new BsonValue(instant))).Count().Should().Be(1);
         }
 
+        /// <summary>One document needs a corrected date key, others need new nodes, and one needs both.</summary>
+        [Fact]
+        public void Opening_an_older_file_corrects_and_replaces_keys_of_one_collection()
+        {
+            using var local = new LocalZone("Europe/Vienna");
+            var right = new DateTime(2020, 10, 25, 0, 30, 0, DateTimeKind.Utc);
+            BsonDocument Document(int id, DateTime date, BsonValue number) => new BsonDocument { ["_id"] = id, ["t"] = date, ["n"] = number };
+            var expected = new[] { Document(1, right, 1), Document(2, right.AddDays(1), 19.99m), Document(3, right.AddDays(2), 20.99m) };
+
+            using var file = new TempFile();
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, CompactStorage = CompactStorageMode.Legacy }))
+            {
+                engine.EnsureIndex("rows", "t", BsonExpression.Create("$.t"), true);
+                engine.EnsureIndex("rows", "n", BsonExpression.Create("$.n"), false);
+                engine.Insert("rows", new[]
+                {
+                    Document(1, right.AddHours(1), 1), Document(2, right.AddDays(1), 19.99), Document(3, right.AddDays(2).AddHours(1), 20.99)
+                }, BsonAutoId.ObjectId);
+                foreach (var document in expected) IndexMigrationStaleKeys_Tests.RewriteDocument(engine, "rows", document["_id"], document);
+                engine.Checkpoint();
+            }
+            MakeFileOfVersion5(file.Filename, null);
+
+            using var db = new LiteDatabase(file.Filename);
+            var rows = db.GetCollection("rows");
+            foreach (var document in expected)
+            {
+                FindByIndex(rows, "t", "$.t = @0", document["t"]).Should().Equal(document["_id"].AsInt32);
+                FindByIndex(rows, "n", "$.n = @0", document["n"]).Should().Equal(document["_id"].AsInt32);
+            }
+            FindByIndex(rows, "t", "$.t = @0", right.AddHours(1)).Should().BeEmpty();
+        }
+
         /// <summary>
         /// The keys of DateTime.MinValue and MaxValue carry the offset of the zone that wrote them. In another zone they
         /// must be corrected, and shifted dates always, even if LIMIT_SIZE leaves no room.
@@ -486,6 +519,20 @@ namespace LiteDB.Tests.Engine
                 fromDocument["0"].AsDateTime.ToUniversalTime().Should().Be(instant);
                 fromArray[0].AsDateTime.ToUniversalTime().Should().Be(instant);
             }
+        }
+
+        [Fact]
+        public void New_unique_index_names_the_exact_duplicate_near_the_start_of_the_range()
+        {
+            using var local = new LocalZone("America/New_York");
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection("rows");
+            var instant = new DateTime(1, 1, 1, 0, 30, 0, DateTimeKind.Utc);
+            rows.Insert(new[] { new BsonDocument { ["t"] = instant }, new BsonDocument { ["t"] = instant } });
+
+            Action create = () => rows.EnsureIndex("t", "$.t", true);
+
+            create.Should().Throw<LiteException>().WithMessage("*0001-01-01T00:30:00*");
         }
 
         /// <summary>#2357: two local times can become one instant. The error of a new unique index has to say so.</summary>

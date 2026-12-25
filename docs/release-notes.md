@@ -16,13 +16,19 @@ duplicate. Migration now also repairs such keys that 5.0.21 left in a 5.x file.
 of a document `_id`, run `Rebuild()` once. Those files are not migrated again, and their
 indexes can contain wrong keys or a wrong order.
 
-Reading a document with local dates (the default) and writing it back now also keeps an hour that
-summer time repeats. Local time still cannot name a few instants: hours repeated because a zone
-changed its UTC offset (Moscow, 2014-10-26), and dates close to the ends of the range. With such
-dates use `UtcDate = true`. This also applies to SQL `UPDATE`, `UpdateMany` and `SELECT ... INTO`,
-and to filters, `ORDER BY` and `GROUP BY` that do not use an index on the date. Index expressions
-that compute with a date or make text, such as `HOUR($.t)`, `DATEADD(...)` or `STRING(...)`, read
-local dates when the index is built, whatever `UtcDate` says.
+**Use `UtcDate = true` if you need every instant exactly.** Without it, documents are read with local
+dates, and local time cannot name every instant. Reading a document and writing it back now keeps the
+repeated hour in most zones, such as Vienna, London, New York and Sydney. It still loses
+
+- the repeated hour in zones where .NET cannot tell its two passes apart, such as Vancouver,
+  Edmonton and Winnipeg, and where a zone changed its UTC offset (Moscow, 2014-10-26);
+- dates close to the ends of the range.
+
+This also applies to SQL `UPDATE`, `UpdateMany` and `SELECT ... INTO`, and to filters, `ORDER BY` and
+`GROUP BY` that do not use an index on the date. If the `_id` is such a date, `Update` and `DeleteMany`
+can change or delete the document of the other pass. Index expressions that compute with a date, make
+text, or use `+` or `-`, such as `HOUR($.t)`, `DATEADD(...)` or `STRING(...)`, read local dates when
+the index is built, whatever `UtcDate` says.
 
 ## Shared mode excludes processes with different named mutexes on Unix
 

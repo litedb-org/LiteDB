@@ -116,7 +116,7 @@ namespace LiteDB.Engine
                             catch (LiteException ex) when (ex.ErrorCode == LiteException.INDEX_DUPLICATE_KEY && utcDate && key.IsDateTime)
                             {
                                 // the documents may have been written with local times: let the error explain what daylight saving does to them #2357
-                                throw LiteException.IndexDuplicateKey(name, key.AsDateTime.ToLocalTime());
+                                throw LiteException.IndexDuplicateKey(name, key, local: key.AsDateTime.ToLocalTime());
                             }
 
                             if (first == null) first = node;
