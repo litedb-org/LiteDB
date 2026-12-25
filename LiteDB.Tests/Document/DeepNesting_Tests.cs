@@ -88,7 +88,7 @@ namespace LiteDB.Tests.Document
         public void Refusal_leaves_no_state_on_the_thread()
         {
             var document = NestedDocuments.Create(1, 5000);
-            NestedDocuments.RunWithStack(IntPtr.Size == 8 ? 128 : 64, () =>
+            NestedDocuments.RunWithLowStack(() =>
             {
                 Action hash = () => document.GetHashCode();
                 hash.Should().Throw<LiteException>();
@@ -115,7 +115,7 @@ namespace LiteDB.Tests.Document
             list.AsArray.Add("two");
             plain["x"] = new string('c', 300);
 
-            NestedDocuments.RunWithStack(IntPtr.Size == 8 ? 128 : 64, () => db.GetCollection("rows").Update(document).Should().BeTrue());
+            NestedDocuments.RunWithLowStack(() => db.GetCollection("rows").Update(document).Should().BeTrue());
             db.GetCollection("rows").FindById(1).ToString().Should().Be(document.ToString());
         }
 
@@ -125,7 +125,7 @@ namespace LiteDB.Tests.Document
             foreach (var array in new[] { false, true })
             {
                 var bytes = BsonSerializer.Serialize(NestedDocuments.Create(1, Limit, _ => array));
-                NestedDocuments.RunWithStack(96, () => NestedDocuments.Depth(Read(bytes, 8192, true)).Should().Be(Limit));
+                NestedDocuments.RunWithLowStack(() => NestedDocuments.Depth(Read(bytes, 8192, true)).Should().Be(Limit));
             }
         }
 
@@ -164,8 +164,8 @@ namespace LiteDB.Tests.Document
             });
         }
 
-        // Encoding continues without recursion where the stack runs low: from the start on the small thread, never on the
-        // large one, and somewhere in the middle on the one between.
+        // Encoding continues without recursion where the stack runs low: from the start on the low stack, never on the
+        // large one, and somewhere in the middle on the others.
         [Fact]
         public void Encoders_write_the_same_on_every_stack_size()
         {
@@ -193,23 +193,21 @@ namespace LiteDB.Tests.Document
                 json = document.ToString();
             });
 
-            foreach (var stack in new[] { 128, 192, 512, 1024 })
+            void Verify()
             {
-                NestedDocuments.RunWithStack(stack, () =>
-                {
-                    BsonSerializer.Serialize(document).Should().Equal(expected);
-                    document.ToString().Should().Be(json);
-                    var read = Read(expected, 8192, true);
-                    BsonSerializer.Serialize(read).Should().Equal(expected);
-                });
+                BsonSerializer.Serialize(document).Should().Equal(expected);
+                document.ToString().Should().Be(json);
+                BsonSerializer.Serialize(Read(expected, 8192, true)).Should().Equal(expected);
             }
+
+            NestedDocuments.RunWithLowStack(Verify);
+            foreach (var stack in new[] { 192, 256, 512, 1024 }) NestedDocuments.RunWithStack(stack, Verify);
         }
 
-        // The runtime reports a low stack here from the start.
         [Fact]
-        public void Ordinary_documents_work_on_a_thread_with_a_small_stack()
+        public void Ordinary_documents_work_on_a_low_stack()
         {
-            NestedDocuments.RunWithStack(128, () =>
+            NestedDocuments.RunWithLowStack(() =>
             {
                 var document = NestedDocuments.Create(1, 40);
                 var copy = BsonSerializer.Deserialize(BsonSerializer.Serialize(document));
