@@ -27,6 +27,7 @@ The generators were rebuilt from the recorded commands of the session that made 
 - `tools/RegressionFixtures5021`: every `*_5_0_21.zip`, one subcommand per fixture (the
   `DropIndex` subcommand is registered by the change that adds `DropIndex.cs`).
 - `tools/PrereleaseVectorFixture`: the entries of `Vectors_6_0_0_prerelease_114.zip`.
+- `tools/VectorFreePagesFixture`: the entries of `VectorFreePages_6_0_0_prerelease_355.zip`.
 
 ## Producers
 

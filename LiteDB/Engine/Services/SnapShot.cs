@@ -345,21 +345,19 @@ namespace LiteDB.Engine
         {
             ENSURE(!_disposed, "the snapshot is disposed");
 
-            VectorIndexPage page;
-
-            if (freeVectorPageList == uint.MaxValue)
+            while (freeVectorPageList != uint.MaxValue)
             {
-                page = this.NewPage<VectorIndexPage>();
-            }
-            else
-            {
-                page = this.GetPage<VectorIndexPage>(freeVectorPageList);
+                var page = this.GetPage<VectorIndexPage>(freeVectorPageList);
 
-                ENSURE(page.FreeBytes > bytesLength, "this page shout be space enouth for this new vector node");
                 ENSURE(page.PageListSlot == 0, "this page should be in slot #0");
+
+                if (VectorIndexPage.FreeListSlot(page.FreeBytes, bytesLength) == 0) return page;
+
+                // 6.0 prereleases also listed pages that are too full for another node
+                this.AddOrRemoveFreeVectorList(page, bytesLength, ref freeVectorPageList);
             }
 
-            return page;
+            return this.NewPage<VectorIndexPage>();
         }
 
         /// <summary>
@@ -506,11 +504,11 @@ namespace LiteDB.Engine
         /// <summary>
         /// Add/Remove a vector index page from single free list
         /// </summary>
-        public void AddOrRemoveFreeVectorList(VectorIndexPage page, ref uint startPageID)
+        public void AddOrRemoveFreeVectorList(VectorIndexPage page, int nodeLength, ref uint startPageID)
         {
             ENSURE(!_disposed, "the snapshot is disposed");
 
-            var newSlot = VectorIndexPage.FreeListSlot(page.FreeBytes);
+            var newSlot = VectorIndexPage.FreeListSlot(page.FreeBytes, nodeLength);
             var isOnList = page.PageListSlot == 0;
             var mustKeep = newSlot == 0;
 
