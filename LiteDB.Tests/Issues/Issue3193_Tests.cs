@@ -255,21 +255,52 @@ namespace LiteDB.Tests.Issues
             var document = new BsonDocument { ["_id"] = 9, ["v"] = Huge(count, fields) };
 
             Action insert = () => rows.Insert(document);
-            Action serialize = () => BsonSerializer.Serialize(document);
 
             insert.Should().Throw<LiteException>().WithMessage("Document size exceed*");
-            serialize.Should().Throw<LiteException>().WithMessage("Document size exceed*");
+            foreach (var serialize in new Action[]
+            {
+                () => BsonSerializer.Serialize(document),
+#if NET8_0_OR_GREATER
+                () => BsonSerializer.Serialize(document, new byte[100].AsMemory()),
+                () => BsonSerializer.Serialize(document, new System.Buffers.ArrayBufferWriter<byte>())
+#endif
+            })
+            {
+                serialize.Should().Throw<LiteException>().WithMessage("Document size exceed*");
+            }
             Dump(db).Should().Equal(before);
             rows.Insert(new BsonDocument { ["_id"] = 10 });
         }
 
+        // A thread with little stack counts the size without recursion.
         [Theory]
-        [InlineData(ConnectionType.Direct, 8_193)]
-        [InlineData(ConnectionType.Direct, 16_384)]
-        [InlineData(ConnectionType.Shared, 8_193)]
-        [InlineData(ConnectionType.Shared, 16_384)]
-        public void Query_can_return_but_not_sort_or_index_a_value_of_more_than_2_GB(ConnectionType connection, int count)
+        [InlineData(8_193, false)]
+        [InlineData(8_193, true)]
+        [InlineData(16_384, false)]
+        [InlineData(16_384, true)]
+        public void Small_stack_refuses_a_document_of_more_than_2_GB_too(int count, bool fields)
         {
+            using var db = new LiteDatabase(":memory:");
+            var rows = Fill(db);
+            var document = new BsonDocument { ["_id"] = 9, ["v"] = Huge(count, fields) };
+            Exception error = null;
+
+            BsonValue.CountDeepContainer(document).Should().Be(BsonValue.MAX_BYTES_COUNT);
+            var thread = new System.Threading.Thread(() => error = Record.Exception(() => rows.Insert(document)), 128 * 1024);
+            thread.Start();
+            thread.Join();
+
+            error.Should().BeOfType<LiteException>().Which.Message.Should().StartWith("Document size exceed");
+            rows.Insert(new BsonDocument { ["_id"] = 10 });
+            rows.Count().Should().Be(4);
+        }
+
+        [Theory]
+        [InlineData(ConnectionType.Direct)]
+        [InlineData(ConnectionType.Shared)]
+        public void Query_can_return_but_not_sort_or_index_a_value_of_more_than_2_GB(ConnectionType connection)
+        {
+            const int count = 8_193;
             using var file = new TempFile();
             using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = connection });
             var rows = Fill(db);
@@ -280,7 +311,7 @@ namespace LiteDB.Tests.Issues
                 reader.ToEnumerable().Select(x => x["v"].AsArray.Count).Should().Equal(count, count, count);
             }
 
-            // Shared mode adds up the sizes of the rows: a huge one after a row of a few KB.
+            // Shared mode adds up the sizes of the rows it buffers: a huge one after a row of a few KB is still returned.
             parameter["small"] = new string('x', 5_000);
             using (var reader = db.Execute("SELECT { _id, v: IIF(_id = 1, @small, @value) } FROM rows", parameter))
             {
@@ -321,6 +352,36 @@ namespace LiteDB.Tests.Issues
             var document = new BsonDocument { ["b"] = new byte[20_000_000] };
 
             BsonSerializer.Serialize(document).Length.Should().BeGreaterThan(Constants.MAX_DOCUMENT_SIZE);
+        }
+
+        // The file record is written after the content. It was refused only then, with the old content gone.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Refused_file_record_keeps_the_stored_file(bool vector)
+        {
+            using var db = new LiteDatabase(new MemoryStream());
+            var content = Enumerable.Range(0, 600_000).Select(x => (byte)x).ToArray();
+            db.FileStorage.Upload("file", "old.bin", new MemoryStream(content));
+            var metadata = new BsonDocument { ["v"] = vector ? Vector(Place.Array, Limit + 1) : new byte[Constants.MAX_DOCUMENT_SIZE - 50] };
+
+            foreach (var write in new Action[]
+            {
+                () => db.FileStorage.OpenWrite("file", "new.bin", metadata),
+                () => db.FileStorage.Upload("file", "new.bin", new MemoryStream(new byte[10]), metadata),
+                () => db.FileStorage.SetMetadata("file", metadata)
+            })
+            {
+                write.Should().Throw<LiteException>().WithMessage(vector ? "Vector has*" : "Document size exceed*");
+            }
+
+            var read = new MemoryStream();
+            db.FileStorage.Download("file", read).Filename.Should().Be("old.bin");
+            read.ToArray().Should().Equal(content);
+
+            metadata["v"] = new byte[Constants.MAX_DOCUMENT_SIZE - 300];
+            using (var stream = db.FileStorage.OpenWrite("file", "new.bin", metadata)) stream.WriteByte(7);
+            db.FileStorage.FindById("file").Metadata["v"].AsBinary.Length.Should().Be(Constants.MAX_DOCUMENT_SIZE - 300);
         }
 
         // Holds one vector many times by reference, so it needs little memory.

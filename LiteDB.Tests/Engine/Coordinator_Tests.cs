@@ -147,6 +147,100 @@ namespace LiteDB.Tests.Engine
             hostDb.GetCollection("docs").Count().Should().Be(4);
         }
 
+        // The coordinator waits for the client's next message, so the client must always be able to tell it to stop.
+        [Theory]
+        [InlineData(20_000_000)]
+        [InlineData(1)]
+        public void Failing_source_of_a_client_blocks_nobody_whatever_its_error_text(int length)
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var hostDb = new LiteDatabase(host, disposeOnClose: false);
+            using var clientDb = new LiteDatabase(client, disposeOnClose: false);
+            // Half of a surrogate pair cannot be encoded.
+            var text = new string('x', length) + "\uD800";
+
+            IEnumerable<BsonDocument> Source()
+            {
+                yield return new BsonDocument { ["_id"] = 1 };
+                throw new InvalidOperationException(text);
+            }
+
+            var error = Record.Exception(() => clientDb.GetCollection("docs").Insert(Source()));
+            (error is InvalidOperationException && error.Message == text).Should().BeTrue("the caller gets its own error");
+
+            var write = System.Threading.Tasks.Task.Run(() => hostDb.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 }));
+            write.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("the failed write released the coordinator");
+            clientDb.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 3 });
+            clientDb.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(2, 3);
+        }
+
+        // The oracle is the host, which runs the same calls on its own engine.
+        [Theory]
+        [InlineData("UPDATE docs SET v = @value WHERE _id = 1")]
+        [InlineData("SELECT { v: @value } INTO copy FROM docs")]
+        public void Refused_write_ends_the_transaction_of_a_client_as_it_does_on_the_host(string sql)
+        {
+            var value = new BsonDocument { ["value"] = new BsonVector(new float[ushort.MaxValue + 1]) };
+            Script(true).Should().Equal(Script(false));
+
+            List<string> Script(bool remote)
+            {
+                using var file = new TempFile();
+                using var host = new CoordinatedEngine(file.Filename);
+                using var client = new CoordinatedEngine(file.Filename);
+                using var hostDb = new LiteDatabase(host, disposeOnClose: false);
+                using var clientDb = new LiteDatabase(client, disposeOnClose: false);
+                hostDb.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                var db = remote ? clientDb : hostDb;
+                var docs = db.GetCollection("docs");
+
+                var log = new List<string> { db.BeginTrans().ToString() };
+                docs.Insert(new BsonDocument { ["_id"] = 2 });
+                Action write = () => db.Execute(sql, value).ToList();
+                log.Add(write.Should().Throw<LiteException>().Which.Message);
+                docs.Insert(new BsonDocument { ["_id"] = 3 });
+                log.Add(db.Commit().ToString());
+                log.AddRange(hostDb.GetCollection("docs").FindAll().Select(x => x.ToString()));
+                log.AddRange(hostDb.GetCollectionNames());
+                return log;
+            }
+        }
+
+        [Fact]
+        public void Message_of_exactly_the_largest_size_is_sent_and_one_more_byte_is_not()
+        {
+            var message = new BsonDocument { ["b"] = Array.Empty<byte>() };
+            var size = Constants.MAX_DOCUMENT_SIZE - message.GetBytesCount(true);
+
+            message["b"] = new byte[size];
+            CoordinatorProtocol.Read(new MemoryStream(CoordinatorProtocol.Frame(message)))["b"].AsBinary.Length.Should().Be(size);
+
+            message["b"] = new byte[size + 1];
+            Action frame = () => CoordinatorProtocol.Frame(message);
+            frame.Should().Throw<LiteException>().WithMessage("Document size exceed*");
+
+            // A peer without this check may still send one: that ends its session, not the process.
+            var header = BitConverter.GetBytes(Constants.MAX_DOCUMENT_SIZE + 1);
+            Action read = () => CoordinatorProtocol.Read(new MemoryStream(header));
+            read.Should().Throw<IOException>();
+        }
+
+        [Fact]
+        public void Chunks_of_tiny_and_of_huge_rows_fit_into_a_message()
+        {
+            var tiny = new BsonDocument();
+            var chunks = CoordinatorProtocol.Chunk(new BsonArray(Enumerable.Repeat(tiny, 1_000_000)));
+            chunks.Sum(x => x.Count).Should().Be(1_000_000);
+            chunks.Should().OnlyContain(x => x.GetBytesCount(true) <= CoordinatorProtocol.MaxRowChunkBytes + 5);
+
+            // Counts as more than 2 GB, so its size must not wrap around when it is added to the first row.
+            var vector = new BsonVector(new float[ushort.MaxValue]);
+            var huge = new BsonArray(Enumerable.Repeat((BsonValue)vector, 8_193));
+            CoordinatorProtocol.Chunk(new BsonArray { new string('x', 5_000), huge }).Should().HaveCount(2);
+        }
+
         // The client refuses the vector while it encodes the message, the host when it checks the document.
         [Theory]
         [InlineData(false)]

@@ -43,7 +43,18 @@ namespace LiteDB
             else if(mode == FileAccess.Write)
             {
                 // The file record holds the metadata and is written last. Refuse it before the old content is deleted.
-                DocumentWriteCheck.Validate(new BsonDocument { ["metadata"] = _file.Metadata });
+                var record = new BsonDocument
+                {
+                    ["_id"] = _fileId,
+                    ["filename"] = _file.Filename,
+                    ["mimeType"] = _file.MimeType,
+                    ["length"] = _file.Length,
+                    ["chunks"] = _file.Chunks,
+                    ["uploadDate"] = _file.UploadDate,
+                    ["metadata"] = _file.Metadata
+                };
+                DocumentWriteCheck.Validate(record);
+                if (record.GetBytesCount(true) > Constants.MAX_DOCUMENT_SIZE) throw LiteException.DocumentSizeExceeded(Constants.MAX_DOCUMENT_SIZE);
 
                 _buffer = new MemoryStream(MAX_CHUNK_SIZE);
                 _staged = preserveExisting && _chunks.Exists(CHUNK_RANGE, _fileId, 0, int.MaxValue);

@@ -91,7 +91,13 @@ A client decides as follows, in order:
 A client still reads **over IPC** when a grant cannot close the gate within 250 ms, the lease
 cannot be registered, the read is inside an explicit transaction, or the query writes (`FOR
 UPDATE`, `INTO`). IPC results are materialized on the coordinator and sent in chunks of at most 8 MiB of rows,
-so no reply frame exceeds the 64 MiB message limit.
+so a result of many rows does not exceed the message limit.
+
+Every message is one BSON document and has the size limit of a stored document (16,683,050 bytes),
+including the fields around its content. A client therefore cannot insert a document that is only a
+few bytes below that limit, cannot send parameters above it, and cannot read such a document inside
+a transaction. It gets a "Document size exceed" error and stays connected. A write that is refused
+this way rolls back the open transaction, as a failed write does on the coordinator.
 
 Leases registered by the fast paths skip the registry scan and are deleted when their handle
 closes, so closed leases do not pile up. The coordinator's scan still fails closed if the

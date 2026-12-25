@@ -66,7 +66,7 @@ namespace LiteDB.Client.Coordinated
             var session = this.GetSession(connectTimeout);
             try
             {
-                Write(session.Stream, request);
+                WriteOperation(session.Stream, request);
                 return Result(Read(session.Stream));
             }
             catch (Exception ex) when (IsPipeFailure(ex))
@@ -76,6 +76,23 @@ namespace LiteDB.Client.Coordinated
             }
         }
 
+        /// <summary>
+        /// Send the request of a write. If it cannot be sent, the coordinator does not learn that the write failed.
+        /// Roll the transaction back there, as a local engine does after a failed write.
+        /// </summary>
+        private static void WriteOperation(Stream stream, BsonDocument request)
+        {
+            byte[] frame;
+            try { frame = Frame(request); }
+            catch (Exception)
+            {
+                Write(stream, new BsonDocument { ["op"] = "rollback" });
+                Read(stream);
+                throw;
+            }
+            Write(stream, frame);
+        }
+
         /// <summary>Send documents one at a time; see <c>CoordinatorHost.Pull</c>.</summary>
         internal int Stream(BsonDocument header, IEnumerable<BsonDocument> documents)
         {
@@ -83,7 +100,7 @@ namespace LiteDB.Client.Coordinated
             var stream = session.Stream;
             try
             {
-                Write(stream, header);
+                WriteOperation(stream, header);
                 using var e = documents.GetEnumerator();
                 BsonDocument previous = null;
                 while (true)
@@ -102,8 +119,9 @@ namespace LiteDB.Client.Coordinated
                     }
                     catch (Exception ex)
                     {
-                        // Let the engine roll the operation back, then report the caller's error.
-                        Write(stream, new BsonDocument { ["abort"] = ex.Message });
+                        // Let the engine roll the operation back, then report the caller's error. The coordinator
+                        // waits for this message, so it must not carry the error's text, which may be too long to send.
+                        Write(stream, new BsonDocument { ["abort"] = ex.GetType().FullName });
                         Read(stream);
                         throw;
                     }
@@ -130,7 +148,9 @@ namespace LiteDB.Client.Coordinated
             BsonDocument result;
             try
             {
-                Write(session.Stream, new BsonDocument { ["op"] = "query", ["c"] = collection, ["q"] = QueryToBson(query) });
+                var request = new BsonDocument { ["op"] = "query", ["c"] = collection, ["q"] = QueryToBson(query) };
+                if (query.Into != null) WriteOperation(session.Stream, request);
+                else Write(session.Stream, request);
                 // Large results arrive as several frames; see CoordinatorProtocol.Chunk.
                 while (true)
                 {
