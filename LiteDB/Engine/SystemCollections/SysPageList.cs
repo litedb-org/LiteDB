@@ -42,8 +42,8 @@ namespace LiteDB.Engine
 
         private IEnumerable<BsonDocument> GetAllList(TransactionService transaction, Snapshot snapshot)
         {
-            // get empty page list, from header
-            foreach (var page in this.GetList(_header.FreeEmptyPageList, null, transaction, snapshot))
+            // get empty page list, from the header as this snapshot sees it
+            foreach (var page in this.GetList(snapshot.FreeEmptyPageList, null, transaction, snapshot))
             {
                 yield return page;
             }
@@ -52,6 +52,9 @@ namespace LiteDB.Engine
             foreach (var collection in _collections)
             {
                 var snap = transaction.CreateSnapshot(LockMode.Read, collection.Value, false);
+
+                // dropped since the header was read, or created by a transaction this snapshot cannot see
+                if (snap.CollectionPage == null) continue;
 
                 for (var slot = 0; slot < PAGE_FREE_LIST_SLOTS; slot++)
                 {
@@ -80,7 +83,8 @@ namespace LiteDB.Engine
 
         private IEnumerable<BsonDocument> GetList(uint pageID, string indexName, TransactionService transaction, Snapshot snapshot)
         {
-            if (pageID == uint.MaxValue) yield break;
+            // A page this snapshot cannot see (a start page given by the caller) lists nothing.
+            if (pageID == uint.MaxValue || !snapshot.HasPage(pageID)) yield break;
 
             var page = snapshot.GetPage<BasePage>(pageID);
 

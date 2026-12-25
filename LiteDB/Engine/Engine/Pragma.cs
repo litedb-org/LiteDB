@@ -22,6 +22,8 @@ namespace LiteDB.Engine
         /// </summary>
         public bool Pragma(string name, BsonValue value)
         {
+            if (value == null) throw new ArgumentNullException(nameof(value));
+
             if (this.Pragma(name) == value) return false;
 
             if (_locker.IsInTransaction) throw LiteException.AlreadyExistsTransaction();

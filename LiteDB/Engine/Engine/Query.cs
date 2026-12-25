@@ -29,6 +29,9 @@ namespace LiteDB.Engine
                 var sys = this.GetSystemCollection(name);
 
                 source = sys.Input(options);
+
+                // an external file is not part of this database
+                if (sys is SysFile) source = _state.CallerFailures.Track(source);
                 collection = sys.Name;
             }
 

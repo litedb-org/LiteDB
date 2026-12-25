@@ -30,7 +30,7 @@ namespace LiteDB.Engine
                 var count = 0;
                 var pk = collectionPage.PK;
 
-                foreach (var id in ids)
+                foreach (var id in _state.CallerFailures.Track(ids))
                 {
                     var pkNode = indexer.Find(pk, id, false, LiteDB.Query.Ascending);
 

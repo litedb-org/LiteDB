@@ -42,6 +42,9 @@ namespace LiteDB.Engine
         /// </summary>
         internal DiskService Disk { get; set; }
 
+        /// <summary>What code and files of the caller threw inside this engine's operations.</summary>
+        internal CallerFailures CallerFailures { get; }
+
         private readonly LiteEngine _engine; // can be null for unit tests
         private readonly EngineSettings _settings;
 
@@ -76,6 +79,7 @@ namespace LiteDB.Engine
         {
             _engine = engine;
             _settings = settings;
+            this.CallerFailures = new CallerFailures(this);
 #if DEBUG || TESTING
             CheckpointStage = settings?.CheckpointStage;
 #endif
@@ -171,11 +175,14 @@ namespace LiteDB.Engine
         /// <summary>
         /// An operation failed: false when the failure stopped the engine, true when the caller rolls its
         /// transaction back and the engine goes on. An I/O failure or a damaged file stops it for good;
-        /// a write or sync failure is recorded first (<see cref="StopAfter"/>).
+        /// a write or sync failure is recorded first (<see cref="StopAfter"/>). The same error from the
+        /// caller's own code or files does not stop it.
         /// </summary>
         public bool Handle(Exception ex)
         {
             LOG(ex.Message, "ERROR");
+
+            if (this.CallerFailures.Contains(ex)) return true;
 
             if (ex is IOException ||
                 (ex is LiteException lex && !lex.PreserveStorageOnRefusal &&
@@ -275,7 +282,7 @@ namespace LiteDB.Engine
         {
             if (_settings?.ReadTransform is null) return value;
 
-            var result = _settings.ReadTransform(collection, value);
+            var result = this.CallerFailures.Run(() => _settings.ReadTransform(collection, value));
             if (value is BsonDocument source && result is BsonDocument target)
                 target.IsProjectionValue = source.IsProjectionValue;
             return result;
