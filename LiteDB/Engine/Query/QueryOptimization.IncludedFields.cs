@@ -36,6 +36,8 @@ namespace LiteDB.Engine
         private static bool TryGetMemberPath(Expression expression, string scope, List<string> path)
         {
             if (expression is ParameterExpression parameter) return parameter.Name == scope;
+            if (expression is MethodCallExpression items && items.Method == BsonExpressionFactory._itemsMethod)
+                return TryGetMemberPath(items.Arguments[0], scope, path);
             if (!(expression is MethodCallExpression call) || (call.Method.DeclaringType != typeof(BsonExpressionFunctions) &&
                 call.Method.DeclaringType != typeof(BsonExpressionOperators))) return false;
             if (call.Method.Name == "MEMBER_PATH" && call.Arguments[1] is ConstantExpression field && field.Value is string name)

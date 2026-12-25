@@ -8,8 +8,8 @@ namespace LiteDB.Engine
         internal static bool Matches(string indexSource, BsonExpression expression)
         {
             return expression != null && (MatchesExactly(indexSource, expression) ||
-                // `Tags ANY = 1` searches the index on `Tags[*]`. That index has no key for a document whose Tags is no
-                // array, so this selects only array items, as in every earlier version.
+                // `Tags ANY = 1` also searches an index on `Tags[*]`, the usual index on an array field. That index has
+                // no key for a document whose Tags is no array, so this selects only array items.
                 (expression.ConvertsOnlyInput && indexSource == expression.Source));
         }
 
@@ -22,12 +22,13 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The text that defines an index on this expression. An index on a sequence holds array items, so its text says
-        /// `[*]` whichever form was given: both forms search it.
+        /// The index on `MAP(Tags => @.Name)` has every key of `MAP(Tags[*] => @.Name)`, and others where Tags is no
+        /// array. It serves the second form if the filter still runs on the documents.
         /// </summary>
-        internal static string StoredText(BsonExpression expression)
+        internal static bool HoldsMore(CollectionIndex index, BsonExpression expression)
         {
-            return expression.ConvertsOnlyInput ? expression.Source : expression.ExactSource;
+            return !expression.IsScalar && expression.IsSourceExact && index.Expression != expression.Source &&
+                index.BsonExpr.ConvertsOnlyInput && index.BsonExpr.Source == expression.Source;
         }
 
         /// <summary>
@@ -37,7 +38,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal static bool WasStoredFor(string indexSource, BsonExpression expression, bool unique)
         {
-            if (indexSource == StoredText(expression) || indexSource == expression.Source) return true;
+            if (indexSource == expression.ExactSource || indexSource == expression.Source) return true;
             if (unique) return false;
             // An earlier version stored `$.a - -1` as `$.a--1`, which reads as `$.a` and a comment.
             var stored = BsonExpression.Create(indexSource);

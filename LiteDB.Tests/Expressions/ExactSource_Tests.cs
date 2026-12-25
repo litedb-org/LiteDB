@@ -58,11 +58,14 @@ namespace LiteDB.Tests.Expressions
         public void A_condition_that_linq_compares_keeps_its_parentheses()
         {
             var mapper = new BsonMapper();
+            var ids = new[] { 1, 2 };
             foreach (var (condition, exact, source) in new (System.Linq.Expressions.Expression<Func<LinqRow, bool>>, string, string)[]
             {
                 (x => x.T.Contains(x.A) == x.L.Contains(x.A), "(($.T ANY=$.A)=($.L ANY=$.A))", "($.T[*] ANY=$.A=$.L[*] ANY=$.A)"),
                 (x => x.T.Contains(x.A) == x.B, "(($.T ANY=$.A)=$.B)", "($.T[*] ANY=$.A=$.B)"),
-                (x => x.B == !x.T.Contains(1), "($.B=(($.T ANY=@p0)=false))", "($.B=($.T[*] ANY=@p0)=false)")
+                (x => x.B == !x.T.Contains(1), "($.B=(($.T ANY=@p0)=false))", "($.B=($.T[*] ANY=@p0)=false)"),
+                (x => ids.Contains(x.A) == x.B, "((ITEMS(@p0) ANY=$.A)=$.B)", "(ITEMS(@p0) ANY=$.A=$.B)"),
+                (x => x.B == ids.Contains(x.A), "($.B=(ITEMS(@p0) ANY=$.A))", "($.B=ITEMS(@p0) ANY=$.A)")
             })
             {
                 var expression = mapper.GetExpression(condition);
@@ -95,8 +98,9 @@ namespace LiteDB.Tests.Expressions
                 .Should().BeEmpty("the text without parentheses is another filter");
             var contains = rows.Query().Where(x => wanted.Contains(x.T.Contains(x.A)));
             contains.ToEnumerable().Select(x => x.Id).Should().BeEquivalentTo(new[] { 2, 3 });
-            BsonExpressionFactory.NormalizeContains(mapper.GetExpression<LinqRow, bool>(x => wanted.Contains(x.T.Contains(x.A))))
-                .ExactSource.Should().Be("($.T ANY=$.A) IN ARRAY(ITEMS(@p0))");
+            foreach (var cached in new[] { false, true })
+                BsonExpressionFactory.NormalizeContains(mapper.GetExpression<LinqRow, bool>(x => wanted.Contains(x.T.Contains(x.A))))
+                    .ExactSource.Should().Be("($.T ANY=$.A) IN ARRAY(ITEMS(@p0))", "translated from the cache: {0}", cached);
 
             // The text without parentheses is another filter, whichever of the two runs first.
             rows.Count("$.T ANY = $.A = $.B").Should().Be(0);

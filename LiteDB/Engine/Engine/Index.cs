@@ -84,7 +84,7 @@ namespace LiteDB.Engine
                 LOG($"create index `{collection}.{name}`", "COMMAND");
 
                 // create index head
-                var index = indexer.CreateIndex(name, IndexExpressionIdentity.StoredText(expression), unique);
+                var index = indexer.CreateIndex(name, expression.ExactSource, unique);
                 // later writes evaluate the stored text, so the first keys must come from it too
                 var stored = index.BsonExpr;
                 var count = 0u;
@@ -185,7 +185,7 @@ namespace LiteDB.Engine
                 LOG($"create vector index `{collection}.{name}`", "COMMAND");
 
                 snapshot.RequireVectorVersion();
-                var tuple = collectionPage.InsertVectorIndex(name, IndexExpressionIdentity.StoredText(expression), options.Dimensions, options.Metric);
+                var tuple = collectionPage.InsertVectorIndex(name, expression.ExactSource, options.Dimensions, options.Metric);
 
                 foreach (var pkNode in new IndexAll("_id", LiteDB.Query.Ascending).Run(collectionPage, indexer))
                 {

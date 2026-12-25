@@ -42,10 +42,16 @@ namespace LiteDB.Engine
                 if (_booleanCoveredTerms?.Contains(expr) == true) continue;
                 ENSURE(expr.Left != null && expr.Right != null, "predicate expression must has left/right expressions");
                 var index = FindPredicateIndex(indexes, expr, out var value);
+                var holdsMore = index == null && expr.IsANY && expr.Right.IsValue;
+                if (holdsMore)
+                {
+                    index = indexes.FirstOrDefault(x => IndexExpressionIdentity.HoldsMore(x, expr.Left));
+                    value = expr.Right;
+                }
                 if (index == null) continue;
 
                 // calculate index score and store highest score
-                var current = new IndexCost(index, expr, value, _collation);
+                var current = new IndexCost(index, expr, value, _collation, holdsMore);
 
                 if (lowest == null || current.Cost < lowest.Cost)
                 {

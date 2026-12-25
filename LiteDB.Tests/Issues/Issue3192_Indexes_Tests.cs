@@ -98,9 +98,10 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
-        [InlineData("MAP($.Items => @.Name)")]
-        [InlineData("MAP($.Items[*] => @.Name)")]
-        public void An_index_on_items_serves_both_forms_and_survives_an_include(string indexed)
+        [InlineData("MAP($.Items => @.Name)", true)]
+        [InlineData("MAP($.Items[*] => @.Name)", false)]
+        [InlineData("(MAP($.Items => @.Name))", true)]
+        public void An_index_on_items_serves_both_forms_and_survives_an_include(string indexed, bool holdsSingleItem)
         {
             using var db = new LiteDatabase(":memory:");
             var rows = db.GetCollection("rows");
@@ -111,12 +112,15 @@ namespace LiteDB.Tests.Issues
             rows.Insert(new BsonDocument { ["_id"] = 100, ["Items"] = new BsonDocument { ["Name"] = "none" } });
 
             db.Execute("SELECT expression FROM $indexes WHERE name = 'names'").ToEnumerable().Single()["expression"].AsString
-                .Should().Be("MAP($.Items[*]=>@.Name)");
+                .Should().Be(BsonExpression.Create(indexed).ExactSource);
             // The first keys and those of later writes come from the same text.
-            rows.Count("MAP($.Items[*] => @.Name) ANY = 'none'").Should().Be(0);
             foreach (var form in new[] { "$.Items", "$.Items[*]" })
             {
-                var filter = $"MAP({form} => @.Name) ANY = 'n7'";
+                var map = $"MAP({form} => @.Name)";
+                if (indexed[0] == '(') map = "(" + map + ")";
+                rows.Count(map + " ANY = 'none'").Should().Be(holdsSingleItem && form == "$.Items" ? 2 : 0);
+                rows.Count(map + " ANY != 'n7'").Should().Be(holdsSingleItem && form == "$.Items" ? 51 : 49);
+                var filter = map + " ANY = 'n7'";
                 IndexOf(rows.Query().Where(filter)).Should().Be("names", filter);
                 IndexOf(rows.Query().Include("$.Customer").Where(filter)).Should().Be("names", filter);
                 rows.Count(filter).Should().Be(1);
@@ -155,6 +159,41 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void A_linq_index_on_items_says_so_and_serves_linq_and_text()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection<Order>("rows");
+            rows.InsertBulk(Enumerable.Range(1, 50).Select(i => new Order { Id = i, Lines = new[] { new Line { Name = "n" + i, Price = i } } }));
+            rows.EnsureIndex("names", x => x.Lines.Select(l => l.Name)).Should().BeTrue();
+            rows.EnsureIndex("names", x => x.Lines.Select(l => l.Name)).Should().BeFalse();
+
+            var stored = db.Execute("SELECT name, expression FROM $indexes").ToEnumerable()
+                .ToDictionary(x => x["name"].AsString, x => x["expression"].AsString);
+            stored["names"].Should().Be("MAP($.Lines[*]=>@.Name)", "it did in every earlier version");
+            foreach (var query in new[]
+            {
+                rows.Query().Where(x => x.Lines.Select(l => l.Name).Contains("n7")),
+                rows.Query().Where("$.Lines[*].Name ANY = 'n7'")
+            })
+            {
+                IndexOf(query).Should().Be("names");
+                query.ToEnumerable().Single().Id.Should().Be(7);
+            }
+        }
+
+        public class Order
+        {
+            public int Id { get; set; }
+            public Line[] Lines { get; set; }
+        }
+
+        public class Line
+        {
+            public string Name { get; set; }
+            public int Price { get; set; }
+        }
+
+        [Fact]
         public void The_condition_inside_a_mapped_sequence_decides_its_stored_text()
         {
             using var db = new LiteDatabase(":memory:");
@@ -166,7 +205,7 @@ namespace LiteDB.Tests.Issues
             var stored = db.Execute("SELECT name, expression FROM $indexes").ToEnumerable()
                 .ToDictionary(x => x["name"].AsString, x => x["expression"].AsString);
             stored["nested"].Should().Be("MAP($.a=>COUNT(MAP(@.b=>@)))");
-            stored["grouped"].Should().Be("(MAP($.a[*]=>@.N))");
+            stored["grouped"].Should().Be("(MAP($.a=>@.N))");
             IndexOf(rows.Query().Where("MAP($.a => COUNT(MAP(@.b => @))) ANY = 1")).Should().Be("nested");
             rows.Count("MAP($.a => COUNT(MAP(@.b => @))) ANY = 1").Should().Be(1);
         }

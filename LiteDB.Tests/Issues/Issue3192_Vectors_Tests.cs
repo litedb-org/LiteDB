@@ -125,6 +125,21 @@ namespace LiteDB.Tests.Issues
                 rows.EnsureIndex("b", explicitText, cosine).Should().BeTrue();
             }
 
+            using (var db = new LiteDatabase(":memory:"))
+            {
+                // The index with the generated name comes first, as it did before.
+                var rows = db.GetCollection("rows");
+                foreach (var start in new[] { true, false })
+                {
+                    rows.EnsureIndex("a", "$.v", euclidean).Should().Be(start);
+                    rows.EnsureIndex("v", "$.v", cosine).Should().Be(start);
+                    rows.EnsureIndex("$.v", cosine).Should().BeFalse();
+                    rows.EnsureIndex(implicitText, euclidean).Should().Be(start);
+                    rows.EnsureIndex(explicitText, euclidean).Should().BeFalse();
+                    rows.EnsureIndex("byCosine", explicitText, cosine).Should().Be(start);
+                }
+            }
+
             foreach (var readOnly in new[] { false, true })
             {
                 using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, ReadOnly = readOnly });

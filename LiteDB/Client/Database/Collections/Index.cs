@@ -70,10 +70,10 @@ namespace LiteDB
             if (options == null) throw new ArgumentNullException(nameof(options));
 
             var name = GenerateIndexName(expression);
-            // an index on the written form comes before one on the other form
-            var stored = IndexExpressionIdentity.StoredText(expression);
+            // the index with the generated name comes first, then one on the written form
             var existing = this.FindIndexes(expression, VECTOR_INDEX_TYPE, false)
-                .OrderByDescending(x => x["expression"].AsString == stored).ThenByDescending(x => x["name"].AsString == name).ToArray();
+                .OrderByDescending(x => x["name"].AsString == name)
+                .ThenByDescending(x => x["expression"].AsString == expression.ExactSource).ToArray();
 
             // the engine still validates the vector options against the persisted index
             if (existing.Length > 0) name = existing[0]["name"].AsString;
@@ -166,6 +166,11 @@ namespace LiteDB
         private BsonExpression GetIndexExpression<K>(Expression<Func<T, K>> keySelector, bool convertEnumerableToMultiKey = true)
         {
             var expression = _mapper.GetIndexExpression(keySelector);
+
+            // `x => x.Phones.Select(y => y.Type)` is an index on array items, like `x => x.Phones` below. The model says
+            // that Phones is a collection, so the text can say `[*]`, which every query on these items searches.
+            if (convertEnumerableToMultiKey && expression.ConvertsOnlyInput)
+                expression = BsonExpression.Create(expression.Source, expression.Parameters);
 
             if (convertEnumerableToMultiKey && typeof(K).IsEnumerable() && expression.IsScalar == true)
             {

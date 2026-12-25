@@ -24,11 +24,12 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   canonical text and existing keys. Keep new-index validation eager; maintain
   keys and execute vector expressions through the property.
 - The stored text of an index decides its keys, for the first build as for later writes.
-  It is `IndexExpressionIdentity.StoredText`: the `ExactSource`, except for a mapped or
-  filtered sequence such as `MAP(Tags => @.Name)`, which is stored as `MAP(Tags[*]=>@.Name)`
-  and holds array items only. Both forms of an `ANY` predicate search an index on `Tags[*]`
-  or on such a sequence, so where the path is no array an indexed `Tags ANY = 5` misses a
-  row that a scan finds. Every other expression may use only an index with its exact text.
+  It is the `ExactSource`. A LINQ index on a collection, `x => x.Items.Select(i => i.Name)`, is
+  the exception: it is stored as `MAP(Items[*]=>@.Name)` and holds array items only.
+- Both forms of an `ANY` predicate search an index on `Tags[*]` or `MAP(Tags[*] => ...)`, so
+  where the path is no array an indexed `Tags ANY = 5` misses a row that a scan finds. An index
+  on `MAP(Tags => ...)` has the keys of both forms; for the `[*]` form the predicate stays a
+  filter. Every other expression may use only an index with its exact text.
 - Earlier versions always stored the ambiguous `Source`, and the keys may belong to either
   form. `EnsureIndex` still recognizes such an index, but an expression with a hidden
   conversion elsewhere, such as `COUNT(MAP(Tags => @))`, no longer uses it. Drop the index
@@ -40,7 +41,8 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   come from an earlier version. To have both guarantees, name both indexes yourself.
 - A vector index on the other form gives a query only its metric, not its entries: the
   query measures every document. (The entries of an index that an earlier version stored
-  count as those of its text, right or wrong, until `Rebuild`.) A query without any index would measure cosine distance.
+  count as those of its text, right or wrong, until `Rebuild`.) A query without any index would
+  measure cosine distance.
 - Set `Index.SingleKeyPerDocument` only after matching a scalar IR expression
   or a canonically escaped scalar root-field path to the stored definition.
   Raw member names may resemble multikey or computed expressions; use the

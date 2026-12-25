@@ -228,7 +228,7 @@ namespace LiteDB.Engine
                     }
 
                     // get selected expression used as index
-                    selected = indexCost?.Expression;
+                    selected = indexCost?.KeepsFilter == true ? null : indexCost?.Expression;
                     consumed = indexCost?.ConsumedExpressions;
                 }
             }
