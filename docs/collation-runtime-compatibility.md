@@ -60,25 +60,40 @@ files, and rehearse large migrations and unique constraints on representative co
 
 ### Files of revision 1 (6.0 prereleases)
 
-Revision 1 marks files written by 6.0 prereleases. Their indexes already follow the
-current comparer, but `FIRST`, `LAST` and `MATCH` returned a CLR null there when they
-had no value. `DISTINCT`, `UNION` and `EXCEPT` told it apart from a BSON null, so an
-index such as `COUNT(DISTINCT(MAP($.L[*] => FIRST(@.T[*]))))` can hold keys the engine
-no longer computes, and `DeleteMany` could reach a document through such a key
-([#3191](https://github.com/litedb-org/LiteDB/issues/3191)). The first writable open
-therefore regenerates every computed and multikey index, and every computed vector
-index, from the documents. It uses the preflight, the single transaction and the
-recovery described above; the file version does not change.
+6.0 prereleases that write v11 or later write revision 1. Older prereleases write revision
+zero and take the migration above. The indexes of a revision 1 file already follow the
+current comparer, but an index expression can compute another key now. `FIRST`, `LAST` and
+`MATCH`, for example, returned a CLR null when they had no value, and `DISTINCT`, `UNION`
+and `EXCEPT` told it apart from a BSON null. An index such as
+`COUNT(DISTINCT(MAP($.L[*] => FIRST(@.T[*]))))` can therefore hold outdated keys, and
+`DeleteMany` could reach a document through one
+([#3191](https://github.com/litedb-org/LiteDB/issues/3191)).
 
-- Without such an index only the header revision is written, and a read-only open
-  works without a writable open first.
-- With one, a read-only open is refused until a writable open migrated the file, or
-  scans with `legacy index scan=true`.
-- A refusal (a unique key collision, an invalid key or `LIMIT_SIZE`) changes neither
-  file. After a collision, read the documents with `readonly=true;legacy index
-  scan=true`, or correct them or drop the index with the prerelease that wrote the file.
-- A vector index with damaged metadata is left alone, as on every other open.
-- Prereleases that only know revision 1 refuse the file once it is migrated.
+The first writable open regenerates every computed and multikey index, and every computed
+vector index, from the documents. It uses the preflight, the single transaction and the
+recovery described above. The file version does not change. Without such an index only the
+header revision is written.
+
+Until that has happened, queries do not use these indexes. They use indexes on plain
+member paths or scan documents, so results are correct but can be slower. This applies to:
+
+- a read-only open, which needs no writable open first and no `legacy index scan`;
+- a rebuild that cannot succeed because unique keys collide, a key is invalid,
+  `LIMIT_SIZE` leaves no room, a page is damaged, or a vector index of the same collection
+  has damaged metadata. The file opens anyway, for reading and writing.
+
+`SELECT indexRebuildPending FROM $database` is then true, and a writable open also writes a
+trace warning with the reason. Remove the cause: change the colliding documents or drop the
+index, raise the limit with `index migration limit size`, or run `Rebuild()` for damaged
+pages. The next writable open tries again; a Shared connection tries once in its lifetime,
+because every operation can open the file again. Until then a unique computed index still
+checks new keys against its outdated ones: it can reject a key that is free or accept a
+duplicate, which then makes the rebuild collide.
+
+An `index migration limit size` that does not exceed the stored limit, or is smaller than
+the file, is ignored here. Prereleases that only know revision 1 refuse the file once it
+carries revision 2; they report that its index ordering or collation differs. Open such a
+file with the newer version.
 
 Raise the revision again when a change alters stored keys of files a published
 version wrote. Changes that ship in the same prerelease share one raise.

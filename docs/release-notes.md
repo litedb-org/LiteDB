@@ -111,10 +111,14 @@ file; insufficient budgets leave legacy files unchanged. Computed-index pages ar
 `index migration limit size` connection option raises the budget atomically with
 a successful migration and allows retrying previously interrupted v11 migrations.
 
-Files from earlier 6.0 prereleases rebuild their computed, multikey and computed vector
-indexes once, on the first writable open, because `FIRST`, `LAST` and `MATCH` now give null
-instead of failing when they have no value (#3191). Files without such an index only get a
-new revision in the header. Earlier prereleases refuse the file afterwards.
+Files from 6.0 prereleases that already use v11 or later rebuild their computed, multikey
+and computed vector indexes once, on the first writable open. `FIRST`, `LAST` and `MATCH`
+now give null when they have no value, so an index over `DISTINCT`, `UNION` or `EXCEPT` of
+their results can hold outdated keys (#3191). Files without such an index only get a new
+revision in the header. Until the rebuild has happened, or when it cannot succeed, the file
+opens as usual and queries do not use these indexes; `$database.indexRebuildPending` tells.
+Earlier prereleases refuse the file afterwards with "Database index ordering/collation
+differs from this comparer or runtime"; open it with the newer version.
 
 ## Legacy WAL conversion (5.x files)
 

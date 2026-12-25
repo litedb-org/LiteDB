@@ -34,8 +34,7 @@ namespace LiteDB.Tests.Engine
             using (var db = new LiteDatabase(settings))
             {
                 Verify(db);
-                db.GetCollection("rows").Query().Where(Distinct + " = 1").GetPlan()["index"]["name"].AsString
-                    .Should().Be("distinct", "the index itself must answer");
+                IndexName(db.GetCollection("rows"), Distinct + " = 1").Should().Be("distinct", "the index itself must answer");
                 db.Checkpoint();
             }
             Revision(file.Filename, password).Should().Be(EnginePragmas.INDEX_ORDER_VERSION);
@@ -75,16 +74,22 @@ namespace LiteDB.Tests.Engine
         [Fact]
         public void Computed_vector_indexes_are_regenerated()
         {
-            // A bounded search answers from the vectors in the index; row 1 is stored as [2, 1].
             using var file = Create(vector: true);
-            var target = new[] { 1f, 1f };
-            using (var db = new LiteDatabase(file.Filename)) Nearest(db).Should().Equal(1, 3);
-            using (var db = new LiteDatabase(file.Filename)) Nearest(db).Should().Equal(1, 3);
-
-            int[] Nearest(ILiteDatabase db) => db.GetCollection("rows").Query()
-                .WhereNear(BsonExpression.Create(OrderedIndexFixtures.Vector), target, 0.5)
-                .TopKNear(BsonExpression.Create(OrderedIndexFixtures.Vector), target, 2).ToArray().Select(x => x["_id"].AsInt32).OrderBy(x => x).ToArray();
+            for (var open = 0; open < 2; open++)
+                using (var db = new LiteDatabase(file.Filename)) Nearest(db).Should().Equal(1, 3);
         }
+
+        // A bounded search answers from the vectors in the index; row 1 is stored as [2, 1].
+        private static int[] Nearest(ILiteDatabase db)
+        {
+            var vector = BsonExpression.Create(OrderedIndexFixtures.Vector);
+            var target = new[] { 1f, 1f };
+            return db.GetCollection("rows").Query().WhereNear(vector, target, 0.5).TopKNear(vector, target, 2)
+                .ToArray().Select(x => x["_id"].AsInt32).OrderBy(x => x).ToArray();
+        }
+
+        private static string IndexName(ILiteCollection<BsonDocument> rows, string predicate) =>
+            rows.Query().Where(predicate).GetPlan()["index"]["name"].AsString;
 
         [Theory]
         [InlineData(null)]
@@ -105,33 +110,80 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Read_only_open_of_a_file_without_computed_indexes_needs_no_writable_open(bool wal)
+        [InlineData(null, false, false)]
+        [InlineData(null, true, false)]
+        [InlineData(null, false, true)]
+        [InlineData(Password, true, false)]
+        public void Read_only_open_answers_from_documents_without_changing_the_file(string password, bool wal, bool legacyScan)
         {
-            using var file = Create(computed: false, wal: wal);
+            using var file = Create(password, wal: wal, vector: true);
             var before = Bytes(file.Filename);
-            using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, ReadOnly = true }))
+            using (var db = new LiteDatabase(new ConnectionString
+                { Filename = file.Filename, Password = password, ReadOnly = true, LegacyIndexScan = legacyScan }))
             {
                 Verify(db);
-                db.GetCollection("rows").Query().Where("$.Name = 'n1'").GetPlan()["index"]["name"].AsString.Should().Be("Name");
+                Nearest(db).Should().Equal(1, 3);
+                Pending(db).Should().BeTrue();
+                var rows = db.GetCollection("rows");
+                IndexName(rows, Distinct + " = 1").Should().NotBe("distinct");
+                IndexName(rows, "$.Name = 'n1'").Should().Be("Name", "a plain field has no outdated keys");
+                rows.Query().OrderBy(Distinct).ToArray().First()["_id"].AsInt32.Should().BeOneOf(1, 3);
+                rows.Query().GroupBy(Distinct).Select("{ n: COUNT(*) }").ToArray().Select(x => x["n"].AsInt32).Should().Equal(2, 1);
             }
             Bytes(file.Filename).Should().Equal(before);
         }
 
         [Theory]
-        [InlineData(null)]
-        [InlineData(Password)]
-        public void Read_only_open_with_computed_indexes_asks_for_a_writable_open_or_scans(string password)
+        [InlineData("aaa", "zzz")]
+        [InlineData("zzz", "aaa")]
+        public void Every_collection_is_covered(string plain, string stale)
         {
-            using var file = Create(password);
-            var before = Bytes(file.Filename);
-            var settings = new ConnectionString { Filename = file.Filename, Password = password, ReadOnly = true };
-            Action open = () => new LiteDatabase(settings).Dispose();
-            open.Should().Throw<LiteException>().WithMessage("*requires migration*legacy index scan=true*");
+            using var file = Create(null, engine =>
+            {
+                engine.Insert(plain, Rows(), BsonAutoId.Int32);
+                AddStaleRows(engine, stale);
+                AddStaleRows(engine, "mmm");
+            });
+            using var db = new LiteDatabase(file.Filename);
+            Pending(db).Should().BeFalse();
+            foreach (var name in new[] { stale, "mmm" })
+            {
+                IndexName(db.GetCollection(name), Distinct + " = 1").Should().Be("distinct");
+                Ids(db.GetCollection(name), 1).Should().Equal(1, 3);
+            }
+        }
 
-            settings.LegacyIndexScan = true;
-            using (var db = new LiteDatabase(settings)) Verify(db);
+        [Fact]
+        public void Multikey_indexes_are_regenerated()
+        {
+            const string expression = "MAP($.L[*] => COUNT(DISTINCT(MAP($.L[*] => FIRST(@.T[*])))))";
+            using var file = Create(null, engine => AddStaleRows(engine, "rows", expression));
+            using var db = new LiteDatabase(file.Filename);
+            var rows = db.GetCollection("rows");
+            IndexName(rows, expression + " ANY = 1").Should().Be("distinct");
+            rows.Find(expression + " ANY = 1").Select(x => x["_id"].AsInt32).OrderBy(x => x).Should().Equal(1, 3);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void An_index_order_that_contradicts_the_collation_is_still_refused(bool readOnly)
+        {
+            using var file = Create(null, engine =>
+            {
+                engine.Insert("rows", new[] { "B", "a", "C" }.Select((x, i) => new BsonDocument { ["_id"] = i, ["Name"] = x }), BsonAutoId.Int32);
+                engine.EnsureIndex("rows", "Name", "$.Name", false);
+                engine.EnsureIndex("rows", "upper", "UPPER($.Name)", false);
+            });
+            // Stored as a, B, C; claim an ordinal order without a comparer stamp.
+            IndexMigrationFixtures.Rewrite(file.Filename, null, header =>
+            {
+                Array.Clear(header, EnginePragmas.P_COLLATION_STAMP, 4);
+                Array.Copy(BitConverter.GetBytes((int)System.Globalization.CompareOptions.Ordinal), 0, header, EnginePragmas.P_COLLATION_SORT, 4);
+            });
+            var before = Bytes(file.Filename);
+            Action open = () => new LiteDatabase(new ConnectionString { Filename = file.Filename, ReadOnly = readOnly }).Dispose();
+            open.Should().Throw<LiteException>().WithMessage("*differs from this comparer*");
             Bytes(file.Filename).Should().Equal(before);
         }
 

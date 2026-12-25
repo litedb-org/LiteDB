@@ -34,19 +34,45 @@ namespace LiteDB.Tests.Engine
             ["L"] = new BsonArray(lists.Select(x => new BsonDocument { ["T"] = x }))
         };
 
+        /// <summary>The document as the prerelease indexed it: its lists give two different values.</summary>
+        internal static BsonDocument OldRow1() => Row(1, new BsonArray { 0 }, new BsonArray { BsonValue.Null });
+
+        /// <summary>Writes a revision 1 file with the given steps.</summary>
+        internal static TempFile Create(string password, Action<LiteEngine> write)
+        {
+            var file = new TempFile();
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, Password = password }))
+            {
+                write(engine);
+                engine.Checkpoint();
+            }
+            SetRevision(file.Filename, password, EnginePragmas.INDEX_ORDERED_VERSION);
+            return file;
+        }
+
+        internal static void AddStaleRows(LiteEngine engine, string collection, string expression = Distinct, bool unique = false)
+        {
+            var rows = Rows();
+            engine.Insert(collection, unique ? new[] { OldRow1(), rows[2] } : new[] { OldRow1(), rows[1], rows[2] }, BsonAutoId.Int32);
+            engine.EnsureIndex(collection, "distinct", expression, unique);
+            ReplaceDocument(engine, collection, rows[0]);
+        }
+
+        internal static bool Pending(ILiteDatabase db) =>
+            db.GetCollection("$database").FindAll().Single()["indexRebuildPending"].AsBoolean;
+
         internal static TempFile Create(string password = null, CompactStorageMode storage = CompactStorageMode.Auto,
-            bool wal = false, bool unique = false, bool computed = true, bool vector = false, int count = 3, byte format = 0)
+            bool wal = false, bool computed = true, bool vector = false, int count = 3, byte format = 0)
         {
             var file = new TempFile();
             using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, Password = password, CompactStorage = storage }))
             {
                 if (wal) engine.Pragma(Pragmas.CHECKPOINT, 0);
                 var rows = Rows(count);
-                rows[0] = Row(1, new BsonArray { 0 }, new BsonArray { BsonValue.Null });
-                // One row per count keeps the unique index valid until row 1 changes.
-                engine.Insert("rows", unique ? new[] { rows[0], rows[2] } : rows, BsonAutoId.Int32);
+                rows[0] = OldRow1();
+                engine.Insert("rows", rows, BsonAutoId.Int32);
                 engine.EnsureIndex("rows", "Name", "$.Name", true);
-                if (computed) engine.EnsureIndex("rows", "distinct", Distinct, unique);
+                if (computed) engine.EnsureIndex("rows", "distinct", Distinct, false);
                 if (vector) engine.EnsureVectorIndex("rows", "vector", Vector, new VectorIndexOptions(2, VectorDistanceMetric.Euclidean));
                 engine.Insert("plain", new[] { new BsonDocument { ["_id"] = 1, ["v"] = "kept" } }, BsonAutoId.Int32);
                 if (!wal) engine.Checkpoint();

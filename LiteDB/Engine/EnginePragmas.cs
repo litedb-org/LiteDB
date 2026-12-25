@@ -74,10 +74,13 @@ namespace LiteDB.Engine
         /// False only for a read-only LegacyIndexScan open of a file still awaiting index
         /// migration: its skip lists follow the old comparer and must not be seeked.
         /// </summary>
-        internal bool IndexesOrdered => IndexOrderVersion == INDEX_ORDER_VERSION;
+        internal bool IndexesOrdered => IndexOrderVersion >= INDEX_ORDERED_VERSION;
 
-        /// <summary>Treat the indexes as current for this open only; nothing is written.</summary>
-        internal void AcceptIndexOrdering() => IndexOrderVersion = INDEX_ORDER_VERSION;
+        /// <summary>
+        /// False while indexes may hold keys that their expressions no longer compute. Queries then
+        /// use only indexes on plain member paths.
+        /// </summary>
+        internal bool ComputedKeysCurrent => IndexOrderVersion == INDEX_ORDER_VERSION;
 
         internal void CompleteIndexMigration()
         {

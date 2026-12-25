@@ -16,19 +16,12 @@ namespace LiteDB.Engine
                 this.ValidateLegacyCollation();
                 return;
             }
-
-            // Revision 1 files are ordered by the current comparer. Only keys that an expression
-            // computes can differ, so nothing else is read, validated or rewritten for them.
-            var computedOnly = _header.Pragmas.IndexOrderVersion >= EnginePragmas.INDEX_ORDERED_VERSION;
-            var hasComputed = !computedOnly || this.HasComputedIndexes();
-            if (!hasComputed && _settings.ReadOnly)
+            if (_header.Pragmas.IndexesOrdered)
             {
-                _header.Pragmas.AcceptIndexOrdering();
-                this.ValidateLegacyCollation();
+                this.RebuildComputedIndexes();
                 return;
             }
 
-            var collections = hasComputed ? _header.GetCollections() : Enumerable.Empty<KeyValuePair<string, uint>>();
             if (_settings.ReadOnlyStorage && !_settings.ReadOnly) throw new ReadOnlyOpenRequiredException();
             if (_settings.ReadOnly)
             {
@@ -49,20 +42,49 @@ namespace LiteDB.Engine
 
             // Traverse links, never seek using the new comparer in an old skip list.
             // Inspect all structures and unique keys before any persistent mutation.
-            this.ValidateLegacyCollation(migrating: !computedOnly);
-            // Without a rebuild nothing grows, so a limit left over from an earlier migration is ignored.
-            var limitSize = hasComputed ? _settings.IndexMigrationLimitSize : null;
+            this.ValidateLegacyCollation(migrating: true);
+            this.PreflightIndexMigration(_settings.IndexMigrationLimitSize, computedOnly: false);
+
+            // Conversion replaces the legacy WAL, so it must be drained completely first.
+            // A lease-aware checkpoint skips or limits its work while other connections may
+            // read the WAL; discarding what it left would lose committed transactions. A
+            // refused conversion changes neither file; a drain trims partial pages first.
+            if (!_disk.ChecksumsEnabled && !_walIndex.TryDrain()) throw ConversionBlocked();
+            _disk.TrimTrailingPages();
+            if (!_disk.ChecksumsEnabled)
+            {
+                _walIndex.Clear();
+                _disk.EnableChecksums(ref _header);
+                _monitor.Dispose();
+                _monitor = new TransactionMonitor(_header, _locker, _disk, _walIndex, _settings.TransactionPageLimit);
+            }
+            // Old binaries must reject even an unconfirmed migration WAL. The order
+            // revision stays zero until the same transaction commits every index.
+            _disk.PromoteFileFormat(HeaderPage.INDEX_FILE_VERSION);
+            _header.EnsureVersion(HeaderPage.INDEX_FILE_VERSION);
+
+            this.CommitIndexMigration(_settings.IndexMigrationLimitSize, computedOnly: false);
+        }
+
+        /// <summary>Checks unique keys, key sizes and LIMIT_SIZE before anything is written.</summary>
+        private void PreflightIndexMigration(long? limitSize, bool computedOnly)
+        {
             var capacity = new IndexMigrationCapacity(_header, limitSize);
             var validation = _monitor.GetTransaction(true, true, out _);
             try
             {
-                foreach (var collection in collections)
+                foreach (var collection in _header.GetCollections())
                 {
                     var snapshot = validation.CreateSnapshot(LockMode.Read, collection.Key, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
                     foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
                     {
-                        if (computedOnly && !IsRebuildable(snapshot, index)) continue;
+                        if (computedOnly)
+                        {
+                            if (IndexExpressionIdentity.IsMemberPath(index.BsonExpr)) continue;
+                            // Rewriting this collection page would drop metadata of its other vector indexes.
+                            snapshot.CollectionPage.ThrowIfDamagedVectorMetadata(collection.Key);
+                        }
                         if (index.IndexType != 0)
                         {
                             this.ValidateVectorMigration(snapshot, indexer, index, capacity);
@@ -109,37 +131,23 @@ namespace LiteDB.Engine
                 capacity.Validate(validation.CreateSnapshot(LockMode.Read, "$migration_capacity", false), _header);
             }
             finally { _monitor.ReleaseTransaction(validation); }
+        }
 
-            // Conversion replaces the legacy WAL, so it must be drained completely first.
-            // A lease-aware checkpoint skips or limits its work while other connections may
-            // read the WAL; discarding what it left would lose committed transactions. A
-            // refused conversion changes neither file; a drain trims partial pages first.
-            if (!_disk.ChecksumsEnabled && !_walIndex.TryDrain()) throw ConversionBlocked();
-            _disk.TrimTrailingPages();
-            if (!_disk.ChecksumsEnabled)
-            {
-                _walIndex.Clear();
-                _disk.EnableChecksums(ref _header);
-                _monitor.Dispose();
-                _monitor = new TransactionMonitor(_header, _locker, _disk, _walIndex, _settings.TransactionPageLimit);
-            }
-            // Old binaries must reject even an unconfirmed migration WAL. The order
-            // revision stays zero until the same transaction commits every index.
-            _disk.PromoteFileFormat(HeaderPage.INDEX_FILE_VERSION);
-            _header.EnsureVersion(HeaderPage.INDEX_FILE_VERSION);
-
+        /// <summary>Rebuilds the indexes and publishes the new revision in one transaction.</summary>
+        private void CommitIndexMigration(long? limitSize, bool computedOnly)
+        {
             this.BeginTrans();
             try
             {
                 var transaction = _monitor.GetTransaction(true, false, out _);
                 transaction.Pages.IndexMigrationLimitSize = limitSize;
-                foreach (var collection in collections)
+                foreach (var collection in _header.GetCollections())
                 {
                     var snapshot = transaction.CreateSnapshot(LockMode.Write, collection.Key, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
                     if (!computedOnly) this.ReorderMemberPathIndexes(snapshot, indexer);
                     var indexes = snapshot.CollectionPage.GetCollectionIndexes()
-                        .Where(x => computedOnly ? IsRebuildable(snapshot, x) : !IndexExpressionIdentity.IsMemberPath(x.BsonExpr))
+                        .Where(x => !IndexExpressionIdentity.IsMemberPath(x.BsonExpr))
                         .Select(x => new
                         {
                             x.Name, x.Expression, x.Unique,
@@ -175,39 +183,6 @@ namespace LiteDB.Engine
                 // Fatal I/O closes the engine; the next open restores committed WAL.
                 if (_state.Handle(ex) && !_state.Disposed) this.Rollback();
                 throw;
-            }
-        }
-
-        private bool HasComputedIndexes()
-        {
-            var transaction = _monitor.GetTransaction(true, true, out _);
-            try
-            {
-                return _header.GetCollections().Any(collection =>
-                {
-                    var snapshot = transaction.CreateSnapshot(LockMode.Read, collection.Key, false);
-                    return snapshot.CollectionPage.GetCollectionIndexes().Any(x => IsRebuildable(snapshot, x));
-                });
-            }
-            finally { _monitor.ReleaseTransaction(transaction); }
-        }
-
-        /// <summary>
-        /// True when an ordered file stores keys of this index that its expression computed. A vector
-        /// index with damaged metadata stays as it is: only writes to its collection are refused.
-        /// </summary>
-        private static bool IsRebuildable(Snapshot snapshot, CollectionIndex index) =>
-            !IndexExpressionIdentity.IsMemberPath(index.BsonExpr) &&
-            (index.IndexType == 0 || snapshot.CollectionPage.GetVectorIndexMetadata(index.Name) != null);
-
-        private void ReorderMemberPathIndexes(Snapshot snapshot, IndexService indexer)
-        {
-            this.RepairStaleMemberPathDocuments(snapshot, indexer,
-                this.FindStaleMemberPathDocuments(snapshot, indexer, null));
-            foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
-            {
-                if (index.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(index.BsonExpr))
-                    this.ReorderIndex(snapshot, indexer, index);
             }
         }
 

@@ -64,7 +64,8 @@ partial encrypted I/O recovery. Cross-runtime CI must exchange legacy fixtures
 between Windows/NLS and Linux/ICU; same-host tests do not cover that transition.
 A change to what an index expression computes needs a raised ordering revision as well:
 revision 2 regenerates only computed, multikey and computed vector indexes of revision 1
-files (#3191).
+files (#3191). Queries must not use these indexes while the revision is behind, and a
+revision 1 file whose rebuild fails must still open.
 See `docs/collation-runtime-compatibility.md` and `docs/vector-query-compatibility.md`.
 
 Format v10 introduced data-page and WAL checksums; v11/v12 retain their layout.

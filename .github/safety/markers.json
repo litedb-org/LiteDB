@@ -394,6 +394,20 @@
       "reason": "Direct engine: Commit on a thread without a transaction while another thread holds an explicit one throws instead of committing it."
     },
     {
+      "name": "situation:computed-index-rebuild-postponed",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Engine/Engine/IndexMigration.Computed.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Engine/ComputedIndexMigrationFaults_Tests.cs#Keys_that_now_collide_leave_the_file_usable_until_the_index_is_dropped"
+      ],
+      "doc": "docs/collation-runtime-compatibility.md",
+      "gate": "advisory",
+      "gateReason": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
+      "reason": "A revision 1 file whose computed indexes cannot be rebuilt opens without using them instead of being refused."
+    },
+    {
       "name": "refusal:index-migration-duplicate-key",
       "kind": "refusal",
       "paths": [

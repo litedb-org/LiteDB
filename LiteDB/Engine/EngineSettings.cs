@@ -30,6 +30,8 @@ namespace LiteDB.Engine
         // Shared mode: outlives each short-lived engine; rations close checkpoints too.
         internal CheckpointBackoff CheckpointBackoff { get; set; }
         internal bool SharedReadSnapshot { get; set; }
+        // Shared mode: a rebuild that could not succeed is not tried again for every operation.
+        internal bool ComputedIndexRebuildPostponed { get; set; }
         internal Func<string, string, string[]> SharedReaderFiles { get; set; }
         internal SharedDurabilityState SharedDurability { get; set; }
         // Shared mode on Windows: data/log file handles kept open between operations.

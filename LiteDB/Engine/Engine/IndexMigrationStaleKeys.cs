@@ -7,6 +7,17 @@ namespace LiteDB.Engine
 {
     public partial class LiteEngine
     {
+        private void ReorderMemberPathIndexes(Snapshot snapshot, IndexService indexer)
+        {
+            this.RepairStaleMemberPathDocuments(snapshot, indexer,
+                this.FindStaleMemberPathDocuments(snapshot, indexer, null));
+            foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
+            {
+                if (index.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(index.BsonExpr))
+                    this.ReorderIndex(snapshot, indexer, index);
+            }
+        }
+
         /// <summary>
         /// Released engines kept a node when the old <c>==</c> found its key equal to the
         /// updated value, including the primary key of an updated document. That comparison

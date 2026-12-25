@@ -356,6 +356,12 @@ namespace LiteDB
                 snapshot.Dispose();
                 return null;
             }
+            if (snapshot.ComputedIndexesOutdated && !_settings.ReadOnly && !_settings.ComputedIndexRebuildPostponed)
+            {
+                // Reading works, but let the writable engine rebuild the computed indexes first.
+                snapshot.Dispose();
+                return null;
+            }
 #if DEBUG || TESTING
             this.SnapshotOpens++;
 #endif

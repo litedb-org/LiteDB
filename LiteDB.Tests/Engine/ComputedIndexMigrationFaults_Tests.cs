@@ -6,13 +6,12 @@ using FluentAssertions;
 using LiteDB.Engine;
 using LiteDB.Internals;
 using LiteDB.Tests.Regressions;
-using LiteDB.Vector;
 using Xunit;
 using static LiteDB.Tests.Engine.OrderedIndexFixtures;
 
 namespace LiteDB.Tests.Engine
 {
-    /// <summary>A refused or interrupted rebuild of computed indexes leaves the file usable (#3191).</summary>
+    /// <summary>An impossible or interrupted rebuild of computed indexes leaves the file usable (#3191).</summary>
     public class ComputedIndexMigrationFaults_Tests
     {
         [Theory]
@@ -20,44 +19,124 @@ namespace LiteDB.Tests.Engine
         [InlineData(null, ConnectionType.Shared)]
         [InlineData(Password, ConnectionType.Direct)]
         [InlineData(Password, ConnectionType.Shared)]
-        public void Keys_that_now_collide_refuse_the_open_and_change_nothing(string password, ConnectionType connection)
+        public void Keys_that_now_collide_leave_the_file_usable_until_the_index_is_dropped(string password, ConnectionType connection)
         {
-            using var file = Create(password, unique: true);
+            using var file = Create(password, engine => AddStaleRows(engine, "rows", unique: true));
             var before = Bytes(file.Filename);
-            Action open = () =>
+            var settings = new ConnectionString { Filename = file.Filename, Password = password, Connection = connection };
+            for (var open = 0; open < 2; open++)
             {
-                using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Password = password, Connection = connection });
-                db.GetCollection("rows").Count();
-            };
-            for (var i = 0; i < 2; i++)
-                open.Should().Throw<LiteException>().Where(x => x.ErrorCode == LiteException.INDEX_DUPLICATE_KEY);
-            Bytes(file.Filename).Should().Equal(before);
-
-            using (var db = new LiteDatabase(new ConnectionString
-                { Filename = file.Filename, Password = password, ReadOnly = true, LegacyIndexScan = true }))
-                db.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1, 3);
-            Bytes(file.Filename).Should().Equal(before);
+                using (var db = new LiteDatabase(settings))
+                {
+                    Pending(db).Should().BeTrue();
+                    Ids(db.GetCollection("rows"), 1).Should().Equal(1, 3);
+                    Ids(db.GetCollection("rows"), 2).Should().BeEmpty();
+                }
+                Bytes(file.Filename).Should().Equal(before, "a rebuild that cannot succeed must not write");
+            }
+            using (var db = new LiteDatabase(settings))
+            {
+                var rows = db.GetCollection("rows");
+                rows.Insert(Row(7, new BsonArray { 1 }, new BsonArray { 2 }, new BsonArray { 3 }));
+                rows.DeleteMany(Distinct + " = 3").Should().Be(1);
+                rows.Update(Row(3, new BsonArray { 6 })).Should().BeTrue();
+                rows.DropIndex("distinct").Should().BeTrue();
+            }
+            using (var db = new LiteDatabase(settings))
+            {
+                Pending(db).Should().BeFalse();
+                var rows = db.GetCollection("rows");
+                rows.EnsureIndex("distinct", Distinct);
+                Ids(rows, 1).Should().Equal(1, 3);
+                rows.FindById(3)["L"][0]["T"][0].AsInt32.Should().Be(6);
+            }
+            Revision(file.Filename, password).Should().Be(EnginePragmas.INDEX_ORDER_VERSION);
         }
 
         [Fact]
-        public void A_full_database_is_refused_unchanged_and_migrates_with_a_larger_limit()
+        public void A_collision_is_found_before_an_earlier_collection_is_written()
+        {
+            using var file = Create(null, engine =>
+            {
+                engine.Insert("large", Enumerable.Range(1, 2000).Select(i => new BsonDocument { ["_id"] = i, ["Name"] = "n" + i }), BsonAutoId.Int32);
+                engine.EnsureIndex("large", "upper", "UPPER($.Name)", false);
+                AddStaleRows(engine, "rows", unique: true);
+            });
+            var before = Bytes(file.Filename);
+            new LiteEngine(new EngineSettings { Filename = file.Filename, TransactionPageLimit = 4 }).Dispose();
+            Bytes(file.Filename).SequenceEqual(before).Should().BeTrue();
+        }
+
+        [Fact]
+        public void A_full_database_opens_unchanged_and_migrates_with_a_larger_limit()
         {
             const int count = 2000;
             using var file = Create(count: count);
+            var stored = 4L * Constants.PAGE_SIZE;
             IndexMigrationFixtures.Rewrite(file.Filename, null, header => Array.Copy(
-                BitConverter.GetBytes(4L * Constants.PAGE_SIZE), 0, header, EnginePragmas.P_LIMIT_SIZE, 8));
+                BitConverter.GetBytes(stored), 0, header, EnginePragmas.P_LIMIT_SIZE, 8));
             var before = Bytes(file.Filename);
-            Action open = () => new LiteDatabase(file.Filename).Dispose();
-            open.Should().Throw<LiteException>().WithMessage("*capacity*index migration limit size*");
-            Bytes(file.Filename).Should().Equal(before);
-            using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, ReadOnly = true, LegacyIndexScan = true }))
-                Verify(db, count);
+            foreach (var tooSmall in new long?[] { null, stored, stored * 2 })
+            {
+                using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, IndexMigrationLimitSize = tooSmall }))
+                {
+                    Verify(db, count);
+                    Pending(db).Should().BeTrue();
+                    db.LimitSize.Should().Be(stored);
+                }
+                Bytes(file.Filename).SequenceEqual(before).Should().BeTrue();
+            }
 
             var limit = 64L * 1024 * 1024;
             using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, IndexMigrationLimitSize = limit }))
             {
                 Verify(db, count);
+                Pending(db).Should().BeFalse();
                 db.LimitSize.Should().Be(limit);
+            }
+        }
+
+        [Fact]
+        public void A_limit_left_over_from_an_earlier_migration_does_not_matter()
+        {
+            using var file = Create();
+            using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, IndexMigrationLimitSize = 64L << 20 });
+            Verify(db);
+            Pending(db).Should().BeFalse();
+            db.LimitSize.Should().Be(long.MaxValue);
+        }
+
+        [Theory]
+        [InlineData("Data", true)]
+        [InlineData("Index", true)]
+        [InlineData("Collection", true)]
+        [InlineData("Collection", false)]
+        public void A_damaged_page_takes_away_only_what_it_holds(string pageType, bool computed)
+        {
+            using var file = Create(null, engine =>
+            {
+                engine.Insert("kept", Enumerable.Range(1, 50).Select(i => new BsonDocument { ["_id"] = i }), BsonAutoId.Int32);
+                engine.EnsureIndex("kept", "half", "$._id / 2", false);
+                engine.Insert("rows", Enumerable.Range(1, 400).Select(i => new BsonDocument { ["_id"] = i, ["Name"] = "n" + i, ["pad"] = new string('x', 200) }), BsonAutoId.Int32);
+                engine.EnsureIndex("rows", "Name", computed ? "UPPER($.Name)" : "$.Name", false);
+            });
+            DamageLastPage(file.Filename, (PageType)Enum.Parse(typeof(PageType), pageType));
+            var before = Bytes(file.Filename);
+            foreach (var readOnly in new[] { true, false })
+                using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, ReadOnly = readOnly }))
+                {
+                    Pending(db).Should().BeTrue();
+                    db.GetCollection("kept").Count("$._id / 2 = 5").Should().Be(1);
+                }
+            Bytes(file.Filename).SequenceEqual(before).Should().BeTrue();
+
+            using (var db = new LiteDatabase(file.Filename))
+            {
+                db.GetCollection("kept").Insert(new BsonDocument { ["_id"] = 51 });
+                db.Rebuild();
+                Pending(db).Should().BeFalse();
+                db.GetCollection("kept").Count().Should().Be(51);
+                db.GetCollection("rows").Count().Should().BeGreaterThan(300, "rebuild salvages what is readable");
             }
         }
 
@@ -93,23 +172,33 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
-        public void A_damaged_vector_index_does_not_stop_the_other_indexes_from_being_rebuilt()
+        public void A_healthy_vector_index_survives_beside_a_damaged_one()
         {
-            using var file = Create();
-            using (var db = new LiteDatabase(file.Filename))
-            {
-                var docs = db.GetCollection("docs");
-                docs.EnsureIndex("embedding", "IIF(true, $.Embedding, null)", new VectorIndexOptions(2, VectorDistanceMetric.Euclidean));
-                docs.Insert(VectorMetadataDamageFiles.VectorDocument(1, 1f, 1f));
-            }
-            VectorMetadataDamageFiles.Damage(file.Filename, null, "incomplete");
+            using var file = new TempFile();
+            VectorMetadataDamageFiles.CreateWithSibling(file.Filename, null, "current");
+            using (var db = new LiteDatabase(file.Filename)) db.GetCollection("docs").EnsureIndex("text", "STRING($._id)");
+            VectorMetadataDamageFiles.DamageEntry(file.Filename, null, "embedding", "metric");
             SetRevision(file.Filename, null, EnginePragmas.INDEX_ORDERED_VERSION);
+            var before = Bytes(file.Filename);
             using (var db = new LiteDatabase(file.Filename))
             {
-                Verify(db);
-                db.GetCollection("docs").FindAll().Should().HaveCount(1);
+                Pending(db).Should().BeTrue();
+                db.GetCollection("docs").Count("STRING($._id) = '1'").Should().Be(1);
             }
-            Revision(file.Filename).Should().Be(EnginePragmas.INDEX_ORDER_VERSION);
+            Bytes(file.Filename).Should().Equal(before);
+            using (var db = new LiteDatabase(file.Filename)) db.Rebuild();
+            using (var db = new LiteDatabase(file.Filename))
+                db.GetCollection("$indexes").FindAll().Where(x => x["collection"] == "docs").Select(x => x["name"].AsString)
+                    .Should().Contain(new[] { "sibling", "text" });
+        }
+
+        private static void DamageLastPage(string filename, PageType type)
+        {
+            var bytes = File.ReadAllBytes(filename);
+            var page = Enumerable.Range(1, bytes.Length / Constants.PAGE_SIZE - 1)
+                .Last(x => bytes[x * Constants.PAGE_SIZE + BasePage.P_PAGE_TYPE] == (byte)type);
+            bytes[page * Constants.PAGE_SIZE + 5000] ^= 1;
+            File.WriteAllBytes(filename, bytes);
         }
 
         private static void Migrate(IndexMigrationCrashDevice device, string password)
