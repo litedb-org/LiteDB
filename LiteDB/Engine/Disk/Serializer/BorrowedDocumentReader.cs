@@ -18,7 +18,7 @@ namespace LiteDB.Engine
         {
             _paths = paths;
             _utcDate = utcDate;
-            _reader = new BufferReader(data, utcDate);
+            _reader = new BufferReader(data, utcDate) { AllowDeeperNesting = true };
         }
 
         public bool Read(PageAddress address, BorrowedValueBuffer values)

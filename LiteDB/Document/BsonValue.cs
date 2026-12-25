@@ -180,37 +180,15 @@ namespace LiteDB
             else
             {
                 // test for array or dictionary (document)
-                var enumerable = value as System.Collections.IEnumerable;
-                var dictionary = value as System.Collections.IDictionary;
-
-                // test first for dictionary (because IDictionary implements IEnumerable)
-                if (dictionary != null)
+                var lowStack = NestingGuard.Enter();
+                try
                 {
-                    var dict = new Dictionary<string, BsonValue>(StringComparer.OrdinalIgnoreCase);
-
-                    foreach (var key in dictionary.Keys)
-                    {
-                        dict[key.ToString()] = new BsonValue(dictionary[key]);
-                    }
-
-                    this.Type = BsonType.Document;
-                    this.RawValue = new BsonDocument(dict, true);
+                    this.RawValue = ConvertCollection(value, out var type);
+                    this.Type = type;
                 }
-                else if (enumerable != null)
+                finally
                 {
-                    var list = new List<BsonValue>();
-
-                    foreach (var x in enumerable)
-                    {
-                        list.Add(new BsonValue(x));
-                    }
-
-                    this.Type = BsonType.Array;
-                    this.RawValue = new BsonArray(list, true);
-                }
-                else
-                {
-                    throw new InvalidCastException("Value is not a valid BSON data type - Use Mapper.ToDocument for more complex types converts");
+                    if (lowStack) NestingGuard.Exit();
                 }
             }
         }
@@ -673,60 +651,5 @@ namespace LiteDB
         }
 
         #endregion
-
-        #region GetBytesCount()
-
-        /// <summary>
-        /// Returns how many bytes this BsonValue will consume when converted into binary BSON
-        /// If recalc = false, use cached length value (from Array/Document only)
-        /// </summary>
-        internal virtual int GetBytesCount(bool recalc)
-        {
-            switch (this.Type)
-            {
-                case BsonType.Null:
-                case BsonType.MinValue:
-                case BsonType.MaxValue: return 0;
-
-                case BsonType.Int32: return 4;
-                case BsonType.Int64: return 8;
-                case BsonType.Double: return 8;
-                case BsonType.Decimal: return 16;
-
-                case BsonType.String: return StringEncoding.UTF8.GetByteCount(this.AsString);
-
-                case BsonType.Binary: return this.AsBinary.Length;
-                case BsonType.ObjectId: return 12;
-                case BsonType.Guid: return 16;
-
-                case BsonType.Boolean: return 1;
-                case BsonType.DateTime: return 8;
-                case BsonType.Vector: return 2 + (4 * this.AsVector.Length);
-
-                case BsonType.Document: return this.AsDocument.GetBytesCount(recalc);
-                case BsonType.Array: return this.AsArray.GetBytesCount(recalc);
-            }
-
-            throw new ArgumentException();
-        }
-
-        /// <summary>
-        /// Get how many bytes one single element will used in BSON format
-        /// </summary>
-        protected int GetBytesCountElement(string key, BsonValue value)
-        {
-            // check if data type is variant
-            var variant = value.Type == BsonType.String || value.Type == BsonType.Binary || value.Type == BsonType.Guid;
-
-            return
-                1 + // element type
-                StringEncoding.UTF8.GetByteCount(key) + // CString
-                1 + // CString \0
-                value.GetBytesCount(true) +
-                (variant ? 5 : 0); // bytes.Length + 0x??
-        }
-
-        #endregion
-
     }
 }

@@ -186,7 +186,7 @@ namespace LiteDB.Engine
             {
                 var position = primary.Position;
                 var dataBlock = primary.DataBlock;
-                using (var reader = new BufferReader(data.Read(dataBlock)))
+                using (var reader = new BufferReader(data.Read(dataBlock)) { AllowDeeperNesting = true })
                 {
                     var document = reader.ReadDocument().GetValue();
                     var last = indexer.GetNodeList(position).Last();
@@ -212,7 +212,7 @@ namespace LiteDB.Engine
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
             foreach (var node in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
-                using (var reader = new BufferReader(data.Read(node.DataBlock)))
+                using (var reader = new BufferReader(data.Read(node.DataBlock)) { AllowDeeperNesting = true })
                     index.BsonExpr.ExecuteScalar(reader.ReadDocument().GetValue(), _header.Pragmas.Collation);
                 capacity.AddVectorDocument(metadata.Dimensions);
                 snapshot.Safepoint();
@@ -227,7 +227,7 @@ namespace LiteDB.Engine
             {
                 // Capture addresses before any safepoint can release this node.
                 var position = node.Position;
-                using (var reader = new BufferReader(data.Read(node.DataBlock)))
+                using (var reader = new BufferReader(data.Read(node.DataBlock)) { AllowDeeperNesting = true })
                 {
                     var document = reader.ReadDocument().GetValue();
                     foreach (var key in index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation))

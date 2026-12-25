@@ -158,7 +158,7 @@ namespace LiteDB.Client.Coordinated
                 {
                     var request = Read(stream);
                     var reply = this.Dispatch(stream, request);
-                    if (reply != null) Write(stream, reply);
+                    if (reply != null) Write(stream, FrameReply(reply));
                 }
             }
             catch (EndOfStreamException) { }
@@ -174,6 +174,13 @@ namespace LiteDB.Client.Coordinated
                 // Stop joins a copy of this list; a finished session leaves it.
                 lock (_sessions) _sessions.RemoveAll(session => ReferenceEquals(session.Stream, stream));
             }
+        }
+
+        /// <summary>Encode a reply; one that cannot be encoded becomes the operation's error and must not end the process.</summary>
+        internal static byte[] FrameReply(BsonDocument reply)
+        {
+            try { return Frame(reply); }
+            catch (Exception ex) { return Frame(Error(ex)); }
         }
 
         private BsonDocument Dispatch(Stream stream, BsonDocument request)
