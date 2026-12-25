@@ -272,25 +272,25 @@ namespace LiteDB.Tests.Issues
             rows.Insert(new BsonDocument { ["_id"] = 10 });
         }
 
-        // A thread with little stack counts the size without recursion.
+        // Where the stack runs low, the engine counts the size without recursion.
         [Theory]
         [InlineData(8_193, false)]
         [InlineData(8_193, true)]
         [InlineData(16_384, false)]
         [InlineData(16_384, true)]
-        public void Small_stack_refuses_a_document_of_more_than_2_GB_too(int count, bool fields)
+        public void Low_stack_refuses_a_document_of_more_than_2_GB_too(int count, bool fields)
         {
             using var db = new LiteDatabase(":memory:");
             var rows = Fill(db);
             var document = new BsonDocument { ["_id"] = 9, ["v"] = Huge(count, fields) };
-            Exception error = null;
 
             BsonValue.CountDeepContainer(document).Should().Be(BsonValue.MAX_BYTES_COUNT);
-            var thread = new System.Threading.Thread(() => error = Record.Exception(() => rows.Insert(document)), 128 * 1024);
-            thread.Start();
-            thread.Join();
+            NestedDocuments.RunWithLowStack(() =>
+            {
+                Action insert = () => rows.Insert(document);
+                insert.Should().Throw<LiteException>().WithMessage("Document size exceed*");
+            });
 
-            error.Should().BeOfType<LiteException>().Which.Message.Should().StartWith("Document size exceed");
             rows.Insert(new BsonDocument { ["_id"] = 10 });
             rows.Count().Should().Be(4);
         }
