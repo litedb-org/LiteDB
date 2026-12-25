@@ -358,11 +358,12 @@ into files written by those prereleases. The indexes need no rebuild.
 `Rebuild()` no longer reads vectors as documents. A vector of 1,997 values or more is stored outside its
 index node, in the data pages of the collection, and up to 6.0.0-prerelease.355 a rebuild tried to read each of
 them as a document. Usually that only added false entries to `_rebuild_errors`; bytes that happened to form a
-document were added to the collection or took the place of a stored document. Documents that an index refers to now come first,
-and in a collection with a vector index, documents without a clear owner are counted in `_rebuild_errors`.
+document were added to the collection or took the place of a stored document. In a collection with a vector index,
+documents that an index refers to now come first, and documents without a clear owner are counted in `_rebuild_errors`.
 
 A `BsonVector` can now be an `_id` or a key of an ordinary index (up to 255 values, as keys are limited to 1,023 bytes),
-a mapped `BsonVector` member can be read back, and `new BsonVector(null)` is a BSON null.
+a mapped `BsonVector` member can be read back, and `new BsonVector(null)` is a BSON null. Such a member reads only a
+BSON vector; for another stored form, or for a class derived from `BsonVector`, use `BsonMapper.RegisterType`.
 In a LINQ expression, `Values` of such a member is now refused instead of matching nothing; compare the member itself
 with a `BsonVector`. This includes members with a serializer of their own, and lambdas over a captured list of vectors
 (`vectors.Select(v => v.Values)`): compute such a value before the query. `Values` of a captured vector works.

@@ -10,6 +10,9 @@ namespace LiteDB.Engine
         private readonly Dictionary<uint, List<uint>> _collectionsIndexPages = new Dictionary<uint, List<uint>>();
         private readonly Dictionary<uint, List<uint>> _collectionsVectorPages = new Dictionary<uint, List<uint>>();
 
+        // Any of them can be an index page, so a missing index entry proves nothing.
+        private bool _hasUnreadablePages;
+
         /// <summary>
         /// Tells the first blocks of documents from those of vectors. A vector that is too long for its index node is
         /// stored in the data pages of the collection, in blocks that look like those of a document. Its bytes can
@@ -20,7 +23,7 @@ namespace LiteDB.Engine
             private const int MaxBytesPerBlock = DataService.MAX_DATA_BYTES_PER_PAGE & ~3; // as VectorIndexService.StoreVector
 
             private readonly HashSet<ulong> _documents = new HashSet<ulong>();
-            private readonly Dictionary<ulong, bool> _vectors = new Dictionary<ulong, bool>(); // whether an index has the vector's document
+            private readonly Dictionary<ulong, bool> _vectors = new Dictionary<ulong, bool>(); // whether it is confirmed
             private readonly Dictionary<ulong, Turn> _deferred = new Dictionary<ulong, Turn>();
             private readonly HashSet<int> _vectorBytes = new HashSet<int>();
             private bool _dimensionsUnknown;
@@ -40,11 +43,14 @@ namespace LiteDB.Engine
 
             public void AddDocument(PageAddress address) => _documents.Add(Key(address));
 
-            /// <summary>Call this after all <see cref="AddDocument"/>.</summary>
-            public void AddVector(PageAddress address, PageAddress document)
+            /// <summary>
+            /// Call this after all <see cref="AddDocument"/>. A vector is confirmed when the indexes are complete and one of
+            /// them has its document. Outdated nodes can refer to the same block: one that is confirmed is enough.
+            /// </summary>
+            public void AddVector(PageAddress address, PageAddress document, bool completeIndexes)
             {
                 _vectors.TryGetValue(Key(address), out var confirmed);
-                _vectors[Key(address)] = confirmed || _documents.Contains(Key(document));
+                _vectors[Key(address)] = confirmed || completeIndexes && _documents.Contains(Key(document));
             }
 
             public void AddDimensions(ushort dimensions) => _vectorBytes.Add(dimensions * sizeof(float));
@@ -75,7 +81,7 @@ namespace LiteDB.Engine
             /// Whether to read this first block now as a document. A page can be older than the others of a damaged file,
             /// so a vector node alone does not decide: the block must have the size of a vector as well. If it even
             /// starts as a document does, it is one that took the place of a vector, or a vector that looks so.
-            /// The former is likely when no index has the document of the vector: then it is read at the end.
+            /// The former is possible when the vector is not confirmed: then the block is read at the end.
             /// </summary>
             public bool IsToBeRead(PageAddress address, BufferSlice data, bool hasNextBlock)
             {
@@ -143,9 +149,11 @@ namespace LiteDB.Engine
                 if (!address.IsEmpty) owners.AddDocument(address);
             });
 
+            var completeIndexes = !_hasUnreadablePages;
+
             this.ReadSegments(_collectionsVectorPages, colID, segment =>
             {
-                if (VectorIndexNode.TryReadExternalVector(segment, out var address, out var document)) owners.AddVector(address, document);
+                if (VectorIndexNode.TryReadExternalVector(segment, out var address, out var document)) owners.AddVector(address, document, completeIndexes);
             });
 
             return owners;
@@ -218,7 +226,11 @@ namespace LiteDB.Engine
                 }
 
                 // one entry for each page: a damaged one can have 255 bad slots
-                if (count > 0) this.HandleError($"{count} entries of the page could not be read. First: {first.Message}", pageInfo);
+                if (count > 0)
+                {
+                    _hasUnreadablePages = true;
+                    this.HandleError($"{count} entries of the page could not be read. First: {first.Message}", pageInfo);
+                }
             }
         }
 

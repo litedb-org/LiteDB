@@ -67,6 +67,39 @@ namespace LiteDB.Tests.Engine
             Restore(before, x => x == PageType.VectorIndex || outdatedIndex && (x == PageType.Index || x == PageType.Collection));
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Document_in_the_place_of_a_vector_is_kept_when_one_index_page_is_damaged(bool onlySlots)
+        {
+            using (var db = new LiteDatabase(Filename))
+            {
+                var rows = db.GetCollection("rows");
+                rows.EnsureIndex("v", "$.v", new VectorIndexOptions(External));
+                for (var i = 1; i <= 5; i++) rows.Insert(new BsonDocument { ["_id"] = i, ["v"] = new BsonVector(Values(i, External)) });
+                rows.Insert(Enumerable.Range(1_000, 400).Select(i => new BsonDocument { ["_id"] = i }));
+            }
+
+            var before = File.ReadAllBytes(Filename);
+
+            // The documents of the two vectors stay, the vectors go, and the new entries are in the last index page.
+            using (var db = new LiteDatabase(Filename))
+            {
+                var rows = db.GetCollection("rows");
+                for (var i = 2; i <= 3; i++) rows.Update(new BsonDocument { ["_id"] = i });
+                for (var i = 2_000; i < 2_006; i++) rows.Insert(Sized(i, External * sizeof(float)));
+            }
+
+            Restore(before, x => x == PageType.VectorIndex);
+            var pages = PagesOf(PageType.Index).ToList();
+            pages.Count.Should().BeGreaterThan(1);
+            Damage(PageType.Index, onlySlots, pages.Last());
+
+            Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(
+                Enumerable.Range(1, 5).Concat(Enumerable.Range(1_000, 400)).Concat(Enumerable.Range(2_000, 6)));
+            errors.Should().NotBeEmpty();
+        }
+
         [Fact]
         public void Block_that_only_a_vector_refers_to_is_read_last()
         {

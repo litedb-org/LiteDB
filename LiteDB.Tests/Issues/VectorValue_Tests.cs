@@ -220,6 +220,14 @@ namespace LiteDB.Tests.Issues
             rows.DeleteMany(Query.Not("_id", ids[1])).Should().Be(2);
             rows.Count().Should().Be(1);
 
+            // the query keeps the values that it was made with
+            var changed = new[] { 1.00002f, 2f };
+            var top = Query.EQ("_id", changed);
+            var nested = Query.EQ("a", new BsonArray { new BsonVector(changed) });
+            changed[0] = 9f;
+            Check(top, 1);
+            Check(nested, 1);
+
             // a float[] becomes a vector, while the mapper stores a float[] member as an array
             var models = db.GetCollection<Model>("models");
             models.Insert(new Model { Id = 1, Raw = new[] { 1f, 2f } });

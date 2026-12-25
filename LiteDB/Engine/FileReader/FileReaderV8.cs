@@ -172,6 +172,7 @@ namespace LiteDB.Engine
                 }
                 else
                 {
+                    _hasUnreadablePages = true;
                     this.HandleError(result.Exception, pageInfo);
                 }
             }

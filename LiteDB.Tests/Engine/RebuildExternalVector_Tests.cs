@@ -335,14 +335,14 @@ namespace LiteDB.Tests.Engine
         }
 
         /// <summary>Breaks the checksum, or else the content, of every page of this type and returns their number.</summary>
-        private int Damage(PageType type, bool validChecksum = false)
+        private int Damage(PageType type, bool validChecksum = false, uint? only = null)
         {
             var bytes = File.ReadAllBytes(Filename);
             var count = 0;
 
             for (var page = PAGE_SIZE; page < bytes.Length; page += PAGE_SIZE)
             {
-                if (bytes[page + BasePage.P_PAGE_TYPE] != (byte)type) continue;
+                if (bytes[page + BasePage.P_PAGE_TYPE] != (byte)type || only != null && only != page / PAGE_SIZE) continue;
                 bytes[page + PAGE_SIZE / 2] ^= 0xff;
 
                 if (validChecksum)
