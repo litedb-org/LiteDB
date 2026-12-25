@@ -618,6 +618,16 @@ using (var database = new LiteDatabase(stream))
 }
 ```
 
+## Changing documents while a query of the same transaction is open
+
+A transaction that has written to a collection reads its own changes there. Its loop over
+a query may now delete, update or replace any document of the collection, also one that the
+query has not reached. The query skips what is gone and returns every document that was not
+changed exactly once. In 5.0.21 this stopped the engine ("invalid segment position in index
+footer") or ended the loop early without an error. Whether a changed or new document ahead is
+returned depends on its place in the index. Dropping the index of an open query makes the
+next read of that query throw.
+
 ## Transaction and WAL cleanup
 
 Repeated safepoints reuse the transaction's existing unconfirmed WAL page
