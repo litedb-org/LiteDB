@@ -67,6 +67,14 @@ This also applies the owner's bar D-34. The owner has not decided it.
 |---|---|---|---|
 | D-36 | **LiteDB is strong-named again, with the key of 5.x** (`LiteDB/LiteDB.snk`, public key token `4ee40123013c9f27`, taken unchanged from the public git history), and the assembly version changes only with the major version (6.0.0.0 for every 6.x). Package validation checks the token; the Windows build job runs a signed net481 application and a library compiled against 5.0.21 (`scripts/test-strong-name-compatibility.py`). | The dev line dropped the key in e71f72e4d ("Use MinVer to compute package versions") without giving a reason. Without it a signed .NET Framework application cannot reference v6, and no library compiled against 5.x loads there. The private key has been public since 5.x, so the name is an identity for binding and not a proof of origin. | LiteDB drops .NET Framework, or a 7.0 release changes the assembly version. |
 
+## Decided by the orchestrating agent on 2026-12-24 (Thread.Interrupt)
+
+The owner has not decided it.
+
+| ID | Decision | Why | Revisit when |
+|---|---|---|---|
+| D-39 | **`Thread.Interrupt` ends at most the call of the interrupted thread**, in every connection mode. Waits for another writer, a mutex or another process can still be interrupted, and leave nothing behind ([#3218](https://github.com/litedb-org/LiteDB/issues/3218)). A release, a commit or rollback that has begun, and `Dispose` finish instead, and the thread gets its interrupt back: the next wait of the application throws. So `Dispose` no longer returns early with a `ThreadInterruptedException`. | An interrupted thread left leases, pins, unfinished page reads or the Shared mutex behind. Threads that nobody interrupted then waited without a limit, one interrupted commit stopped the engine for all, and in two-file Shared an acknowledged write was lost. | An application needs to interrupt a `Dispose` that waits for a slow disk. |
+
 ## Earlier owner decisions
 
 | ID | Date | Decision |
@@ -98,6 +106,7 @@ This also applies the owner's bar D-34. The owner has not decided it.
 | O-05 | From the review of #3147 (transaction handles): (a) `ILiteTransaction.Rollback()` does nothing on a handle that is already rolled back (`Failed`, `RolledBack`), so that `catch { tx.Rollback(); throw; }` keeps its error, as with 5.0.21's `db.Rollback()`. It still throws for `Committed` and `Indeterminate`. (b) A query of a handle can be read inside a call of the same handle on the same thread, which makes it a valid input of its own write, as in a legacy transaction. Every other nested use, any use from another thread, and use from a callback in the middle of an engine operation (caller streams, `ReadTransform`) stays refused. |
 
 ## History
+- 2026-12-24: D-39 (`Thread.Interrupt`) decided by the orchestrating agent.
 - 2026-12-24: O-05 (repeated `Rollback()`, own query as input) decided by the orchestrating agent after the review of #3147. It is not an owner decision.
 - 2026-12-24: the end of D-38(c), what a commit reports when the last database closes under it, decided by the orchestrating agent after the first review of #3210. Before, such a commit threw an `IOException` about a failed flush although its sync had succeeded.
 - 2026-12-24: review of the sixth round's commit: the D-33 mechanism row now covers a folder, lock file or database replaced on disk while open (implementing agent); the owner decision is unchanged.

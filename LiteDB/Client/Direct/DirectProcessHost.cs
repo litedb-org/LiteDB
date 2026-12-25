@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Direct
 {
@@ -114,7 +115,7 @@ namespace LiteDB.Client.Direct
 #if DEBUG || TESTING
                 BeforeHostRegistry?.Invoke(settings.Filename);
 #endif
-                lock (Gate)
+                using (UninterruptedLock.Enter(Gate))
                 {
                     try
                     {
@@ -178,7 +179,7 @@ namespace LiteDB.Client.Direct
                         BeforeHostConstruction?.Invoke(settings.Filename);
 #endif
                         var host = new DirectProcessHost(settings, admission);
-                        lock (Gate)
+                        using (UninterruptedLock.Enter(Gate))
                         {
                             host._references = 1;
                             Hosts.Add(openingKey, host);
@@ -191,7 +192,7 @@ namespace LiteDB.Client.Direct
                         try { admission?.Dispose(); }
                         finally
                         {
-                            lock (Gate)
+                            using (UninterruptedLock.Enter(Gate))
                             {
                                 Opening.Remove(openingKey);
                                 Monitor.PulseAll(Gate);
@@ -199,45 +200,37 @@ namespace LiteDB.Client.Direct
                         }
                     }
                 }
+                // Holds nothing: an interrupt may end this wait.
                 if (waiting != null) lock (waiting._lifecycle) { }
                 // The entry lives on while other opens hold it. They only need the gate to build or give up.
                 if (stale) Thread.Sleep(1);
             }
         }
 
-        internal void Release(TransactionMonitor owner)
-        {
-            var admitted = false;
-            this.Release(owner, null, ref admitted);
-        }
+        internal void Release(TransactionMonitor owner) => this.Release(owner, null);
 
         /// <summary>
-        /// Releases one facade. <paramref name="admitted"/> becomes true once this call owns
-        /// the release: before that point a failure (an interrupted monitor entry) changes
-        /// nothing and the caller may retry; after it, the reference is released exactly once.
+        /// Releases one facade, exactly once. An interrupt never ends it: a reference that stays behind
+        /// keeps the file open, and other processes out, until a garbage collection finds the facade.
         /// </summary>
-        internal void Release(DirectFacadeLifetime facade, ref bool admitted) => this.Release(null, facade, ref admitted);
+        internal void Release(DirectFacadeLifetime facade) => this.Release(null, facade);
 
-        private void Release(TransactionMonitor owner, DirectFacadeLifetime facade, ref bool admitted)
+        private void Release(TransactionMonitor owner, DirectFacadeLifetime facade)
         {
             // A sole facade closes immediately. Otherwise reserve the release under the gate,
             // run the owner's rollback WITHOUT the lifecycle monitor (a log callback may hold
             // the header and dispose a sibling), and elect the final closer atomically once
             // the last reserved cleanup completes. Final teardown therefore never runs inside
             // an outer facade's rollback callback, which still holds its reservation.
-            lock (_lifecycle)
+            using (UninterruptedLock.Enter(_lifecycle))
             {
                 bool final;
                 // Only here: a rebuild replaces the owner of its facade while it holds this monitor.
                 if (facade != null) owner = facade.Owner;
-                lock (Gate)
+                using (UninterruptedLock.Enter(Gate))
                 {
                     if (facade != null) facade.Released = true;
-                    if (_closed)
-                    {
-                        admitted = true;
-                        return;
-                    }
+                    if (_closed) return;
                     final = _references == 1 && _releasing == 0;
                     if (final)
                     {
@@ -248,7 +241,6 @@ namespace LiteDB.Client.Direct
                     {
                         _releasing++;
                     }
-                    admitted = true;
                 }
                 if (final)
                 {
@@ -271,24 +263,17 @@ namespace LiteDB.Client.Direct
             }
         }
 
-        // Runs after an admitted non-final cleanup. The count must be released even when
-        // the thread is interrupted while it waits for a monitor; the interrupt is restored
-        // afterwards so the caller still observes it.
+        // Runs after the cleanup of a non-final release, whether that failed or not.
         private void CompleteRelease()
         {
-            var interrupted = false;
-            var lifecycleTaken = false;
-            try
-            {
 #if DEBUG || TESTING
-                BeforeReleaseCompletion?.Invoke(Settings.Filename);
+            BeforeReleaseCompletion?.Invoke(Settings.Filename);
 #endif
-                EnterUninterruptibly(_lifecycle, ref lifecycleTaken, ref interrupted);
+            using (UninterruptedLock.Enter(_lifecycle))
+            {
                 bool final;
-                var gateTaken = false;
-                try
+                using (UninterruptedLock.Enter(Gate))
                 {
-                    EnterUninterruptibly(Gate, ref gateTaken, ref interrupted);
                     --_releasing;
                     --_references;
                     final = _references == 0 && !_closed;
@@ -298,23 +283,13 @@ namespace LiteDB.Client.Direct
                         _closingThread = Thread.CurrentThread;
                     }
                 }
-                finally
-                {
-                    if (gateTaken) Monitor.Exit(Gate);
-                }
                 if (final) this.CloseFinal(null, counted: false);
-            }
-            finally
-            {
-                if (lifecycleTaken) Monitor.Exit(_lifecycle);
-                if (interrupted) Thread.CurrentThread.Interrupt();
             }
         }
 
         // Called with the lifecycle monitor held after this thread set _closed.
         private void CloseFinal(TransactionMonitor owner, bool counted = true)
         {
-            var interrupted = false;
             try
             {
                 try
@@ -336,10 +311,8 @@ namespace LiteDB.Client.Direct
             }
             finally
             {
-                var gateTaken = false;
-                try
+                using (UninterruptedLock.Enter(Gate))
                 {
-                    EnterUninterruptibly(Gate, ref gateTaken, ref interrupted);
                     if (counted) --_references;
                     try { _admission.Dispose(); }
                     finally
@@ -347,30 +320,6 @@ namespace LiteDB.Client.Direct
                         _admission = null;
                         Hosts.Remove(_registryKey);
                     }
-                }
-                finally
-                {
-                    if (gateTaken) Monitor.Exit(Gate);
-                    if (interrupted) Thread.CurrentThread.Interrupt();
-                }
-            }
-        }
-
-        private static void EnterUninterruptibly(object gate, ref bool taken, ref bool interrupted)
-        {
-            while (true)
-            {
-                try
-                {
-                    Monitor.Enter(gate, ref taken);
-                    return;
-                }
-                catch (ThreadInterruptedException)
-                {
-                    interrupted = true;
-#if DEBUG || TESTING
-                    MonitorEntryInterrupted?.Invoke();
-#endif
                 }
             }
         }
@@ -390,7 +339,7 @@ namespace LiteDB.Client.Direct
             using var path = NativeAdmission.EnterPathIfSupported(Settings.Filename);
             lock (_lifecycle)
             {
-                lock (Gate)
+                using (UninterruptedLock.Enter(Gate))
                 {
                     if (_closed || facade?.Released == true) throw LiteException.EngineDisposed();
                     if (_references != 1) throw new InvalidOperationException("Close other Direct facades before checkpointing or replacing database files.");
@@ -407,7 +356,7 @@ namespace LiteDB.Client.Direct
                 }
                 finally
                 {
-                    lock (Gate)
+                    using (UninterruptedLock.Enter(Gate))
                     {
                         _maintaining = false;
                     }
@@ -424,7 +373,6 @@ namespace LiteDB.Client.Direct
         internal static Action<string> BeforeMaintenance;
         internal static Action<string> BeforeMaintenanceRelease;
         internal static Action<string> BeforeReleaseCompletion;
-        internal static Action MonitorEntryInterrupted;
 #endif
     }
 }

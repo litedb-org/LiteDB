@@ -27,16 +27,13 @@ namespace LiteDB.Engine
         {
             get
             {
-                _indexLock.TryEnterReadLock(-1);
-                try { return _index.Count == 0 || _backfillVersion >= _currentReadVersion; }
-                finally { _indexLock.ExitReadLock(); }
+                using (UninterruptedLock.EnterRead(_indexLock)) { return _index.Count == 0 || _backfillVersion >= _currentReadVersion; }
             }
         }
 
         internal int PinSnapshot(TransactionPages write = null)
         {
-            _indexLock.EnterWriteLock();
-            try
+            using (UninterruptedLock.EnterWrite(_indexLock))
             {
                 var version = write != null ? _currentReadVersion : Math.Min(_currentReadVersion, _disk.CommitReadVersionLimit);
                 if (write != null) _disk.CaptureCommitDependency(write);
@@ -47,17 +44,14 @@ namespace LiteDB.Engine
                 _snapshots[version] = count + 1;
                 return version;
             }
-            finally { _indexLock.ExitWriteLock(); }
         }
 
         internal void UnpinSnapshot(int version)
         {
-            _indexLock.EnterWriteLock();
-            try
+            using (UninterruptedLock.EnterWrite(_indexLock))
             {
                 if (--_snapshots[version] == 0) _snapshots.Remove(version);
             }
-            finally { _indexLock.ExitWriteLock(); }
         }
 
         /// <summary>
@@ -129,7 +123,7 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// The wait for this process's transactions. It can also end with an exception: a wait that only its
-        /// own caller could end, an interrupt, a close. Nothing is locked or written by then, so the engine
+        /// own caller could end, a close. Nothing is locked or written by then, so the engine
         /// goes on (<paramref name="refused"/>).
         /// </summary>
         private bool TryEnterExclusive(int wait, out bool mustExit, ref bool refused)
@@ -196,15 +190,12 @@ namespace LiteDB.Engine
                 _disk.ReportCheckpoint(outcome);
                 return 0;
             }
-            var indexEntered = false;
-            var commitEntered = false;
-            var writerEntered = false;
+            // An interrupted checkpoint finishes: one that ends after its first write stops the engine.
+            UninterruptedLock commit = default, index = default, writer = default;
             var structural = false;
             IDisposable truncate = null;
-            object commitLock = null;
             try
             {
-                commitLock = _getCommitLock();
                 // A coordinator's clients open snapshots without a lock: tell them before
                 // the lease scan, so a snapshot registered after it is never accepted.
                 if (_signals != null)
@@ -232,11 +223,10 @@ namespace LiteDB.Engine
                         mapped.WalHeld(_disk.GetFileLength(FileOrigin.Log), this.CheckpointThreshold(), shared.Min());
                 }
                 _disk.CheckpointStage("before-commit-lock");
-                System.Threading.Monitor.Enter(commitLock, ref commitEntered);
+                commit = UninterruptedLock.Enter(_getCommitLock());
                 _disk.CheckpointStage("before-index-lock");
-                _indexLock.EnterWriteLock();
-                indexEntered = true;
-                System.Threading.Monitor.Enter(_disk.WalWriterLock, ref writerEntered);
+                index = UninterruptedLock.EnterWrite(_indexLock);
+                writer = UninterruptedLock.Enter(_disk.WalWriterLock);
                 // Admission may have passed before a failing WAL writer published its stop.
                 _disk.RequireNoWriteFailure();
                 if (last && _disk.GetFileLength(FileOrigin.Log) == 0) { outcome = "nothing:empty"; return 0; }
@@ -337,7 +327,7 @@ namespace LiteDB.Engine
                 }
                 return pages.Count;
             }
-            catch (Exception error) when (writerEntered)
+            catch (Exception error) when (writer.Taken)
             {
                 // Stop before the WAL writer is released (see DiskService.BeginCheckpointStop).
                 stopBegun = _disk.BeginCheckpointStop(error, out stopOwned);
@@ -345,9 +335,9 @@ namespace LiteDB.Engine
             }
             finally
             {
-                if (writerEntered) System.Threading.Monitor.Exit(_disk.WalWriterLock);
-                if (indexEntered) _indexLock.ExitWriteLock();
-                if (commitEntered) System.Threading.Monitor.Exit(commitLock);
+                writer.Dispose();
+                index.Dispose();
+                commit.Dispose();
                 if (mustExit) _locker.ExitExclusive();
                 try { if (structural) _signals.StructuralEnd(_currentReadVersion); }
                 finally

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using LiteDB.Utils;
 using Microsoft.Win32.SafeHandles;
 
 namespace LiteDB.Engine
@@ -21,7 +22,7 @@ namespace LiteDB.Engine
         {
             if (_reads == null) return;
             var handle = stream.SafeFileHandle;
-            lock (_reads)
+            using (UninterruptedLock.Enter(_reads))
             {
                 _reads.RemoveAll(read => read.IsClosed);
                 _reads.Add(handle);
@@ -35,7 +36,7 @@ namespace LiteDB.Engine
         internal bool HoldReadLocks(bool hold)
         {
             if (_reads == null || !NativeLibc.TryGetFileLock(out _, out var flock, out _)) return true;
-            lock (_reads)
+            using (UninterruptedLock.Enter(_reads))
             {
                 foreach (var read in _reads)
                 {

@@ -1,5 +1,6 @@
 using System;
 using LiteDB.Client.Shared;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -87,7 +88,7 @@ namespace LiteDB
         {
 #if NET8_0_OR_GREATER
             if (_settings.SharedOneFile && System.Threading.Volatile.Read(ref _disposed) != 0) return;
-            lock (_snapshotGate)
+            using (UninterruptedLock.Enter(_snapshotGate))
             {
                 _readCacheDemand = 0;
                 this.RetireCachedSnapshot();
@@ -98,7 +99,7 @@ namespace LiteDB
         private void DisposeCoordination()
         {
 #if NET8_0_OR_GREATER
-            lock (_snapshotGate)
+            using (UninterruptedLock.Enter(_snapshotGate))
             {
                 if (_coordination == null) return;
                 _coordination.Dispose();

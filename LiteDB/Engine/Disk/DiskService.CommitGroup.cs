@@ -39,7 +39,7 @@ namespace LiteDB.Engine
                 if (_durableCommits && ChecksumsEnabled &&
                     ((!_sharedMode && _signals == null) || _durableCommitPublication != null) && !_logFlushDegraded &&
                     !LogSyncUnverified && ((ChecksummedWalFactory)_logFactory).IsFile &&
-                    ((ChecksummedWalStream)_writer.Value).RawStream.GetType() == typeof(FileStream))
+                    ((ChecksummedWalStream)_writer.Value).RawStream.IsPlainFile())
                 {
                     var group = Volatile.Read(ref _commitGroup);
                     if (group == null)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -57,15 +58,9 @@ namespace LiteDB.Engine
         {
             get
             {
-                _indexLock.TryEnterReadLock(-1);
-
-                try
+                using (UninterruptedLock.EnterRead(_indexLock))
                 {
                     return Math.Min(_currentReadVersion, _disk.CommitReadVersionLimit);
-                }
-                finally
-                {
-                    _indexLock.ExitReadLock();
                 }
             }
         }
@@ -84,7 +79,7 @@ namespace LiteDB.Engine
             if (_signals is IWriteAdmissionSignals && truncate == null)
                 throw new InvalidOperationException("WAL truncation requires the only Shared participant.");
             _signals?.StructuralBegin();
-            _indexLock.TryEnterWriteLock(-1);
+            var index = UninterruptedLock.EnterWrite(_indexLock);
 
             try
             {
@@ -108,7 +103,7 @@ namespace LiteDB.Engine
             }
             finally
             {
-                _indexLock.ExitWriteLock();
+                index.Dispose();
                 _signals?.StructuralEnd(0);
             }
         }
@@ -134,9 +129,7 @@ namespace LiteDB.Engine
             }
 
             // to get page position, enter _index in read mode
-            _indexLock.TryEnterReadLock(-1);
-
-            try
+            using (UninterruptedLock.EnterRead(_indexLock))
             {
                 // get page slot in cache
                 if (_index.TryGetValue(pageID, out var list))
@@ -171,10 +164,6 @@ namespace LiteDB.Engine
 
                 return long.MaxValue;
             }
-            finally
-            {
-                _indexLock.ExitReadLock();
-            }
         }
 
         /// <summary>
@@ -184,9 +173,7 @@ namespace LiteDB.Engine
         {
             int visible;
             // must lock commit operation to update WAL-Index (memory only operation)
-            _indexLock.TryEnterWriteLock(-1);
-
-            try
+            using (UninterruptedLock.EnterWrite(_indexLock))
             {
                 // Confirmation frames always append. Their physical sequence is
                 // stable even after obsolete transactions are removed from the WAL.
@@ -211,10 +198,6 @@ namespace LiteDB.Engine
                     slot.Add(new KeyValuePair<int, long>(_currentReadVersion, pos.Position));
                 }
                 visible = _currentReadVersion;
-            }
-            finally
-            {
-                _indexLock.ExitWriteLock();
             }
             // A grouped writer has only appended the confirmation here. Its
             // publication is deferred until TransactionService has waited for the

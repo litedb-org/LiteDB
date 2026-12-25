@@ -34,7 +34,7 @@ namespace LiteDB.Client.Shared
         internal bool TryRetain(out SharedEngine evicted)
         {
             evicted = null;
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 while (_closing)
                 {
@@ -64,7 +64,7 @@ namespace LiteDB.Client.Shared
             // before the gate; a racing retain or writer voids it below.
             var stamp = !stampRefused && Settings.SharedLingerMilliseconds > 0 && ClosedCallback != null && Volatile.Read(ref _references) == 1
                 ? SharedIdleStamp.TryCapture(this) : null;
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (--_references != 0) return;
                 if (!this.TryEnterIdle(stamp))
@@ -132,7 +132,7 @@ namespace LiteDB.Client.Shared
         internal bool TryPark(SharedMemoryReaders facade, SharedEngine connection, EngineSettingsFingerprint fingerprint)
         {
             if (fingerprint == null || Settings.SharedLingerMilliseconds <= 0 || ClosedCallback == null) return false;
-            lock (_gate) if (!this.ParkableLocked()) return Refused("participant-in-use");
+            using (UninterruptedLock.Enter(_gate)) if (!this.ParkableLocked()) return Refused("participant-in-use");
             // Q2: a writable connection that opted out of durable commits, of a participant that made such
             // commits, may park next to the synced WAL content they left.
             var stamp = SharedIdleStamp.TryCapture(this, allowLog: connection.LingersWithSyncedLog && this.CommittedOptedOut);
@@ -143,7 +143,7 @@ namespace LiteDB.Client.Shared
                 return Refused("not-clean");
             }
             ParkStage("stamped");
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (!this.ParkableLocked()) return Refused("participant-in-use");
                 if (!this.TryEnterIdle(stamp)) { facade.RefuseStamp(); return Refused("not-clean"); }
@@ -167,7 +167,7 @@ namespace LiteDB.Client.Shared
         /// <summary>An opener's settings equal those of the connection parked here (no validation yet).</summary>
         internal bool ParkedMatches(EngineSettingsFingerprint fingerprint)
         {
-            lock (_gate) return _idle && _parked != null && _parkedFingerprint.Equals(fingerprint);
+            using (UninterruptedLock.Enter(_gate)) return _idle && _parked != null && _parkedFingerprint.Equals(fingerprint);
         }
 
         /// <summary>
@@ -180,7 +180,7 @@ namespace LiteDB.Client.Shared
         {
             SharedEngine adopted;
             SharedMemoryReaders facade;
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 while (_closing)
                 {
@@ -212,7 +212,7 @@ namespace LiteDB.Client.Shared
         }
 
 #if DEBUG || TESTING
-        internal SharedEngine ParkedConnection { get { lock (_gate) return _parked; } }
+        internal SharedEngine ParkedConnection { get { using (UninterruptedLock.Enter(_gate)) return _parked; } }
         /// <summary>Tests: "refused:reason", "stamped", "parked".</summary>
         internal static Action<string> ParkingStage;
 #endif

@@ -162,6 +162,9 @@ namespace LiteDB.Engine
 
             try
             {
+#if NETSTANDARD2_0
+                SpanAssemblies.Load();
+#endif
                 // initialize engine state 
                 _state = new EngineState(this, _settings);
 

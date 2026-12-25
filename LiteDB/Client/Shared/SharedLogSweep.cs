@@ -123,6 +123,7 @@ namespace LiteDB.Client.Shared
             catch (Exception error)
             {
                 // The WAL stays authoritative; the next opener recovers and truncates it.
+                UninterruptedLock.HandBack(error);
                 Reachability.Sometimes("refusal:linger-sweep-failed");
                 SharedDiagnostics.Failed(settings.Filename, error);
                 return Result.Failed;

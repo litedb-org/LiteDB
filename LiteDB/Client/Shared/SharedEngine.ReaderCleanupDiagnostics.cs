@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -18,7 +19,7 @@ namespace LiteDB
         /// <summary>The most recent cleanup outcomes of this connection, oldest first.</summary>
         internal string ReaderCleanupOutcomes
         {
-            get { lock (_readerCleanup) return string.Join("; ", _readerCleanup); }
+            get { using (UninterruptedLock.Enter(_readerCleanup)) return string.Join("; ", _readerCleanup); }
         }
 #endif
 
@@ -26,7 +27,7 @@ namespace LiteDB
         private void NoteReaderCleanup(string outcome)
         {
 #if DEBUG || TESTING
-            lock (_readerCleanup)
+            using (UninterruptedLock.Enter(_readerCleanup))
             {
                 if (_readerCleanup.Count == ReaderCleanupHistory) _readerCleanup.RemoveAt(0);
                 _readerCleanup.Add(outcome);

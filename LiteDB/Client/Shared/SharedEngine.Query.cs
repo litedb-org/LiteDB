@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Threading;
 using System.Runtime.ExceptionServices;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -59,7 +59,7 @@ namespace LiteDB
                 // so a reader disposed on another thread cannot close it in between. Only
                 // this owner opens an engine, so a null engine stays null until it does.
                 bool needsEngine;
-                lock (_useLock)
+                using (UninterruptedLock.Enter(_useLock))
                 {
                     try { this.AdmitLocked(); }
                     catch { _owner.Exit(); throw; }
@@ -75,7 +75,7 @@ namespace LiteDB
                     if (readOnly != null) return this.QuerySnapshot(collection, query, readOnly);
                     // The file needs a writable open first (creation, upgrade, index
                     // migration, format promotion, auto-rebuild): proceed as before.
-                    lock (_useLock)
+                    using (UninterruptedLock.Enter(_useLock))
                     {
                         try
                         {
@@ -294,7 +294,7 @@ namespace LiteDB
                     // directory). Stream under the mutex, as before v13.
                     var generation = _owner.Generation;
                     var locked = snapshot;
-                    lock (_useLock) _mutexSnapshots.Add(locked);
+                    using (UninterruptedLock.Enter(_useLock)) _mutexSnapshots.Add(locked);
                     SharedOwnershipEvents.Core(this, locked, SharedOwnershipEvents.Opened);
                     snapshot = null;
                     reader = null;
@@ -368,6 +368,7 @@ namespace LiteDB
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
+                UninterruptedLock.HandBack(ex);
                 return null;
             }
             if (_settings.AutoRebuild && snapshot.InvalidDatafileState)
@@ -428,7 +429,7 @@ namespace LiteDB
         /// </summary>
         private void CloseMutexSnapshot(LiteEngine snapshot)
         {
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
                 if (!_mutexSnapshots.Remove(snapshot)) return;
             }

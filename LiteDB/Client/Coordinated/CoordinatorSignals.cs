@@ -3,6 +3,7 @@ using System;
 using System.Security.Cryptography;
 using System.Threading;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Coordinated
 {
@@ -48,8 +49,8 @@ namespace LiteDB.Client.Coordinated
         /// <summary>Stop the heartbeat, as process death would, without touching the page otherwise.</summary>
         internal void Halt()
         {
-            _halt.Set();
-            if (!ReferenceEquals(Thread.CurrentThread, _heartbeat)) _heartbeat.Join();
+            UninterruptedLock.Set(_halt);
+            if (!ReferenceEquals(Thread.CurrentThread, _heartbeat)) UninterruptedLock.Finish(_heartbeat.Join);
         }
 
         internal long Instance => _instance;
@@ -59,7 +60,7 @@ namespace LiteDB.Client.Coordinated
 
         public void StructuralBegin()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 if (_depth++ == 0) _structural++;
                 this.Publish();
@@ -68,7 +69,7 @@ namespace LiteDB.Client.Coordinated
 
         public void StructuralEnd(int version)
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 if (version >= 0) this.SetVersion(version);
                 if (--_depth == 0) _structural++;
@@ -78,7 +79,7 @@ namespace LiteDB.Client.Coordinated
 
         public void SlotReused()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 _epoch++;
                 this.Publish();
@@ -87,7 +88,7 @@ namespace LiteDB.Client.Coordinated
 
         public void Committed(int version)
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 this.SetVersion(version);
                 this.Publish();
@@ -113,7 +114,7 @@ namespace LiteDB.Client.Coordinated
         /// </summary>
         public void Dispose()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 if (_stopped) return;
                 _page.Write(new CoordinatorStatus(0, _version, _structural | 1, _epoch, _resets));

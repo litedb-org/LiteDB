@@ -3,6 +3,7 @@ using System;
 using System.IO;
 using System.Threading;
 using LiteDB.Engine;
+using LiteDB.Utils;
 using static LiteDB.Client.Coordinated.CoordinatorProtocol;
 
 namespace LiteDB.Client.Coordinated
@@ -247,6 +248,8 @@ namespace LiteDB.Client.Coordinated
                 this.DropLeaseStream();
                 throw new CoordinatorLostException(ex);
             }
+            // The coordinator keeps its gate closed for this grant until the session ends.
+            catch (ThreadInterruptedException) { this.DropLeaseStream(); throw; }
             if (grant.ContainsKey("same"))
             {
                 _current.LastUse = DateTime.UtcNow;
@@ -285,7 +288,11 @@ namespace LiteDB.Client.Coordinated
                     Write(stream, new BsonDocument { ["op"] = opened ? "opened" : "abort" });
                     if (opened) confirmed = Result(Read(stream)).AsDocument.ContainsKey("held");
                 }
-                catch (Exception ex) when (IsPipeFailure(ex)) { this.DropLeaseStream(); }
+                catch (Exception ex) when (IsPipeFailure(ex) || ex is ThreadInterruptedException)
+                {
+                    this.DropLeaseStream();
+                    UninterruptedLock.HandBack(ex);
+                }
                 if (!confirmed)
                 {
                     engine?.Dispose();
@@ -329,7 +336,7 @@ namespace LiteDB.Client.Coordinated
 
         private void Release(Snapshot snapshot)
         {
-            lock (_leaseLock)
+            using (UninterruptedLock.Enter(_leaseLock))
             {
                 snapshot.Readers--;
                 snapshot.LastUse = DateTime.UtcNow;

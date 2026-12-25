@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -35,7 +36,7 @@ namespace LiteDB
         /// <summary>Another thread's call executes: release the object when that call returns.</summary>
         internal void Defer(Action release)
         {
-            lock (_gate) (_deferred ?? (_deferred = new List<Action>())).Add(release);
+            using (UninterruptedLock.Enter(_gate)) (_deferred ?? (_deferred = new List<Action>())).Add(release);
         }
 
         internal void DisposeDeferred()
@@ -43,7 +44,7 @@ namespace LiteDB
             while (_deferred != null)
             {
                 List<Action> pending;
-                lock (_gate) { pending = _deferred; _deferred = null; }
+                using (UninterruptedLock.Enter(_gate)) { pending = _deferred; _deferred = null; }
                 foreach (var dispose in pending) dispose();
             }
         }
@@ -51,7 +52,7 @@ namespace LiteDB
         /// <summary>The handle has completed and its readers are closed.</summary>
         internal void ForgetDeferred()
         {
-            lock (_gate) _deferred = null;
+            using (UninterruptedLock.Enter(_gate)) _deferred = null;
         }
 
         internal void Close()

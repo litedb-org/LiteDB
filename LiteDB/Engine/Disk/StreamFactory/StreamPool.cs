@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -15,7 +14,7 @@ namespace LiteDB.Engine
     /// </summary>
     internal class StreamPool : IDisposable
     {
-        private readonly ConcurrentBag<Stream> _pool = new ConcurrentBag<Stream>();
+        private readonly Stack<Stream> _pool = new Stack<Stream>();
         private readonly Lazy<Stream> _writer;
         private readonly IStreamFactory _factory;
         private Stream _createdWriter;
@@ -55,7 +54,7 @@ namespace LiteDB.Engine
         public Stream Rent()
         {
             this.ThrowIfDisposed();
-            if (!_pool.TryTake(out var stream))
+            if (!this.TryTake(out var stream))
             {
                 stream = this.Open(false, false);
             }
@@ -73,14 +72,23 @@ namespace LiteDB.Engine
         /// </summary>
         public void Return(Stream stream)
         {
-            _pool.Add(stream);
+            using (UninterruptedLock.Enter(_pool)) _pool.Push(stream);
             // Either Dispose drains this return, or we observe it and drain.
-            // The bag transfers ownership to exactly one of those callers.
+            // The pool transfers ownership to exactly one of those callers.
             if (Volatile.Read(ref _disposed) != 0)
             {
                 var errors = new List<Exception>();
                 this.DrainReaders(errors);
                 if (errors.Count > 0) throw new AggregateException(errors);
+            }
+        }
+
+        private bool TryTake(out Stream stream)
+        {
+            using (UninterruptedLock.Enter(_pool))
+            {
+                stream = _pool.Count == 0 ? null : _pool.Pop();
+                return stream != null;
             }
         }
 
@@ -105,7 +113,8 @@ namespace LiteDB.Engine
         /// </summary>
         private Stream Open(bool canWrite, bool sequential)
         {
-            lock (_openGate)
+            // Lazy keeps an exception of the writer's open: an interrupt here would refuse every later write.
+            using (UninterruptedLock.Enter(_openGate))
             {
                 this.ThrowIfDisposed();
                 _opening++;
@@ -148,17 +157,9 @@ namespace LiteDB.Engine
         /// </summary>
         private void WaitForOpens()
         {
-            var interrupted = false;
+            // The files must be released also when the closing thread is interrupted.
             using (UninterruptedLock.Enter(_openGate))
-            {
-                while (this.OpensByPath && _opening != 0)
-                {
-                    // The files must be released also when the closing thread is interrupted.
-                    try { Monitor.Wait(_openGate); }
-                    catch (ThreadInterruptedException) { interrupted = true; }
-                }
-            }
-            if (interrupted) Thread.CurrentThread.Interrupt();
+                UninterruptedLock.WaitUntil(_openGate, () => !this.OpensByPath || _opening == 0);
         }
 
         private void ThrowIfDisposed()
@@ -168,7 +169,7 @@ namespace LiteDB.Engine
 
         private void DrainReaders(ICollection<Exception> errors)
         {
-            while (_pool.TryTake(out var stream))
+            while (this.TryTake(out var stream))
             {
                 if (_factory.CloseOnDispose) TryDispose(stream, errors);
             }

@@ -166,6 +166,7 @@ namespace LiteDB
             catch (Exception error)
             {
                 // Not clean: the participant will not linger and the WAL stays authoritative.
+                UninterruptedLock.HandBack(error);
                 Reachability.Sometimes("refusal:linger-idle-checkpoint-failed");
                 table.IdleDecision = SharedMemoryReaderTable.IdleFailed;
                 SharedDiagnostics.Failed(_settings.Filename, error);

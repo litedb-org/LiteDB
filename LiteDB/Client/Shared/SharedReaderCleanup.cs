@@ -39,7 +39,7 @@ namespace LiteDB.Client.Shared
         private static void TimerDrain()
         {
 #if TESTING
-            lock (TimerGate) if (!TimerPaused) Drain();
+            using (UninterruptedLock.Enter(TimerGate)) if (!TimerPaused) Drain();
 #else
             Drain();
 #endif

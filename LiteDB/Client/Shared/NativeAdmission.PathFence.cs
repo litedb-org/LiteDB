@@ -204,7 +204,7 @@ namespace LiteDB.Client.Shared
                 }
                 return gate.File = file;
             }
-            catch (Exception error) when (!(error.Data[BusyKey] is bool) && OnUnqualifiedStorage(canonical))
+            catch (Exception error) when (!(error.Data[BusyKey] is bool) && !(error is ThreadInterruptedException) && OnUnqualifiedStorage(canonical))
             {
                 return null;
             }

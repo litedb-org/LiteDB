@@ -183,7 +183,7 @@ namespace LiteDB
             // Check, open and count under one lock. A reader disposed on another thread
             // closes the engine in CloseDatabase once the count reaches zero; between a
             // separate check and increment it could close the engine this call relies on.
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
                 try { this.AdmitLocked(); }
                 catch { this.GiveBack(tookTurn); throw; }
@@ -265,7 +265,7 @@ namespace LiteDB
 
             try
             {
-                lock (_useLock)
+                using (UninterruptedLock.Enter(_useLock))
                 {
                     // A reader of an ownership that already ended (Dispose, exited
                     // owner) was counted by that ownership, which reset the count.
@@ -297,7 +297,7 @@ namespace LiteDB
         {
             // The mutex stays owned until this cleanup returns; its closes reach caller streams.
             using (this.OwnershipFrame(HolderRetains))
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
                 _databaseUsers = 0;
                 var engine = _engine;
@@ -436,7 +436,7 @@ namespace LiteDB
             // Whatever ends this Dispose, a later one stops waiting; unless the close was handed
             // to the outermost call, which signals when it has finished.
             try { deferred = this.DisposeFirst(); }
-            finally { if (!deferred) _disposeDone.Set(); }
+            finally { if (!deferred) UninterruptedLock.Set(_disposeDone); }
         }
 
         /// <summary>The first Dispose. Returns true when the close was deferred to the outermost call.</summary>
@@ -446,7 +446,7 @@ namespace LiteDB
             // Any thread can end a pin; its holder closes the engine and releases. Read
             // under the lock that orders a starting pin's publication with this Dispose.
             SharedMutexPin pin;
-            lock (_useLock) pin = _pin;
+            using (UninterruptedLock.Enter(_useLock)) pin = _pin;
             this.MarkDisposeOverlaps(pin);
             this.CaptureHandoffPublication();
             if (pin != null)

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -91,11 +92,12 @@ namespace LiteDB.Engine
             try
             {
                 uint collectionPageID;
-                lock (_header.PublicationLock)
+                using (UninterruptedLock.Enter(_header.PublicationLock))
                 {
                     // Collection identity and WAL visibility must describe the same committed
                     // state. A commit that changes the map holds this lock through confirmation.
                     _readVersion = _walIndex.PinSnapshot(mode == LockMode.Write ? _transPages : null);
+                    _pinReleased = 0;
                     collectionPageID = _header.GetCollectionPageID(_collectionName);
                 }
                 srv.Get(_collectionName, collectionPageID, addIfNotExists, ref _collectionPage);

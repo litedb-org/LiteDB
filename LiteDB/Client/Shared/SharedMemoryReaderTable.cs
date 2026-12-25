@@ -45,7 +45,7 @@ namespace LiteDB.Client.Shared
         private int _maintenanceDepth;
         internal void AttachFacade(bool writable = false)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_maintenanceDepth != 0) throw new InvalidOperationException("Shared maintenance requires the only participant; retry after maintenance completes.");
                 _facades++;
@@ -59,7 +59,7 @@ namespace LiteDB.Client.Shared
         }
         internal void DetachFacade(SharedMemoryReaders facade, bool stampRefused)
         {
-            lock (_gate) this.RemoveFacadeLocked(facade);
+            using (UninterruptedLock.Enter(_gate)) this.RemoveFacadeLocked(facade);
             this.Release(stampRefused);
         }
 
@@ -73,7 +73,7 @@ namespace LiteDB.Client.Shared
         }
         internal IDisposable Maintain(EngineSettings settings) => new SharedMemoryMaintenance(this, settings);
         public IDisposable TryEnterTruncate() => SharedMemoryTruncate.TryEnter(Authority, Settings.Filename);
-        public int[] LocalReaders() { lock (_gate) return _versions.Keys.ToArray(); }
+        public int[] LocalReaders() { using (UninterruptedLock.Enter(_gate)) return _versions.Keys.ToArray(); }
         public bool TruncateWithPeers => Settings.SharedTruncateWithPeers;
         public IDisposable TryEnterReset() => SharedMemoryTruncate.TryEnterReset(Authority, Settings.Filename);
         private readonly SharedWalReport _walReport = new SharedWalReport();
@@ -81,19 +81,19 @@ namespace LiteDB.Client.Shared
             _walReport.Held(Authority, Settings.Filename, walBytes, checkpointBytes, oldestVersion);
         internal void BeginMaintenance()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_facades > 1 || _versions.Count != 0)
                     throw new InvalidOperationException("Shared maintenance requires the only participant. Close all other facades and readers first.");
                 _maintenanceDepth++;
             }
         }
-        internal bool EndMaintenance() { lock (_gate) return --_maintenanceDepth == 0; }
+        internal bool EndMaintenance() { using (UninterruptedLock.Enter(_gate)) return --_maintenanceDepth == 0; }
         private readonly SharedMemoryWriter _writer;
         // Zero references starts final close, which can still checkpoint and open
         // files. Completion observers must wait for its storage/native teardown.
-        internal bool Closed { get { lock (_gate) return _references == 0 && !_closing; } }
-        internal bool HasReaders { get { lock (_gate) return _versions.Count != 0; } }
+        internal bool Closed { get { using (UninterruptedLock.Enter(_gate)) return _references == 0 && !_closing; } }
+        internal bool HasReaders { get { using (UninterruptedLock.Enter(_gate)) return _versions.Count != 0; } }
 
         private SharedMemoryReaderTable(SharedMemoryAuthority authority, NativeAdmission admission, EngineSettings settings)
         {
@@ -216,12 +216,12 @@ namespace LiteDB.Client.Shared
         private void CloseResources(SharedIdleMismatch? drain, SharedIdleStamp stamp, bool sweepAllowed = true,
             Action<SharedFinalCloseResult, Exception> observe = null)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 _closeThread = Thread.CurrentThread;
                 // An opener that began to inspect this participant while it was idle still reads
                 // its map, admission and files: release nothing before it has finished.
-                while (_inspecting != 0) Monitor.Wait(_gate);
+                UninterruptedLock.WaitUntil(_gate, () => _inspecting == 0);
             }
             // No table gate while taking the cache gate: admission takes them in
             // the reverse order. Zero references means no facade or result remains.
@@ -271,7 +271,7 @@ namespace LiteDB.Client.Shared
             }
             finally
             {
-                lock (_gate)
+                using (UninterruptedLock.Enter(_gate))
                 {
                     // A close from idle counted against the cap until its resources were released.
                     if (_closeFromIdle) SharedIdleTicker.DrainEnded();
@@ -286,7 +286,7 @@ namespace LiteDB.Client.Shared
         internal IDisposable Register(int version)
         {
             if (version < 0) throw new ArgumentOutOfRangeException(nameof(version));
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_references == 0) throw new ObjectDisposedException(nameof(SharedMemoryReaderTable));
                 RequireHeader(Authority);
@@ -344,7 +344,7 @@ namespace LiteDB.Client.Shared
         public bool RepairOptedOut(long serial, int version) => _writer.RepairOptedOut(serial, version);
         public bool OptedOutLeaseVisible
         {
-            get { lock (_gate) return _references != 0 && _writer.OptedOutLeaseVisible; }
+            get { using (UninterruptedLock.Enter(_gate)) return _references != 0 && _writer.OptedOutLeaseVisible; }
         }
         public void StructuralBegin() => _writer.StructuralBegin();
         public void StructuralEnd(int version) => _writer.StructuralEnd(version);
@@ -365,7 +365,7 @@ namespace LiteDB.Client.Shared
 
         private void Unregister(int version)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 var generation = _versions[version];
                 if (--generation.References == 0)
@@ -382,7 +382,7 @@ namespace LiteDB.Client.Shared
 
         public int[] FencedReaders()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 // The final close checkpoints after the last reference was released (_closing):
                 // it still holds bootstrap, exclusive DMS, main, WRITE and the structural fence,
@@ -394,7 +394,7 @@ namespace LiteDB.Client.Shared
 
         internal int[] LiveVersions()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_references == 0) return null;
                 return _writer.Scan(Settings.SharedTruncateWithPeers);

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using LiteDB.Client.Shared;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -39,7 +40,7 @@ namespace LiteDB
         private Thread AddLocalReader()
         {
             var thread = Thread.CurrentThread;
-            lock (_localReaders)
+            using (UninterruptedLock.Enter(_localReaders))
             {
                 _localReaders.TryGetValue(thread, out var count);
                 _localReaders[thread] = count + 1;
@@ -49,7 +50,7 @@ namespace LiteDB
 
         private void RemoveLocalReader(Thread owner, Engine.LiteEngine snapshot)
         {
-            lock (_localReaders)
+            using (UninterruptedLock.Enter(_localReaders))
             {
                 if (--_localReaders[owner] > 0) return;
                 _localReaders.Remove(owner);
@@ -73,7 +74,7 @@ namespace LiteDB
 
         private bool HasLocalReaders(Thread thread)
         {
-            lock (_localReaders) return _localReaders.ContainsKey(thread);
+            using (UninterruptedLock.Enter(_localReaders)) return _localReaders.ContainsKey(thread);
         }
 
         /// <summary>
@@ -114,7 +115,7 @@ namespace LiteDB
             if (pin == null || !pin.TryEnter()) return false;
             try
             {
-                lock (_useLock) this.AdmitLocked();
+                using (UninterruptedLock.Enter(_useLock)) this.AdmitLocked();
                 return true;
             }
             catch { this.CloseDatabase(pin); throw; }
@@ -174,7 +175,7 @@ namespace LiteDB
                 _databaseUsers++;
                 pin.RetainCore(_engine);
                 pin.MarkReady(open.Elapsed + _lastPinClose);
-                lock (_useLock)
+                using (UninterruptedLock.Enter(_useLock))
                 {
                     // Dispose reads the pin under this lock after marking itself disposed:
                     // it either sees this pin and ends it, or this start is refused.
@@ -203,7 +204,7 @@ namespace LiteDB
             try
             {
                 this.AtOwnershipStage("before-tenure-close");
-                lock (_useLock)
+                using (UninterruptedLock.Enter(_useLock))
                 {
                     // ReadTransform may run in a retained result after Query has
                     // returned. Its admission must drain before forced/owner-exit
@@ -330,7 +331,7 @@ namespace LiteDB
             var depth = this.AdmittedDepth();
             try
             {
-                lock (_useLock)
+                using (UninterruptedLock.Enter(_useLock))
                 {
                     // A disposed connection's final close does this cleanup itself.
                     if (Volatile.Read(ref _disposed) != 0)
@@ -407,7 +408,7 @@ namespace LiteDB
                 // An open BeginTrans of this thread cannot end while it waits; that connection's close checkpoints.
                 if (SharedTransactionOwnership.IsHeldByOther(_mutexName, this, Thread.CurrentThread)) return false;
                 if (waited.Elapsed >= DisposeCheckpointWait || !this.LogHasContent()) return false;
-                Thread.Sleep(10);
+                UninterruptedLock.Finish(() => Thread.Sleep(10));
             }
         }
 
@@ -419,10 +420,17 @@ namespace LiteDB
         /// </summary>
         private bool TryEnterForCleanup(out bool abandoned)
         {
-            try { return _owner.TryEnter(out abandoned, scoped: this.CanScope); }
+            abandoned = false;
+            var foundAbandoned = false;
+            try
+            {
+                // Neither waits nor holds anything when an interrupt ends it.
+                var entered = UninterruptedLock.Finish(() => _owner.TryEnter(out foundAbandoned, scoped: this.CanScope));
+                abandoned = foundAbandoned;
+                return entered;
+            }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is PlatformNotSupportedException)
             {
-                abandoned = false;
                 return false;
             }
         }

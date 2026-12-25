@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using System;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -18,7 +19,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal bool LastWritableToLeave(SharedMemoryReaders facade)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (!facade.Leaving) _leavingFacades++;
                 facade.Leaving = true;

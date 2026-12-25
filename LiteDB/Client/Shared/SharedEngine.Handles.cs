@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -165,7 +166,7 @@ namespace LiteDB
                 try
                 {
                     _shared._admission?.EnsureValid();
-                    lock (_shared._useLock)
+                    using (UninterruptedLock.Enter(_shared._useLock))
                     {
                         _shared.AdmitLocked();
                         if (!ReferenceEquals(_shared._pin, _pin) || !ReferenceEquals(_shared._engine, Context.Engine))

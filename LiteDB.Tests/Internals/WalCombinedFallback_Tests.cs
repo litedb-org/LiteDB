@@ -45,7 +45,7 @@ namespace LiteDB.Internals
             {
                 if (phase != "wal-confirmation-after-write") return;
                 var writer = (ChecksummedWalStream)state.Disk.WalWriterLock;
-                writer.RawStream.GetType().Should().NotBe(typeof(FileStream), "the engine must wrap caller files and encryption");
+                writer.RawStream.IsPlainFile().Should().BeFalse("the engine must wrap caller files and encryption");
                 var end = writer.Position / PAGE_SIZE * WalChecksum.FrameSize;
                 writer.RawStream.Length.Should().Be(end, "fallback writes the frame before compatibility padding");
                 (end % PAGE_SIZE).Should().NotBe(0, "the fixture must distinguish separate frame and padding writes");

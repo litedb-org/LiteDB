@@ -101,7 +101,7 @@ namespace LiteDB.Tests.Engine
             Gate(engine).ExclusiveWaitBegun = null;
 
             Assert.True(waited);
-            Assert.IsType<ThreadInterruptedException>(error);
+            Assert.Null(error); // "not now", and the thread has its interrupt back (D-39)
             handle.Commit();
             db.Checkpoint();
             Assert.Equal(2, db.GetCollection("a").Count());

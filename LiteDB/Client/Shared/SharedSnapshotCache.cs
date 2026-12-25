@@ -2,6 +2,7 @@
 using System;
 using System.Threading;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -32,7 +33,7 @@ namespace LiteDB.Client.Shared
         {
             try
             {
-                lock (Gate)
+                using (UninterruptedLock.Enter(Gate))
                 {
                     var snapshot = Snapshot;
                     if (snapshot == null) return;
@@ -62,7 +63,7 @@ namespace LiteDB.Client.Shared
         }
         public void Dispose()
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 Idle?.Dispose();
                 Idle = null;

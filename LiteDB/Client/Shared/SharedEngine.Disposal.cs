@@ -1,4 +1,5 @@
 using LiteDB.Client.Shared;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -12,7 +13,7 @@ namespace LiteDB
         // that orders holder teardown. Its existing native hold protects storage.
         private bool ReadRetained(IBsonDataReader reader, SharedMutexPin use, int generation) => this.Call(() =>
         {
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
                 if ((use != null && !ReferenceEquals(_pin, use)) ||
                     (use == null && generation != _owner.Generation))
@@ -32,7 +33,7 @@ namespace LiteDB
                 }
                 finally
                 {
-                    lock (_useLock)
+                    using (UninterruptedLock.Enter(_useLock))
                     {
                         _retainedReads--;
                         System.Threading.Monitor.PulseAll(_useLock);
@@ -50,7 +51,7 @@ namespace LiteDB
             {
                 this.AtOwnershipStage("before-connection-close");
                 using (this.OwnershipFrame(() => _owner.IsHeld))
-                lock (_useLock)
+                using (UninterruptedLock.Enter(_useLock))
                 {
                     var engine = _engine;
                     _engine = null;
