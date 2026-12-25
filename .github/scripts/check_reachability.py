@@ -44,7 +44,13 @@ API_TYPES = ("ILiteDatabase", "ILiteCollection", "ILiteQueryable", "ILiteQueryab
              "ILiteStorage", "ILiteRepository")
 TYPE = re.compile(r"\bpublic\s+(?:(?:static|sealed|abstract|partial|readonly)\s+)*"
                   r"(?P<kind>class|interface|struct|record|enum)\s+(?P<name>[A-Za-z_]\w*)")
-MEMBER = re.compile(r"(?P<name>[A-Za-z_]\w*|this)\s*(?:<[^;{()]*?>)?\s*[\[({]|(?P<field>[A-Za-z_]\w*)\s*[;=]")
+# A generic argument list holds no further identifier list (`ILiteCollection<T> GetCollection<T>(`
+# names GetCollection, not the return type) and nests one level (`Func<T, Task<int>>`).
+MEMBER = re.compile(r"(?P<name>[A-Za-z_]\w*|this)\s*(?:<[^;{()<>]*(?:<[^;{()<>]*>[^;{()<>]*)*>)?\s*[\[({]"
+                    r"|(?P<field>[A-Za-z_]\w*)\s*[;=]")
+# Attribute sections before a declaration and on its (type) parameters; an indexer's `this[` and an
+# array's `int[]` follow an identifier, never `<`, `,` or `(`.
+ATTRIBUTES = re.compile(r"(?:^|(?<=[<,(]))\s*(?:\[[^\[\]]*\]\s*)+")
 
 
 def code_markers(tree, report):
@@ -294,11 +300,14 @@ def _public_surface(tree, paths):
             body = re.sub(r"^\s*#.*$", "", text[start + 1:common.matching(text, start, "{", "}") - 1], flags=re.M)
             interface = match.group("kind") == "interface"
             for declaration in _top_level_declarations(body):
-                if not interface and not re.match(r"\s*(?:\[[^\]]*\]\s*)*public\b", declaration):
+                # An added or changed attribute changes the member it annotates (the signature keeps it),
+                # but it is not a member of its own: the name is read without attribute sections.
+                bare = ATTRIBUTES.sub(" ", declaration)
+                if not interface and not re.match(r"\s*public\b", bare):
                     continue
-                if re.search(r"\b(?:class|interface|struct|record|enum|delegate)\s", declaration.split("(")[0]):
+                if re.search(r"\b(?:class|interface|struct|record|enum|delegate)\s", bare.split("(")[0]):
                     continue
-                member = MEMBER.search(declaration.split("=>")[0])
+                member = MEMBER.search(bare.split("=>")[0])
                 if member:
                     name = member.group("name") or member.group("field")
                     name = "Item" if name == "this" else name

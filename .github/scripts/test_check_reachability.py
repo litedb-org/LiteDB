@@ -226,6 +226,23 @@ class ReachabilityTests(unittest.TestCase):
         self.assertIn("api:Handle.Commit", output)
         self.assertNotIn("api:Handle.Hidden", output)
 
+    def test_an_attribute_change_declares_the_member_it_annotates(self):
+        base = API_SOURCE.replace("bool BeginTrans();",
+                                  "bool BeginTrans();\n        ILiteCollection<T> GetCollection<T>(string name);\n"
+                                  "        ILiteStorage<TFileId> GetStorage<TFileId>(string files);\n"
+                                  "        BsonValue this[string key] { get; }")
+        source = base.replace("        ILiteCollection<T> GetCollection<T>",
+                              '        [RequiresUnreferencedCode(Aot.Mapping)]\n        [RequiresDynamicCode(Aot.Types)]\n'
+                              "        ILiteCollection<T> GetCollection<T>")
+        source = source.replace("GetStorage<TFileId>", "GetStorage<[DynamicallyAccessedMembers(Aot.Id)] TFileId>")
+        code, output = self.run_check({API: source}, base_extra={API: base})
+        self.assertEqual(code, 1)
+        self.assertIn("api:ILiteDatabase.GetCollection marker", output)
+        self.assertIn("api:ILiteDatabase.GetStorage marker", output)
+        for misread in ("RequiresUnreferencedCode", "RequiresDynamicCode", "DynamicallyAccessedMembers",
+                        "ILiteCollection", "ILiteStorage", "ILiteDatabase.Item"):
+            self.assertNotIn(misread + " marker", output)
+
     def test_no_markers_json_in_the_runs_fails(self):
         code, output = self.run_check({}, "--runs", tempfile.mkdtemp())
         self.assertEqual(code, 1)

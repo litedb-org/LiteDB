@@ -1,0 +1,44 @@
+<Directives>
+  <Application>
+    <!-- Storage tests inspect private transaction state through reflection. -->
+    <Assembly Name="LiteDB">
+      <Type Name="LiteDB.Engine.LiteEngine">
+        <Method Name="AutoTransaction"><GenericArgument Name="System.UInt32, System.Private.CoreLib" /></Method>
+      </Type>
+      <!-- SharedLingerFingerprint_Tests enumerates every compared settings enum with Enum.GetValues(Type). -->
+      <Type Name="LiteDB.MemoryProfile[]" Dynamic="Required All" />
+    </Assembly>
+    <!-- Assertion libraries close these value-type helpers through reflection.
+         Root their native instantiations without changing any test assertion. -->
+    <Assembly Name="FluentAssertions">
+      <Type Name="FluentAssertions.Equivalency.Steps.GenericEnumerableEquivalencyStep">
+        <Method Name="HandleImpl"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="HandleImpl"><GenericArgument Name="System.UInt32, System.Private.CoreLib" /></Method>
+        <Method Name="HandleImpl"><GenericArgument Name="System.Single, System.Private.CoreLib" /></Method>
+        <Method Name="HandleImpl"><GenericArgument Name="LiteDB.Engine.PageAddress, LiteDB" /></Method>
+      </Type>
+    </Assembly>
+    <Assembly Name="xunit.assert">
+      <Type Name="Xunit.Sdk.XunitException" Dynamic="Required All" />
+      <Type Name="Xunit.Sdk.AssertEqualityComparer`1[[System.Collections.Generic.KeyValuePair`2[[System.String, System.Private.CoreLib],[LiteDB.BsonValue, LiteDB]], System.Private.CoreLib]]" Dynamic="Required All" />
+      <Type Name="Xunit.Sdk.AssertEqualityComparerAdapter`1[[System.Collections.Generic.KeyValuePair`2[[System.String, System.Private.CoreLib],[LiteDB.BsonValue, LiteDB]], System.Private.CoreLib]]" Dynamic="Required All" />
+      <Type Name="Xunit.Sdk.CollectionTrackerExtensions">
+        <Method Name="AsTracker"><GenericArgument Name="System.Byte, System.Private.CoreLib" /></Method>
+        <Method Name="AsTracker"><GenericArgument Name="System.DateTime, System.Private.CoreLib" /></Method>
+        <Method Name="AsTracker"><GenericArgument Name="System.Int64, System.Private.CoreLib" /></Method>
+        <Method Name="AsTracker"><GenericArgument Name="System.Collections.Generic.KeyValuePair`2[System.String,System.Int32], System.Private.CoreLib" /></Method>
+        <Method Name="AsTracker"><GenericArgument Name="LiteDB.Tests.Issues.Issue1192DeclaredSchema_Tests+ByteEnum, LiteDB.Tests" /></Method>
+        <Method Name="AsTracker"><GenericArgument Name="LiteDB.Tests.Issues.Issue2376_Tests+ByteEnum, LiteDB.Tests" /></Method>
+      </Type>
+    </Assembly>
+    <!-- Expression trees with decimal operators (Issue2921_Tests theory data) resolve the operator methods by
+         reflection; .NET 10 Native AOT otherwise drops their metadata. -->
+    <!-- Fault injectors build the exception of a theory row with Activator.CreateInstance(type, message)
+         (SharedLingerIdleCheckpoint_Tests, SharedLingerSweep_Tests); Native AOT otherwise drops the constructors. -->
+    <Assembly Name="System.Private.CoreLib">
+      <Type Name="System.Decimal" Dynamic="Required All" />
+      <Type Name="System.IO.IOException" Dynamic="Required All" />
+      <Type Name="System.InvalidOperationException" Dynamic="Required All" />
+    </Assembly>
+  </Application>
+</Directives>

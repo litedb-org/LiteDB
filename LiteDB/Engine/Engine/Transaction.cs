@@ -128,15 +128,16 @@ namespace LiteDB.Engine
 
                 return result;
             }
-            catch (TransactionWaitRefusedException ex) when (!isNew && ReferenceEquals(ex.RequestOwner, transaction.Lease.LockOwner))
+            catch(Exception ex)
             {
                 // Snapshot lock admission refused before this statement could mutate.
                 // An escaping refusal from a nested callback belongs to another owner
-                // and follows the normal outer-statement rollback path below.
-                throw;
-            }
-            catch(Exception ex)
-            {
+                // and follows the normal outer-statement rollback path below. One handler,
+                // not a filtered catch that rethrows before this one: Native AOT (.NET 8)
+                // ran this handler as well after such a rethrow, failing the handle.
+                if (ex is TransactionWaitRefusedException refused && !isNew &&
+                    ReferenceEquals(refused.RequestOwner, transaction.Lease.LockOwner)) throw;
+
                 var context = TransactionContext.For(this);
                 if (context != null) context.Outcome = LiteTransactionState.Failed;
                 if (_state.Handle(ex) && transaction.State == TransactionState.Active)

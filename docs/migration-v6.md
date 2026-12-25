@@ -112,6 +112,28 @@ all facades close. Manual checkpoint/rebuild requires one facade, so close peer
 facades first. A fatal engine failure affects all attached facades: release them
 and reopen for recovery. See [host lifetime and maintenance](direct-process-host.md#settings-and-maintenance).
 
+On Linux and macOS a `.litedb-admission/` directory now appears beside the
+database after it is created, explicitly checkpointed or rebuilt, or opened in
+Shared mode. It holds one empty `path-<sha1>.lock` per distinct database path
+(the cross-process fence for creation and replacement, which also excludes
+Native AOT processes) and, on macOS, the admission lock files. LiteDB never
+deletes them: deleting a lock file while another process opens it would split
+the lock. Applications that create many short-lived databases in one
+directory (per-tenant files, test fixtures) accumulate one file per name; a
+non-recursive delete of such a directory must remove `.litedb-admission/` too,
+and the directory itself can be deleted once no process uses any database in
+it. It is created with the database directory's permissions (on Linux,
+including a POSIX access ACL; share a directory through a default ACL, which
+the kernel inherits); an account that shares the directory needs write access
+to `.litedb-admission/` as well, for example when an older build created it
+with a narrower umask. On Linux a process that cannot write the database
+directory keeps working with an existing database (including an explicit
+checkpoint) without creating `.litedb-admission/`. On macOS a writable open
+takes its admission lock file there, so the directory must exist or be
+creatable: create `.litedb-admission/` once with the database directory's
+permissions, or grant write access to the directory. See
+[Direct process host](direct-process-host.md).
+
 ## Shared coordination, platforms and fallback
 
 File-backed Shared connections default to ABI-2 coordination in

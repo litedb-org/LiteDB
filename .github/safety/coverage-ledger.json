@@ -1944,6 +1944,16 @@
       "disposition": "strengthened",
       "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
       "reason": "Windows engine-shared (x64 .NET 10, run 50546314481) and query (x86 .NET 8, run 50529438872) aborted at the 300-second session limit with no failed case. Split engine-shared into engine-shared-writer, engine-shared-teardown and a complement, and query into query-vector-stress, query-vector, query-range and a complement, each the old filter AND (NOT) class or method prefixes, so together they select exactly the old sets. Regrouped TRX timings from 108 Windows legs put every new session at or below 101.9 s (old maxima 251.9 / 254.4 s; docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier and per-leg evidence manifest account for every partition."
+    },
+    {
+      "id": "aot-parity-jobs-added",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "No existing CI job, test selection or timeout changes; the Native AOT jobs only add coverage. Every AOT parity leg (Linux x64/arm64/musl, Windows, macOS; net8.0 and net10.0) runs the whole LiteDB.Tests suite under the JIT and as Native AOT across its shards (three on Windows, two elsewhere), and fails on any test that passes under the JIT and fails as Native AOT unless it is a listed known difference or a failure that observed the exact Unix Shared/coordinated rejection.",
+      "reason": "#3184 (Native AOT, from #2907/#2766) adds the Native AOT smoke job (timeout-minutes: 30) and the aot-parity and aot-parity-alpine matrices (timeout-minutes: 45 each). Run 50623152566 ran the whole suite under the JIT and then as Native AOT in one job; the JIT run alone took 1872 s on windows-latest and 1837 s on macos-latest, and the Windows legs were cancelled at 45 minutes. Instead of raising the timeout, each leg is split into two shards of whole test classes (AOT_TEST_SHARD=1/2 and 2/2), and the JIT build runs only the tests that failed as Native AOT (it lists every discovered test, which the Native AOT run must match); every test still runs as Native AOT. The feature-parity step runs once per leg, in shard 1. Run 50649507565 took up to 34.2 min of 45 for a Windows shard (Windows runs every Shared test as Native AOT), so Windows uses three shards (AOT_TEST_SHARD=1/3..3/3) instead of a longer timeout."
     }
   ]
 }

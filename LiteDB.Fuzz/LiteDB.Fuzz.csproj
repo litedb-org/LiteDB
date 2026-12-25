@@ -12,6 +12,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\LiteDB\LiteDB.csproj" AdditionalProperties="TestingEnabled=true" />
+    <!-- The mapper target compares a [BsonSourceGenerated] entity with runtime mapping. -->
+    <ProjectReference Include="..\LiteDB.SourceGenerator\LiteDB.SourceGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <Compile Include="..\LiteDB.Tests\Mapper\StableRandom.cs" Link="StableRandom.cs" />
     <Compile Include="..\LiteDB.Tests\Safety\*.cs" Link="Safety\%(Filename)%(Extension)" />
     <Compile Include="..\LiteDB.Tests\Utils\DatabaseEngine.cs" Link="Safety\DatabaseEngine.cs" />

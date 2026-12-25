@@ -8,6 +8,10 @@ namespace LiteDB.Client.Shared
     internal static class DatabaseUnixNative
     {
         internal delegate int MakeDirectoryCall(string path, int mode);
+        internal delegate int ChangeModeCall(SafeFileHandle handle, int mode);
+        // Linux fgetxattr/fsetxattr; Darwin's take extra position and option arguments and are not bound.
+        internal delegate IntPtr GetAttributeCall(SafeFileHandle handle, string name, byte[] value, UIntPtr size);
+        internal delegate int SetAttributeCall(SafeFileHandle handle, string name, byte[] value, UIntPtr size, int flags);
         internal delegate int OpenCall(string path, int flags, int mode);
         internal delegate int MountIdentityCall(int directory, string path, int flags, uint mask, out DatabaseMountIdentity.Statx data);
         internal delegate int StatCall(SafeFileHandle handle, byte[] data);
@@ -25,6 +29,9 @@ namespace LiteDB.Client.Shared
         {
             internal OpenCall Open;
             internal MakeDirectoryCall MakeDirectory;
+            internal ChangeModeCall ChangeMode;
+            internal GetAttributeCall GetAttribute;
+            internal SetAttributeCall SetAttribute;
             internal Func<uint> EffectiveUser;
             internal StatCall Stat, FileSystemStat;
             internal MountIdentityCall MountIdentity;
@@ -65,7 +72,8 @@ namespace LiteDB.Client.Shared
                 case "libc":
                     binding = new Binding
                     {
-                        Open = DatabaseUnixBindings.Generic.Open, MakeDirectory = DatabaseUnixBindings.Generic.MakeDirectory,
+                        Open = DatabaseUnixBindings.Generic.Open, MakeDirectory = DatabaseUnixBindings.Generic.MakeDirectory, ChangeMode = DatabaseUnixBindings.Generic.ChangeMode,
+                        GetAttribute = DatabaseUnixBindings.Generic.GetAttribute, SetAttribute = DatabaseUnixBindings.Generic.SetAttribute,
                         EffectiveUser = DatabaseUnixBindings.Generic.EffectiveUser, Stat = DatabaseUnixBindings.Generic.Stat,
                         FileSystemStat = DatabaseUnixBindings.Generic.FileSystemStat,
                         MountIdentity = DatabaseUnixBindings.Generic.MountIdentity,
@@ -81,7 +89,8 @@ namespace LiteDB.Client.Shared
                 case "libc.so.6":
                     binding = new Binding
                     {
-                        Open = DatabaseUnixBindings.Glibc.Open, MakeDirectory = DatabaseUnixBindings.Glibc.MakeDirectory,
+                        Open = DatabaseUnixBindings.Glibc.Open, MakeDirectory = DatabaseUnixBindings.Glibc.MakeDirectory, ChangeMode = DatabaseUnixBindings.Glibc.ChangeMode,
+                        GetAttribute = DatabaseUnixBindings.Glibc.GetAttribute, SetAttribute = DatabaseUnixBindings.Glibc.SetAttribute,
                         EffectiveUser = DatabaseUnixBindings.Glibc.EffectiveUser, Stat = DatabaseUnixBindings.Glibc.Stat,
                         FileSystemStat = DatabaseUnixBindings.Glibc.FileSystemStat,
                         MountIdentity = DatabaseUnixBindings.Glibc.MountIdentity,
@@ -93,7 +102,7 @@ namespace LiteDB.Client.Shared
                 case "/usr/lib/libSystem.B.dylib":
                     binding = new Binding
                     {
-                        Open = DatabaseUnixBindings.System.Open, MakeDirectory = DatabaseUnixBindings.System.MakeDirectory,
+                        Open = DatabaseUnixBindings.System.Open, MakeDirectory = DatabaseUnixBindings.System.MakeDirectory, ChangeMode = DatabaseUnixBindings.System.ChangeMode,
                         EffectiveUser = DatabaseUnixBindings.System.EffectiveUser, Stat = DatabaseUnixBindings.System.Stat,
                         FileSystemStat = DatabaseUnixBindings.System.FileSystemStat,
                         RealPath = DatabaseUnixBindings.System.RealPath, ReadLink = DatabaseUnixBindings.System.ReadLink,
@@ -107,7 +116,8 @@ namespace LiteDB.Client.Shared
                 case "libc.musl-x86_64.so.1":
                     binding = new Binding
                     {
-                        Open = DatabaseUnixBindings.MuslX64.Open, MakeDirectory = DatabaseUnixBindings.MuslX64.MakeDirectory,
+                        Open = DatabaseUnixBindings.MuslX64.Open, MakeDirectory = DatabaseUnixBindings.MuslX64.MakeDirectory, ChangeMode = DatabaseUnixBindings.MuslX64.ChangeMode,
+                        GetAttribute = DatabaseUnixBindings.MuslX64.GetAttribute, SetAttribute = DatabaseUnixBindings.MuslX64.SetAttribute,
                         EffectiveUser = DatabaseUnixBindings.MuslX64.EffectiveUser, Stat = DatabaseUnixBindings.MuslX64.Stat,
                         FileSystemStat = DatabaseUnixBindings.MuslX64.FileSystemStat,
                         MountIdentity = DatabaseUnixBindings.MuslX64.MountIdentity,
@@ -119,7 +129,8 @@ namespace LiteDB.Client.Shared
                 case "libc.musl-aarch64.so.1":
                     binding = new Binding
                     {
-                        Open = DatabaseUnixBindings.MuslArm64.Open, MakeDirectory = DatabaseUnixBindings.MuslArm64.MakeDirectory,
+                        Open = DatabaseUnixBindings.MuslArm64.Open, MakeDirectory = DatabaseUnixBindings.MuslArm64.MakeDirectory, ChangeMode = DatabaseUnixBindings.MuslArm64.ChangeMode,
+                        GetAttribute = DatabaseUnixBindings.MuslArm64.GetAttribute, SetAttribute = DatabaseUnixBindings.MuslArm64.SetAttribute,
                         EffectiveUser = DatabaseUnixBindings.MuslArm64.EffectiveUser, Stat = DatabaseUnixBindings.MuslArm64.Stat,
                         FileSystemStat = DatabaseUnixBindings.MuslArm64.FileSystemStat,
                         MountIdentity = DatabaseUnixBindings.MuslArm64.MountIdentity,
@@ -136,6 +147,8 @@ namespace LiteDB.Client.Shared
         private static void ConfigureDarwin(Binding binding, StatCall statX64, StatCall fileSystemStatX64,
             ArmOpenCall openArm64, DarwinLockCall lockX64, ArmLockCall lockArm64)
         {
+            binding.GetAttribute = null; // POSIX ACL extended attributes are Linux only
+            binding.SetAttribute = null;
             if (RuntimeInformation.ProcessArchitecture == Architecture.X64)
             {
                 binding.Stat = statX64;

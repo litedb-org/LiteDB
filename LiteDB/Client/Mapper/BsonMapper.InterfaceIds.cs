@@ -38,6 +38,10 @@ namespace LiteDB
                 candidate.ReflectedMember.DeclaringType.IsAssignableFrom(other.ReflectedMember.DeclaringType))).ToArray();
         }
 
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070",
+            Justification = AotCompatibility.RuntimeModelMapping)]
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2072",
+            Justification = AotCompatibility.RuntimeModelMapping)]
         private static bool MatchesDeclaredMember(Type implementation, MemberMapper candidate, MemberMapper declared)
         {
             if (!declared.DataType.IsAssignableFrom(candidate.DataType)) return false;
@@ -52,8 +56,7 @@ namespace LiteDB
                 foreach (var contract in applicable)
                 {
                     var mapping = implementation.GetInterfaceMap(contract);
-                    var index = Array.FindIndex(mapping.InterfaceMethods, method =>
-                        method.Module == accessor.Module && method.MetadataToken == accessor.MetadataToken);
+                    var index = Array.FindIndex(mapping.InterfaceMethods, method => SameDefinition(method, accessor));
                     if (index >= 0 && (mapping.TargetMethods[index] == concrete.GetMethod || mapping.TargetMethods[index] == concrete.SetMethod))
                         return true;
                 }
@@ -73,10 +76,20 @@ namespace LiteDB
         private static bool IsSameMember(MemberInfo left, MemberInfo right)
         {
             if (left == null || right == null) return left == right;
-            return left.DeclaringType == right.DeclaringType && left.Module == right.Module &&
-                left.MetadataToken == right.MetadataToken;
+            return left.DeclaringType == right.DeclaringType && SameDefinition(left, right);
         }
 
+        // Native AOT has no metadata tokens (MetadataToken throws); HasSameMetadataDefinitionAs is the
+        // runtime-neutral form of the same module-and-token comparison.
+        private static bool SameDefinition(MemberInfo left, MemberInfo right) =>
+#if NET8_0_OR_GREATER
+            left.HasSameMetadataDefinitionAs(right);
+#else
+            left.Module == right.Module && left.MetadataToken == right.MetadataToken;
+#endif
+
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070",
+            Justification = AotCompatibility.RuntimeModelMapping)]
         private static bool HasCustomIdSelection(Type type)
         {
             for (; type != typeof(BsonMapper); type = type.BaseType)
@@ -90,6 +103,8 @@ namespace LiteDB
             return false;
         }
 
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075",
+            Justification = AotCompatibility.RuntimeModelMapping)]
         private static MethodInfo GetVirtualDefinition(MethodInfo accessor)
         {
             // Covariant returns use a new CLR slot with an explicit override marker.

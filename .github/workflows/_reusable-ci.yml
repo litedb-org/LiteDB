@@ -18,6 +18,9 @@ on:
             { "display": ".NET 10", "runtimeMajor": 10, "sdk": "10.0.x",          "framework": "net10.0", "includePrerelease": false, "msbuildProps": "" }
           ]
 
+permissions:
+  contents: read
+
 jobs:
   # docs/rules/safety-evidence.md: coverage may change, but never silently. Runs
   # beside the build so a missing disposition does not delay the test legs.
@@ -119,6 +122,9 @@ jobs:
           python -m unittest discover -s .github/scripts -p 'test_*.py'
           python scripts/check-csharp-size.py --base "${BASE_SHA:-HEAD^}"
 
+      - name: Check Native AOT retry failure handling
+        run: python3 scripts/test-aot-test-suite-gate.py
+
       - name: Restore
         run: dotnet restore LiteDB.sln /p:TestingEnabled=true
 
@@ -175,6 +181,17 @@ jobs:
           /p:LiteDBPreDev=true
           --filter FullyQualifiedName~PreDevRelease_Tests
 
+      - name: Dry-run release package versions without publishing
+        run: |
+          dotnet tool restore
+          VERSION_JSON=$(dotnet tool run dotnet-gitversion /output json)
+          PACKAGE_VERSION=$(echo "$VERSION_JSON" | jq -er '.SemVer')
+          ASSEMBLY_VERSION=$(echo "$VERSION_JSON" | jq -er '.AssemblySemVer')
+          dotnet pack LiteDB/LiteDB.csproj --configuration Release -o artifacts/release-package-validation -p:TestingEnabled=false -p:UseFullSemVerForNuGet=false -p:PackageVersion="$PACKAGE_VERSION"
+          dotnet pack LiteDB.SourceGenerator/LiteDB.SourceGenerator.csproj --configuration Release -o artifacts/release-package-validation -p:UseFullSemVerForNuGet=false -p:PackageVersion="$PACKAGE_VERSION"
+          ./scripts/validate-source-generator-package-archive.sh artifacts/release-package-validation "$PACKAGE_VERSION"
+          pwsh -NoProfile -File scripts/validate-package-assembly-versions.ps1 -PackageDirectory artifacts/release-package-validation -PackageVersion "$PACKAGE_VERSION" -AssemblyVersion "$ASSEMBLY_VERSION"
+
   test-linux:
     name: Test (Linux ${{ matrix.item.display }})
     runs-on: ubuntu-latest
@@ -229,6 +246,153 @@ jobs:
             LiteDB.Tests/TestResults/**/*.dmp
             LiteDB.Tests/TestResults/**/vstest-diag-*.log
           if-no-files-found: warn
+
+  aot-smoke-linux:
+    name: Native AOT smoke (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install Native AOT prerequisites
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev libicu-dev
+
+      - name: Run managed AOT mapping and generator tests
+        run: >-
+          dotnet test LiteDB.AotTests/LiteDB.AotTests.csproj
+          --configuration Release
+          --settings tests.runsettings
+
+      - name: Validate packaged source-generator consumer
+        run: ./scripts/validate-source-generator-package-consumer.sh
+
+      - name: Compare regular, trimmed, and Native AOT feature coverage
+        run: ./scripts/validate-aot-feature-parity.sh
+
+  # The Linux job above covers net8.0 on linux-x64. Native AOT links against platform libraries and LiteDB has
+  # platform-specific code (shared-mode mutexes, file locking, crypto back ends), so the same gate also has to
+  # pass on the other operating systems and on every runtime LiteDB targets.
+  # The whole test suite as Native AOT (plus a JIT rerun of its failures) no longer fits one 45-minute job, so
+  # each leg is split into shards of whole test classes (AOT_TEST_SHARD); together they run every test once.
+  # Windows runs every Shared test as Native AOT (Unix refuses them up front) and needs three shards to keep
+  # headroom; the other systems use two.
+  aot-parity:
+    name: Native AOT parity (${{ matrix.os }}, ${{ matrix.tfm }}, shard ${{ matrix.shard }}/${{ matrix.os == 'windows-latest' && 3 || 2 }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        tfm: [net8.0, net10.0]
+        shard: [1, 2, 3]
+        exclude:
+          - os: ubuntu-latest
+            tfm: net8.0
+          - os: ubuntu-latest
+            shard: 3
+          - os: ubuntu-24.04-arm
+            shard: 3
+          - os: macos-latest
+            shard: 3
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Install Native AOT prerequisites
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev libicu-dev
+
+      - name: Compare regular, trimmed, and Native AOT feature coverage
+        if: matrix.shard == 1
+        shell: bash
+        env:
+          TARGET_FRAMEWORK: ${{ matrix.tfm }}
+        run: ./scripts/validate-aot-feature-parity.sh
+
+      - name: Run the LiteDB test suite as a Native AOT binary
+        shell: bash
+        env:
+          TARGET_FRAMEWORK: ${{ matrix.tfm }}
+          AOT_TEST_SHARD: ${{ matrix.shard }}/${{ matrix.os == 'windows-latest' && 3 || 2 }}
+        run: ./scripts/validate-aot-test-suite.sh
+
+      - name: Upload the test-suite outcomes
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aot-test-suite-${{ matrix.os }}-${{ matrix.tfm }}-shard-${{ matrix.shard }}
+          path: |
+            artifacts/aot-test-suite/*/*.tsv
+            artifacts/aot-test-suite/*/*.log
+            artifacts/aot-test-suite/*/*.names
+
+  # musl is a separate runtime identifier with its own native toolchain and libc, and Alpine is the usual base
+  # image for small Native AOT containers.
+  aot-parity-alpine:
+    name: Native AOT parity (alpine, ${{ matrix.tfm }}, shard ${{ matrix.shard }}/2)
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/dotnet/sdk:10.0-alpine
+    timeout-minutes: 45
+
+    strategy:
+      fail-fast: false
+      matrix:
+        tfm: [net8.0, net10.0]
+        shard: [1, 2]
+
+    steps:
+      - name: Install Native AOT prerequisites
+        run: apk add --no-cache bash clang build-base zlib-dev icu-libs icu-data-full
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compare regular, trimmed, and Native AOT feature coverage
+        if: matrix.shard == 1
+        shell: bash
+        env:
+          TARGET_FRAMEWORK: ${{ matrix.tfm }}
+        run: ./scripts/validate-aot-feature-parity.sh
+
+      - name: Run the LiteDB test suite as a Native AOT binary
+        shell: bash
+        env:
+          TARGET_FRAMEWORK: ${{ matrix.tfm }}
+          AOT_TEST_SHARD: ${{ matrix.shard }}/2
+        run: ./scripts/validate-aot-test-suite.sh
+
+      - name: Upload the test-suite outcomes
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aot-test-suite-alpine-${{ matrix.tfm }}-shard-${{ matrix.shard }}
+          path: |
+            artifacts/aot-test-suite/*/*.tsv
+            artifacts/aot-test-suite/*/*.log
+            artifacts/aot-test-suite/*/*.names
 
   build-macos:
     if: inputs.tier == 'full'

@@ -92,6 +92,20 @@ public partial class BsonMapper
         }
     }
 
+    /// <summary>
+    /// True when id or ignore attributes beyond the built-in LiteDB attributes are registered.
+    /// Source-generated maps only know the built-in attributes, so generated execution rejects
+    /// a mapper that would select ids or ignored members differently.
+    /// </summary>
+    internal bool HasAttributeMappingRegistrations()
+    {
+        var mappings = this.GetAttributeMappings();
+        return mappings.IdTypes.Length != 0 ||
+            mappings.IgnoreTypes.Length != 0 ||
+            mappings.IdNames.Length != 0 ||
+            mappings.IgnoreNames.Length != 0;
+    }
+
     private void RegisterAttribute<T>(ref T[] attributes, T attribute)
     {
         lock (_attributeMappingsLock)

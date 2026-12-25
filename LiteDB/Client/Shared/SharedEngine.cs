@@ -43,6 +43,7 @@ namespace LiteDB
 
         public SharedEngine(EngineSettings settings)
         {
+            SharedMutexFactory.EnsureSupported();
             if (settings.CheckpointSyncs == 1) throw EngineSettings.SharedCheckpointSyncsRefused();
             _settings = settings.Clone();
             _settings.TransactionOwner = new TransactionOwnerToken();
@@ -136,8 +137,7 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// Open database in safe mode. Returns the pin the operation runs under, or
-        /// null when the operation owns a recursion of the named mutex instead.
+        /// Returns the operation's pin, or null for recursive mutex ownership.
         /// Open for an operation. A <paramref name="scoped"/> caller closes on the same thread
         /// before it returns; its ownership then takes the OS mutex directly on this thread.
         /// </summary>

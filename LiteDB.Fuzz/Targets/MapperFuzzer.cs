@@ -3,7 +3,7 @@ namespace LiteDB.Fuzz.Targets;
 internal sealed class MapperFuzzer : IFuzzTarget
 {
     public string Name => "mapper";
-    public string Description => "Object/BSON round trips for nullable, enum, collection, constructor, inheritance, and cyclic shapes.";
+    public string Description => "Object/BSON round trips for nullable, enum, collection, constructor, inheritance, and cyclic shapes, and source-generated against runtime mapping.";
 
     public Task RunAsync(FuzzContext context)
     {
@@ -44,6 +44,7 @@ internal sealed class MapperFuzzer : IFuzzTarget
             }
             if (context.Steps % 7 == 0) VerifyAttributedAndCustomMapping(context, mapper);
             if (context.Steps % 11 == 0) VerifyUserFailureIsolation(context, mapper, expected);
+            if (context.Steps % 5 == 1) GeneratedMappingCheck.Verify(context, mapper.EnumAsInteger);
             context.Trace("mapper", new { expected.Id, mapper.EnumAsInteger, hasChild = expected.Child != null });
         }
         context.Metrics["cycleFailures"] = cycleFailures;

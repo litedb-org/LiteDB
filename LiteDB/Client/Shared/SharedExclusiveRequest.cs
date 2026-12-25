@@ -86,6 +86,15 @@ namespace LiteDB.Client.Shared
             try { return attempt(false); }
             catch (Exception error) when (NativeAdmission.IsRefusedByAnotherProcess(error)) { refusal = ExceptionDispatchInfo.Capture(error); }
             if (!SharedMemoryAuthority.IsPlatformQualified) refusal.Throw();
+            // Under Native AOT on Unix this process cannot take a Shared peer's bootstrap mutex (named mutexes
+            // are process-local there), so it cannot map the peer's coordination file safely (design 7.3) to
+            // ask a lingering peer to leave. The refusal stands, as before linger.
+            if (!SharedMutexFactory.IsSupported)
+            {
+                Outcome("unsupported");
+                throw Annotate(refusal.SourceException, "Under Native AOT on Unix a process that only lingers on this database " +
+                    "in Shared mode is not asked to leave; retry once it closes (after its linger time).");
+            }
             Stage("refused");
             var clock = Stopwatch.StartNew();
             using (var view = SharedRequesterView.TryOpen(settings, clock))

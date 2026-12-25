@@ -25,6 +25,8 @@ namespace LiteDB.Client.Shared
         /// <param name="processId">The process that holds the oldest snapshot, or 0 if it could not be told.</param>
         [Event(WalHeldByReaderId, Level = EventLevel.Warning,
             Message = "WAL of {0} is {1} bytes (checkpoint is due at {2}): a reader of process {4} has held its snapshot for at least {3} ms")]
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
+            Justification = "The payload is a string and primitive values; EventSource serializes no object graph for them.")]
         public unsafe void WalHeldByReader(string fileName, long walBytes, long checkpointBytes, long heldMilliseconds, int processId)
         {
             if (!this.IsEnabled()) return;
