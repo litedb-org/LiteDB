@@ -22,7 +22,14 @@ namespace LiteDB.Client.Shared
             // Why an unlocked entry holds no native admission ($database.nativeAdmissionOff).
             internal string OffReason;
             internal bool Shared, OneFile;
+            // The strength of a Direct admission: true holds the locks of a read-only opener, which coexists with
+            // other read-only processes (D-24), false the exclusive ones of a writer. The entry keeps it when a
+            // rebuild moves the locks to another file. Always false for Shared and unlocked entries.
+            internal bool ReadOnly;
             internal volatile bool Faulted;
+            // The lock a failed replacement took on the new file, which may be the one at the path: held as long as
+            // the entry, and given back with it, so the database can be opened again once this process closed it.
+            internal DatabaseFileLock Stranded;
             internal int References;
             internal readonly SharedLocalTransactionOwner HandleAdmissions = new SharedLocalTransactionOwner();
             // The one-file coordination identity this process's authorities hold bound on File.
@@ -41,6 +48,31 @@ namespace LiteDB.Client.Shared
         internal bool Unlocked => _entry.File == null;
 
         internal string OffReason => _entry.OffReason;
+
+        /// <summary>
+        /// A Direct open that found this process's entry in the other strength (read-only or writable): it names the
+        /// entry, so the opener can look up its host, and holds no reference. A reference would let a writer run on
+        /// the shared lock of a read-only host that closes meanwhile, next to writers of other processes, and it
+        /// would keep that entry alive, so the opener could never take a lock of its own strength.
+        /// </summary>
+        private static NativeAdmission NamedOnly(Entry entry)
+        {
+            var named = new NativeAdmission(null) { _named = entry };
+            GC.SuppressFinalize(named);
+            return named;
+        }
+
+        private Entry _named;
+
+        /// <summary>
+        /// Whether a Direct host with this read-only setting may run on this admission: it holds a reference, no
+        /// failed replacement left the entry without its locks, and the entry's locks have the opener's strength.
+        /// </summary>
+        internal bool Admits(bool readOnly)
+        {
+            var entry = _entry;
+            return entry != null && !entry.Faulted && !entry.Shared && (entry.File == null || entry.ReadOnly == readOnly);
+        }
 
         // A native entry is keyed by the file's identity, also on Linux and Windows FAT/exFAT: the entry's descriptor
         // pins the inode (and its number) while it is registered. A rename can change a Linux vfat file ID, so a

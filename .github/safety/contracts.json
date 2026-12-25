@@ -31,6 +31,11 @@
         "LiteDB/Client/Storage/**"
       ],
       "evidence": [
+        {
+          "test": "LiteDB.Tests/Engine/DirectHostAdmissionStrength_Tests.cs#Two_processes_that_switch_from_reading_to_writing_never_both_write",
+          "model": "exception",
+          "proves": "Two real processes each close their last read-only database while another thread opens the file for writing: only one becomes a writer, and every commit it acknowledged is there after a cold reopen (plain/encrypted)."
+        },
         {"test": "LiteDB.Tests/Engine/TransactionHandleDispatchCompleteness_Tests.cs#Every_classified_entry_refuses_raw_handle_callback_reentry", "model": "exception", "proves": "Each guarded engine call made from the input sequence of a handle's own insert is refused with InvalidOperationException, so none of them can commit or end the transaction: the handle still rolls back and the in-memory collection stays empty."},
         {"test": "LiteDB.Tests/Engine/TransactionHandleDispatchCompleteness_Tests.cs#Every_classified_entry_refuses_raw_read_transform_reentry", "model": "exception", "proves": "Each guarded engine call made from a ReadTransform while a handle reads is refused with InvalidOperationException; the handle stays active and commits, and two reopens show its row and the indexed rows it read, but not the row of a rolled-back handle."},
         {"test": "LiteDB.Tests/Internals/TransactionHandleReuseProcess_Tests.cs#Mapped_Another_process_writes_within_its_bound_and_reused_handles_never_read_stale_state", "proves": "One-file Shared: three times, another process rewrites every row, replaces the index and checkpoints between two handles of this one (plain and encrypted); each new handle runs on a new core and sees exactly that state through the new index, and two reopens show it with every handle's commit."},

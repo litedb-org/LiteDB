@@ -2923,6 +2923,7 @@
     }
   ],
   "observers": {
+    "BeforeHostRegistry": "Pauses a Direct open between its native admission and the host registry; DirectHostAdmissionStrength_Tests forces the last close, or a failed replacement, of the host it found and checks from other processes that the new host holds an admission of its own strength.",
     "BeforeHostConstruction": "Pauses a reserved Direct cold open outside the registry; DirectProcessHostLifecycle_Tests.Cold_open_releases_registry_and_wakes_same_file_waiters_after_success_or_failure proves unrelated progress and same-file cleanup on success/failure.",
     "BeforeHostWait": "Observes a same-file opener queued behind cold construction; the lifecycle cold-open test proves wakeup after success or failure with file-backed sentinel preservation.",
     "BeforeWait": "CollectionLock waiter observer, compiled only in DEBUG/TESTING; OwnershipLease_Tests.Collection_waiter_advances_only_after_final_owner_release forces a contended lock before exact-owner release.",

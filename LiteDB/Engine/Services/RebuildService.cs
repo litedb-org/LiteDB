@@ -104,6 +104,8 @@ namespace LiteDB.Engine
                 {
                     Filename = tempFilename,
                     RebuildCandidate = true,
+                    // The candidate is on the database's storage and takes its admission route, also the opt-in (D-23).
+                    Admission = _settings.Admission,
                     CompactStorage = compactStorage,
                     Collation = options.Collation ?? currentCollation,
                     Password = options.ResolvePassword(_settings.Password),

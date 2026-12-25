@@ -2225,6 +2225,16 @@
       "reason": "Owner decisions D-23 and D-27 (2026-12-21): network and virtual storage is refused unless opted in, native admission covers every local file system, and 32-bit ARM Linux gets native admission. The forced-classification sessions keep the opt-in path from rotting; the real mounts are the only evidence that classification and the enforcement probe match what the kernel reports, and the arm32v7 containers the only evidence that the 32-bit lock and stat layouts are right. storage-admission and storage-matrix have timeout-minutes: 30, storage-linux-arm32 40 (QEMU); each session stays within the unchanged 300 s limit."
     },
     {
+      "id": "v6-direct-container-accounts",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "No existing CI job, step, test selection or timeout changes. The Linux item of the storage-matrix job gets one step more: direct-container-accounts.sh runs the harness mode direct-host-container-account in the official .NET 8 runtime image as a numeric user, as www-data and as app on a read-only root file system. Direct must create, checkpoint, rebuild and reopen a database there, and Shared must refuse with the message that names XDG_RUNTIME_DIR; an account that can open Shared fails the step.",
+      "reason": "Finding H2 of the review of litedb-org/LiteDB#3131: current .NET versions cannot create a named mutex for an account without a usable home directory, and the Direct path fence used one. Only a container with such an account and a serviced runtime shows the real failure; DirectWithoutNamedMutex_Tests simulate it everywhere else."
+    },
+    {
       "id": "v6-storage-arm32-abi-less-and-cross-arch",
       "kind": "ci-test-config-changed",
       "subjects": [

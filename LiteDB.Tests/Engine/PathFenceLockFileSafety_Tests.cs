@@ -18,7 +18,7 @@ namespace LiteDB.Tests.Engine
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) Skip = "Unix permission bits; Windows has no path lock file";
             else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
                 Skip = "Darwin's identity admission lock of a writable open needs .litedb-admission, so it is not created " +
-                    "in a directory this process cannot write (docs/migration-v6.md); only the Linux path fence falls back to its mutex";
+                    "in a directory this process cannot write (docs/migration-v6.md); only the Linux path fence works without its lock file";
         }
     }
 
@@ -156,7 +156,7 @@ namespace LiteDB.Tests.Engine
             var finished = ((IAsyncResult)create).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(30));
             if (!finished) using (new FileStream(this.LockFilename, FileMode.Open, FileAccess.Write)) { } // release the blocked open
 
-            finished.Should().BeTrue("a FIFO's open must not wait for a writer while the path mutex is held");
+            finished.Should().BeTrue("a FIFO's open must not wait for a writer while the path fence is held");
             create.Exception.Should().NotBeNull();
             create.Exception.InnerException.Should().BeOfType<IOException>()
                 .Which.Message.Should().Contain("The lock file must be a regular file");

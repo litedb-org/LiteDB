@@ -37,6 +37,10 @@ namespace LiteDB.Client.Direct
 
         private DirectProcessHost(EngineSettings settings, NativeAdmission admission)
         {
+            // The rule that keeps writers of two processes apart: a host runs only on an admission of its own
+            // strength, confirmed under the registry gate (Attach). Checked again where the storage is opened.
+            if (!admission.Admits(settings.ReadOnly))
+                throw new IOException("Database admission refused: the open holds no admission of its own strength; retry opening.");
             Settings = settings;
             Settings.ReadTransform = DirectReadTransform.Wrap(settings.ReadTransform);
             _admission = admission;
@@ -80,10 +84,10 @@ namespace LiteDB.Client.Direct
             {
                 NativeAdmission.Normalize(settings);
 #if NET8_0_OR_GREATER
-                // Wait for this process's idle Shared close before any gate or path mutex.
+                // Wait for this process's idle Shared close before any gate or path fence.
                 Shared.SharedParticipantRegistry.ReleaseIdleBeforeExclusive(settings);
 #endif
-                // Existing files are fenced by native admission. Only creation needs the path mutex,
+                // Existing files are fenced by native admission. Only creation needs the path fence,
                 // acquired BEFORE local gates (replacement uses that order). Refused storage creates nothing.
                 if (!File.Exists(settings.Filename))
                 {
@@ -96,20 +100,22 @@ namespace LiteDB.Client.Direct
 
         private static DirectProcessHost Attach(EngineSettings settings, string platform, bool create)
         {
-            // The first admission is taken before the registry gate: when another process refuses it and
-            // only lingers on the database (Shared linger), the exclusive request waits for it to leave,
-            // bounded, and must not hold the process-wide host registry while it does.
-            NativeAdmission first = OpenAdmission(settings, create, platform);
             while (true)
             {
                 DirectProcessHost waiting = null;
-                NativeAdmission admission = null;
                 NativeAdmission.Entry openingKey = null;
+                var stale = false;
+                // The admission is taken before the registry gate: when another process refuses it and
+                // only lingers on the database (Shared linger), the exclusive request waits for it to leave,
+                // bounded, and must not hold the process-wide host registry while it does. So it can be the
+                // admission of a host that closes, or fails, before this open gets the gate: under the gate it
+                // only finds that host, and a new host needs it confirmed (Admits).
+                var admission = OpenAdmission(settings, create, platform);
+#if DEBUG || TESTING
+                BeforeHostRegistry?.Invoke(settings.Filename);
+#endif
                 lock (Gate)
                 {
-                    admission = first ?? (platform != null ? NativeAdmission.OpenPlatformUnlocked(settings, platform)
-                        : NativeAdmission.Open(settings, shared: false, normalized: true, create: create, allowUnqualified: true));
-                    first = null;
                     try
                     {
                         if (Hosts.TryGetValue(admission.RegistryKey, out var host))
@@ -127,6 +133,7 @@ namespace LiteDB.Client.Direct
                                     Utils.Reachability.Sometimes("refusal:direct-attach-during-maintenance");
                                     throw new InvalidOperationException("The Direct host is performing maintenance. Retry when it finishes.");
                                 }
+                                admission.EnsureValid();
                                 host.Engine.ValidateHost();
                                 DirectHostSettings.RequireCompatible(host.Settings, settings, host.Engine.Pragma(Pragmas.COLLATION).AsString,
                                     legacyScan: !host.Engine.IndexesOrdered);
@@ -144,6 +151,11 @@ namespace LiteDB.Client.Direct
                             BeforeHostWait?.Invoke(settings.Filename);
 #endif
                             Monitor.Wait(Gate);
+                        }
+                        else if (!admission.Admits(settings.ReadOnly))
+                        {
+                            // The host whose entry this is closed since. Take a new admission.
+                            stale = true;
                         }
                         else
                         {
@@ -188,6 +200,8 @@ namespace LiteDB.Client.Direct
                     }
                 }
                 if (waiting != null) lock (waiting._lifecycle) { }
+                // The entry lives on while other opens hold it. They only need the gate to build or give up.
+                if (stale) Thread.Sleep(1);
             }
         }
 
@@ -402,6 +416,8 @@ namespace LiteDB.Client.Direct
         }
 
 #if DEBUG || TESTING
+        /// <summary>After an open took its admission and before it enters the host registry.</summary>
+        internal static Action<string> BeforeHostRegistry;
         internal static Action<string> BeforeHostConstruction;
         internal static Action<string> BeforeHostWait;
         internal static Action<string> BeforeFinalClose;
