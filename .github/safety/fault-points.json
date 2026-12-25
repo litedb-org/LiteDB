@@ -1982,6 +1982,17 @@
       ]
     },
     {
+      "name": "BeforeReaperStart",
+      "protocol": "start of the timer that collects abandoned Shared readers",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Engine/SharedLeaseFileFaults_Tests.cs#Reads_go_on_when_the_cleanup_timer_cannot_start",
+          "model": "exception",
+          "proves": "A timer that cannot start, as without free file handles, fails no read, is tried again by the next reader, and starts once the fault is gone."
+        }
+      ]
+    },
+    {
       "name": "DispatchOverride",
       "protocol": "abandoned Shared reader cleanup dispatch",
       "evidence": [

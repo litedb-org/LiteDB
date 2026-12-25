@@ -1030,7 +1030,7 @@ jobs:
         shell: bash
         run: |
           failed=0
-          native="FullyQualifiedName!~_storage_&FullyQualifiedName!~Unsupported_platform&FullyQualifiedName!~Explicit_one_file&FullyQualifiedName!~takes_shared_native_admission&FullyQualifiedName!~retains_same_file_exclusion&FullyQualifiedName!~keeps_admission_at_every_rekey_stage"
+          native="FullyQualifiedName!~_storage_&FullyQualifiedName!~Unsupported_platform&FullyQualifiedName!~Explicit_one_file&FullyQualifiedName!~takes_shared_native_admission&FullyQualifiedName!~retains_same_file_exclusion&FullyQualifiedName!~keeps_admission_at_every_rekey_stage&FullyQualifiedName!~DirectHostAdmissionStrength_Tests"
           sessions=(
             "FullyQualifiedName~AdmissionEnvironment_Tests"
             "(FullyQualifiedName~LiteDB.Tests.Engine.DirectProcessHost|FullyQualifiedName~LiteDB.Tests.Engine.DirectHost)&$native"

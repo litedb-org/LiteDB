@@ -216,10 +216,18 @@ Deployment requirements on Unix:
   - An account cannot give a file to a group that it is not a member of. The group of
     the new file then gets no more than everybody gets. Let the accounts share the
     group of the data file, or use a directory with the setgid bit.
-  - Only new files are touched. After you change the rights of a data file, change
-    those of the files beside it too, for example `chmod 660 test.db* test-log.db`,
-    on macOS also `.litedb-admission/*`. That also helps with files that an earlier v6
-    prerelease has left behind.
+  - A log that is already there, for example from 5.x, only loses rights: a writable
+    open, Direct or Shared, takes away what the log grants beyond the data file. If the
+    log has another group than the data file, it gets the group of the data file, with
+    no more than everybody could do before. Root also returns a log that everybody could
+    read to the owner of the data file. Only the owner of the log or root may change its
+    rights; for any other account the log stays as it is and the database still opens. A
+    symbolic link, or a log with a second hard link, is left alone, and so is everything
+    on a read-only open.
+  - No other existing file is touched, and rights are never added to one. After you
+    change the rights of a data file, change those of the files beside it too, for
+    example `chmod 660 test.db* test-log.db`, on macOS also `.litedb-admission/*`. That
+    also helps with files that an earlier v6 prerelease has left behind.
   - A rebuild keeps the rights of the data file.
 - The first connection creates `<database>-lock` (it is never deleted), so the
   first account to open the database needs permission to create files in its
