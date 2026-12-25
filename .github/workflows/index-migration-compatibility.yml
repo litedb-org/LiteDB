@@ -8,6 +8,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'tools/IndexCompatibility/**'
+      - 'tools/IndexMigrationRecovery/**'
       - 'scripts/test-index-migration-recovery.py'
       - '.github/workflows/index-migration-compatibility.yml'
   workflow_dispatch:

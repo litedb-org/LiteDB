@@ -3,12 +3,12 @@ from unittest.mock import patch
 
 import ci_failure_issue as issue
 
-GOOD, BAD = "a" * 40, "b" * 40
+GOOD, BAD, NEWER = "a" * 40, "b" * 40, "c" * 40
 ENV = {"GITHUB_SHA": BAD, "GITHUB_RUN_ID": "7", "GITHUB_REF_NAME": "dev", "GITHUB_WORKFLOW": "Full CI"}
 
 
 class FakeGitHub:
-    def __init__(self, issues=(), good=GOOD, broken=()):
+    def __init__(self, issues=(), good=(GOOD,), broken=()):
         self.issues, self.good, self.broken, self.posted = list(issues), good, broken, []
 
     def __call__(self, path, **fields):
@@ -22,10 +22,11 @@ class FakeGitHub:
                              {"name": "Test (macOS)", "conclusion": "cancelled", "html_url": "slow"},
                              {"name": "Test (Linux)", "conclusion": "success", "html_url": "fine"}]}
         if "/runs?" in path:
-            return {"workflow_runs": [{"head_sha": self.good, "html_url": "good"}] if self.good else []}
+            return {"workflow_runs": [{"head_sha": sha, "html_url": "run-" + sha[0]} for sha in self.good]}
         if "/compare/" in path:
             messages = ["First (#12)\n\nbody", "Thanks @someone `code` (see #5)", "Merge pull request #34 from a/b"]
-            return {"total_commits": 3, "commits": [{"sha": str(i) * 40, "commit": {"message": m}} for i, m in enumerate(messages)]}
+            status = {GOOD: "ahead", BAD: "identical", NEWER: "behind"}[path.rsplit("/", 1)[1].split("...")[0]]
+            return {"status": status, "total_commits": 3, "commits": [{"sha": str(i) * 40, "commit": {"message": m}} for i, m in enumerate(messages)]}
         if "/issues?" in path:
             page = int(path.rsplit("page=", 1)[1])
             return self.issues[(page - 1) * 100:page * 100]
@@ -48,8 +49,12 @@ class FailureIssueTests(unittest.TestCase):
         self.assertIn("`Thanks @someone 'code' (see #5)`\n", body)  # as code: it mentions nobody
 
     def test_the_same_commit_passing_before_points_at_an_unstable_test(self):
-        self.assertIn("the same commit passed before", self.report(good=BAD))
-        self.assertIn("No earlier run of this workflow has passed.", self.report(good=None))
+        self.assertIn("the same commit passed before", self.report(good=(BAD,)))
+        self.assertIn("No earlier run of this workflow has passed.", self.report(good=()))
+
+    def test_a_newer_commit_that_passed_first_is_not_the_baseline(self):
+        self.assertIn("3 commits since the last run that passed ([aaaaaaaaa](run-a))", self.report(good=(NEWER, GOOD)))
+        self.assertIn("None of the latest passing runs", self.report(good=(NEWER,)))
 
     def test_a_failed_lookup_still_reports_the_run(self):
         body = self.report(broken=("/jobs", "/compare/"))

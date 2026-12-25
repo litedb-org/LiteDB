@@ -75,7 +75,8 @@ permissions:
 
 concurrency:
   # A new push to a pull request replaces the run of its previous commit. After a merge to dev only the
-  # newest later push waits for the run in progress. Every other run has a group of its own.
+  # newest later push waits for the run in progress; the markers of the ones it replaces were judged
+  # on their pull requests. Every other run has a group of its own.
   group: fuzz-${{ github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 

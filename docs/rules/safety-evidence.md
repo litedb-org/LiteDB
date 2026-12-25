@@ -336,7 +336,8 @@ gate is **build-and-test / Safety evidence**: it runs on every PR (and accepts
 small count), so the candidate tree carries oracle evidence even when the
 path-filtered Fuzz workflow does not run. A maintainer enables it in the
 repository settings: branch protection (or a ruleset) for `dev`, "Require status
-checks to pass", add `build-and-test / Safety evidence`. Never require
+checks to pass", add `build-and-test / Safety evidence`. On a PR without a label
+this proves the `linux` tier only. Never require
 path-filtered workflows (Regression proof, Fuzz, index migration): a required check
 that does not run stays pending and blocks the PR.
 

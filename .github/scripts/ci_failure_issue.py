@@ -56,15 +56,20 @@ def failed_jobs(repo, run_id, attempt):
 
 def commits_since_success(repo, workflow, branch, sha, event=None):
     """Markdown lines naming the commits that this run tested and the last passing run did not."""
-    query = f"branch={branch}&status=success&per_page=1" + (f"&event={event}" if event else "")
+    query = f"branch={branch}&status=success&per_page=20" + (f"&event={event}" if event else "")
     runs = gh(f"repos/{repo}/actions/workflows/{workflow}/runs?{query}")["workflow_runs"]
     if not runs:
         return ["No earlier run of this workflow has passed."]
-    good = runs[0]
+    # A newer commit can pass before this run fails, so take the latest success that this commit contains.
+    for good in runs:
+        compared = gh(f"repos/{repo}/compare/{good['head_sha']}...{sha}")
+        if compared["status"] in ("ahead", "identical"):
+            break
+    else:
+        return ["None of the latest passing runs tested an ancestor of this commit."]
     heading = f"the last run that passed ([{good['head_sha'][:9]}]({good['html_url']}))"
-    if good["head_sha"] == sha:
+    if compared["status"] == "identical":
         return [f"No commits since {heading}: the same commit passed before, so look for a test that fails only sometimes."]
-    compared = gh(f"repos/{repo}/compare/{good['head_sha']}...{sha}")
     lines = []
     for commit in reversed(compared["commits"]):
         title = commit["commit"]["message"].split("\n", 1)[0]
