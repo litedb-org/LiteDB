@@ -13,7 +13,8 @@ namespace LiteDB.Engine
     /// Internal class to read old LiteDB v4 database version (datafile v7 structure).
     /// Damage never stops the reader: it returns every document it can reach and adds an error for each one that its data
     /// page or an index entry still names. If both are lost, only the count of the collection tells that it is missing.
-    /// Only an unreadable header, a wrong password and I/O errors are thrown.
+    /// It throws for an unreadable header, a wrong password, a journal of v3, a healthy document over the size limit, and I/O
+    /// errors.
     /// </summary>
     internal class FileReaderV7 : IFileReader
     {
@@ -141,7 +142,7 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Get all documents of a collection that any of its indexes still names
+        /// Get all documents that any index of a collection still names, or that certainly belong to it
         /// </summary>
         public IEnumerable<BsonDocument> GetDocuments(string collection)
         {
@@ -199,9 +200,16 @@ namespace LiteDB.Engine
             var header = _reader.Header;
             var allReadable = header.Damage == null;
 
-            _reader.OnMisnamed = page => _report.Add(null, page.PageID, page.PageType == PageV7.TYPE_EXTEND ? PageType.Data : (PageType)page.PageType, $"Page {page.PageID} names itself {page.NamedPageID}. Its content is used only where something else confirms it");
+            _reader.OnMisnamed = page => _report.Add(null, page.PageID, GetPageType(page), $"Page {page.PageID} names itself {page.NamedPageID}" + (page.IsAmbiguous && page.PageType >= PageV7.TYPE_DATA ?
+                ", which exists as well. It can be an old copy of that page. Then the documents that were read from it belong to another collection" :
+                ". Its content is used only where something else confirms it"));
 
-            _reader.OnRepaired = (page, message) => _report.Add(null, page.PageID, page.PageType == PageV7.TYPE_EXTEND ? PageType.Data : (PageType)page.PageType, message);
+            _reader.OnRepaired = (page, message) => _report.Add(null, page.PageID, GetPageType(page), message);
+
+            if (_reader.HeaderType != PageV7.TYPE_HEADER)
+            {
+                _report.Add(null, 0, PageType.Header, $"Page 0 was repaired: its type is {_reader.HeaderType}, but its content is that of type {PageV7.TYPE_HEADER}");
+            }
 
             if (header.Damage != null)
             {
@@ -229,7 +237,7 @@ namespace LiteDB.Engine
 
                 if (page.Damage != null)
                 {
-                    _report.Add(name, page.PageID, PageType.Collection, $"The page of collection `{name}` is damaged behind index {page.Indexes.Count}: {page.Damage}");
+                    _report.Add(name, page.PageID, PageType.Collection, $"The page of collection `{name}` is damaged: {page.Damage}. Indexes read: {page.Indexes.Count}");
                     allReadable = false;
                 }
 
@@ -249,7 +257,7 @@ namespace LiteDB.Engine
             var indexes = new IndexMapV7(_reader, _collections, allReadable,
                 (collection, pageID, message) => _report.Add(collection, pageID, PageType.Index, message));
 
-            _documents = new DocumentReaderV7(_reader, indexes, _report, failed.Count > 0 || header.Damage != null);
+            _documents = new DocumentReaderV7(_reader, indexes, _report, allReadable == false);
         }
 
         private void AddCollection(string name, PageV7 page)
@@ -335,6 +343,9 @@ namespace LiteDB.Engine
 
             return name;
         }
+
+        // the current version has no extend pages
+        private static PageType GetPageType(PageV7 page) => page.PageType == PageV7.TYPE_EXTEND ? PageType.Data : (PageType)page.PageType;
 
         private static int GetHeaderSize(string name) => Encoding.UTF8.GetByteCount(name) + 8;
 

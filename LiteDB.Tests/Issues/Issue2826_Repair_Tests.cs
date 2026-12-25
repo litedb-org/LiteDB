@@ -52,11 +52,11 @@ namespace LiteDB.Tests.Issues
         [InlineData("data type 77", "its type is 77")]
         [InlineData("data items 0", "its header counts 0")]
         [InlineData("data items 2", "its header counts 2")]
-        [InlineData("data items 90", "its header counts 90")]
         [InlineData("data length", "the length of document 2 of 5")]
         [InlineData("data link", "document 2 of 5 is complete")]
         [InlineData("index type 4", "its type is 4")]
         [InlineData("index items 3", "its header counts 3")]
+        [InlineData("index items 90", "its header counts 90")]
         [InlineData("index key", "the key length of entry 3 of 7")]
         [InlineData("index levels", "entry 3 of 7 has 9 levels")]
         [InlineData("name", "the length of its collection name")]
@@ -261,12 +261,12 @@ namespace LiteDB.Tests.Issues
             Array.Clear(builder[0], 102 + 4 + 4 + 4, 4 + 4 + 4);
             Array.Clear(builder[builder.CollectionPage(1)], 4, V7Image.PageSize - 4);
             builder.Set(0, 59, tail.Page - 1);
-            if (isLost) builder.Set(rows[2].NodePage, rows[2].LinkOffset, Nowhere);
+            if (isLost) Array.Clear(builder[rows[2].Page], 0, V7Image.PageSize);
 
             var messages = Issue2826_Fixture.UpgradeAny(builder.ToArray()).Messages();
 
             if (isLost) messages.Should().Contain(x => x.Contains("are in use. This can also be the rest of an interrupted write"));
-            else messages.Should().ContainSingle().Which.Should().Contain("are in use. This can also be the rest of an interrupted write");
+            else messages.Should().BeEmpty();
         }
 
         [Fact]
@@ -336,6 +336,26 @@ namespace LiteDB.Tests.Issues
                 reader.GetCollections().Should().BeEmpty();
                 errors.Should().HaveCount(count);
             }
+        }
+
+        [Theory]
+        [InlineData(0, "name", false)]
+        [InlineData(0, "name", true)]
+        [InlineData(0, "zero in the name", false)]
+        [InlineData(0, "zero in the name", true)]
+        [InlineData(1, "zero in the name", false)]
+        public void One_damaged_index_entry_does_not_hide_the_others(int slot, string damage, bool withoutAddresses)
+        {
+            var image = new V7Image(false);
+            var index = image.Indexes("integers")[slot];
+            var page = image[image.CollectionPage("integers")];
+            page[index.NameOffset + 1] = (byte)(damage == "name" ? 'x' : 0);
+            if (withoutAddresses) Array.Clear(page, index.HeadOffset, 12);
+
+            var result = Issue2826_Fixture.Upgrade(image);
+
+            result.Lost.Should().BeEmpty();
+            result.Errors.Should().Contain(x => x.StartsWith("The page of collection `integers` is damaged: ") && x.Contains($"entry {slot + 1} in its list of indexes is not valid"));
         }
 
         [Fact]

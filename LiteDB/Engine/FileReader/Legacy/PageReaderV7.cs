@@ -25,7 +25,7 @@ namespace LiteDB.Engine
         // what was found out about pages that do not follow the rules of v4
         private readonly Dictionary<uint, PageRepairV7> _repairs = new Dictionary<uint, PageRepairV7>();
         private readonly HashSet<uint> _checked = new HashSet<uint>();
-        private readonly Dictionary<uint, bool> _exchanged = new Dictionary<uint, bool>();
+        private readonly HashSet<uint> _misplaced = new HashSet<uint>();
 
         private PageV7 _last;
 
@@ -45,6 +45,11 @@ namespace LiteDB.Engine
         public bool IsEndExceeded { get; private set; }
 
         public PageV7 Header { get; private set; }
+
+        /// <summary>
+        /// The page type in the file for the header page. Any other type than that of a header is damaged.
+        /// </summary>
+        public byte HeaderType { get; private set; }
 
         public PageReaderV7(Stream stream, string password)
         {
@@ -135,7 +140,10 @@ namespace LiteDB.Engine
             var buffer = this.ReadBuffer(position);
 
             // v4 writes its journal without encryption, and the header is never encrypted
-            return _aes != null && pageID > 0 && inJournal == false ? _aes.Decrypt(buffer) : buffer;
+            if (_aes == null || pageID == 0 || inJournal) return buffer;
+
+            // v3 leaves pages empty that it did not get to write, and that is not encrypted
+            return buffer.IsFullZero() ? buffer : _aes.Decrypt(buffer);
         }
 
         /// <summary>
@@ -145,45 +153,69 @@ namespace LiteDB.Engine
         {
             var named = BitConverter.ToUInt32(buffer, 0);
 
-            // Each of two pages names the place of the other one: they were written to the wrong places
-            if (named != pageID && named > 1 && (_exchanged.TryGetValue(pageID, out var isExchanged) == false || isExchanged))
+            var isAmbiguous = false;
+
+            // the pages behind the end are old copies
+            if (named != pageID && named > 1 && named < this.UsedPages && pageID < this.UsedPages)
             {
-                var other = this.ReadContent(named);
-
-                isExchanged = other != null && BitConverter.ToUInt32(other, 0) == pageID;
-
-                if (_exchanged.ContainsKey(pageID) == false)
-                {
-                    _exchanged[pageID] = isExchanged;
-
-                    if (isExchanged && _exchanged.ContainsKey(named) == false)
-                    {
-                        this.OnRepaired?.Invoke(new PageV7(pageID, other), $"Pages {pageID} and {named} were exchanged, as both page headers tell. Each was read from the place of the other");
-                    }
-                }
-
-                if (isExchanged) buffer = other;
+                buffer = this.FindMisplaced(pageID, named, buffer, out isAmbiguous);
             }
 
             var isNew = _checked.Add(pageID);
 
             if (isNew)
             {
-                var found = PageRepairV7.Find(buffer);
+                var found = PageRepairV7.Find(buffer, Math.Max(this.ExpectedPages, _filePages));
 
                 if (found != null) _repairs[pageID] = found;
             }
 
-            if (_repairs.TryGetValue(pageID, out var repair) == false) return new PageV7(pageID, buffer);
+            if (_repairs.TryGetValue(pageID, out var repair) == false) return new PageV7(pageID, buffer, null, isAmbiguous);
 
             repair.Apply(buffer);
 
-            var page = new PageV7(pageID, buffer, repair.Message);
+            var page = new PageV7(pageID, buffer, repair, isAmbiguous);
 
-            // the pages behind the end are old copies
-            if (isNew && pageID < this.ExpectedPages) this.OnRepaired?.Invoke(page, $"Page {pageID} was repaired: {repair.Message}");
+            if (isNew && pageID < this.ExpectedPages && repair.Items < 0) this.OnRepaired?.Invoke(page, $"Page {pageID} was repaired: {repair.Message}");
 
             return page;
+        }
+
+        /// <summary>
+        /// Get the content of a page that names the place of another page
+        /// </summary>
+        private byte[] FindMisplaced(uint pageID, uint named, byte[] buffer, out bool isAmbiguous)
+        {
+            var other = this.ReadContent(named);
+            var isKnown = _misplaced.Add(pageID) == false;
+
+            isAmbiguous = false;
+
+            // Each of two pages names the place of the other one: they were written to the wrong places
+            if (BitConverter.ToUInt32(other, 0) == pageID)
+            {
+                if (isKnown == false && _misplaced.Contains(named) == false)
+                {
+                    this.OnRepaired?.Invoke(new PageV7(pageID, other), $"Pages {pageID} and {named} were exchanged, as both page headers tell. Each was read from the place of the other");
+                }
+
+                return other;
+            }
+
+            if (BitConverter.ToUInt32(other, 0) != named || other[4] != buffer[4]) return buffer;
+
+            if (other.SequenceEqual(buffer))
+            {
+                if (isKnown == false) this.OnRepaired?.Invoke(new PageV7(named, other), $"Page {pageID} has the content of page {named}, so its own content is lost");
+
+                // an empty page
+                return new byte[PageV7.PAGE_SIZE];
+            }
+
+            // only the page id is wrong, or this is an old copy of the other page
+            isAmbiguous = true;
+
+            return buffer;
         }
 
         /// <summary>
@@ -206,13 +238,16 @@ namespace LiteDB.Engine
             return null;
         }
 
-        private static PageV7 ReadHeader(byte[] buffer)
+        private PageV7 ReadHeader(byte[] buffer)
         {
-            var header = new PageV7(0, buffer);
+            if (FileReaderV7.IsVersion(buffer) == false) throw LiteException.InvalidDatabase();
 
-            if (header.PageType != PageV7.TYPE_HEADER || header.Salt == null) throw LiteException.InvalidDatabase();
+            this.HeaderType = buffer[4];
 
-            return header;
+            // the text and the version behind it prove that this is the header
+            buffer[4] = PageV7.TYPE_HEADER;
+
+            return new PageV7(0, buffer);
         }
 
         /// <summary>

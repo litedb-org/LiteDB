@@ -37,7 +37,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.Upgrade(image);
 
             result.Lost.Should().BeEmpty();
-            result.Errors.Should().ContainSingle().Which.Should().StartWith($"Page {page} names itself 77.");
+            result.Errors.Should().ContainSingle().Which.Should().StartWith($"Page {page} names itself 77");
         }
 
         [Fact]

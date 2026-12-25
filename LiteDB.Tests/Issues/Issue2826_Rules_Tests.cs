@@ -251,7 +251,9 @@ namespace LiteDB.Tests.Issues
             var page = rows[0].Extend;
             b.Set(page, V7Image.ItemCount, (ushort)4000);
             b.Set(page + 2, V7Image.ItemCount, (ushort)(BitConverter.ToUInt16(b[page + 2], V7Image.ItemCount) + 71));
-            Issue2826_Fixture.UpgradeAny(b.ToArray())["rows"].Should().BeEmpty();
+            var r = Issue2826_Fixture.UpgradeAny(b.ToArray());
+            r["rows"].Should().ContainSingle().Which["data"].AsBinary.Should().Equal(Enumerable.Repeat((byte)7, 9000));
+            r.Messages().Should().HaveCount(2).And.OnlyContain(x => x.Contains(" bytes") && x.Contains(" was read, but its extend page "));
         }
 
         private static BsonDocument[] Filled(int first, int count) => Enumerable.Range(first, count)

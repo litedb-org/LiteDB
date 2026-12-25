@@ -153,7 +153,7 @@ namespace LiteDB.Engine
                     return null;
                 }
 
-                if (ContentReaderV7.IsSameKey(key, content.Id)) return this.ReturnConfirmed(state, node, key, owner, page.IsMisnamed, block, content);
+                if (ContentReaderV7.IsSameKey(key, content.Id)) return this.ReturnConfirmed(state, node, key, owner, page, block, content);
 
                 _contents.Remember(block, content);
                 first = first ?? content;
@@ -240,10 +240,10 @@ namespace LiteDB.Engine
         /// The key is the _id of the document. Only a document with the same _id in another collection can still make it
         /// the wrong one, so check it if the page has no clear owner.
         /// </summary>
-        private BsonDocument ReturnConfirmed(CollectionStateV7 state, IndexNodeV7 node, BsonValue key, DataOwnerV7 owner, bool isMisnamed, DataBlockV7 block, ContentV7 content)
+        private BsonDocument ReturnConfirmed(CollectionStateV7 state, IndexNodeV7 node, BsonValue key, DataOwnerV7 owner, PageV7 page, DataBlockV7 block, ContentV7 content)
         {
             // the documents of a healthy file have their own pages, so this costs nothing there
-            if (owner == DataOwnerV7.Likely || isMisnamed) state.AddUnproven(block, content);
+            if (owner == DataOwnerV7.Likely || page.IsMisnamed) state.AddUnproven(block, content);
 
             if (owner != DataOwnerV7.Same && (owner == DataOwnerV7.Likely && _indexes.IsIntact) == false)
             {
