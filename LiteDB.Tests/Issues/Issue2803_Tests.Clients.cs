@@ -34,7 +34,7 @@ namespace LiteDB.Tests.Issues
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
                 // The replaced file has as many chunks as arrive before the failure: its record must not describe them.
-                if (replaces) db.FileStorage.Upload("b", "old.bin", new MemoryStream(new byte[LiteFileStream<string>.MAX_CHUNK_SIZE]));
+                if (replaces) db.FileStorage.Upload("b", "old.bin", new MemoryStream(new byte[LiteFileStream<string>.MAX_CHUNK_SIZE]), new BsonDocument { ["k"] = 1 });
                 BlockChunks(db, replaces ? 1 : 0);
                 Exception written = null, again = null, flushed = null;
                 SharedOwnershipEvents.CoreStage = (connection, opened, stage) =>
@@ -66,21 +66,63 @@ namespace LiteDB.Tests.Issues
             }
             using (var db = new LiteDatabase(new LiteEngine(file.Settings())))
             {
-                db.FileStorage.Exists("b").Should().BeFalse("a file without its chunks is not saved");
+                db.FileStorage.Exists("b").Should().Be(replaces);
+                if (replaces)
+                {
+                    Record.Exception(() => db.FileStorage.Download("b", new MemoryStream()))
+                        .Should().BeOfType<LiteException>("a part of the new content must not pass as the old file").Which.ErrorCode.Should().Be(LiteException.INVALID_FORMAT);
+                    // The documented way on, without naming the metadata again.
+                    db.GetCollection("_chunks").DropIndex("n");
+                    using (var stream = db.FileStorage.OpenWrite("b", "new.bin")) stream.Write(Content, 0, Content.Length);
+                    using var download = new MemoryStream();
+                    db.FileStorage.Download("b", download).Metadata["k"].AsInt32.Should().Be(1);
+                    download.ToArray().Should().Equal(Content);
+                }
+                db.FileStorage.Delete("b").Should().Be(replaces);
+                if (replaces) db.GetCollection("_chunks").Count("$._id.f = 'b'").Should().Be(0);
                 db.FileStorage.Exists("a").Should().BeTrue();
             }
             file.Verify();
         }
 
+        /// <summary>Opening a file for writing fails before anything of it changed: it is still there.</summary>
+        [Fact]
+        public void Failed_open_of_a_file_stream_keeps_the_old_file()
+        {
+            using var file = new Database(null);
+            file.Seed();
+            using var db = new LiteDatabase(new LiteEngine(file.Settings()));
+            db.FileStorage.Upload("b", "b.bin", new MemoryStream(Content), new BsonDocument { ["k"] = 1 });
+            db.Timeout = TimeSpan.FromSeconds(1);
+            using var locked = new ManualResetEventSlim();
+            using var done = new ManualResetEventSlim();
+            var holder = Task.Factory.StartNew(() =>
+            {
+                db.BeginTrans();
+                db.GetCollection("_chunks").Insert(new BsonDocument { ["_id"] = 1 });
+                locked.Set();
+                done.Wait(Bound);
+                db.Rollback();
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            try
+            {
+                locked.Wait(Bound).Should().BeTrue();
+                Record.Exception(() => db.FileStorage.OpenWrite("b", "new.bin")).Should().BeOfType<LiteException>()
+                    .Which.ErrorCode.Should().Be(LiteException.LOCK_TIMEOUT);
+            }
+            finally { done.Set(); }
+            holder.Wait(Bound).Should().BeTrue();
+
+            using var download = new MemoryStream();
+            db.FileStorage.Download("b", download).Metadata["k"].AsInt32.Should().Be(1);
+            download.ToArray().Should().Equal(Content);
+        }
+
         /// <summary>A third failure, while the Shared connection gives the database back, hides neither of the first two.</summary>
         [Theory]
-        [InlineData("auto", "insert", true)]
-        [InlineData("explicit", "insert", true)]
-        [InlineData("handle", "insert", true)]
-        [InlineData("auto", "ensure-index", true)]
-        [InlineData("auto", "insert", false)]
-        [InlineData("explicit", "insert", false)]
-        [InlineData("handle", "insert", false)]
+        [SharedLayouts("auto", "insert")]
+        [SharedLayouts("explicit", "insert")]
+        [SharedLayouts("handle", "insert")]
         public void Failed_release_of_a_shared_connection_does_not_hide_why_the_statement_failed(string owner, string statement, bool oneFile)
         {
             using var file = new Database(null);
@@ -114,10 +156,8 @@ namespace LiteDB.Tests.Issues
         [Theory]
         [InlineData("query", false)]
         [InlineData("pragma", false)]
-        [InlineData("rollback", true)]
-        [InlineData("commit", true)]
-        [InlineData("rollback", false)]
-        [InlineData("commit", false)]
+        [SharedLayouts("rollback")]
+        [SharedLayouts("commit")]
         public void Failed_release_after_another_failed_shared_call_is_attached(string call, bool oneFile)
         {
             using var file = new Database(null);

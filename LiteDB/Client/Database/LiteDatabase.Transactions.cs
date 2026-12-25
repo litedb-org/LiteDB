@@ -1,6 +1,7 @@
 using System;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -43,8 +44,10 @@ namespace LiteDB
                 });
                 if (!_transactionHandles.Register(transaction))
                 {
-                    transaction.Dispose();
-                    throw new ObjectDisposedException(nameof(LiteDatabase));
+                    var closed = new ObjectDisposedException(nameof(LiteDatabase));
+                    try { transaction.Dispose(); }
+                    catch (Exception cleanup) { closed.Attach("LiteDB.TransactionCleanupError", cleanup); }
+                    throw closed;
                 }
                 return transaction;
             }

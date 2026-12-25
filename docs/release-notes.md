@@ -762,6 +762,8 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
   replaces the first one, unless you guard it. A Shared connection and a transaction handle do not throw there.
 - When a query fails and its end fails too, that error is in `Exception.Data["LiteDB.QueryRelease"]`, and for the file of
   a `SELECT ... INTO $file` in `Exception.Data["LiteDB.OutputFile"]`, for example on a full disk.
+- A failed `Checkpoint()` of a Shared connection throws the failure itself, as a Direct one does, not a later "Engine
+  closed after ..." around it.
 - When a Shared connection also fails to give the database back after a failed call, that error is in
   `Exception.Data["LiteDB.SharedRelease"]`; it used to replace the first error.
 - An upload whose source stream fails still throws a `LiteException` that names both errors when the rollback fails too,
@@ -769,9 +771,10 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
 - A stream from `FileStorage.OpenWrite` whose write failed takes no more: `Write` and `Flush` throw an `IOException` with
   the first error inside, and `Dispose` no longer writes. Before, the `Dispose` of a `using` block tried again: its error
   replaced the first one, or it saved a file with a missing chunk.
-- `OpenWrite` on an existing file removes the old one when it opens, as before, and now with its record: until the stream
-  is disposed the file does not exist. Before, a failed write left the old record on top of a mix of chunks. Write the
-  file again from the start. `Upload` keeps the old file when it fails.
+- `OpenWrite` on an existing file removes the old content when it opens, as before. Until the stream is flushed or
+  disposed, and after a write that failed, the file keeps its record and metadata, but `OpenRead` throws; before, the old
+  record could describe a mix of old and new chunks. Write the file again from the start, or delete it. What an earlier
+  `Flush` saved stays readable up to there. `Upload` keeps the old file when it fails.
 - The failed rollback still stops the engine, and nothing of the statement is there after a reopen. The next call on a
   Direct database throws the rollback's error as described above; a Shared connection starts its next call from the log.
 - An error that may rest on an earlier commit whose sync failed is still replaced by that failure, which now carries it

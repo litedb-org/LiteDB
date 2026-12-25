@@ -21,6 +21,9 @@ namespace LiteDB.Utils
         /// <summary>The end of a query that failed.</summary>
         internal const string QueryRelease = "LiteDB.QueryRelease";
 
+        /// <summary>The end of a checkpoint that failed.</summary>
+        internal const string CheckpointRelease = "LiteDB.CheckpointRelease";
+
         /// <summary>The close of the file that a failed SELECT INTO wrote.</summary>
         internal const string OutputFile = "LiteDB.OutputFile";
 

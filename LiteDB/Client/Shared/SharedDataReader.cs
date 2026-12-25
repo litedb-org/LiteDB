@@ -62,14 +62,22 @@ namespace LiteDB
         {
             try
             {
-                if (_retains == null) return _reader.Read();
-                using (SharedCallFrames.Enter(_namespace, _connection, _retains)) return _read != null ? _read() : _reader.Read();
+                var read = this.ReadNext();
+                // Reading went on after a failed row: that error is history when the result is disposed.
+                if (read) _failure = null;
+                return read;
             }
             catch (Exception error)
             {
                 _failure = error;
                 throw;
             }
+        }
+
+        private bool ReadNext()
+        {
+            if (_retains == null) return _reader.Read();
+            using (SharedCallFrames.Enter(_namespace, _connection, _retains)) return _read != null ? _read() : _reader.Read();
         }
 
         public void Dispose()

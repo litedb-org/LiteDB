@@ -115,6 +115,8 @@ namespace LiteDB
                     {
                         var read = _source.MoveNext(); // can throw any error here
                         if (read) _current = _state.ReadTransform(_collection, _source.Current);
+                        // Reading went on after a failed row: that error is history when the reader is disposed.
+                        if (read) _failure = null;
                         return read;
                     }
                     catch (Exception ex)

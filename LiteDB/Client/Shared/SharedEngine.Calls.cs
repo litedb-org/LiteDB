@@ -160,6 +160,7 @@ namespace LiteDB
                 if (Volatile.Read(ref _disposed) == 0) _admission?.EnsureValid();
                 var depth = this.AdmittedDepth();
                 var frame = this.OwnershipFrame(this.CallRetains);
+                Exception failure = null;
                 try
                 {
                     return call();
@@ -168,8 +169,10 @@ namespace LiteDB
                 // the operation, changed nothing, and has given back the mutex and the fence by now.
                 catch (LiteException error) when (IsReaderRefusal(error))
                 {
+                    failure = error;
                     if (!readers.Next()) throw;
                 }
+                catch (Exception error) { failure = error; throw; }
                 finally
                 {
                     frame.Dispose();
@@ -177,7 +180,8 @@ namespace LiteDB
                     if (depth == 0 && ReferenceEquals(Volatile.Read(ref _disposeAfterCall), Thread.CurrentThread))
                     {
                         Volatile.Write(ref _disposeAfterCall, null);
-                        this.CompleteDeferredDispose();
+                        try { this.CompleteDeferredDispose(); }
+                        catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
                     }
                 }
                 readers.Pause();

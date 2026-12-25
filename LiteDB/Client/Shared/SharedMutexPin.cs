@@ -59,8 +59,11 @@ namespace LiteDB.Client.Shared
         private int _operations = 1;
         private int _holds;
         private object _handle;
-        private object _retainedCore;
+        private volatile object _retainedCore;
+        private volatile bool _coreStopped;
         internal void RetainCore(object core) => _retainedCore = core;
+        /// <summary>The core of this tenure stopped after a failure, also when its holder has closed it by now.</summary>
+        internal bool CoreStopped => _coreStopped || (_retainedCore as LiteEngine)?.StorageUncertain == true;
         private readonly CancellationToken _beginCancellation = TransactionBeginScope.Token;
         private readonly TimeSpan _waitTimeout = TransactionWaitBudget.Remaining(TimeSpan.FromDays(20));
         private TimeSpan _lastUse;
@@ -405,6 +408,7 @@ namespace LiteDB.Client.Shared
             }
             try { _close(this, abandoned); }
             catch (Exception ex) { error = error ?? ex; }
+            _coreStopped = this.CoreStopped;
             _retainedCore = null;
             SharedOwnershipEvents.Release(_mutex);
             try { _turnstile.Release(_mutex); }

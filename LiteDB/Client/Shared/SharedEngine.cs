@@ -255,7 +255,7 @@ namespace LiteDB
             {
                 this.CaptureHandoffPublication();
                 // A stopped core cannot linger or publish from a later idle close.
-                var stopped = _engine?.StorageUncertain == true;
+                var stopped = _engine?.StorageUncertain == true || use.CoreStopped;
                 if (stopped) use.RequestRelease(force: true);
                 // This write is done, and an idle tenure is no reason for the readers of the cache to make room.
                 if (!hold && this.UsesMappedTenure) this.EndWriterPressure();

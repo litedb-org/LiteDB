@@ -54,7 +54,7 @@ namespace LiteDB
                 // operation engine, a pure read opens the read-only snapshot engine instead.
                 var recoveredAbandonedOwner = this.EnterOwner(scoped: this.CanScope && _leaseState == LEASES_AVAILABLE);
                 try { RejectAbandonedTransaction(); }
-                catch { _owner.Exit(); throw; }
+                catch (Exception error) { this.GiveBack(false, error); throw; }
                 // As in OpenDatabase, an open engine is checked and counted under one lock,
                 // so a reader disposed on another thread cannot close it in between. Only
                 // this owner opens an engine, so a null engine stays null until it does.
@@ -62,7 +62,7 @@ namespace LiteDB
                 using (UninterruptedLock.Enter(_useLock))
                 {
                     try { this.AdmitLocked(); }
-                    catch { _owner.Exit(); throw; }
+                    catch (Exception error) { this.GiveBack(false, error); throw; }
                     needsEngine = !_transactionRunning && _engine == null;
 #if DEBUG || TESTING
                     if (!needsEngine) this.BeforeCountingUser?.Invoke();
@@ -82,7 +82,7 @@ namespace LiteDB
                             this.EnterMappedWriter(recoveredAbandonedOwner);
                             this.OpenEngine(recoveredAbandonedOwner, writing: true);
                         }
-                        catch { this.ExitMappedWriter(false); _owner.Exit(); throw; }
+                        catch (Exception error) { this.GiveBack(true, error); throw; }
                         _databaseUsers++;
                     }
                 }

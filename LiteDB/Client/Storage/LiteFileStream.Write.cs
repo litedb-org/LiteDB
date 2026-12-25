@@ -32,7 +32,7 @@ namespace LiteDB
         private void ThrowIfClosed()
         {
             if (!this.CanWrite) throw new NotSupportedException();
-            if (_failure != null) throw new IOException("The file was not saved: an earlier write of this stream failed. " + _failure.Message, _failure);
+            if (_failure != null) throw new IOException("The file is not complete: an earlier write of this stream failed. " + _failure.Message, _failure);
             if (_disposed) throw new ObjectDisposedException(nameof(LiteFileStream<TFileId>));
         }
 
