@@ -103,17 +103,17 @@ namespace LiteDB.Tests.Engine
             reply["ok"].AsBoolean.Should().BeFalse();
             reply["code"].AsInt32.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
 
-            // half a surrogate pair cannot be encoded; the coordinator and the session go on
+            // a zero character in a field name cannot be encoded; the coordinator and the session go on
             using var file = new TempFile();
             using var host = new CoordinatedEngine(file.Filename);
             using var client = new CoordinatedEngine(file.Filename);
             using var clientDb = new LiteDatabase(client, disposeOnClose: false);
             var docs = clientDb.GetCollection("docs");
-            docs.Insert(new BsonDocument { ["_id"] = 1, ["text"] = "\U0001F600" });
+            docs.Insert(new BsonDocument { ["_id"] = 1, ["text"] = "text" });
             clientDb.BeginTrans().Should().BeTrue();
-            Action select = () => clientDb.Execute("SELECT { half: SUBSTRING(text, 0, 1) } FROM docs").ToList();
-            select.Should().Throw<LiteException>();
-            docs.FindById(1)["text"].AsString.Should().Be("\U0001F600");
+            Action select = () => clientDb.Execute("SELECT { 'a\\u0000b': 1 } FROM docs").ToList();
+            select.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_NULL_CHAR_STRING);
+            docs.FindById(1)["text"].AsString.Should().Be("text");
             clientDb.Rollback().Should().BeTrue();
         }
 

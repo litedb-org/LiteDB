@@ -132,12 +132,10 @@ namespace LiteDB.Tests.Mapper
         }
 
         // Each switch between reading and writing starts a new member path, and none may hold the stack of its throw for long.
-        [Theory]
-        [InlineData(10)]
-        [InlineData(300)]
-        public void Error_below_callbacks_that_switch_direction_is_reported(int switches)
+        [Fact]
+        public void Error_below_callbacks_that_switch_direction_is_reported()
         {
-            NestedDocuments.RunWithStack(1024, () =>
+            NestedDocuments.RunWithStack(384, () =>
             {
                 var mapper = new BsonMapper();
                 var left = 0;
@@ -145,7 +143,7 @@ namespace LiteDB.Tests.Mapper
                     _ => { mapper.Deserialize<Holder>(new BsonDocument { ["first"] = 1 }); return 1; },
                     _ => { if (left-- == 0) throw new InvalidOperationException("bottom"); mapper.ToDocument(new Holder { first = new CustomNode() }); return null; });
 
-                for (var i = 0; i < 2; i++)
+                for (var switches = 0; switches < 200; switches += 5)
                 {
                     left = switches;
                     var error = Assert.Throws<LiteException>(() => mapper.Deserialize<Holder>(new BsonDocument { ["first"] = 1 }));

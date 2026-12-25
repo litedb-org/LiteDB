@@ -171,8 +171,9 @@ namespace LiteDB.Tests.Document
         {
             foreach (var array in new[] { false, true })
             {
-                var pure = NestedDocuments.Create(1, 3000, _ => array);
-                NestedDocuments.RunWithStack(128, () => NestedDocuments.Depth(Read(BsonSerializer.Serialize(pure), 8192, true)).Should().Be(3000));
+                // more levels than the recursive methods have stack for, so each must hand over on the way down
+                var pure = NestedDocuments.Create(1, 20_000, _ => array);
+                NestedDocuments.RunWithStack(1024, () => NestedDocuments.Depth(Read(BsonSerializer.Serialize(pure), 8192, true)).Should().Be(20_000));
             }
 
             var value = (BsonValue)AllTypes();
