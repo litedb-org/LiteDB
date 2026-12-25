@@ -1884,6 +1884,71 @@
       "reason": "The attribute has no runtime code; the marker counts the source generator's registration of the entity mapper it emitted for a [BsonSourceGenerated] fuzz entity, whose documents and objects then match runtime mapping."
     },
     {
+      "name": "api:GeneratedConversion.Read",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "Generated deserialization converts every scalar member of a [BsonSourceGenerated] fuzz entity through it, and the objects match runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.ToDecimal",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The decimal member of the [BsonSourceGenerated] fuzz entity is read with it and matches runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.ToDouble",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The double member of the [BsonSourceGenerated] fuzz entity is read with it and matches runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.ToInt32",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The int members of the [BsonSourceGenerated] fuzz entity are read with it and match runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.ToInt64",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The long member of the [BsonSourceGenerated] fuzz entity is read with it and matches runtime mapping."
+    },
+    {
       "name": "api:GeneratedEntityMap.GeneratedEntityMap",
       "kind": "api",
       "paths": [
