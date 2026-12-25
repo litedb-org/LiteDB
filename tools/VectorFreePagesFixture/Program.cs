@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -10,6 +11,7 @@ using LiteDB.Vector;
 //   dotnet run --project tools/VectorFreePagesFixture -- <empty-output-directory>
 // That package listed vector pages as free that have no space for another node, so the next insert failed with error
 // 999. Collection "d<dimensions>" holds { _id: i, v: [0 % (i + 1), 1 % (i + 1), ...] } and the vector index "v".
+// The collation is ordinal, because a file with a culture's order opens only where the runtime sorts the same way.
 // Node levels are random and the header holds the creation time, so the hashes differ from run to run.
 internal static class Program
 {
@@ -46,7 +48,7 @@ internal static class Program
     {
         foreach (var (dimensions, count) in new[] { (512, 3), (768, 2), (1024, 1), (1536, 1) })
         {
-            using var db = new LiteDatabase(file);
+            using var db = Open(file);
             var rows = Create(db, dimensions);
             for (var i = 1; i <= count; i++) rows.Insert(Document(i, dimensions));
         }
@@ -59,7 +61,7 @@ internal static class Program
     private static void Failed(string file)
     {
         Full(file);
-        using (var db = new LiteDatabase(file)) ExpectFailure(() => db.GetCollection("d768").Insert(Document(3, 768)));
+        using (var db = Open(file)) ExpectFailure(() => db.GetCollection("d768").Insert(Document(3, 768)));
         File.Delete(Path.ChangeExtension(file, null) + "-log.db");
         if (File.ReadAllBytes(file)[191] != 1) throw new InvalidOperationException("the file is not marked as damaged");
     }
@@ -73,7 +75,7 @@ internal static class Program
     {
         foreach (var (dimensions, perPage) in new[] { (364, 5), (466, 4), (636, 3), (976, 2) })
         {
-            using var db = new LiteDatabase(file);
+            using var db = Open(file);
             var rows = Create(db, dimensions);
             for (var i = 1; i <= perPage * 3 + 1; i++) rows.Insert(Document(i, dimensions));
             rows.Delete(1);
@@ -94,6 +96,11 @@ internal static class Program
         }
         throw new InvalidOperationException("the insert was expected to fail");
     }
+
+    private static LiteDatabase Open(string file) => new LiteDatabase(new ConnectionString
+    {
+        Filename = file, Collation = new Collation(127, CompareOptions.Ordinal)
+    });
 
     private static ILiteCollection<BsonDocument> Create(LiteDatabase db, int dimensions)
     {
