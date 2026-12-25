@@ -79,7 +79,7 @@ namespace LiteDB.Tests.Engine
             _stop = true;
             // Nobody is interrupted any more: a thread that still waits, waits for something left behind.
             foreach (var thread in threads) thread.Join(Bound).Should().BeTrue("nothing may wait for ever");
-            _unexpected.Select(error => error.ToString()).Should().BeEmpty();
+            string.Join(Environment.NewLine, _unexpected).Should().BeEmpty("a call may fail with the interrupt and with nothing else");
             _interrupted.Should().BeGreaterThan(0);
 
             // A lock, a lease, a pin or a mutex that stayed behind would stop one of these.
