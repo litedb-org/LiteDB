@@ -182,7 +182,7 @@ namespace LiteDB.Engine
                 snapshot.Safepoint();
             }
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
-            var utcDate = IndexExpressionIdentity.SelectsStoredValues(index.BsonExpr);
+            var utcDate = IndexDateKind.IsIrrelevant(index.BsonExpr);
             foreach (var primary in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
                 var position = primary.Position;
@@ -224,7 +224,7 @@ namespace LiteDB.Engine
             Snapshot snapshot, IndexService indexer, CollectionIndex index)
         {
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
-            var utcDate = IndexExpressionIdentity.SelectsStoredValues(index.BsonExpr);
+            var utcDate = IndexDateKind.IsIrrelevant(index.BsonExpr);
             foreach (var node in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
                 // Capture addresses before any safepoint can release this node.

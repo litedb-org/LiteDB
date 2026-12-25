@@ -172,7 +172,7 @@ namespace LiteDB
 
         public DateTime ReadDateTime()
         {
-            // index keys are only compared, so they stay in UTC: local time cannot name every instant
+            // reads index keys of v4 files, which are only compared with document values: both stay in UTC
             return this.ReadInt64().ToUtcDateTime();
         }
 

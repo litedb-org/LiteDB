@@ -12,10 +12,12 @@ namespace LiteDB.Engine
         /// updated value, including the primary key of an updated document. That comparison
         /// rounded doubles to decimal and read a missing document field as null, so a
         /// document can hold 19.99m or {b:null} under a node keyed 19.99 or {a:null}. Old
-        /// equality only relaxed numbers and the containers that hold them, so other key
-        /// types always equal their documents and need no document read.
+        /// equality only relaxed numbers and the containers that hold them. EnsureIndex of
+        /// the same engines generated date keys from local time, so a date of a repeated
+        /// local hour can be stored under the key of another hour. Other key types always
+        /// equal their documents and need no document read.
         /// </summary>
-        private static bool MayHoldStaleKey(BsonValue key) => key.IsNumber || key.IsDocument || key.IsArray;
+        private static bool MayHoldStaleKey(BsonValue key) => key.IsNumber || key.IsDateTime || key.IsDocument || key.IsArray;
 
         /// <summary>
         /// Primary-key positions of documents whose primary or member-path keys no longer

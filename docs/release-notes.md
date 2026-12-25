@@ -2,17 +2,25 @@
 
 ## Dates keep their value in upgrades and rebuilds
 
-On a machine whose time zone repeats a local hour, usually at the end of summer time, dates in
-the first pass of that hour were stored one hour later by the v4 upgrade, `Rebuild()` and
-`AutoRebuild`. No error was reported. Dates within a few hours of both ends of the range changed too. All of them now
-keep their exact value. The automatic index migration of 5.x files had the same fault: it could
-write index keys that no longer matched the documents, or refuse a unique index with a false
-duplicate. Dates that an earlier upgrade already moved cannot be recognized or restored; compare
-with the `-backup` file if they matter. If a prerelease migrated the indexes of a file in such a
-time zone, run `Rebuild()` once to generate them from the documents.
+Most time zones repeat a local hour, usually at the end of summer time. The v4 upgrade,
+`Rebuild()` and `AutoRebuild` could store a date of that hour one hour off, without an error.
+Dates closer to either end of the date range than the UTC offset of the zone changed too. All
+of them now keep their exact value. Dates that an earlier upgrade or rebuild already moved
+cannot be recognized or restored; compare with the `-backup` file if they matter.
+
+`EnsureIndex` and the automatic index migration of 5.x files had the same fault. They could
+write index keys that did not match the documents, or refuse a unique index with a false
+duplicate. Migration now also repairs such keys that 5.0.21 left in a 5.x file.
+
+**If you used a 6.0 prerelease** in a time zone that repeats hours, and dates are indexed or are
+part of a document `_id`, run `Rebuild()` once. Those files are not migrated again, and their
+indexes can contain wrong keys or a wrong order.
 
 Reading a document with local dates (the default) and writing it back now also keeps an hour that
-summer time repeats. `UtcDate = true` remains the setting that is exact in every zone.
+summer time repeats. Local time still cannot name a few instants: hours repeated because a zone
+changed its UTC offset (Moscow, 2014-10-26), and dates close to the ends of the range. With such
+dates use `UtcDate = true`. This also applies to SQL `UPDATE`, `UpdateMany` and `SELECT ... INTO`,
+and to index expressions that compute with a date, such as `HOUR($.t)` or `DATEADD(...)`.
 
 ## Shared mode excludes processes with different named mutexes on Unix
 

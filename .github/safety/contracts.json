@@ -196,9 +196,9 @@
         "tools/*Compatibility/**"
       ],
       "evidence": [
-        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Upgrade_from_v4_keeps_every_instant","proves": "A real v4 file, plain and encrypted, keeps each of 98 dates (repeated and skipped local hours, both ends of the range) in five local zones; the source stays byte-identical as backup and a second open changes nothing."
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Upgrade_from_v4_keeps_every_instant","proves": "A v4 file with one date patched by the test keeps each of 98 dates (repeated and skipped local hours, both ends of the range) in five local zones, in Vienna also encrypted by the test; the source stays byte-identical as backup and a second open changes nothing."
         },
-        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Opening_an_older_file_keeps_every_index_key","proves": "The index migration of a v8 file, plain/encrypted and Direct/Shared, finds every date through plain, unique, document-valued and multikey indexes and by _id in five local zones; UTC is the control."
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Opening_an_older_file_keeps_every_index_key","proves": "The index migration of a file marked as v8 finds every date through scalar, unique, array, document, multikey and date-passing computed indexes and by _id in five local zones, in Vienna also encrypted and Shared; UTC is the control."
         },
         {"test": "LiteDB.Tests/Query/VectorIndexOwnership_Tests.cs#Disconnected_fixture_drop_and_rebuild_release_all_allocated_vector_pages", "proves": "The pinned original dev disconnected graph retains documents while index drop/rebuild, rollback and checkpoint/reopen reclaim all allocated vector pages."},
         {"test": "LiteDB.Tests/Regressions/ForeignPrimaryJournal_Tests.cs#Released_legacy_primary_beside_modern_journal_refuses_without_changing_either_file", "model": "corrupt-input", "proves": "Existing released v4 plain/encrypted and 5.0.21 plain/encrypted primaries beside a valid modern journal refuse twice in each writable/read-only mode with explicit error codes and byte-identical primary/WAL, including v4 encryption with and without a supplied password."},

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using FluentAssertions;
 using LiteDB.Engine;
@@ -96,8 +97,21 @@ namespace LiteDB.Tests.Engine
             using var db = new LiteDatabase(settings);
             db.Rebuild();
             AssertIntact(db);
+            db.Checkpoint();
+            CompactDocuments(file.Filename).Should().BeGreaterThan(_instants.Length / 2);
             db.Rebuild(new RebuildOptions { CompactStorage = CompactStorageMode.Legacy });
             AssertIntact(db);
+            db.Checkpoint();
+            CompactDocuments(file.Filename).Should().Be(0);
+        }
+
+        private static int CompactDocuments(string filename)
+        {
+            using var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var bytes = new byte[stream.Length];
+            stream.ReadRequired(bytes, 0, bytes.Length);
+            var magic = BitConverter.GetBytes(CompactDocumentWriter.Magic);
+            return Enumerable.Range(0, bytes.Length - 4).Count(i => bytes[i] == magic[0] && bytes[i + 1] == magic[1] && bytes[i + 2] == magic[2] && bytes[i + 3] == magic[3]);
         }
 
         /// <summary>The ordinary open of a 5.x file sorts its indexes again, and reads the documents to check or renew their keys.</summary>
@@ -107,7 +121,7 @@ namespace LiteDB.Tests.Engine
         {
             using var local = new LocalZone(zone);
             using var file = new TempFile();
-            var settings = new ConnectionString { Filename = file.Filename, Password = password, Connection = connection };
+            var settings = new ConnectionString { Filename = file.Filename, Password = password, Connection = connection, CompactStorage = CompactStorageMode.Legacy };
 
             foreach (var utcDate in new[] { true, false })
             {
@@ -122,6 +136,39 @@ namespace LiteDB.Tests.Engine
                 }
 
                 File.Delete(file.Filename);
+            }
+        }
+
+        /// <summary>
+        /// EnsureIndex of 5.0.21 itself stored the date of a repeated hour under the key of the next hour. The _id of these
+        /// documents gives no other reason to compare the keys with the document.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Opening_an_older_file_repairs_date_keys_that_the_old_engine_shifted(bool unique)
+        {
+            var wrong = new DateTime(2020, 10, 25, 1, 30, 0, DateTimeKind.Utc);
+            var right = wrong.AddHours(-1);
+            foreach (var id in new BsonValue[] { ObjectId.NewObjectId(), "text", Guid.NewGuid() })
+            {
+                using var file = new TempFile();
+                using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, CompactStorage = CompactStorageMode.Legacy }))
+                {
+                    engine.EnsureIndex("rows", "t", BsonExpression.Create("$.t"), unique);
+                    engine.Insert("rows", new[] { new BsonDocument { ["_id"] = id, ["t"] = wrong } }, BsonAutoId.ObjectId);
+                    // new document bytes, old index key
+                    IndexMigrationStaleKeys_Tests.RewriteDocument(engine, "rows", id, new BsonDocument { ["_id"] = id, ["t"] = right });
+                    engine.Checkpoint();
+                }
+                MakeFileOfVersion5(file.Filename, null);
+
+                using var db = new LiteDatabase(file.Filename);
+                var rows = db.GetCollection("rows");
+                rows.Query().Where(BsonExpression.Create("$.t = @0", new BsonValue(right))).Count().Should().Be(1);
+                rows.Query().Where(BsonExpression.Create("$.t = @0", new BsonValue(wrong))).Count().Should().Be(0);
+                rows.Insert(new BsonDocument { ["t"] = wrong });
+                rows.Count().Should().Be(2);
             }
         }
 
@@ -207,11 +254,23 @@ namespace LiteDB.Tests.Engine
             using var local = new LocalZone(zone);
             using var db = new LiteDatabase(":memory:") { UtcDate = true };
             var rows = db.GetCollection("rows");
-            var pad = new string('x', 900); // enough key bytes for several containers, which are merged
-            rows.Insert(Enumerable.Reverse(_instants).Select(x => new BsonDocument { ["t"] = x, ["pad"] = pad }));
+            var pad = new string('x', 900);
+            const int copies = 25;
+            rows.Insert(Enumerable.Range(0, copies).SelectMany(n => Enumerable.Reverse(_instants).Select(x => new BsonDocument { ["t"] = x, ["n"] = n, ["pad"] = pad })));
+            var expected = _instants.SelectMany(x => Enumerable.Repeat(x, copies)).ToArray();
 
-            rows.Query().OrderBy("$.t").ToEnumerable().Select(x => x["t"].AsDateTime).Should().Equal(_instants);
-            rows.Query().OrderBy("{t:$.t, pad:$.pad}").ToEnumerable().Select(x => x["t"].AsDateTime).Should().Equal(_instants);
+            rows.Query().OrderBy("$.t").ToEnumerable().Select(x => x["t"].AsDateTime).Should().Equal(expected);
+            HasSpilled(db).Should().BeFalse("dates alone fit into memory");
+            rows.Query().OrderBy("{t:$.t, pad:$.pad}").ToEnumerable().Select(x => x["t"].AsDateTime).Should().Equal(expected);
+            HasSpilled(db).Should().BeTrue("several containers were written and merged");
+            rows.Query().OrderBy("$.t").ThenBy("$.pad").ToEnumerable().Select(x => x["t"].AsDateTime).Should().Equal(expected);
+        }
+
+        private static bool HasSpilled(LiteDatabase db)
+        {
+            const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic;
+            var engine = typeof(LiteDatabase).GetField("_engine", any).GetValue(db);
+            return ((SortDisk)typeof(LiteEngine).GetField("_sortDisk", any).GetValue(engine)).HasSpilled;
         }
 
         /// <summary>Computed keys depend on local time, before and after. Reading UTC dates for them would change their meaning.</summary>
@@ -222,7 +281,7 @@ namespace LiteDB.Tests.Engine
             using var local = new LocalZone(zone);
             using var file = new TempFile();
             int[][] expected;
-            using (var db = new LiteDatabase(file.Filename))
+            using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, CompactStorage = CompactStorageMode.Legacy }))
             {
                 var rows = db.GetCollection("rows");
                 rows.Insert(_instants.Where(x => x.Year == 2020).Select(Row));
@@ -249,7 +308,66 @@ namespace LiteDB.Tests.Engine
             }
         }
 
-        /// <summary>These two are stored without a conversion, so they mean the same in every zone.</summary>
+        /// <summary>
+        /// An expression reads UTC dates only if that cannot change its keys. Every expression of the second list does
+        /// change them, which shows that the comparison can fail.
+        /// </summary>
+        [Fact]
+        public void Only_expressions_with_the_same_keys_for_utc_and_local_dates_read_utc()
+        {
+            using var local = new LocalZone("Europe/Vienna");
+            var stored = BsonSerializer.Serialize(Row(new DateTime(2020, 7, 1, 22, 30, 0, DateTimeKind.Utc), 7));
+            string Keys(string source, bool utcDate)
+            {
+                var keys = BsonExpression.Create(source).GetIndexKeys(BsonSerializer.Deserialize(stored, utcDate), Collation.Binary);
+                return JsonSerializer.Serialize(new BsonArray(keys));
+            }
+
+            foreach (var source in _indexes.Select(x => x.Expression).Concat(new[]
+            {
+                "$", "$.list[0].t", "$.list[-1]", "MAP($.list[*] => @.t)", "MAP($.list[*] => {x:@.t})", "FILTER($.list[*] => @.t = $.t)",
+                "IIF($.t > $.array[0], $.t, $.nested.t)", "IIF($.t = $.nested.t AND $._id > 1, $.t, 1)", "MAX($.list[*].t)", "FIRST($.array[*])",
+                "[$.t, $._id]", "ITEMS($.array)", "DISTINCT($.array[*])", "$.t = $.nested.t", "$.t BETWEEN $.t AND $.nested.t", "COUNT($.array[*])"
+            }))
+            {
+                IndexDateKind.IsIrrelevant(BsonExpression.Create(source)).Should().BeTrue(source);
+                Keys(source, true).Should().Be(Keys(source, false), source);
+            }
+
+            foreach (var source in new[]
+            {
+                "HOUR($.t)", "DAY($.t)", "MAP($.list[*] => HOUR(@.t))", "$.list[HOUR(@.t) = 0].t", "{h:HOUR($.t)}", "COALESCE(HOUR($.t), 1)",
+                "IIF(HOUR($.t) = 0, $.t, 1)", "HOUR(MAX($.array[*]))"
+            })
+            {
+                IndexDateKind.IsIrrelevant(BsonExpression.Create(source)).Should().BeFalse(source);
+                Keys(source, true).Should().NotBe(Keys(source, false), source);
+            }
+
+            foreach (var source in new[] { "STRING($.t)", "DATEADD('h', 1, $.t)", "TO_LOCAL($.t)", "'' + $.t", "JSON(STRING($.t))" })
+            {
+                IndexDateKind.IsIrrelevant(BsonExpression.Create(source)).Should().BeFalse(source);
+            }
+        }
+
+        /// <summary>#2357: two local times can become one instant. The error of a new unique index has to say so.</summary>
+        [Fact]
+        public void New_unique_index_explains_a_collision_around_a_daylight_saving_change()
+        {
+            using var local = new LocalZone("Europe/Vienna");
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection("rows");
+            rows.Insert(new BsonDocument { ["t"] = new DateTime(2020, 3, 29, 2, 30, 0) });
+            rows.Insert(new BsonDocument { ["t"] = new DateTime(2020, 3, 29, 3, 30, 0) });
+
+            Action create = () => rows.EnsureIndex("t", "$.t", true);
+
+            create.Should().Throw<LiteException>().Where(x => x.ErrorCode == LiteException.INDEX_DUPLICATE_KEY).WithMessage("*daylight saving*");
+            rows.Count().Should().Be(2);
+            db.Execute("SELECT $ FROM $indexes WHERE collection = 'rows'").ToEnumerable().Should().ContainSingle("only _id is left");
+        }
+
+        /// <summary>The documents keep these two in every zone.</summary>
         [Theory]
         [MemberData(nameof(ZoneNames))]
         public void Rebuild_keeps_minimum_and_maximum(string zone)
@@ -296,17 +414,33 @@ namespace LiteDB.Tests.Engine
             ["_id"] = i,
             ["t"] = instant,
             ["nested"] = new BsonDocument { ["t"] = instant, ["n"] = i },
-            ["list"] = new BsonArray { new BsonDocument { ["t"] = instant } }
+            ["list"] = new BsonArray { new BsonDocument { ["t"] = instant, ["n"] = 1 }, new BsonDocument { ["t"] = "other", ["n"] = 0 } },
+            ["array"] = new BsonArray { instant },
+            ["document"] = new BsonDocument { ["t"] = instant },
+            // names that make the compact format worth it
+            ["a_long_member_name_for_the_compact_format"] = instant,
+            ["another_long_member_name_for_the_compact_format"] = i
+        };
+
+        /// <summary>Index name, unique, expression, and the condition that finds a row with the instant @0.</summary>
+        private static readonly (string Name, bool Unique, string Expression, string Condition)[] _indexes =
+        {
+            ("t", false, "$.t", "$.t = @0"),
+            ("uniq", true, "$.nested.t", "$.nested.t = @0"),
+            ("multi", false, "$.list[*].t", "$.list[*].t ANY = @0"),
+            ("array", true, "$.array", "$.array = [@0]"),
+            ("document", true, "$.document", "$.document = {t:@0}"),
+            // these pass the date on, so they must not lose it either
+            ("coalesce", true, "COALESCE($.missing, $.t)", "COALESCE($.missing, $.t) = @0"),
+            ("built", true, "{t:$.t}", "{t:$.t} = {t:@0}"),
+            ("filtered", false, "$.list[@.n = 1].t", "$.list[@.n = 1].t ANY = @0")
         };
 
         private static void Fill(ConnectionString settings)
         {
             using var db = new LiteDatabase(settings);
             var rows = db.GetCollection("rows");
-            rows.EnsureIndex("t", "$.t");
-            rows.EnsureIndex("uniq", "$.nested.t", true);
-            rows.EnsureIndex("nested", "$.nested");
-            rows.EnsureIndex("multi", "$.list[*].t");
+            foreach (var index in _indexes) rows.EnsureIndex(index.Name, index.Expression, index.Unique);
             rows.Insert(_instants.Select(Row));
             db.GetCollection("ids").Insert(_instants.Select((x, i) => new BsonDocument { ["_id"] = x, ["n"] = i }));
         }
@@ -335,18 +469,14 @@ namespace LiteDB.Tests.Engine
             for (var i = 0; i < _instants.Length; i++)
             {
                 var instant = new BsonValue(_instants[i]);
-                FindByIndex(rows, "t", "$.t = @0", instant).Should().Equal(i);
-                FindByIndex(rows, "uniq", "$.nested.t = @0", instant).Should().Equal(i);
-                FindByIndex(rows, "nested", "$.nested = @0", Row(_instants[i], i)["nested"]).Should().Equal(i);
-                FindByIndex(rows, "multi", "$.list[*].t ANY = @0", instant).Should().Equal(i);
+                foreach (var index in _indexes) FindByIndex(rows, index.Name, index.Condition, instant).Should().Equal(new[] { i }, "index {0}", index.Name);
                 ids.FindById(instant)["n"].AsInt32.Should().Be(i);
             }
 
-            foreach (var name in new[] { "t", "uniq", "multi" })
-            {
-                var path = name == "t" ? "$.t" : name == "uniq" ? "$.nested.t" : "$.list[*].t ANY";
-                FindByIndex(rows, name, path + " >= @0", BsonValue.MinValue).Should().Equal(Enumerable.Range(0, _instants.Length), "index {0} is in order", name);
-            }
+            var first = new BsonValue(_instants[0]);
+            FindByIndex(rows, "t", "$.t >= @0", first).Should().Equal(Enumerable.Range(0, _instants.Length));
+            FindByIndex(rows, "uniq", "$.nested.t >= @0", first).Should().Equal(Enumerable.Range(0, _instants.Length));
+            FindByIndex(rows, "document", "$.document >= {t:@0}", first).Should().Equal(Enumerable.Range(0, _instants.Length));
 
             db.UtcDate = utcDate;
         }

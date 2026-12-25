@@ -48,6 +48,9 @@ namespace LiteDB.Tests
         /// <summary>Find a zone by its IANA name; Windows with NLS and .NET Framework know only their own names.</summary>
         private static TimeZoneInfo Find(string name)
         {
+            // TimeZoneInfo.Utc is not what a machine in UTC has: its local dates would get another kind
+            if (name == "UTC") return TimeZoneInfo.CreateCustomTimeZone("Local UTC", TimeSpan.Zero, "Local UTC", "Local UTC");
+
             try
             {
                 return TimeZoneInfo.FindSystemTimeZoneById(name);
