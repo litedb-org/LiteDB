@@ -46,6 +46,35 @@ also leaves access blocked, even if a complete database is already live. Removal
 waits up to five seconds for a sharing violation to clear, because virus scanners
 and sync clients briefly open a newly written file on Windows.
 
+On Unix every rename, the marker and its removal are followed by a sync of the directory, in every
+connection mode ([#3011](https://github.com/litedb-org/LiteDB/issues/3011)). So a power loss at any moment leaves
+the complete old database, a guarded one, or the complete new one, and when `Rebuild` returns the new files stay.
+A failed sync fails the rebuild like a failed rename. Storage that cannot sync a directory still rebuilds, without
+this guarantee. Windows has no such sync: there NTFS decides when a rename is on the disk, so a power loss right
+after `Rebuild` can still bring back the old files.
+
+## Files that stay readable
+
+A rebuild that sets, changes or removes a password does not touch other copies of the data:
+
+- **Backup files.** `data-backup.db` and `data-log-backup.db` (with a number after more rebuilds) are the original
+  files. After a first password they hold the whole database **unencrypted**; after a change they still open with the
+  old password. LiteDB never deletes them. Verify the rebuilt database, then delete them yourself.
+- **Files of a killed rebuild or upgrade.** While one runs, `data-temp.db` and `data-temp-log.db` hold the new
+  database. If it removes a password, they are readable. When the process dies, they stay, and LiteDB neither removes
+  nor reports them: it cannot know whether a file with this name is its own, or whether somebody has used the copy
+  since. The next attempt takes another name (`data-temp-1.db` and so on), so a service that is killed during every
+  upgrade leaves one more copy each time. Delete them when no process has the database open and there is no recovery
+  marker (`data-rebuild.db`).
+
+Deleting a file does not erase its blocks from the disk.
+
+## Databases without a file
+
+A database in a caller's stream, `:memory:` or `:temp:` is not rebuilt: `Rebuild()` returns 0 and changes nothing.
+Options that ask for another password, collation or document storage throw `NotSupportedException`. To make such a
+change, create a new database with the settings you want and copy the documents.
+
 ## Recovering a guarded database
 
 1. Stop users of the database. Preserve copies of the marker and every live,

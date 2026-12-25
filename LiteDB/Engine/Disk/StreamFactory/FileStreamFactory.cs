@@ -23,6 +23,7 @@ namespace LiteDB.Engine
         private readonly bool _mappedShared;
         private readonly bool _sharedSidecar;
         private readonly string _database;
+        private readonly bool _scratch;
         private readonly Action<string> _setHiddenAttribute;
         private readonly SharedFileHandles _handles;
 #if DEBUG || TESTING
@@ -46,7 +47,8 @@ namespace LiteDB.Engine
             bool durableCommits = true,
             bool mappedShared = false,
             bool sharedSidecar = false,
-            string database = null)
+            string database = null,
+            bool scratch = false)
         {
             _filename = filename;
             _password = password;
@@ -58,6 +60,7 @@ namespace LiteDB.Engine
             _mappedShared = mappedShared;
             _sharedSidecar = sharedSidecar;
             _database = database;
+            _scratch = scratch;
             _setHiddenAttribute = setHiddenAttribute ?? (value => File.SetAttributes(value, FileAttributes.Hidden));
             _handles = handles;
             if (mappedShared && !System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
@@ -157,8 +160,28 @@ namespace LiteDB.Engine
             if (!write) this.TrackRead(stream);
             Stream reader = validationOnly ? new ValidationReadStream(stream) : (Stream)stream;
             if (_password == null || !_useAesStream) return reader;
-            return _isLog ? EncryptedLogPreamble.Open(_password, reader) :
-                new AesStream(_password, reader, allowRecovery: false);
+            if (_isLog) return EncryptedLogPreamble.Open(_password, reader, _filename);
+            try { return new AesStream(_password, reader, allowRecovery: false); }
+            catch (LiteException) when (_scratch && write)
+            {
+                if (!this.TryStartOver()) throw;
+                return this.GetStream(canWrite, sequencial, validationOnly);
+            }
+        }
+
+        /// <summary>
+        /// Empty a scratch file that this password does not open: a crash left it, and the database beside it has
+        /// another password now. Nobody needs its content. False when somebody has the file open.
+        /// </summary>
+        private bool TryStartOver()
+        {
+            try
+            {
+                using (var file = new FileStream(_filename, System.IO.FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    file.SetLength(0);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return false; }
         }
 
         /// <summary>
@@ -203,7 +226,7 @@ namespace LiteDB.Engine
                 {
                     if (_isLog)
                     {
-                        using (var reader = EncryptedLogPreamble.Open(_password, stream)) return reader.Length;
+                        using (var reader = EncryptedLogPreamble.Open(_password, stream, _filename)) return reader.Length;
                     }
                     return stream.ReadByte() == 1 ? 0 : length;
                 }

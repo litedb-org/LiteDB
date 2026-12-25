@@ -33,6 +33,11 @@ namespace LiteDB
 
                 if (json.IsDocument == false) throw LiteException.UnexpectedToken(next);
 
+                // A value of another type was ignored, and the statement reported success without the change.
+                Require(json, "password", BsonType.String);
+                Require(json, "removePassword", BsonType.Boolean);
+                Require(json, "collation", BsonType.String);
+
                 if (json["password"].IsString)
                 {
                     options.Password = json["password"];
@@ -52,6 +57,14 @@ namespace LiteDB
             var diff = _engine.Rebuild(options);
 
             return new BsonDataReader((int)diff);
+        }
+
+        private static void Require(BsonValue options, string name, BsonType type)
+        {
+            var value = options[name];
+
+            if (!value.IsNull && value.Type != type)
+                throw new ArgumentException($"REBUILD option '{name}' must be a {type} value, not {value.Type}. Nothing was changed.");
         }
     }
 }

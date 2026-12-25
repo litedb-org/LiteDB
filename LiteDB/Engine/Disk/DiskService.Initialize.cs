@@ -8,16 +8,21 @@ namespace LiteDB.Engine
     internal partial class DiskService
     {
         /// <summary>
+        /// Refuse the size of a new database before its file is opened: opening an encrypted file writes its
+        /// first page, which stayed behind and refused every other password.
+        /// </summary>
+        private static void ValidateInitialSize(EngineSettings settings)
+        {
+            if (settings.InitialSize <= 0) return;
+            if (settings.Password != null) throw LiteException.InitialSizeCryptoNotSupported();
+            if (settings.InitialSize % PAGE_SIZE != 0) throw LiteException.InvalidInitialSize();
+        }
+
+        /// <summary>
         /// Create a new empty database (use synced mode)
         /// </summary>
         private void Initialize(Stream stream, Collation collation, long initialSize, bool compactByDefault)
         {
-            if (initialSize > 0)
-            {
-                if (stream is AesStream) throw LiteException.InitialSizeCryptoNotSupported();
-                if (initialSize % PAGE_SIZE != 0) throw LiteException.InvalidInitialSize();
-            }
-
             var buffer = new PageBuffer(new byte[PAGE_SIZE], 0, 0);
             var header = new HeaderPage(buffer, 0);
 

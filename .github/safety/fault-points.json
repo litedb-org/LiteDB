@@ -2170,6 +2170,19 @@
           "proves": "Unsupported directory sync degrades durability visibly and keeps committing."
         },
         {
+          "test": "LiteDB.Tests/Engine/RebuildPowerLoss_Tests.cs#A_failed_directory_sync_fails_the_rebuild_and_leaves_a_complete_database",
+          "model": "exception",
+          "proves": "In Direct mode each directory sync of a rebuild fails with EIO in turn: the rebuild fails, the reported live state is right, no marker or replacement stays, and the live database has every row."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildPowerLoss_Tests.cs#Every_state_after_a_power_loss_is_complete_or_guarded",
+          "model": "modeled-power-loss",
+          "proves": "Every directory image between the syncs of a Direct rebuild and its rollback is complete, or guarded and complete after the documented restore.",
+          "via": [
+            "LiteDB.Tests/Engine/RebuildDirectoryCrashDevice.cs"
+          ]
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedOneFileMaintenanceFailure_Tests.cs#Each_failed_directory_sync_preserves_a_recoverable_pair",
           "model": "exception",
           "proves": "Every forward guard/rename/removal directory barrier fails with EIO; rollback or protected recovery preserves the exact committed pair."
@@ -2977,19 +2990,8 @@
   },
   "unhookedTransitions": [
     {
-      "protocol": "rebuild install",
-      "transition": "Direct/legacy Shared directory-entry persistence remains unmodeled. Mapped guard publication and every forward/rollback/recovery rename are covered by RebuildDirectoryCrashDevice using the registered directory-sync injector, under atomic-rename/successful-sync assumptions.",
-      "issue": 3011
-    },
-    {
       "protocol": "shared reader leases",
       "transition": "Reader lease-file publication, renewal and expiry have observer stages only (CoordinationStage); no registered fault point interrupts them."
-    },
-    {
-      "protocol": "rebuild install",
-      "transition": "Directory-entry persistence of the recovery marker and the backup/install renames: rebuild-install hooks fault the operations, but the model does not lose unsynced directory entries.",
-      "issue": 3011,
-      "scope": "Inherited Phase 2 boundary; applies to Direct/legacy Shared. Phase 3 mapped directory sync modeling is registered separately."
     }
   ],
   "inheritedObserverDescriptions": {

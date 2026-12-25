@@ -458,7 +458,7 @@ namespace LiteDB.Engine
             }
             if (this.TempStream != null)
             {
-                return new StreamFactory(this.TempStream, this.Password, false);
+                return new StreamFactory(this.TempStream, this.Password, false, scratch: true);
             }
             else if (this.Filename == ":memory:")
             {
@@ -472,7 +472,7 @@ namespace LiteDB.Engine
             {
                 var tempName = FileHelper.GetTempFile(this.Filename);
 
-                return new FileStreamFactory(tempName, this.Password, false, true, database: this.Filename);
+                return new FileStreamFactory(tempName, this.Password, false, true, database: this.Filename, scratch: true);
             }
 
             return new StreamFactory(new TempStream(), this.Password, true);

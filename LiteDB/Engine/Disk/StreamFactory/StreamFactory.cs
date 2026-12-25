@@ -19,17 +19,19 @@ namespace LiteDB.Engine
         private readonly string _password;
         private readonly bool _ownsStream;
         private readonly bool _isLog;
+        private readonly bool _scratch;
         // Shared by this factory's wrappers (a MemoryStream holds nothing): what the stream may still
         // hold for a writer. Per factory, so an engine reopened over the same stream starts clean.
         private readonly HeldWrites _held;
         private int _disposed;
 
-        public StreamFactory(Stream stream, string password, bool ownsStream = false, bool isLog = false)
+        public StreamFactory(Stream stream, string password, bool ownsStream = false, bool isLog = false, bool scratch = false)
         {
             _stream = stream ?? throw new ArgumentNullException(nameof(stream));
             _password = password;
             _ownsStream = ownsStream;
             _isLog = isLog;
+            _scratch = scratch;
             _held = stream is MemoryStream ? null : new HeldWrites(isLog ? FileOrigin.Log : FileOrigin.Data);
         }
 
@@ -57,8 +59,14 @@ namespace LiteDB.Engine
             {
                 Stream stream = new ConcurrentStream(_stream, canWrite, true, _held);
                 if (validationOnly) stream = new ValidationReadStream(stream);
-                return _isLog ? EncryptedLogPreamble.Open(_password, stream) :
-                    new AesStream(_password, stream, allowRecovery: false);
+                if (_isLog) return EncryptedLogPreamble.Open(_password, stream, this.Name);
+                try { return new AesStream(_password, stream, allowRecovery: false); }
+                catch (LiteException) when (_scratch && canWrite)
+                {
+                    // A caller's sort stream outlives a password change; nobody needs what it holds.
+                    using (var old = new ConcurrentStream(_stream, canWrite, true, _held)) old.SetLength(0);
+                    return new AesStream(_password, new ConcurrentStream(_stream, canWrite, true, _held), allowRecovery: false);
+                }
             }
         }
 
@@ -86,7 +94,7 @@ namespace LiteDB.Engine
                     {
                         if (_isLog)
                         {
-                            using (var reader = EncryptedLogPreamble.Open(_password, new ConcurrentStream(_stream, false, true, _held)))
+                            using (var reader = EncryptedLogPreamble.Open(_password, new ConcurrentStream(_stream, false, true, _held), this.Name))
                                 return reader.Length;
                         }
                         _stream.Position = 0;

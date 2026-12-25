@@ -70,7 +70,7 @@ of its file (MemberData, constants), or a declared `via` helper. A hook without
 evidence states its gap. Registered-hook coverage is not proof that the fault
 model is complete. New persistent I/O (`FlushToDisk`, `SetLength`, renames and
 deletes) is flagged for review, and `unhookedTransitions` records known
-boundaries that have no hook, such as #3011.
+boundaries that have no hook.
 
 Changes to the safety machinery itself (oracles, markers, registries, corpus
 expectations, test settings, scripts and workflows) implicate the

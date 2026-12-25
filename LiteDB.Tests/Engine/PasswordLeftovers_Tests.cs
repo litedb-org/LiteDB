@@ -1,0 +1,227 @@
+using System;
+using System.IO;
+using System.Linq;
+using FluentAssertions;
+using LiteDB.Engine;
+using Xunit;
+
+namespace LiteDB.Tests.Engine
+{
+    /// <summary>
+    /// Files that a crash or a refused open left behind must not block a database that has another password now.
+    /// </summary>
+    public class PasswordLeftovers_Tests : IDisposable
+    {
+        private const int SortedRows = 3000;
+
+        private readonly string _directory = Path.Combine(Path.GetTempPath(), "litedb-leftover-" + Guid.NewGuid().ToString("N"));
+        private readonly string _live;
+
+        public PasswordLeftovers_Tests()
+        {
+            Directory.CreateDirectory(_directory);
+            _live = Path.Combine(_directory, "data.db");
+        }
+
+        public void Dispose() => Directory.Delete(_directory, true);
+
+        private string Beside(string suffix) => FileHelper.GetSuffixFile(_live, suffix, false);
+
+        private static LiteDatabase Open(string file, string password, ConnectionType connection = ConnectionType.Direct) =>
+            new LiteDatabase(new ConnectionString { Filename = file, Password = password, Connection = connection });
+
+        private static void Fill(LiteDatabase db) => db.GetCollection("big").Insert(Enumerable.Range(1, SortedRows)
+            .Select(id => new BsonDocument { ["_id"] = id, ["value"] = new string((char)('a' + id % 26), 900) + id }));
+
+        private static void VerifySort(LiteDatabase db)
+        {
+            var sorted = db.GetCollection("big").Query().OrderBy("value").ToEnumerable().Select(row => row["value"].AsString).ToArray();
+            sorted.Should().HaveCount(SortedRows).And.Equal(sorted.OrderBy(value => value, StringComparer.InvariantCultureIgnoreCase));
+        }
+
+        private byte[] SortFileOf(string password)
+        {
+            var other = Path.Combine(_directory, "other.db");
+            using (var db = Open(other, password))
+            {
+                Fill(db);
+                using var rows = db.GetCollection("big").Query().OrderBy("value").ToEnumerable().GetEnumerator();
+                rows.MoveNext().Should().BeTrue();
+                var bytes = TempFile.ReadAllBytesShared(FileHelper.GetTempFile(other));
+                bytes.Length.Should().BeGreaterThan(8192, "the sort must have used its file");
+                return bytes;
+            }
+        }
+
+        [Theory]
+        [InlineData("other-password", ConnectionType.Direct)]
+        [InlineData("other-password", ConnectionType.Shared)]
+        [InlineData("plain", ConnectionType.Direct)]
+        [InlineData("plain", ConnectionType.Shared)]
+        [InlineData("same-password", ConnectionType.Direct)]
+        [InlineData("zeros", ConnectionType.Direct)]
+        [InlineData("short", ConnectionType.Direct)]
+        [InlineData("empty", ConnectionType.Direct)]
+        public void A_leftover_sort_file_does_not_block_a_sort(string leftover, ConnectionType connection)
+        {
+            var bytes = leftover == "zeros" ? new byte[20000] : leftover == "short" ? new byte[] { 1, 2, 3 } :
+                leftover == "empty" ? new byte[0] : SortFileOf(leftover == "plain" ? null : leftover == "same-password" ? "new" : "old");
+            using (var db = Open(_live, "new")) Fill(db);
+            File.WriteAllBytes(FileHelper.GetTempFile(_live), bytes);
+
+            using (var db = Open(_live, "new", connection))
+            {
+                VerifySort(db);
+                VerifySort(db);
+            }
+
+            using (var db = Open(_live, "new", connection)) VerifySort(db);
+        }
+
+        [Fact]
+        public void A_plain_database_sorts_over_an_encrypted_leftover()
+        {
+            var bytes = SortFileOf("old");
+            using (var db = Open(_live, null)) Fill(db);
+            File.WriteAllBytes(FileHelper.GetTempFile(_live), bytes);
+            using (var db = Open(_live, null)) VerifySort(db);
+        }
+
+        [Fact]
+        public void A_sort_file_that_somebody_uses_is_not_emptied()
+        {
+            var bytes = SortFileOf("old");
+            var scratch = FileHelper.GetTempFile(_live);
+            using (var db = Open(_live, "new")) Fill(db);
+            File.WriteAllBytes(scratch, bytes);
+            using (var db = Open(_live, "new"))
+            {
+                using (new FileStream(scratch, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    Action sort = () => VerifySort(db);
+                    sort.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_PASSWORD);
+                    TempFile.ReadAllBytesShared(scratch).Should().Equal(bytes);
+                }
+                db.GetCollection("big").Count().Should().Be(SortedRows);
+            }
+        }
+
+        [Theory]
+        [InlineData(null, "new")]
+        [InlineData("old", "new")]
+        [InlineData("old", null)]
+        public void A_callers_sort_stream_works_after_the_password_changed(string before, string after)
+        {
+            using var scratch = new MemoryStream();
+            using var engine = new LiteEngine(new EngineSettings { Filename = _live, Password = before, TempStream = scratch });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            Fill(db);
+            VerifySort(db);
+            scratch.Length.Should().BeGreaterThan(0, "the sort must have used the stream");
+            db.Rebuild(new RebuildOptions { Password = after, RemovePassword = after == null });
+            VerifySort(db);
+            VerifySort(db);
+        }
+
+        [Theory]
+        [InlineData(ConnectionType.Direct, true, false)]
+        [InlineData(ConnectionType.Direct, true, true)]
+        [InlineData(ConnectionType.Direct, false, false)]
+        [InlineData(ConnectionType.Shared, true, false)]
+        public void Leftovers_of_a_killed_rebuild_do_not_fail_the_next_one(ConnectionType connection, bool log, bool data)
+        {
+            byte[] foreignData, foreignLog;
+            var other = Path.Combine(_directory, "other.db");
+            using (var db = Open(other, "first"))
+            {
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 666 });
+                foreignData = TempFile.ReadAllBytesShared(other);
+                foreignLog = TempFile.ReadAllBytesShared(FileHelper.GetLogFile(other));
+                foreignLog.Length.Should().BeGreaterThan(8192);
+            }
+            using (var db = Open(_live, "old")) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            var temp = Beside("-temp");
+            var tempLog = FileHelper.GetLogFile(temp);
+            if (log) File.WriteAllBytes(tempLog, foreignLog);
+            if (data) File.WriteAllBytes(temp, foreignData);
+            // The next free name has only a log as well.
+            var secondLog = FileHelper.GetLogFile(Beside("-temp-1"));
+            File.WriteAllBytes(secondLog, foreignLog);
+
+            using (var db = Open(_live, "old", connection))
+            {
+                db.Rebuild(new RebuildOptions { Password = "second" });
+                db.GetCollection("rows").FindAll().Select(row => row["_id"].AsInt32).Should().Equal(1);
+            }
+
+            // Nobody knows whose these are: a rebuild neither uses nor deletes them.
+            if (log) File.ReadAllBytes(tempLog).Should().Equal(foreignLog);
+            if (data) File.ReadAllBytes(temp).Should().Equal(foreignData);
+            File.ReadAllBytes(secondLog).Should().Equal(foreignLog);
+            File.Exists(Beside("-temp-1")).Should().BeFalse();
+            File.Exists(Beside("-temp-2")).Should().BeFalse("the replacement was installed");
+            using (var db = Open(_live, "second", connection))
+                db.GetCollection("rows").FindAll().Select(row => row["_id"].AsInt32).Should().Equal(1);
+        }
+
+        [Theory]
+        [InlineData("old", 1 << 20, LiteException.INITIALSIZE_CRYPTO_NOT_SUPPORTED, ConnectionType.Direct)]
+        [InlineData("old", 1 << 20, LiteException.INITIALSIZE_CRYPTO_NOT_SUPPORTED, ConnectionType.Shared)]
+        [InlineData(null, 5000, LiteException.INVALID_INITIALSIZE, ConnectionType.Direct)]
+        [InlineData(null, 5000, LiteException.INVALID_INITIALSIZE, ConnectionType.Shared)]
+        public void A_refused_creation_leaves_nothing_that_blocks_the_next_one(string password, int size, int error, ConnectionType connection)
+        {
+            Action create = () => new LiteDatabase(new ConnectionString
+            {
+                Filename = _live, Password = password, InitialSize = size, Connection = connection
+            }).GetCollection("rows").Count();
+            create.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(error);
+            if (File.Exists(_live)) new FileInfo(_live).Length.Should().Be(0);
+            LiteDatabase.ReleaseAllIdle();
+
+            using (var db = Open(_live, "another", connection)) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            using (var db = Open(_live, "another")) db.GetCollection("rows").Count().Should().Be(1);
+        }
+
+        [Fact]
+        public void An_initial_size_does_not_matter_for_an_existing_encrypted_file()
+        {
+            using (var db = Open(_live, "old")) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            using (var db = new LiteDatabase(new ConnectionString { Filename = _live, Password = "old", InitialSize = 1 << 20 }))
+                db.GetCollection("rows").Count().Should().Be(1);
+        }
+
+        [Theory]
+        [InlineData(0, 1, LiteException.NOT_ENCRYPTED)]      // the marker
+        [InlineData(5, 4, LiteException.INVALID_PASSWORD)]   // the salt
+        [InlineData(40, 4, LiteException.INVALID_PASSWORD)]  // the password check
+        public void Damage_in_the_first_page_of_the_log_names_the_log(int position, int flip, int error)
+        {
+            byte[] data, log;
+            using (var db = Open(_live, "old"))
+            {
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                db.Checkpoint();
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
+                data = TempFile.ReadAllBytesShared(_live);
+                log = TempFile.ReadAllBytesShared(FileHelper.GetLogFile(_live));
+            }
+            var intact = (byte[])log.Clone();
+            log[position] ^= (byte)flip;
+            File.WriteAllBytes(_live, data);
+            File.WriteAllBytes(FileHelper.GetLogFile(_live), log);
+
+            Action open = () => Open(_live, "old").Dispose();
+            var failure = open.Should().Throw<LiteException>().Which;
+            failure.ErrorCode.Should().Be(error);
+            failure.Message.Should().Contain(FileHelper.GetLogFile(_live));
+            Action wrong = () => Open(_live, "wrong").Dispose();
+            wrong.Should().Throw<LiteException>().Which.Message.Should().NotContain("log", "here the data file refuses the password");
+
+            File.ReadAllBytes(_live).Should().Equal(data);
+            File.ReadAllBytes(FileHelper.GetLogFile(_live)).Should().Equal(log);
+            File.WriteAllBytes(FileHelper.GetLogFile(_live), intact);
+            using (var db = Open(_live, "old")) db.GetCollection("rows").Count().Should().Be(2);
+        }
+    }
+}

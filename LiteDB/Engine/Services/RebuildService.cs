@@ -69,7 +69,7 @@ namespace LiteDB.Engine
             using var maintenance = _settings.SharedMaintenance?.Invoke();
             var backupFilename = FileHelper.GetSuffixFile(_settings.Filename, "-backup", true);
             var backupLogFilename = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_settings.Filename), "-backup", true);
-            var tempFilename = FileHelper.GetSuffixFile(_settings.Filename, "-temp", true);
+            var tempFilename = FileHelper.GetFreeDatabaseFile(_settings.Filename, "-temp");
 
             try
             {
@@ -208,7 +208,7 @@ namespace LiteDB.Engine
                 {
                     File.Move(logFile, backupLogFilename);
                     movedLog = true;
-                    MappedRebuildRecovery.Sync(_settings);
+                    RebuildRecovery.Sync(_settings.Filename, _settings.SharedOneFile);
                 }
 #if DEBUG || TESTING
                 Reachability.FaultPoint("after-log-backup");
@@ -223,7 +223,7 @@ namespace LiteDB.Engine
                 // rename source filename to backup name
                 FileHelper.Exec(5, () => File.Move(_settings.Filename, backupFilename));
                 movedSource = true;
-                MappedRebuildRecovery.Sync(_settings);
+                RebuildRecovery.Sync(_settings.Filename, _settings.SharedOneFile);
 #if DEBUG || TESTING
                 Reachability.FaultPoint("after-source-backup");
                 SimulateInstallFailure?.Invoke("after-source-backup");
@@ -234,7 +234,7 @@ namespace LiteDB.Engine
                 // rename temp file into filename
                 File.Move(tempFilename, _settings.Filename);
                 candidateIsLive = true;
-                MappedRebuildRecovery.Sync(_settings);
+                RebuildRecovery.Sync(_settings.Filename, _settings.SharedOneFile);
 #if DEBUG || TESTING
                 Reachability.FaultPoint("after-temp-install");
                 SimulateInstallFailure?.Invoke("after-temp-install");
@@ -243,7 +243,7 @@ namespace LiteDB.Engine
             }
             catch (Exception installException)
             {
-                if (_settings.SharedOneFile && installException.Data[MappedRebuildRecovery.RemovedMarkerKey] is bool removed && removed)
+                if (installException.Data[MappedRebuildRecovery.RemovedMarkerKey] is bool removed && removed)
                 {
                     installException.Data[LiveStateDataKey] = LiveStateReplacement;
                     throw;
@@ -266,7 +266,7 @@ namespace LiteDB.Engine
                     {
                         File.Move(_settings.Filename, tempFilename);
                         candidateIsLive = false;
-                        MappedRebuildRecovery.Sync(_settings);
+                        RebuildRecovery.Sync(_settings.Filename, _settings.SharedOneFile);
                     }
                 }, rollbackErrors);
 
@@ -280,7 +280,7 @@ namespace LiteDB.Engine
                     {
                         File.Move(backupFilename, _settings.Filename);
                         sourceIsLive = true;
-                        MappedRebuildRecovery.Sync(_settings);
+                        RebuildRecovery.Sync(_settings.Filename, _settings.SharedOneFile);
                     }
                 }, rollbackErrors);
 
@@ -297,7 +297,7 @@ namespace LiteDB.Engine
                     {
                         File.Move(backupLogFilename, logFile);
                         logIsLive = true;
-                        MappedRebuildRecovery.Sync(_settings);
+                        RebuildRecovery.Sync(_settings.Filename, _settings.SharedOneFile);
                     }
                 }, rollbackErrors);
 
@@ -315,7 +315,7 @@ namespace LiteDB.Engine
                         {
                             File.Move(_settings.Filename, backupFilename);
                             sourceIsLive = false;
-                            MappedRebuildRecovery.Sync(_settings);
+                            RebuildRecovery.Sync(_settings.Filename, _settings.SharedOneFile);
                         }
                     }, rollbackErrors);
                 }
@@ -332,7 +332,7 @@ namespace LiteDB.Engine
 #endif
                         File.Move(tempFilename, _settings.Filename);
                         candidateIsLive = true;
-                        MappedRebuildRecovery.Sync(_settings);
+                        RebuildRecovery.Sync(_settings.Filename, _settings.SharedOneFile);
                     }
                 }, rollbackErrors);
 

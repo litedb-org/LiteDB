@@ -20,7 +20,8 @@ namespace LiteDB.Engine
         {
             this.ValidatePublicDispatch();
             this.RefuseHandleMaintenance();
-            if (string.IsNullOrEmpty(_settings.Filename)) return 0; // works only with os file, as in 5.x
+            // Works only with a file of its own, as in 5.x. A caller's stream, :memory: and :temp: have none.
+            if (!LiteDB.Client.Shared.NativeAdmission.IsFile(_settings)) return this.SkipRebuild(options);
 
             if (_host != null)
             {
@@ -94,6 +95,26 @@ namespace LiteDB.Engine
             this.RefuseHandleMaintenance();
             using var dispatch = TransactionContext.Dispatch(this);
             return this.Rebuild(null);
+        }
+
+        /// <summary>
+        /// A database without a file is never rebuilt and answers 0, as in 5.x. A request for a change that only a
+        /// rebuild makes is refused: the caller of a password change would take readable data for encrypted.
+        /// </summary>
+        private long SkipRebuild(RebuildOptions options)
+        {
+            if (options == null) return 0;
+
+            var change =
+                options.ResolvePassword(_settings.Password) != _settings.Password ? "password" :
+                options.Collation != null && options.Collation.ToString() != this.Pragma(Pragmas.COLLATION).AsString ? "collation" :
+                options.CompactStorage.HasValue && options.CompactStorage != _settings.CompactStorage ? "document storage" :
+                null;
+            if (change == null) return 0;
+
+            throw new NotSupportedException(
+                $"Rebuild cannot change the {change} of a database in a stream or in memory, and nothing was changed. " +
+                "Copy the documents into a new database that is created with the settings you want.");
         }
 
         /// <summary>

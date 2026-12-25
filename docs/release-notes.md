@@ -452,6 +452,21 @@ Rebuild requires shared readers to be closed. See
 [snapshot checkpointing](mvcc-checkpoint.md) and
 [the retirement format](mvcc-retirement-format.md).
 
+## Rebuild: refused changes and leftovers (v6 migration note)
+
+`Rebuild` of a database in a caller's stream, `:memory:` or `:temp:` does nothing and returns 0, as in 5.x.
+**Behavior change:** when its options ask for another password, collation or document storage, it now throws
+`NotSupportedException`. 5.x ignored the request and reported success, so an application could take readable data
+for encrypted. `Rebuild()` of `:memory:` and `:temp:` no longer fails and loses the database. SQL `REBUILD` throws
+`ArgumentException` for a `password`, `removePassword` or `collation` of the wrong type, which it ignored.
+
+A sort file or a temporary log that a crash left behind no longer fails large sorts or the next rebuild when the
+password has changed. A refused creation (`InitialSize` with a password) leaves no file that asks for a password.
+Damage in the first page of an encrypted log is still reported as 217, 216 or 103, but the message names the log.
+
+A rebuild with a password keeps the old files as readable backups:
+see [files that stay readable](rebuild-recovery.md#files-that-stay-readable).
+
 ## Compact storage (v12)
 
 Auto creates v12 files; existing v11 files promote on their first beneficial compact

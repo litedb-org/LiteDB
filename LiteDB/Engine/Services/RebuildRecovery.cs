@@ -108,6 +108,27 @@ namespace LiteDB.Engine
 #endif
                 stream.FlushToDisk();
             }
+
+            // The marker must survive a power loss that keeps any of the renames it guards.
+            try { Sync(filename, mapped: false); }
+            catch
+            {
+                // Nothing has moved: do not lock an intact database. A marker that stays keeps it blocked.
+                try { File.Delete(GetMarkerFilename(filename)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Make the last rename of a rebuild durable before the next one, so that a power loss keeps them in order.
+        /// Storage that cannot sync a directory has no power-loss guarantee to keep (#2242): Direct and two-file
+        /// Shared go on there, as they do when they sync the log's directory.
+        /// Windows has no such sync (see <see cref="NativeFileSync.SyncDirectory"/>).
+        /// </summary>
+        internal static void Sync(string filename, bool mapped)
+        {
+            try { NativeFileSync.SyncDirectory(Path.GetDirectoryName(Path.GetFullPath(filename))); }
+            catch (FileSyncException error) when (!mapped && error.IsUnsupported) { }
         }
 
         internal static void Complete(string filename, bool mapped = false)
@@ -116,22 +137,20 @@ namespace LiteDB.Engine
             Reachability.FaultPoint("before-recovery-marker-delete");
             RebuildService.SimulateInstallFailure?.Invoke("before-recovery-marker-delete");
 #endif
-            if (mapped) NativeFileSync.SyncDirectory(Path.GetDirectoryName(filename));
+            // Every rename is durable before the marker goes: a power loss leaves a complete database or a guarded one.
+            Sync(filename, mapped);
             // Closing the new marker invites virus scanners and sync clients to open it, and on
             // Windows their handle fails the delete. Wait that out like the source rename does;
             // a marker that stays locked still fails here and keeps the database guarded.
             FileHelper.Exec(MarkerDeleteTimeoutSeconds, () => File.Delete(GetMarkerFilename(filename)));
-            if (mapped)
+            try { Sync(filename, mapped); }
+            catch (Exception error)
             {
-                try { NativeFileSync.SyncDirectory(Path.GetDirectoryName(filename)); }
-                catch (Exception error)
-                {
-                    // The complete replacement names were synced before deletion.
-                    // Do not roll them back after losing the guard: a crash may
-                    // retain either the complete replacement or its recovery record.
-                    error.Data[MappedRebuildRecovery.RemovedMarkerKey] = true;
-                    throw;
-                }
+                // The complete replacement names were synced before deletion.
+                // Do not roll them back after losing the guard: a crash may
+                // retain either the complete replacement or its recovery record.
+                error.Data[MappedRebuildRecovery.RemovedMarkerKey] = true;
+                throw;
             }
         }
     }

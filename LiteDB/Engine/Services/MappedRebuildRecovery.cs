@@ -47,10 +47,10 @@ namespace LiteDB.Engine
                 marker.FlushToDisk();
                 Stage("marker-file-synced");
             }
-            Sync(settings);
+            RebuildRecovery.Sync(settings.Filename, mapped: true);
             File.Move(pending, markerName);
             Stage("marker-published");
-            Sync(settings);
+            RebuildRecovery.Sync(settings.Filename, mapped: true);
             Stage("marker-durable");
         }
 
@@ -184,11 +184,6 @@ namespace LiteDB.Engine
             // is confirmed. Recovery can die during cleanup and repeat safely.
             if (FileHelper.ExistsOrThrow(candidate)) File.Delete(candidate);
             Stage("recovery-candidate-cleaned");
-        }
-
-        internal static void Sync(EngineSettings settings)
-        {
-            if (settings.SharedOneFile) NativeFileSync.SyncDirectory(Path.GetDirectoryName(settings.Filename));
         }
 
         private static string ExistingIdentity(string path) => FileHelper.ExistsOrThrow(path) ? Identity(path) : null;

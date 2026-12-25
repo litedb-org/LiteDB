@@ -20,6 +20,11 @@ namespace LiteDB.Engine
         /// Rebuild database with a new password. Null keeps the current password (or keeps the database
         /// unencrypted); an empty string is a valid password. Use <see cref="RemovePassword"/> to decrypt.
         /// </summary>
+        /// <remarks>
+        /// The old files stay beside the database as "-backup" files with their old password. After a first password
+        /// they hold everything unencrypted: delete them yourself once the rebuilt database is verified.
+        /// A database in a stream or in memory cannot be changed: <see cref="NotSupportedException"/>.
+        /// </remarks>
         public string Password { get; set; } = null;
 
         /// <summary>

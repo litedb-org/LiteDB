@@ -485,6 +485,11 @@
           "proves": "All backup and install gates are faulted while rebuilding indexes/FileStorage and changing passwords."
         },
         {
+          "test": "LiteDB.Tests/Engine/RebuildPowerLoss_Tests.cs#Every_state_after_a_power_loss_is_complete_or_guarded",
+          "model": "modeled-power-loss",
+          "proves": "Every directory image between the syncs of a Direct rebuild and its rollback either opens with all rows, also the one only the log held, or is refused as an incomplete rebuild and gives all rows after the documented restore; after the call returned only the final state is left."
+        },
+        {
           "test": "LiteDB.Tests/Engine/RebuildRecoveryMarker_Tests.cs#Following_the_message_keeps_the_commits_of_the_log",
           "model": "process-death",
           "proves": "The files as they are in each installation phase of a two-file rebuild refuse the open; doing what the refusal's message says, with the names from the marker, returns the document that only the log holds."
@@ -493,11 +498,7 @@
       "gaps": [
         {"text": "A substituted primary whose header checksum/identity is also damaged is not authenticated: ordinary data/index pages carry no independent database identity. Plausible creation/salt bytes in a checksum-invalid header cannot establish substitution without refusing valid torn-header recovery; verified journal authority retains the dev fault-model limit."},
         {
-          "text": "Directory-entry persistence of the rebuild marker and renames is not modeled (#3011); the install matrix is not power-loss evidence.",
-          "scope": "Inherited Phase 2 gap retained verbatim; Phase 3 narrows it to Direct/legacy Shared. Mapped directory-image evidence is listed separately."
-        },
-        {
-          "text": "Direct/legacy Shared marker directory persistence remains unmodeled (#3011). Mapped guard persistence has a finite atomic-rename/successful-sync directory model; this does not qualify device resets or the entire storage stack."
+          "text": "Rebuild guard and rename persistence has a finite atomic-rename/successful-sync directory model in every connection mode; this does not qualify device resets or the entire storage stack. Windows syncs no directory: a power loss right after a rebuild can bring back the old files."
         }
       ]
     },
