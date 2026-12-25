@@ -16,6 +16,35 @@ namespace LiteDB.Internals
     [Collection("SharedOneFilePublication")]
     public class SharedOneFileGroupDowngrade_Tests
     {
+        /// <summary>
+        /// A failure stops the engine between a commit's sync and its publication (#2821). The commit is saved and
+        /// reported so; the stopped engine leaves its publication to the next opener's recovery.
+        /// </summary>
+        [OneFileFact]
+        public void Commit_synced_before_a_failure_stops_the_engine_is_reported_as_saved()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            using (var engine = new SharedEngine(files.Settings))
+            using (var shared = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                shared.BeginTrans().Should().BeTrue(); // retain native main + WRITE
+                var core = Core(engine);
+                core.Rollback().Should().BeTrue();
+                using var db = new LiteDatabase(core, disposeOnClose: false);
+                db.CheckpointSize = 0;
+                var state = State(core);
+                var failure = new IOException("another thread's failure");
+                var stopped = false;
+                state.AtCrashPoint = stage => { if (stage == "wal-after-durable-flush") stopped = state.BeginStop(failure); };
+                db.GetCollection("docs").Update(Row(1, 1)).Should().BeTrue();
+                stopped.Should().BeTrue();
+                state.CompleteStop(failure, true);
+                try { shared.Rollback(); } catch (IOException) { }
+            }
+            using var cold = new LiteDatabase(files.Filename);
+            Verify(cold, 1);
+        }
+
         [OneFileTheory]
         [InlineData(0, "follower", null)]
         [InlineData(22, "follower", null)]

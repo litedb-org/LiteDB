@@ -34,6 +34,9 @@ namespace LiteDB.Tests.Internals
         // succeeds beside it proves nothing.
         [InlineData(true, "log-sync", false)]
         [InlineData(false, "log-sync", false)]
+        // The checkpoint found a damaged file: what a sync covered may be unreadable too.
+        [InlineData(true, "damage", false)]
+        [InlineData(false, "damage", false)]
         public async Task Waiting_commit_is_saved_only_if_a_sync_covered_it(bool syncing, string failure, bool saved)
         {
             using var file = new TempFile();
@@ -81,6 +84,8 @@ namespace LiteDB.Tests.Internals
                 };
                 engine.SimulateDataWriteFail = page =>
                 {
+                    if (failure == "damage" && Interlocked.Increment(ref failed) > 0)
+                        throw new LiteException(LiteException.CHECKSUM_MISMATCH, Failure);
                     if (failure == "data-write" && Interlocked.Increment(ref failed) > 0) throw new IOException(Failure);
                 };
                 engine.CheckpointStage = stage =>
@@ -113,10 +118,12 @@ namespace LiteDB.Tests.Internals
                     NativeFileSync.SimulateErrno = null;
                 }
                 Action next = () => db.GetCollection("first").Insert(Row(2));
-                next.Should().Throw<IOException>().WithMessage("Engine closed after an I/O failure*");
+                if (failure == "damage") next.Should().Throw<LiteException>().WithMessage(Failure);
+                else next.Should().Throw<IOException>().WithMessage("Engine closed after an I/O failure*");
             }
 
-            first.Should().BeNull("the first commit was synced before its checkpoint began");
+            if (failure == "damage") first.Should().BeAssignableTo<LiteException>("damage is never hidden");
+            else first.Should().BeNull("the first commit was synced before its checkpoint began");
             if (saved) second.Should().BeNull("a sync covered the second commit");
             else second.Should().BeAssignableTo<IOException>("no sync is known to cover the second commit");
 
@@ -124,6 +131,90 @@ namespace LiteDB.Tests.Internals
             Ids(reopened, "first").Should().Equal(0, 1);
             if (saved) Ids(reopened, "second").Should().Equal(0, 1);
             else Ids(reopened, "second").First().Should().Be(0);
+        }
+
+        /// <summary>
+        /// The system reports lost writes once per open file, here to the waiting commit's own sync. The
+        /// checkpoint's sync of the same file then succeeds without them: it must not count for that commit.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Commit_whose_own_sync_failed_is_not_saved_by_the_sync_of_a_checkpoint(bool checkpointFails)
+        {
+            using var file = new TempFile();
+            var log = NativeFileSyncCollection.LogPath(file.Filename);
+            using (var db = new LiteDatabase(file.Filename))
+            {
+                db.GetCollection("first").Insert(Row(0));
+                db.GetCollection("second").Insert(Row(0));
+                db.CheckpointSize = 1;
+            }
+
+            Exception first, second;
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename }))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            using (var open = new ManualResetEventSlim())
+            using (var commit = new ManualResetEventSlim())
+            using (var held = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                Thread waiter = null;
+                int failed = 0, covered = 0;
+                var waiting = GroupCommitBarrierGate.Run(() =>
+                {
+                    waiter = Thread.CurrentThread;
+                    db.BeginTrans().Should().BeTrue();
+                    db.GetCollection("second").Insert(Row(1));
+                    open.Set();
+                    commit.Wait(Bound).Should().BeTrue();
+                    db.Commit().Should().BeTrue();
+                });
+                open.Wait(Bound).Should().BeTrue();
+                NativeFileSync.SimulateErrno = path =>
+                {
+                    if (path != log) return 0;
+                    if (Thread.CurrentThread != waiter)
+                    {
+                        if (held.IsSet) Interlocked.Increment(ref covered);
+                        return 0;
+                    }
+                    failed++;
+                    held.Set();
+                    release.Wait(Bound).Should().BeTrue();
+                    return 5;
+                };
+                if (checkpointFails) engine.SimulateDataWriteFail = page => throw new IOException(Failure);
+                engine.CheckpointStage = stage =>
+                {
+                    if (stage != "before-commit-lock" || commit.IsSet) return;
+                    commit.Set();
+                    held.Wait(Bound).Should().BeTrue("the second commit is in the log and syncs it");
+                };
+                try
+                {
+                    var checkpointing = GroupCommitBarrierGate.Run(() => db.GetCollection("first").Insert(Row(1)));
+                    if (checkpointFails) SpinWait.SpinUntil(() => engine.StorageUncertain, Bound).Should().BeTrue();
+                    else (await Task.WhenAny(checkpointing, Task.Delay(Bound))).Should().BeSameAs(checkpointing);
+                    covered.Should().BeGreaterThan(0, "the checkpoint synced the log with the second commit in it");
+                    release.Set();
+                    first = await Ends(checkpointing);
+                    second = await Ends(waiting);
+                    failed.Should().Be(1);
+                }
+                finally
+                {
+                    release.Set();
+                    commit.Set();
+                    NativeFileSync.SimulateErrno = null;
+                }
+            }
+
+            first.Should().BeNull("the first commit was synced before its checkpoint began");
+            second.Should().BeAssignableTo<IOException>("the second commit's own sync failed");
+            using var reopened = new LiteDatabase(file.Filename);
+            Ids(reopened, "first").Should().Equal(0, 1);
+            Ids(reopened, "second").First().Should().Be(0);
         }
 
         private static int[] Ids(LiteDatabase db, string name) =>

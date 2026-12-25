@@ -730,6 +730,9 @@ succeeds if a sync covered it. A call still throws when its commit may be lost: 
 covered the commit (`DurableCommits=false`, or storage that cannot sync), the checkpoint found a damaged file, or the log
 exists only in memory (a stream database without a log stream). A transaction handle is then `Indeterminate`.
 
+Opening a file whose indexes must be rebuilt still throws when the checkpoint after the rebuild fails. The rebuilt
+indexes are saved: the next open does not rebuild them again.
+
 A transaction whose safepoint failed to write its pages can only roll back: later reads and
 writes in it throw "can only be rolled back", and `Commit` rolls it back and throws. A
 `$dump` or `$page_list` read inside an explicit transaction that pins one of the

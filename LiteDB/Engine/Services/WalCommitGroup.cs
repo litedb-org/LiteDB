@@ -19,6 +19,7 @@ namespace LiteDB.Engine
         private long _appended;
         private long _durable;
         private long _checkpointSynced;
+        private bool _syncFailed;
         private int _appendedVersion;
         private int _readVersionLimit = int.MaxValue;
         private readonly List<int> _pendingVersions = new List<int>();
@@ -101,11 +102,23 @@ namespace LiteDB.Engine
         internal void SyncedByCheckpoint() => Interlocked.Exchange(ref _checkpointSynced, _appended);
 
         /// <summary>
+        /// For an exception filter: a sync of this group failed. The system reports lost writes once per open
+        /// file, and the checkpoint syncs the same one: its later success does not cover them.
+        /// Caller holds <see cref="_sync"/>.
+        /// </summary>
+        internal bool NoteFailedSync()
+        {
+            _syncFailed = true;
+            return false;
+        }
+
+        /// <summary>
         /// A sync covered the commit before the engine stopped, so the failure that stopped it is not this
         /// commit's (#2821), unless that failure shows a damaged file. Caller holds <see cref="_sync"/>.
         /// </summary>
         private bool Saved(long ticket) => _state.Stopped
-            ? !EngineState.ShowsDamage(_state.Failure) && (_durable >= ticket || Interlocked.Read(ref _checkpointSynced) >= ticket)
+            ? !EngineState.ShowsDamage(_state.Failure) &&
+                (_durable >= ticket || (!_syncFailed && Interlocked.Read(ref _checkpointSynced) >= ticket))
             : _durable >= ticket;
 
         internal void EnsureDurable(long ticket)
@@ -163,7 +176,8 @@ namespace LiteDB.Engine
                         // waits for this commit, WaitForSync), or a failure stopped it. Only two failures count: a
                         // damaged file, and another sync of the log that failed. The system reports lost
                         // writes once, so this sync may have succeeded without them.
-                        if (_disk.LogSyncFailed || EngineState.ShowsDamage(_state.Failure)) _disk.RequireNoWriteFailure();
+                        _disk.RequireNoLogSyncFailure();
+                        if (EngineState.ShowsDamage(_state.Failure)) _state.ThrowIfStopped();
                         _durable = target;
                         var remove = 0;
                         while (remove < _pendingVersions.Count && _pendingVersions[remove] <= version) remove++;

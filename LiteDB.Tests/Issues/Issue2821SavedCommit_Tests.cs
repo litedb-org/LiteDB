@@ -38,7 +38,7 @@ namespace LiteDB.Tests.Issues
         [MemberData(nameof(DirectFailures))]
         public void Direct_insert_succeeds_and_the_next_call_reports_the_failed_checkpoint(string password, bool durable, string failure)
         {
-            using var file = new Database(password);
+            using var file = new SeededFile(password);
             file.Seed();
             using var events = new CheckpointEvents(file.Filename);
             using (var engine = new LiteEngine(file.Settings(durable)))
@@ -75,6 +75,13 @@ namespace LiteDB.Tests.Issues
         /// <summary>The same three ways to commit, on every connection type: none reports a saved commit as failed.</summary>
         [Theory]
         [InlineData(ConnectionType.Direct, null, "auto")]
+        [InlineData(ConnectionType.Shared, null, "auto", false)]
+        [InlineData(ConnectionType.Shared, "secret", "explicit", false)]
+        [InlineData(ConnectionType.Shared, null, "handle", false)]
+        [InlineData(ConnectionType.Shared, null, "auto", true, false)]
+        [InlineData(ConnectionType.Shared, "secret", "explicit", true, false)]
+        [InlineData(ConnectionType.Shared, null, "handle", true, false)]
+        [InlineData(ConnectionType.Shared, null, "auto", false, false)]
         [InlineData(ConnectionType.Direct, null, "explicit")]
         [InlineData(ConnectionType.Direct, "secret", "explicit")]
         [InlineData(ConnectionType.Direct, null, "handle")]
@@ -83,12 +90,13 @@ namespace LiteDB.Tests.Issues
         [InlineData(ConnectionType.Shared, null, "explicit")]
         [InlineData(ConnectionType.Shared, "secret", "explicit")]
         [InlineData(ConnectionType.Shared, null, "handle")]
-        public void Every_kind_of_commit_is_reported_as_saved(ConnectionType connection, string password, string kind)
+        public void Every_kind_of_commit_is_reported_as_saved(ConnectionType connection, string password, string kind,
+            bool durable = true, bool oneFile = true)
         {
-            using var file = new Database(password);
+            using var file = new SeededFile(password);
             file.Seed();
             using var events = new CheckpointEvents(file.Filename);
-            using (var db = file.Open(connection))
+            using (var db = file.Open(connection, durable, oneFile))
             {
                 var (saved, hits) = (false, 0);
                 // Opening an encrypted file syncs it: only the checkpoint's sync, after the commit's, fails.
@@ -175,7 +183,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("secret")]
         public void Commit_without_its_own_sync_fails_when_the_checkpoint_cannot_sync_the_log(string password)
         {
-            using var file = new Database(password);
+            using var file = new SeededFile(password);
             file.Seed();
             using var engine = new LiteEngine(file.Settings(durable: false));
             using var db = new LiteDatabase(engine, disposeOnClose: false);
@@ -189,7 +197,7 @@ namespace LiteDB.Tests.Issues
         [Fact]
         public void Handle_whose_commit_may_be_lost_is_indeterminate()
         {
-            using var file = new Database(null);
+            using var file = new SeededFile(null);
             file.Seed();
             using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, DurableCommits = false });
             using var transaction = db.BeginTransaction();
@@ -222,18 +230,13 @@ namespace LiteDB.Tests.Issues
         [Fact]
         public void Commit_fails_when_the_checkpoint_finds_a_damaged_log()
         {
-            using var file = new Database(null);
-            file.Seed();
-            using var engine = new LiteEngine(file.Settings(durable: true));
+            using var log = new MemoryStream();
+            using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), LogStream = log });
             using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.CheckpointSize = 1;
             engine.CheckpointStage = stage =>
             {
-                if (stage != "before-commit-lock") return;
-                using var log = new FileStream(file.Log, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
-                log.Position = log.Length / 2;
-                var value = log.ReadByte();
-                log.Position--;
-                log.WriteByte((byte)~value);
+                if (stage == "before-commit-lock") log.GetBuffer()[log.Length / 2] ^= 0xff;
             };
             Action insert = () => db.GetCollection("rows").Insert(Row(1));
             insert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.CHECKSUM_MISMATCH);
@@ -245,7 +248,7 @@ namespace LiteDB.Tests.Issues
         [InlineData(ConnectionType.Shared)]
         public void Commit_whose_own_sync_fails_is_reported_as_failed(ConnectionType connection)
         {
-            using var file = new Database(null);
+            using var file = new SeededFile(null);
             file.Seed();
             using var db = file.Open(connection);
             db.CheckpointSize = 0;
@@ -258,12 +261,12 @@ namespace LiteDB.Tests.Issues
 
         internal static BsonDocument Row(int id) => new BsonDocument { ["_id"] = id, ["text"] = new string((char)('a' + id % 26), 6000) };
 
-        private sealed class Database : IDisposable
+        internal sealed class SeededFile : IDisposable
         {
             private readonly TempFile _file = new TempFile();
             private readonly string _password;
 
-            internal Database(string password) => _password = password;
+            internal SeededFile(string password) => _password = password;
 
             internal string Filename => _file.Filename;
 
@@ -280,9 +283,10 @@ namespace LiteDB.Tests.Issues
             internal EngineSettings Settings(bool durable) =>
                 new EngineSettings { Filename = this.Filename, Password = _password, DurableCommits = durable };
 
-            internal LiteDatabase Open(ConnectionType connection) => new LiteDatabase(new ConnectionString
+            internal LiteDatabase Open(ConnectionType connection, bool durable = true, bool oneFile = true) => new LiteDatabase(new ConnectionString
             {
-                Filename = this.Filename, Password = _password, Connection = connection
+                Filename = this.Filename, Password = _password, Connection = connection,
+                DurableCommits = durable, SharedOneFile = oneFile
             });
 
             /// <summary>Each acknowledged row once and complete, after recovery and from the data file alone.</summary>
@@ -311,7 +315,7 @@ namespace LiteDB.Tests.Issues
             private readonly SyncErrno _sync;
             private bool _checkpointing;
 
-            internal Fault(LiteEngine engine, Database file, string failure)
+            internal Fault(LiteEngine engine, SeededFile file, string failure)
             {
                 switch (failure)
                 {
@@ -353,7 +357,7 @@ namespace LiteDB.Tests.Issues
             public void Dispose() => _sync?.Dispose();
         }
 
-        private sealed class SyncErrno : IDisposable
+        internal sealed class SyncErrno : IDisposable
         {
             internal SyncErrno(Func<string, int> errno) => NativeFileSync.SimulateErrno = errno;
 
