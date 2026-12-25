@@ -23,11 +23,13 @@ namespace LiteDB.Engine
             var stream = !((ChecksummedWalFactory)_logFactory).IsFile;
             var log = stream ? "the content of the log stream" : "the log file '" + _logFactory.Name + "'";
             return new LiteException(unread?.ErrorCode ?? LiteException.INVALID_DATABASE, "Cannot open this database: {0} {1} The log was not changed. {2}", reason,
-                // No open cuts a log that it cannot read.
+                // No open cuts a log that it cannot read, and one with nothing but copied commits is no loss.
                 unread != null ? "This is about " + log + "." :
                     (_readOnly ? "Opening it for writing" : "Opening it") + " would delete " + log + ".",
                 advice ?? (stream ? "Keep both streams, and open the log with the data that belongs to it. If you do not need " +
-                    "what is in the log, keep a copy of it and open the data with an empty log stream." : PUT_BACK));
+                    "what is in the log, keep a copy of it and open the data with an empty log stream." : PUT_BACK) +
+                    // The header of the data file was not compared with a log that cannot be read.
+                    (unread != null ? " If that fails with a checksum error in the log, the data file also needs its own log." : ""));
         }
 
         private const string PUT_BACK =
@@ -64,20 +66,20 @@ namespace LiteDB.Engine
         private ForeignWal.Content InspectWal(Stream log, Stream data, BufferSlice header, HeaderJournal footer)
         {
             var content = ForeignWal.Inspect(log, data, header, footer, out var pageID);
-            if (content == ForeignWal.Content.UnreadableCommits) throw this.UnreadableForeignLog();
             if (content == ForeignWal.Content.Ordinary && ForeignWal.IsContinued(log, header))
             {
                 Reachability.Sometimes("refusal:foreign-wal");
                 throw this.KeepLog("its data file is an older copy than its log. Checkpoints have moved commits of the log to a " +
                     "newer data file, and this one does not have them.");
             }
-            if (content == ForeignWal.Content.Obsolete && ForeignWal.RetirementRoot(header) != 0)
+            if (content != ForeignWal.Content.Ordinary && ForeignWal.RetirementRoot(header) != 0)
             {
                 Reachability.Sometimes("refusal:foreign-wal");
                 throw this.KeepLog("its data file continues in its own log, and this log is another or an older one.",
                     "Keep both files, and put the log that belongs to this data file back beside it. This data file cannot be " +
                     "opened without that log.", LiteException.InvalidDatabase());
             }
+            if (content == ForeignWal.Content.UnreadableCommits) throw this.UnreadableForeignLog();
             if (content != ForeignWal.Content.MissingCommits) return content;
             Reachability.Sometimes("refusal:foreign-wal");
             if (pageID != 0 && ForeignWal.IsDamaged(data, pageID))

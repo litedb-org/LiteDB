@@ -91,6 +91,35 @@ namespace LiteDB.Tests.Regressions
         }
 
         [Theory]
+        [InlineData("other database")]
+        [InlineData("5.x log")]
+        [InlineData("damaged page")]
+        public void Data_file_that_needs_its_own_log_is_not_said_to_open_without_one(string beside)
+        {
+            var (_, _, data, _) = Reclaimed(null);
+            if (beside == "damaged page") data[PAGE_SIZE * 3 + 4000] ^= 1;
+            using var files = new Pair(null);
+            files.Install(data, beside == "5.x log" ? ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "plain-log.db") : Crash(null, 1).Wal);
+            files.RefusesTwice("direct");
+            files.Open("direct").Message.Should().Contain("its data file continues in its own log").And.NotContain("without it.");
+            files.Install(data, new byte[0]);
+            files.Open("direct").Should().NotBeNull("the message says so");
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Log_with_another_password_beside_a_header_with_reclaimed_slots_is_named(bool empty)
+        {
+            var (_, _, data, _) = Reclaimed("wal-secret");
+            var other = Crash("other-secret", 1).Wal;
+            using var files = new Pair("wal-secret");
+            files.Install(data, empty ? other.Take(PAGE_SIZE).ToArray() : other);
+            files.Open("direct").Message.Should().Contain("its log cannot be opened with this password").And.Contain("test-log.db")
+                .And.Contain("the data file also needs its own log");
+        }
+
+        [Theory]
         [MemberData(nameof(Passwords))]
         public void Every_crash_of_a_checkpoint_that_reclaims_slots_opens(string password)
         {

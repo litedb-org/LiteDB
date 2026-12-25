@@ -28,7 +28,7 @@ namespace LiteDB.Engine
             this.RefuseForeignWal(header, data);
             if (FileVersion >= HeaderPage.MVCC_FILE_VERSION && header.ReadInt64(WalRetirement.RootPosition) != 0)
             {
-                var reader = (ChecksummedWalStream)_logPool.Rent();
+                var reader = this.RentLogToCheck();
                 try { _checksums.Retirement = WalRetirement.Load(header, reader.RawStream, _checksums); }
                 finally { _logPool.Return(reader); }
             }

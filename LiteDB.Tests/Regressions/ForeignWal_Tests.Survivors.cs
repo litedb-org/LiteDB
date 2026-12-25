@@ -113,6 +113,32 @@ namespace LiteDB.Tests.Regressions
             files.RefusesTwice("direct");
         }
 
+        [Theory]
+        [InlineData(null)]
+        [InlineData("wal-secret")]
+        public void Other_text_in_a_whole_block_of_the_collections_is_no_garbage(string password)
+        {
+            var (before, _) = Drain(password);
+            var data = ConvertedWalFiles.Plaintext(before.Data, password);
+            // In a file that is not encrypted, no byte is garbage of a torn block.
+            for (var i = 0; i < 16; i++) data[HeaderPage.P_COLLECTIONS + 32 + i] = (byte)((password == null ? 0xC0 : 'a') + i);
+            using var files = new Pair(password);
+            files.Install(password == null ? data : Encrypted(data, password), before.Wal);
+            files.RefusesTwice("direct");
+        }
+
+        [Theory]
+        [MemberData(nameof(Passwords))]
+        public void Blank_sector_before_the_converted_header_is_written_is_replaced(string password)
+        {
+            var data = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", password == null ? "plain.db" : "encrypted.db");
+            var image = LegacyRecords(data, new byte[0], password, confirmed: true).First(x => x.Data.SequenceEqual(data));
+            Array.Clear(image.Data, Preamble(password) + 1024, 512);
+            using var files = new Pair(password);
+            files.Install(image.Data, image.Wal);
+            files.Open("direct").Should().BeNull();
+        }
+
         [Fact]
         public void Blank_sector_of_a_header_that_was_being_copied_is_replaced()
         {

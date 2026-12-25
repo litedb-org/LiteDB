@@ -24,12 +24,12 @@ namespace LiteDB.Engine
             var torn = created != own.ReadInt64(HeaderPage.P_CREATION_TIME);
             if (torn && !(log is AesStream && IsGarbage(created))) return true;
 
-            // A checkpoint of the log, by this engine or a released one, copies a header of the log.
-            if (!ConfirmsLegacyBackup || FooterBytes == 0) return !this.IsHeaderOfLog(primary, log, torn);
-            // Only the write of the converted header can have come after these records.
-            if (this.HeaderWriteBegan(primary)) return !torn && page.ReadUInt32(HeaderPage.P_LAST_PAGE_ID) != own.ReadUInt32(HeaderPage.P_LAST_PAGE_ID);
-            // Before it, the pages are equal.
-            return this.KnownBytes(primary).Contains(false);
+            // Only the write of the converted header can have come after sealed records.
+            if (ConfirmsLegacyBackup && FooterBytes != 0 && this.HeaderWriteBegan(primary))
+                return !torn && page.ReadUInt32(HeaderPage.P_LAST_PAGE_ID) != own.ReadUInt32(HeaderPage.P_LAST_PAGE_ID);
+            // Before it, the pages are equal. A checkpoint of the log, by this engine or a released one, copies a
+            // header of the log.
+            return !this.IsHeaderOfLog(primary, log, torn);
         }
 
         // An AES block that was torn while it was written decrypts to garbage. No clock gives such a creation time.
@@ -53,11 +53,11 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The bytes that do not show another copy: equal to the records, changed by the conversion, or in a blank sector,
-        /// which a torn write can leave. The first sector has the size of the collection list, so a header with fewer
-        /// collections differs there.
+        /// Whether every byte of this header is from the records or from a header in the log, as a write of one over
+        /// another leaves it, also a torn one. A torn write can also leave AES blocks of garbage, or blank sectors.
+        /// The first sector has the size of the collection list, so a header with fewer collections is not blank there.
         /// </summary>
-        private bool[] KnownBytes(byte[] primary)
+        private bool IsHeaderOfLog(byte[] primary, Stream log, bool torn)
         {
             var known = new bool[PAGE_SIZE];
             // The fields before the signature name no copy.
@@ -66,16 +66,7 @@ namespace LiteDB.Engine
             for (var sector = SECTOR; sector < PAGE_SIZE; sector += SECTOR)
                 if (new BufferSlice(primary, sector, SECTOR).All(0))
                     for (var i = sector; i < sector + SECTOR; i++) known[i] = true;
-            return known;
-        }
 
-        /// <summary>
-        /// Whether every byte of this header is from the records or from a header in the log, as a write of one over
-        /// another leaves it, also a torn one. A torn write can also leave AES blocks of garbage.
-        /// </summary>
-        private bool IsHeaderOfLog(byte[] primary, Stream log, bool torn)
-        {
-            var known = this.KnownBytes(primary);
             var bytes = new byte[PAGE_SIZE];
             var page = new BufferSlice(bytes, 0, PAGE_SIZE);
             for (var position = 0L; position + PAGE_SIZE <= log.Length && known.Contains(false); position += PAGE_SIZE)

@@ -156,14 +156,17 @@ threat model), so it compares content:
 - It holds the header of a 5.x file, as an interrupted conversion or checkpoint of this
   engine leaves it, and the header in the data file is neither that one nor one that the log
   commits, also not a converted or torn form of them: the header is of another file or copy, and the open is refused. The header in the
-  log never replaces the first page of an encrypted or v4 file.
+  log never replaces the first page of an encrypted or v4 file. (A log of an interrupted
+  conversion in which 5.0.21 then committed is an ordinary 5.x log beside a 5.x file.) A write that
+  tore inside an AES block leaves 16 bytes of garbage there; in about one of 400 such cases they
+  look like another copy, and the open is refused although the log is its own.
 
 A log that starts with frames of the own generation is recovered by the rules below;
 stale frames after them were checkpointed before. One such log is refused: its slots
 were reclaimed by checkpoints beside a reader, and the data file is an older copy without the
 record of it, so the commits after the first reclaimed slot would be cut. A data file that names
-such a record needs its own log, and beside a log of another generation the open is refused as
-well. An older log of the own generation is not recognized: put back beside a newer data file it is
+such a record cannot be opened without its own log, so beside a log of another generation the
+open is refused as well, with the advice to put that log back. An older log of the own generation is not recognized: put back beside a newer data file it is
 replayed over that file, or stops with a checksum error in the log (140), which a missing or older
 log can thus cause as well as damage. If the data file is missing, empty, or
 encrypted and cut off within its first page, and the log has commits, a writable open is
