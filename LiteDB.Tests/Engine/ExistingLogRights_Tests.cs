@@ -203,15 +203,16 @@ namespace LiteDB.Tests.Engine
             var other = Groups().Where(x => x != own.Group).Take(1).ToArray();
             if (other.Length == 0 || !ChangeOwner(Filename, uint.MaxValue, other[0])) return; // this account is in one group only
             var native = DatabaseUnixNative.Api;
-            var change = native.ChangeOwner;
+            var (change, set) = (native.ChangeOwner, native.SetAttribute);
             native.ChangeOwner = (handle, user, group) => -1; // as for an account that is not in that group
+            native.SetAttribute = null; // and on a volume without access lists, which could name the group
             var created = Path.Combine(_directory, "new");
             try
             {
                 DatabaseFileRights.Narrow(Log, Filename);
                 DatabaseFileRights.Create(created, Filename);
             }
-            finally { native.ChangeOwner = change; }
+            finally { (native.ChangeOwner, native.SetAttribute) = (change, set); }
             foreach (var path in new[] { Log, created })
             {
                 Rights(path).Should().Be(own, path);

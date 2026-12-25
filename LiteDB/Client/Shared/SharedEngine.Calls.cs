@@ -72,6 +72,8 @@ namespace LiteDB
         /// <summary>Run a public call; the admission it made, if any, ends when it returns.</summary>
         private T Call<T>(Func<T> call)
         {
+            // Outside the budget: a listener's own calls have their own.
+            using var reports = CloseReports.Defer();
             using var budget = new TransactionWaitBudget(SharedHandleTimeout, _mutexName);
             var readers = default(ConversionTurns);
             while (true)
@@ -187,7 +189,7 @@ namespace LiteDB
         /// <summary>Keep writer ownership until actual teardown returns, including caller-stream callbacks.</summary>
         // repair: an ordinary close that ends this connection's writer tenure repairs a fence its
         // core's opted-out commits set (Q1). Defaults to checkpoint.
-        private List<Exception> CloseRetainedCore(LiteEngine core, bool checkpoint = true, bool final = false, bool? repair = null)
+        private List<Exception> CloseRetainedCore(LiteEngine core, bool checkpoint = true, bool final = false, bool? repair = null, bool? automatic = null)
         {
             using (SharedCallFrames.Enter(_mutexName, this, HolderRetains, teardown: true))
             {
@@ -197,6 +199,7 @@ namespace LiteDB
                     var errors = core.Close(checkpoint: checkpoint, final: final, repairOptOut: repair ?? checkpoint);
                     this.AtOwnershipStage("core-closed");
                     SharedOwnershipEvents.Core(this, core, SharedOwnershipEvents.Closed);
+                    if (errors != null) this.ReportCore(core, errors, final: !(automatic ?? !final));
                     this.ExitMappedWriter(!core.StorageUncertain && (errors == null || errors.Count == 0));
                     return errors;
                 }
@@ -215,7 +218,7 @@ namespace LiteDB
         /// that owns the mutex: the next owner waits for the turn, so whoever took it first and then waited
         /// for the mutex would block every writer. True if this call took it, and has to give it back.
         /// </summary>
-        private bool EnterMappedWriter(bool abandonedOwner = false)
+        private bool EnterMappedWriter()
         {
 #if NET8_0_OR_GREATER
             if (!_settings.SharedOneFile) return false;
@@ -227,7 +230,7 @@ namespace LiteDB
             }
             if (!(_readers is SharedMemoryReaders mapped))
                 throw new InvalidOperationException("SharedOneFile has no mapped participant.");
-            mapped.Table.EnterWriter(abandonedOwner);
+            mapped.Table.EnterWriter();
             _mappedWriterHeld = true;
             return true;
 #else

@@ -113,7 +113,7 @@ namespace LiteDB.Engine
             var stopBegun = false;
             var stopOwned = false;
             var refused = false;
-            try { return TryCheckpointCore(rationed, drain, soleParticipant, closing && _disk.LogIsVolatile, ref refused, ref stopBegun, ref stopOwned); }
+            try { return TryCheckpointCore(rationed, drain, soleParticipant, closing, ref refused, ref stopBegun, ref stopOwned); }
             catch (Exception error)
             {
                 if (!refused) _disk.StopAfterCheckpointFailure(error, stopBegun, stopOwned);
@@ -135,8 +135,9 @@ namespace LiteDB.Engine
             return entered;
         }
 
-        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, bool last, ref bool refused, ref bool stopBegun, ref bool stopOwned)
+        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, bool closing, ref bool refused, ref bool stopBegun, ref bool stopOwned)
         {
+            var last = closing && _disk.LogIsVolatile;
             // A commit that passed its last check may be writing its first frame just now. A log file would
             // keep it, but this is the last look at a log that goes with the engine: wait for the commit.
             if (!last && _disk.GetFileLength(FileOrigin.Log) == 0) return 0;
@@ -232,6 +233,7 @@ namespace LiteDB.Engine
                 if (last && _disk.GetFileLength(FileOrigin.Log) == 0) { outcome = "nothing:empty"; return 0; }
                 var live = last ? Array.Empty<int>() : this.LiveVersions(shared);
                 var target = live.Length == 0 ? _currentReadVersion : live[0];
+                var whole = target == _currentReadVersion;
                 var reclaim = exclusive && live.Length == 0;
                 var why = !exclusive ? "local-transaction" : shared.Length != 0 ? "lease" : live.Length != 0 ? "local-snapshot" : "gate";
                 if (reclaim && mapped != null && !peers)
@@ -325,12 +327,14 @@ namespace LiteDB.Engine
                     _backfillVersion = 0;
                     outcome = "truncated";
                 }
+                // For a log file, its syncs decide.
+                if (whole && _disk.LogIsVolatile) _disk.CommitsSaved();
                 return pages.Count;
             }
             catch (Exception error) when (writer.Taken)
             {
                 // Stop before the WAL writer is released (see DiskService.BeginCheckpointStop).
-                stopBegun = _disk.BeginCheckpointStop(error, out stopOwned);
+                stopBegun = _disk.BeginCheckpointStop(error, closing, out stopOwned);
                 throw;
             }
             finally

@@ -22,7 +22,15 @@ namespace LiteDB.Tests.Mapper
             public int? Number;
             public double? Fraction;
             public List<int> Ids;
+            public Part Part;
             public DateTime From = new DateTime(2024, 1, 1);
+        }
+
+        public class Part
+        {
+            public int Id = 2;
+            public Level Level { get; set; } = Level.Mid;
+            public TimeSpan Span = TimeSpan.FromDays(1);
         }
 
         public class Shape
@@ -58,6 +66,9 @@ namespace LiteDB.Tests.Mapper
             new Shape("cast to short", f => x => f.Fraction == null || x.Id > (short)f.Fraction.Value, f => x => f.Fraction != null && x.Id > (short)f.Fraction.Value, f => x => x.Id > (short)f.Fraction.Value),
             new Shape("cast to int", f => x => f.Fraction == null || x.Id > (int)f.Fraction.Value, f => x => f.Fraction != null && x.Id > (int)f.Fraction.Value, f => x => x.Id > (int)f.Fraction.Value),
             new Shape("largest of a list", f => x => f.Ids == null || x.Id <= f.Ids.Max(), f => x => f.Ids != null && x.Id <= f.Ids.Max(), f => x => x.Id <= f.Ids.Max()),
+            new Shape("field of an object", f => x => f.Part == null || x.Id == f.Part.Id, f => x => f.Part != null && x.Id == f.Part.Id, f => x => x.Id == f.Part.Id),
+            new Shape("property of an object", f => x => f.Part == null || x.Level == f.Part.Level, f => x => f.Part != null && x.Level == f.Part.Level, f => x => x.Level == f.Part.Level),
+            new Shape("part of a value", f => x => f.Part == null || x.Id > f.Part.Span.TotalDays, f => x => f.Part != null && x.Id > f.Part.Span.TotalDays, f => x => x.Id > f.Part.Span.TotalDays),
             new Shape("element of a list", f => x => f.Ids == null || x.Id == f.Ids.First(), f => x => f.Ids != null && x.Id == f.Ids.First(), f => x => x.Id == f.Ids.First()),
         };
 
@@ -70,7 +81,7 @@ namespace LiteDB.Tests.Mapper
         {
             using var db = Open(indexed, out var rows, out var all);
             var missing = new Filter();
-            var given = new Filter { To = new DateTime(2024, 1, 2, 5, 0, 0), Text = "2024-01-02", Level = Level.Mid, Letter = 'b', Number = 2, Fraction = 1.75, Ids = new List<int> { 2 } };
+            var given = new Filter { To = new DateTime(2024, 1, 2, 5, 0, 0), Text = "2024-01-02", Level = Level.Mid, Letter = 'b', Number = 2, Fraction = 1.75, Ids = new List<int> { 2 }, Part = new Part() };
 
             // with and without a value, first translated and from the cache, in both orders
             foreach (var filter in new[] { missing, given, given, missing, missing, given })
@@ -97,7 +108,7 @@ namespace LiteDB.Tests.Mapper
         public void A_document_that_needs_a_missing_value_is_refused_and_stays(Shape shape, bool indexed)
         {
             using var db = Open(indexed, out var rows, out var all);
-            var given = new Filter { To = new DateTime(2024, 1, 2), Text = "2024-01-02", Level = Level.Mid, Letter = 'b', Number = 2, Fraction = 1.75, Ids = new List<int> { 2 } };
+            var given = new Filter { To = new DateTime(2024, 1, 2), Text = "2024-01-02", Level = Level.Mid, Letter = 'b', Number = 2, Fraction = 1.75, Ids = new List<int> { 2 }, Part = new Part() };
 
             for (var i = 0; i < 2; i++)
             {

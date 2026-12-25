@@ -79,7 +79,7 @@ namespace LiteDB
                     {
                         try
                         {
-                            this.EnterMappedWriter(recoveredAbandonedOwner);
+                            this.EnterMappedWriter();
                             this.OpenEngine(recoveredAbandonedOwner, writing: true);
                         }
                         catch { this.ExitMappedWriter(false); _owner.Exit(); throw; }
@@ -145,7 +145,7 @@ namespace LiteDB
                 settings.AutoRebuild = false;
                 settings.SharedReadSnapshot = true;
                 settings.CoordinationSignals = null;
-                snapshot = new LiteEngine(settings);
+                this.NoteCheckpointPragma(snapshot = new LiteEngine(settings));
                 var reader = snapshot.Query(collection, query);
                 var ownedSnapshot = snapshot;
                 var ownedLease = lease;
@@ -281,7 +281,8 @@ namespace LiteDB
                     if (buffered != null)
                     {
                         this.ProbeLeases(snapshot.ReadVersion);
-                        snapshot = this.ParkLingerSnapshot(snapshot);
+                        // Not a snapshot taken inside a writer tenure: its next commits would pass the parked one by.
+                        if (use == null) snapshot = this.ParkLingerSnapshot(snapshot);
                         return buffered;
                     }
                 }
@@ -376,8 +377,9 @@ namespace LiteDB
                 snapshot.Dispose();
                 return null;
             }
-            // A connection that only reads learns the TIMEOUT of the database here.
+            // A connection that only reads learns the TIMEOUT and CHECKPOINT of the database here.
             this.ObserveHandleTimeout(snapshot.HandleTimeout);
+            this.NoteCheckpointPragma(snapshot);
 #if DEBUG || TESTING
             this.SnapshotOpens++;
 #endif

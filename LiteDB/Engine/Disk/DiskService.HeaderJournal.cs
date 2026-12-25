@@ -19,10 +19,10 @@ namespace LiteDB.Engine
             // Storage that cannot sync at all proceeds in write order (#2242).
             if (_checksums.JournalBytes != 0)
             {
-                SyncLogBarrier(_writer.Value);
+                SyncLogBarrier(this.WalWriter);
                 return;
             }
-            var log = ((ChecksummedWalStream)_writer.Value).RawStream;
+            var log = ((ChecksummedWalStream)this.WalWriter).RawStream;
             // Keep the footer aligned too: released engines trim unaligned WAL
             // tails before checking the primary header's newer format version.
             if (ChecksumsEnabled)
@@ -44,7 +44,7 @@ namespace LiteDB.Engine
                 return;
             }
             SyncLogBarrier(log);
-            SyncLogDirectory();
+            SyncLogName();
         }
 
         private void PrepareCheckpointHeader(uint? verifiedBody = null, int barriers = 4)
@@ -120,7 +120,7 @@ namespace LiteDB.Engine
                 if (_recoveredHeader != null)
                 {
                     // Make an OS-cached recovery copy durable before repairing its primary.
-                    SyncLogBarrier(((ChecksummedWalStream)_writer.Value).RawStream);
+                    SyncLogBarrier(((ChecksummedWalStream)this.WalWriter).RawStream);
                     SyncLogDirectory();
                     this.CrashPoint("promotion-recovery-before-header-write");
                     data.Position = 0;
@@ -130,7 +130,7 @@ namespace LiteDB.Engine
                 data.FlushToDisk();
                 this.CrashPoint("promotion-recovery-after-header-flush");
                 if (journal.Legacy && !published) return;
-                var writer = ((ChecksummedWalStream)_writer.Value).RawStream;
+                var writer = ((ChecksummedWalStream)this.WalWriter).RawStream;
                 // The frames of an obsolete generation go with the footer that proves they were copied.
                 if (obsolete) RecoveryReport = new WalRecoveryReport(journal.Position / WalChecksum.FrameSize * WalChecksum.FrameSize, true);
                 writer.SetLength(journal.Legacy || obsolete ? 0 : WalPadding.AlignedLength(journal.Position));

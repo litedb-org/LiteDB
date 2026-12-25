@@ -170,7 +170,7 @@ namespace LiteDB.Client.Shared
                         LiteEngine core = null;
                         var publish = false;
                         var validated = false;
-                        if (writable) table._writer.Enter(borrowedWrite: current.Slot < 0, abandonedOwner: abandoned);
+                        if (writable) table._writer.Enter(borrowedWrite: current.Slot < 0);
                         try
                         {
                             if (writable)
@@ -190,6 +190,8 @@ namespace LiteDB.Client.Shared
                                 table.Opened(core.ReadVersion);
                             }
                             var errors = core.Close();
+                            table.CoreClosed(core.StopCause, errors, core.ReportClose(errors, final: false));
+                            table.CheckpointOff = core.CheckpointOff;
                             publish = !core.StorageUncertain && errors.Count == 0;
                         }
                         finally
@@ -214,6 +216,7 @@ namespace LiteDB.Client.Shared
         private void CloseResources(SharedIdleMismatch? drain, SharedIdleStamp stamp, bool sweepAllowed = true,
             Action<SharedFinalCloseResult, Exception> observe = null)
         {
+            using var reports = CloseReports.Defer();
             using (UninterruptedLock.Enter(_gate))
             {
                 _closeThread = Thread.CurrentThread;
@@ -326,11 +329,11 @@ namespace LiteDB.Client.Shared
         internal long WriterTenure => _writer.Tenure;
         public void BindState(EngineState state, long tenure) => _writer.BindState(state, tenure);
         public void Stopped(long tenure) => _writer.Stopped(tenure);
-        internal void EnterWriter(bool abandonedOwner = false) => _writer.Enter(abandonedOwner: abandonedOwner);
+        internal void EnterWriter() => _writer.Enter();
         internal void ValidateWriter() => RequireHeader(Authority);
         internal void ExitWriter(bool publish, bool unopened = false) => _writer.Exit(publish, unopened);
         internal void BeginOpenRecovery() => _writer.BeginOpenRecovery();
-        internal void Opened(int version) => _writer.Opened(version);
+        internal void Opened(int version) { _writer.Opened(version); this.CoreRecovered(); }
         internal void Replaced(int version) => _writer.Replaced(version);
         // Every commit of a mapped core is published here (WalIndexService, DiskService).
         internal void PublishDurableCommit(int version) { _committed = true; _writer.Committed(version); }
@@ -454,7 +457,7 @@ namespace LiteDB.Client.Shared
             private SharedMemoryReaderTable _table;
             private readonly int _version;
             internal Registration(SharedMemoryReaderTable table, int version) { _table = table; _version = version; }
-            ~Registration() { this.Dispose(); }
+            ~Registration() { CloseReports.RaiseLater(this.Dispose); }
             public void Dispose()
             {
                 GC.SuppressFinalize(this);

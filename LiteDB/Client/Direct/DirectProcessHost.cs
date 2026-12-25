@@ -225,6 +225,7 @@ namespace LiteDB.Client.Direct
             // the header and dispose a sibling), and elect the final closer atomically once
             // the last reserved cleanup completes. Final teardown therefore never runs inside
             // an outer facade's rollback callback, which still holds its reservation.
+            using var reports = CloseReports.Defer();
             using (UninterruptedLock.Enter(_lifecycle))
             {
                 bool final;

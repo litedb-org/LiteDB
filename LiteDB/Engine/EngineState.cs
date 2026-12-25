@@ -18,6 +18,7 @@ namespace LiteDB.Engine
         public volatile bool Disposed = false;
         private Exception _exception;
         private WriteFailure _writeFailure;
+        private Exception _closeCheckpointFailure;
 
         // Close ownership: the managed thread id of the close that runs teardown (0 while open), whether
         // that teardown finished, and whether a close returned without waiting for it (the teardown then
@@ -64,6 +65,42 @@ namespace LiteDB.Engine
         /// <see cref="Handle"/> or <see cref="StopAfter"/> is recorded through it. Null in unit tests.
         /// </summary>
         internal DiskService Disk { get; set; }
+
+        /// <summary>
+        /// A commit returned, and then <paramref name="failure"/> ended the checkpoint after it or stopped the
+        /// engine: whether the commit may be lost. It is when the log or the data turned out damaged; and, for a
+        /// transaction that <paramref name="changed"/> something, when a sync failed before any sync covered
+        /// the commit, or when the log goes with the stopped engine and no checkpoint had copied the commit.
+        /// </summary>
+        internal bool CommitInDoubt(Exception failure, bool changed, long unsaved) => ShowsDamage(failure) ||
+            (changed && this.Disk != null && this.Disk.MayBeLost(unsaved) && (this.Disk.LogSyncFailed || (this.Disk.LogIsVolatile &&
+                (this.Stopped || this.WriteFailure != null || this.CloseCheckpointFailure != null))));
+
+        /// <summary>For a commit in doubt: throw what put it there, or else <paramref name="seen"/>.</summary>
+        internal void ThrowCommitInDoubt(Exception seen = null)
+        {
+            this.Disk.RequireNoWriteFailure();
+            this.Disk.RequireNoLogSyncFailure();
+            this.ThrowIfStopped();
+            throw ClosedEngineFailure(this.CloseCheckpointFailure ?? seen);
+        }
+
+        /// <summary>What ended the last checkpoint of a Dispose, or null. Nothing comes after it, so it stops nothing.</summary>
+        internal Exception CloseCheckpointFailure { get => Volatile.Read(ref _closeCheckpointFailure); set => Volatile.Write(ref _closeCheckpointFailure, value); }
+
+        /// <summary>
+        /// The failure, or the one that a stopped engine throws for it, is no failed operation but wrong content
+        /// of a file: also what was synced before may be unreadable.
+        /// </summary>
+        internal static bool ShowsDamage(Exception failure)
+        {
+            for (var ex = failure; ex != null; ex = ex.InnerException)
+            {
+                if (ex is EndOfStreamException || ex is LiteException
+                    { ErrorCode: LiteException.INVALID_DATAFILE_STATE or LiteException.CHECKSUM_MISMATCH }) return true;
+            }
+            return false;
+        }
 
         private readonly LiteEngine _engine; // can be null for unit tests
         private readonly EngineSettings _settings;

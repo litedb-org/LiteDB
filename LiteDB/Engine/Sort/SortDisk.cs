@@ -20,6 +20,7 @@ namespace LiteDB.Engine
         private readonly StreamPool _pool;
         private readonly Stack<long> _freePositions = new Stack<long>();
         private long _lastContainerPosition = 0;
+        private int _rented;
         private readonly int _containerSize;
         private readonly EnginePragmas _pragmas;
 
@@ -49,7 +50,13 @@ namespace LiteDB.Engine
         /// </summary>
         public Stream GetReader()
         {
-            return _pool.Rent();
+            Interlocked.Increment(ref _rented);
+            try { return _pool.Rent(); }
+            catch
+            {
+                Interlocked.Decrement(ref _rented);
+                throw;
+            }
         }
 
         /// <summary>
@@ -57,7 +64,8 @@ namespace LiteDB.Engine
         /// </summary>
         public void Return(Stream stream)
         {
-            _pool.Return(stream);
+            try { _pool.Return(stream); }
+            finally { Interlocked.Decrement(ref _rented); }
         }
 
         /// <summary>
@@ -109,7 +117,9 @@ namespace LiteDB.Engine
         {
             _pool.Dispose();
 
-            _factory.Delete();
+            try { _factory.Delete(); }
+            // Windows keeps a file that an open result still reads. It is temporary: nothing is lost with it.
+            catch (IOException) when (Volatile.Read(ref _rented) != 0) { }
         }
     }
 }

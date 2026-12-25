@@ -21,7 +21,7 @@ namespace LiteDB.Client.Shared
     /// idle moment, another process (seen at the turnstile) once the pin has held for
     /// at least the cost of reopening the engine.
     /// </summary>
-    internal sealed class SharedMutexPin
+    internal sealed partial class SharedMutexPin
     {
         internal static readonly TimeSpan IdleLimit = TimeSpan.FromMilliseconds(100);
         internal static readonly TimeSpan HoldLimit = TimeSpan.FromSeconds(1);
@@ -62,7 +62,7 @@ namespace LiteDB.Client.Shared
         private object _retainedCore;
         internal void RetainCore(object core) => _retainedCore = core;
         private readonly CancellationToken _beginCancellation = TransactionBeginScope.Token;
-        private readonly TimeSpan _waitTimeout = TransactionWaitBudget.Remaining(TimeSpan.FromDays(20));
+        private readonly TimeSpan _waitTimeout = TransactionWaitBudget.Remaining(TimeSpan.FromDays(20)), _waitLimit = TransactionWaitBudget.Timeout(TimeSpan.FromDays(20));
         private TimeSpan _lastUse;
         private TimeSpan _readyAt;
         private TimeSpan _idle;
@@ -93,6 +93,9 @@ namespace LiteDB.Client.Shared
         internal bool WaiterSeen { get { using (UninterruptedLock.Enter(_sync)) return _waiterSeen; } }
 
         public bool RecoveredAbandonedOwner { get; private set; }
+
+        /// <summary>It ended without an operation or a hold: nothing was cut off, also when the owner thread is gone.</summary>
+        internal bool EndedIdle { get; private set; }
 
         /// <summary>Set once the owner counted this pin as an engine user.</summary>
         public bool Counted { get; private set; }
@@ -346,20 +349,6 @@ namespace LiteDB.Client.Shared
         /// <summary>True on the holder thread itself, which can never wait for its own release.</summary>
         public bool IsHolder(Thread thread) => ReferenceEquals(thread, _holder);
 
-        /// <summary>
-        /// Wait up to <paramref name="timeout"/> until the holder has closed, released the mutex and
-        /// (a writer tenure) its participant reference. Unlike <see cref="WaitReleased"/> it reports
-        /// nothing: the close error of a pin that ended on its own is not this caller's.
-        /// </summary>
-        public bool WaitEnded(TimeSpan timeout) => UninterruptedLock.Wait(_released, timeout);
-
-        /// <summary>Wait until the holder closed the engine and released the mutex.</summary>
-        public void WaitReleased()
-        {
-            UninterruptedLock.Wait(_released);
-            if (_error != null) ExceptionDispatchInfo.Capture(_error).Throw();
-        }
-
         [ThreadStatic] private static bool t_onHolder;
         /// <summary>True on any pin's holder thread.</summary>
         internal static bool OnHolderThread => t_onHolder;
@@ -370,7 +359,7 @@ namespace LiteDB.Client.Shared
             try
             {
                 // A disposed connection or a caller that gave up ends the wait.
-                try { _turnstile.WaitCancellable(_mutex, _waitTimeout, _beginCancellation, () => _givenUp || _cancelled?.Invoke() == true); }
+                try { _turnstile.WaitCancellable(_mutex, _waitTimeout, _beginCancellation, () => _givenUp || _cancelled?.Invoke() == true, _waitLimit); }
                 catch (AbandonedMutexException) { this.RecoveredAbandonedOwner = true; }
             }
             catch (Exception ex)
@@ -384,6 +373,7 @@ namespace LiteDB.Client.Shared
                 return;
             }
 
+            var reports = CloseReports.Defer();
             _lastUse = _clock.Elapsed;
             UninterruptedLock.Set(_acquired);
             var abandoned = true;
@@ -420,7 +410,7 @@ namespace LiteDB.Client.Shared
             catch (Exception ex) { error = error ?? ex; }
 #endif
             _error = error;
-            UninterruptedLock.Set(_released);
+            this.SetReleased(reports);
         }
 
         /// <summary>Returns true for an owner that exited or a forced end.</summary>
@@ -439,6 +429,7 @@ namespace LiteDB.Client.Shared
                     if (ownerExited || drained || this.ShouldEnd())
                     {
                         _accepting = false;
+                        this.EndedIdle = _operations == 0 && _holds == 0;
                         return ownerExited || _forced;
                     }
                     var now = _clock.Elapsed;

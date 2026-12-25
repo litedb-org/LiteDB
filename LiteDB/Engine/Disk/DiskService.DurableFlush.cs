@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using LiteDB.Utils;
 using static LiteDB.Constants;
 
@@ -58,8 +59,49 @@ namespace LiteDB.Engine
         // (see ProveLogSync).
         private volatile bool _logSyncProven;
 
+        // A device sync of the log failed: what no earlier sync covered may be lost, also when a later one succeeds.
+        private volatile Exception _logSyncFailure;
+
+        // Syncs of the log or its name that are running, of the log's writer and of the commit group.
+        private int _logSyncsRunning;
+
+        // Commits that ended without a proven sync are numbered: the caller opted out, the storage cannot sync, or
+        // the log goes with the engine. A later sync of the log, or a whole checkpoint, saves all up to a number.
+        private long _unsavedCommits;
+        private long _savedCommits;
+        private long _degradedAt;
+
+        /// <summary>The WAL's name is not known to be durable yet, and its storage may still sync it.</summary>
+        private bool LogDirectorySyncPending => !_logDirectorySynced && !_logFlushDegraded && !_logDirectoryUnsyncable;
+
+        /// <summary>
+        /// Refuse to build on the log after a device sync of it failed, also before that failure is recorded and
+        /// stops the engine. A sync by the log's writer is noted before that writer is released.
+        /// </summary>
+        internal void RequireNoLogSyncFailure()
+        {
+            var failure = _logSyncFailure;
+            if (failure == null) return;
+            // The thread that got it records it only after it has the writer.
+            this.RecordWriteFailure("A device sync of the log", WriteFailure.InFile(failure, FileOrigin.Log));
+            this.RequireNoWriteFailure();
+        }
+
+        internal bool LogSyncFailed => _logSyncFailure != null;
+
+        /// <summary>
+        /// Nothing saved this commit yet (<see cref="TransactionPages.UnsavedCommit"/>). A grouped commit without a
+        /// number counts from the moment its storage turned out unable to sync.
+        /// </summary>
+        internal bool MayBeLost(long commit) =>
+            (commit != 0 ? commit : Volatile.Read(ref _degradedAt)) > Volatile.Read(ref _savedCommits);
+
+        /// <summary>Everything in the log is on the device, or in the data file. Caller holds the log writer lock.</summary>
+        internal void CommitsSaved() => Volatile.Write(ref _savedCommits, Volatile.Read(ref _unsavedCommits));
+
         // Set once this engine made the WAL's directory entry durable. Until then a durable
         // commit is not acknowledged: syncing a new WAL does not persist its name on Unix.
+        // A caller's stream has no name to sync.
         private volatile bool _logDirectorySynced;
 
         // The WAL's directory answered "cannot sync" (#2242): its name is not claimed durable.
@@ -123,10 +165,12 @@ namespace LiteDB.Engine
         /// Flush a confirmed WAL batch: to the device, or to the OS cache only when the caller opted out.
         /// Caller holds the log writer lock.
         /// </summary>
-        private void FlushConfirmedLog(Stream stream)
+        private void FlushConfirmedLog(Stream stream, TransactionPages transaction)
         {
             if (_durableCommits) this.FlushLogToDisk(stream);
             else stream.Flush();
+            if (transaction != null && (!_durableCommits || _logFlushDegraded || this.LogSyncUnverified || this.LogIsVolatile))
+                transaction.UnsavedCommit = Interlocked.Increment(ref _unsavedCommits);
         }
 
         /// <summary>
@@ -147,6 +191,8 @@ namespace LiteDB.Engine
                 // overwriting data. A failed sync stops checkpoint before any data
                 // overwrite; storage that cannot sync at all proceeds degraded (#2242).
                 this.PrepareCheckpointHeader(verifiedBody, barriers);
+                // A commit group syncs beside this and may have got the failure: a stop waits for this writer.
+                this.RequireNoLogSyncFailure();
             }
         }
 
@@ -167,7 +213,7 @@ namespace LiteDB.Engine
             this.SyncLogBarrier(stream);
             // The WAL may have been created (or recreated after a checkpoint deleted it) by
             // this or a crashed engine: make its name durable before a commit depends on it.
-            if (!_logDirectorySynced) this.SyncLogDirectory();
+            if (!_logDirectorySynced) this.SyncLogName();
         }
 
         /// <summary>
@@ -177,14 +223,21 @@ namespace LiteDB.Engine
         /// answers "cannot sync" (#2242) degrades like commits do: the ordered writes still
         /// reach the OS cache, which keeps the file consistent after a process crash, but
         /// power-loss safety is not claimed (the behaviour before #2818). Any other failure
-        /// propagates, so the caller stops before overwriting data.
+        /// propagates, so the caller stops before overwriting data. After a failed sync none is tried again.
         /// </summary>
         private void SyncLogBarrier(Stream log)
         {
+            this.RequireNoLogSyncFailure();
+            this.FlushLogBuffer(log);
+            Interlocked.Increment(ref _logSyncsRunning);
             try
             {
                 log.FlushToDisk();
-                if (!this.LogSyncUnverified) _logSyncProven = true;
+                if (!this.LogSyncUnverified)
+                {
+                    _logSyncProven = true;
+                    if (!this.LogDirectorySyncPending && !this.LogIsVolatile) this.CommitsSaved();
+                }
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
@@ -192,6 +245,35 @@ namespace LiteDB.Engine
                 log.Flush();
                 this.MarkLogFlushDegraded(ex);
             }
+            catch (Exception ex) when (this.NoteLogSyncFailure(ex)) { throw; }
+            finally { Interlocked.Decrement(ref _logSyncsRunning); }
+            // Also the commits whose own sync is still to come, whatever fails after this.
+            if (!this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced();
+        }
+
+        /// <summary>
+        /// Before a device sync: write what the log file's stream still buffers, for example padding. When that
+        /// fails, on a full disk, no sync was tried, so nothing before it is lost. A caller's stream has one
+        /// operation for both.
+        /// </summary>
+        private void FlushLogBuffer(Stream log)
+        {
+            if (!((ChecksummedWalFactory)_logFactory).IsFile) return;
+            log.Flush();
+            this.CrashPoint("log-after-buffer-flush");
+        }
+
+        /// <summary>
+        /// A sync of the log just succeeded, and no other one ran beside it or failed before. The system reports
+        /// lost writes only once, but to nobody else here: a sync that fails later says nothing about this one.
+        /// </summary>
+        private bool LogSyncStandsAlone => Volatile.Read(ref _logSyncsRunning) == 0 && _logSyncFailure == null;
+
+        /// <summary>For an exception filter: remember the failed sync and let its failure pass.</summary>
+        private bool NoteLogSyncFailure(Exception error)
+        {
+            Interlocked.CompareExchange(ref _logSyncFailure, error, null);
+            return false;
         }
 
         /// <summary>
@@ -209,6 +291,8 @@ namespace LiteDB.Engine
             if (_logFlushDegraded || this.LogSyncUnverified) return false;
             var stream = this.WalWriter;
             var raw = stream is ChecksummedWalStream wal ? wal.RawStream : stream;
+            this.FlushLogBuffer(raw);
+            Interlocked.Increment(ref _logSyncsRunning);
             try
             {
                 raw.FlushToDisk();
@@ -219,6 +303,8 @@ namespace LiteDB.Engine
                 raw.Flush();
                 this.MarkLogFlushDegraded(ex);
             }
+            catch (Exception ex) when (this.NoteLogSyncFailure(ex)) { throw; }
+            finally { Interlocked.Decrement(ref _logSyncsRunning); }
             return _logSyncProven;
         }
 
@@ -227,7 +313,20 @@ namespace LiteDB.Engine
             if (_sharedDurability != null) _sharedDurability.Degraded = true;
             if (_logFlushDegraded) return;
             _logFlushDegraded = true;
+            Volatile.Write(ref _degradedAt, Interlocked.Increment(ref _unsavedCommits));
             LOG($"log storage rejected durable flush ({ex.GetType().Name} 0x{ex.HResult:X8}); commits now flush to the OS cache only", "DISK");
+        }
+
+        /// <summary>
+        /// After <see cref="SyncLogBarrier"/>, still in the same hold of the log writer lock: make the log's name
+        /// durable too, which completes the sync of every commit in it.
+        /// </summary>
+        private void SyncLogName()
+        {
+            if (!this.LogDirectorySyncPending) return;
+            this.SyncLogDirectory();
+            if (!this.LogSyncUnverified && !this.LogIsVolatile) this.CommitsSaved();
+            Volatile.Read(ref _commitGroup)?.LogSynced();
         }
 
         /// <summary>
@@ -241,7 +340,8 @@ namespace LiteDB.Engine
         {
             // An engine never deletes its WAL while open, and the WAL existed at the sync that
             // set the flag: its name is already durable.
-            if (_logDirectorySynced || _logFlushDegraded || _logDirectoryUnsyncable) return;
+            if (!this.LogDirectorySyncPending) return;
+            Interlocked.Increment(ref _logSyncsRunning);
             try
             {
                 ((ChecksummedWalFactory)_logFactory).SyncDirectory();
@@ -253,6 +353,9 @@ namespace LiteDB.Engine
                 if (_sharedDurability != null) _sharedDurability.Degraded = true;
                 LOG($"log directory rejected a durable sync ({ex.GetType().Name} 0x{ex.HResult:X8}); a new WAL's name is not claimed durable", "DISK");
             }
+            // Without its name, the log is lost with everything in it.
+            catch (Exception ex) when (this.NoteLogSyncFailure(ex)) { throw; }
+            finally { Interlocked.Decrement(ref _logSyncsRunning); }
         }
 
         /// <summary>

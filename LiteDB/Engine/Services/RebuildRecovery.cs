@@ -95,6 +95,8 @@ namespace LiteDB.Engine
             // fails, no database file has moved, and any partial marker stays blocking.
             using (var stream = new FileStream(GetMarkerFilename(filename), FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                // Whoever may use the database must be able to read what blocks it.
+                LiteDB.Client.Shared.DatabaseFileRights.Copy(GetMarkerFilename(filename), filename);
                 var bytes = Encoding.UTF8.GetBytes("LiteDB rebuild recovery\n" +
                     "Data: " + Path.GetFullPath(filename) + "\n" +
                     "WAL: " + Path.GetFullPath(FileHelper.GetLogFile(filename)) + "\n" +

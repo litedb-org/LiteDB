@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
@@ -39,7 +40,7 @@ namespace LiteDB.Engine
                 if (_durableCommits && ChecksumsEnabled &&
                     ((!_sharedMode && _signals == null) || _durableCommitPublication != null) && !_logFlushDegraded &&
                     !LogSyncUnverified && ((ChecksummedWalFactory)_logFactory).IsFile &&
-                    ((ChecksummedWalStream)_writer.Value).RawStream.IsPlainFile())
+                    ((ChecksummedWalStream)this.WalWriter).RawStream.IsPlainFile())
                 {
                     var group = Volatile.Read(ref _commitGroup);
                     if (group == null)
@@ -54,15 +55,32 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// Publish a commit after its sync. When a failure stops the engine meanwhile, the commit is
+        /// saved all the same: only its publication is missing, which the stop leaves to the next opener's recovery.
+        /// </summary>
+        internal void PublishCompletedCommit(int version)
+        {
+            try { this.PublishDurableCommit(version); }
+            catch (System.Exception error) when (_state.Stopped)
+            {
+                LOG($"a saved commit was not published, the engine stopped: {error.Message}", "DISK");
+            }
+        }
+
         // Caller owns the writer monitor: exposing SafeFileHandle flushes buffers.
         internal Microsoft.Win32.SafeHandles.SafeFileHandle CaptureCommitHandle(out string path)
         {
-            var file = (FileStream)((ChecksummedWalStream)_writer.Value).RawStream;
+            var file = (FileStream)((ChecksummedWalStream)this.WalWriter).RawStream;
             path = file.Name;
             return file.SafeFileHandle;
         }
 
-        internal void FlushCommitGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
+        /// <summary>
+        /// The commit group's sync, beside the log's writer. True when it covers the log for certain; false when
+        /// another sync of the log ran or failed meanwhile, so that only that one's end tells.
+        /// </summary>
+        internal bool FlushCommitGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
         {
             try
             {
@@ -73,11 +91,17 @@ namespace LiteDB.Engine
             {
                 MarkLogFlushDegraded(error);
             }
+            catch (System.Exception error) when (this.NoteGroupSyncFailure(error)) { throw; }
             // A concurrent uncertain append may have stopped the engine during the
             // descriptor sync. Do not start a new directory barrier on that instance.
             // A Dispose does not count: it waits for this commit, which is then saved.
+            if (!this.LogDirectorySyncPending) return this.LogSyncStandsAlone;
             _state.ThrowIfStopped();
-            SyncLogDirectory();
+            try { SyncLogDirectory(); }
+            catch (System.Exception error) when (this.NoteGroupSyncFailure(error)) { throw; }
+            return this.LogSyncStandsAlone;
         }
+
+        private bool NoteGroupSyncFailure(System.Exception error) => this.NoteLogSyncFailure(error) || _commitGroup.NoteFailedSync();
     }
 }

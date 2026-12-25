@@ -30,6 +30,8 @@ namespace LiteDB.Client.Direct
 
         internal static void Drain()
         {
+            // A listener must not keep the other abandoned databases open.
+            using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             var pending = Interlocked.Exchange(ref _pending, null);
             while (pending != null)
             {

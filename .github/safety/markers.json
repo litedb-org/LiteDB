@@ -87,6 +87,10 @@
       "gate": "advisory",
       "reason": "Deterministic WalWriteFailureWindow_Tests exercise actual I/O faults here; the generic oracle smoke does not force legacy WAL rebasing or every safepoint boundary."
     },
+    "log-after-buffer-flush": {
+      "gate": "advisory",
+      "reason": "Issue2821CommitInDoubt_Tests throw here deterministically; the generic oracle smoke does not fill the disk at the write before it."
+    },
     "wal-before-batch-flush": {
       "gate": "advisory",
       "reason": "Deterministic WalWriteFailureWindow_Tests exercise actual I/O faults here; the generic oracle smoke does not force legacy WAL rebasing or every safepoint boundary."
@@ -378,6 +382,32 @@
         "LiteDB.Tests/Issues/NativeFileSync_Tests.cs#Failed_commit_sync_is_reported_to_the_writer"
       ],
       "reason": "A completing commit failed after the engine had already been stopped by a fatal error or close on another path."
+    },
+    {
+      "name": "maintenance:close-failure-reported",
+      "kind": "maintenance",
+      "paths": [
+        "LiteDB/Client/Shared/CloseReports.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Direct_dispose_reports_the_failed_checkpoint_once_and_the_log_recovers_every_commit"
+      ],
+      "reason": "Closing the database files failed; Dispose does not throw and raises CloseFailed, or AutomaticCheckpointFailed for the end of one Shared call (#3047).",
+      "gate": "advisory",
+      "gateReason": "Reached only when a close step fails; the guard tests inject that failure, the smoke campaign does not."
+    },
+    {
+      "name": "maintenance:commit-saved-checkpoint-failed",
+      "kind": "maintenance",
+      "paths": [
+        "LiteDB/Engine/Engine/Transaction.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Issues/Issue2821SavedCommit_Tests.cs#Direct_insert_succeeds_and_the_next_call_reports_the_failed_checkpoint"
+      ],
+      "gate": "advisory",
+      "gateReason": "The listed tests fail the checkpoint after the commit on every run; no smoke fuzz target injects a failure into an automatic checkpoint.",
+      "reason": "The automatic checkpoint after a saved commit failed; the call reports the commit as saved and raises AutomaticCheckpointFailed (#2821)."
     },
     {
       "name": "maintenance:fatal-during-commit",

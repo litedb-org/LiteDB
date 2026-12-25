@@ -50,6 +50,8 @@ class ReproMatrixTests(unittest.TestCase):
         active = [repro for repro in self.inventory() if repro["name"] not in retired]
         self.assertEqual({"Issue_2561_TransactionMonitor", "Issue_2722_MapperCloneAttributes",
                           "Issue_2949_LateGlobalMapper",
+                          "Issue_2821_FailedCheckpointAfterCommit",
+                          "Issue_3047_SilentFailedClose",
                           "Issue_3082_AllocationPublication",
                           "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore",
                           "Issue_3124_LinqLiftedNulls", "Issue_3124_LinqSignedZero",

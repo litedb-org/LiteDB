@@ -36,7 +36,8 @@ namespace LiteDB.Client.Shared
             var versions = this.LiveVersions();
             return versions == null ? 0 : versions.Length == 0 ? (int?)null : versions.Min();
         }
-        ~SharedMemoryReaders() { this.Dispose(); }
+        // A listener must not run on the finalizer thread.
+        ~SharedMemoryReaders() { CloseReports.RaiseLater(this.Dispose); }
         public void Dispose()
         {
             GC.SuppressFinalize(this);

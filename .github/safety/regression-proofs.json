@@ -586,6 +586,31 @@
         "LiteDB.Tests/Regressions/ForeignWal_Tests.cs#Log_beside_an_older_copy_of_its_data_file_is_kept_and_refused",
         "LiteDB.Tests/Regressions/ForeignWal_Tests.Missing.cs#Encrypted_data_file_that_ends_in_its_first_page_does_not_cost_the_log"
       ]
+    },
+    {
+      "repro": "Issue_2821_FailedCheckpointAfterCommit",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue2821SavedCommit_Tests.cs#Full_disk_answers_match_what_a_reopen_finds",
+        "LiteDB.Tests/Issues/Issue2821SavedCommit_Tests.cs#Direct_insert_succeeds_and_the_next_call_reports_the_failed_checkpoint",
+        "LiteDB.Tests/Issues/Issue2821SavedCommit_Tests.cs#Every_kind_of_commit_is_reported_as_saved",
+        "LiteDB.Tests/Internals/GroupCommitFailedCheckpoint_Tests.cs#Waiting_commit_is_saved_only_if_a_sync_covered_it"
+      ]
+    },
+    {
+      "repro": "Issue_3047_SilentFailedClose",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Direct_dispose_reports_the_failed_checkpoint_once_and_the_log_recovers_every_commit",
+        "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Shared_dispose_reports_the_failed_final_checkpoint_once",
+        "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Normal_close_reports_nothing"
+      ]
     }
   ],
   "inheritedParentEntries": [
