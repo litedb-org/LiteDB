@@ -138,5 +138,42 @@ namespace LiteDB.Internals
             Assert.True(failedAt > 12, "no failed sync was modeled");
             Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems.Distinct()));
         }
+
+        /// <summary>
+        /// A process was killed between the header of a new database and its sync. The next one gets the only report
+        /// that the header was lost, at its open or at its first commit.
+        /// </summary>
+        [Theory]
+        [InlineData(null, false)]
+        [InlineData(null, true)]
+        [InlineData("secret", false)]
+        [InlineData("secret", true)]
+        public void Header_that_a_killed_process_never_synced_is_not_lost(string password, bool fails)
+        {
+            var created = new MemoryStream();
+            using (Open(created, new MemoryStream(), password, 4)) { }
+            var bytes = created.ToArray();
+            var data = new Device();
+            var log = new Device();
+            // The hidden page has a sync of its own.
+            var hidden = password == null ? 0 : Constants.PAGE_SIZE;
+            data.Write(bytes, 0, hidden);
+            data.FlushToDisk();
+            data.Write(bytes, hidden, bytes.Length - hidden);
+            var failures = 0;
+            data.Fail = () => fails && failures++ == 0;
+
+            void Insert()
+            {
+                using var db = Open(data, log, password, 4);
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                using var after = Open(data.AfterPowerLoss(), log.AfterPowerLoss(), password, 4);
+                Assert.Equal(1, after.GetCollection("rows").Count());
+            }
+
+            if (fails) Assert.ThrowsAny<IOException>(Insert);
+            Insert();
+        }
     }
 }

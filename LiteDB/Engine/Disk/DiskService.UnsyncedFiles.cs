@@ -217,6 +217,13 @@ namespace LiteDB.Engine
             if (data is AesStream && Rewrite(data, 0, PAGE_SIZE)) data.FlushToDisk();
         }
 
+        /// <summary>
+        /// Opening an encrypted data file for writing syncs it. When that fails, its header is written again: one that
+        /// a killed process created or published can be in the cache only. The log restores every other page.
+        /// </summary>
+        internal static Stream OpenEncryptedData(string password, Stream stream) => new AesStream(password, stream,
+            allowRecovery: false, syncFailed: () => RewriteQuietly(stream, 0, 2 * PAGE_SIZE));
+
         internal static void RewriteQuietly(Stream stream, long start, long end)
         {
             try { Rewrite(stream, start, end); }
