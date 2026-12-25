@@ -191,7 +191,6 @@ namespace LiteDB.Tests.Mapper
                 Generated(first, Score(i)).Source.Should().Contain("$.one");
                 Generated(second, Score(i)).Source.Should().Contain("$.two");
                 first.GetExpression(Score(i)).Source.Should().Contain("$.Score");
-                Generated(first.Clone(), Score(i)).Source.Should().Contain("$.one");
             }
         }
 

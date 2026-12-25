@@ -29,6 +29,42 @@ namespace LiteDB.Engine
         public void Safepoint() => _snapshot.Safepoint();
 
         /// <summary>
+        /// Set for a scan of a write snapshot over an index that can hold several nodes of one document. The consumer
+        /// may delete or re-key the returned document before the scan continues, which removes all its nodes here.
+        /// </summary>
+        internal bool StepOverDocument { get; set; }
+
+        /// <summary>
+        /// Address where a scan continues after it returned this node. Must be read before the node is returned: with
+        /// <see cref="StepOverDocument"/> it never belongs to the returned document, so changing that document keeps it valid.
+        /// Empty when the next key is past the end of the scan: IN seeks every value, so looking further is quadratic.
+        /// </summary>
+        internal PageAddress GetFollowing(IndexNode node, int order, Func<BsonValue, bool> isPastEnd = null)
+        {
+            var next = node.GetNextPrev(0, order);
+
+            if (!this.StepOverDocument) return next;
+
+            var counter = 0ul;
+
+            while (!next.IsEmpty)
+            {
+                ENSURE(counter++ < this.MaxTraversalItemsCount, "Detected loop in GetFollowing({0})", node.Position);
+
+                var other = this.GetNode(next);
+
+                if (isPastEnd != null && isPastEnd(other.Key)) return PageAddress.Empty;
+
+                // head/tail have no document
+                if (other.DataBlock != node.DataBlock) break;
+
+                next = other.GetNextPrev(0, order);
+            }
+
+            return next;
+        }
+
+        /// <summary>
         /// Create a new index and returns head page address (skip list)
         /// </summary>
         public CollectionIndex CreateIndex(string name, string expr, bool unique)
@@ -382,27 +418,35 @@ namespace LiteDB.Engine
         #region Find
 
         /// <summary>
-        /// Return all index nodes from an index
+        /// Return all index nodes from an index, or only those whose key matches
         /// </summary>
-        public IEnumerable<IndexNode> FindAll(CollectionIndex index, int order)
+        public IEnumerable<IndexNode> FindAll(CollectionIndex index, int order, Func<BsonValue, bool> match = null)
         {
             var cur = order == Query.Ascending ? this.GetNode(index.Head) : this.GetNode(index.Tail);
             var next = cur.GetNextPrev(0, order);
             var counter = 0ul;
-            var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
             while (!next.IsEmpty)
             {
-                ENSURE(counter++ < maxItemsCount, "Detected loop in FindAll({0})", index.Name);
+                // The consumer can change a document between two rows: the limit grows with the new pages, and the
+                // scan can pass the old nodes of a document that it returns later and then its new nodes.
+                ENSURE(counter++ < 2 * this.MaxTraversalItemsCount, "Detected loop in FindAll({0})", index.Name);
 
                 cur = this.GetNode(next);
 
                 // stop if node is head/tail
                 if (cur.Key.IsMinValue || cur.Key.IsMaxValue) yield break;
 
+                if (match != null && !match(cur.Key))
+                {
+                    next = cur.GetNextPrev(0, order);
+                    this.Safepoint();
+                    continue;
+                }
+
                 // Callers may safepoint before resuming this iterator, so never
                 // read the yielded page-backed node after the suspension point.
-                next = cur.GetNextPrev(0, order);
+                next = this.GetFollowing(cur, order);
                 yield return cur;
             }
         }

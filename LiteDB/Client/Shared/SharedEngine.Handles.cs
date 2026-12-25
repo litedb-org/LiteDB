@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -38,7 +39,7 @@ namespace LiteDB
             if (!NativeAdmission.IsFile(_settings))
                 throw new NotSupportedException("Shared transaction handles require filename-backed storage without caller streams.");
             TransactionHolderContext.Validate();
-            using var budget = new TransactionWaitBudget(SharedHandleTimeout);
+            using var budget = new TransactionWaitBudget(SharedHandleTimeout, _mutexName);
             return this.Call(() =>
             {
                 this.ThrowIfForeignLocalTransaction(writing: true);
@@ -78,6 +79,7 @@ namespace LiteDB
         {
             var settings = _settings.Clone();
             var weak = new WeakReference(this, true);
+            settings.ConversionWait = _conversionWait;
             settings.AutoRebuildAllowed = () => (weak.Target as SharedEngine)?._readers.OldestVersion().HasValue == false;
             if (_settings.ReadTransform != null)
             {
@@ -164,7 +166,7 @@ namespace LiteDB
                 try
                 {
                     _shared._admission?.EnsureValid();
-                    lock (_shared._useLock)
+                    using (UninterruptedLock.Enter(_shared._useLock))
                     {
                         _shared.AdmitLocked();
                         if (!ReferenceEquals(_shared._pin, _pin) || !ReferenceEquals(_shared._engine, Context.Engine))
@@ -172,7 +174,7 @@ namespace LiteDB
                     }
                     if (_shared._mappedWriterHeld)
                     {
-                        _shared.EnterMappedWriter();
+                        _shared.ValidateMappedWriter();
 #if NET8_0_OR_GREATER
                         if ((_shared._readers as SharedMemoryReaders)?.Table.WriterTenure != _tenure)
                             throw new InvalidOperationException("Stale mapped handle tenure.");

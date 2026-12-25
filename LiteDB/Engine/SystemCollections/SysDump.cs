@@ -11,27 +11,22 @@ namespace LiteDB.Engine
     internal class SysDump : SystemCollection
     {
         private readonly HeaderPage _header;
-        private readonly TransactionMonitor _monitor;
 
-        public SysDump(HeaderPage header, TransactionMonitor monitor) : base("$dump")
+        public SysDump(HeaderPage header) : base("$dump")
         {
             _header = header;
-            _monitor = monitor;
         }
 
-        public override IEnumerable<BsonDocument> Input(BsonValue options)
+        public override IEnumerable<BsonDocument> Input(BsonValue options, TransactionService transaction)
         {
             var pageID = GetOption(options, "pageID");
 
-            return this.DumpPages(pageID == null ? null : (uint?)pageID.AsInt32);
+            return this.DumpPages(pageID == null ? null : (uint?)pageID.AsInt32, transaction);
         }
 
-        private IEnumerable<BsonDocument> DumpPages(uint? pageID)
+        private IEnumerable<BsonDocument> DumpPages(uint? pageID, TransactionService transaction)
         {
             var collections = _header.GetCollections().ToDictionary(x => x.Value, x => x.Key);
-
-            // get any transaction from current thread ID
-            var transaction = _monitor.GetThreadTransaction();
 
             var snapshot = transaction.CreateSnapshot(LockMode.Read, "$", false);
 

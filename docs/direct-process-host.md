@@ -19,7 +19,8 @@ owner cleanup (its rollback) runs without the per-host lifecycle monitor, so a l
 callback of that rollback may dispose a sibling facade without a deadlock. Same-file
 openers wait for final close outside the registry gate; recursive opening from
 that closing thread refuses. The entry and native admission survive until
-engine disposal finishes. New-host construction still uses the registry gate.
+engine disposal finishes. A new host is reserved under the registry gate and built
+outside it; other openers of the same file wait for it.
 The native entry is stable while rebuild replaces its locked physical file.
 Attach therefore still finds the maintaining host after the replacement inode
 is published; there is no separate host identity rekey. Native admission keeps
@@ -49,8 +50,10 @@ through different facades using the existing collection locks. This deliberately
 rejects same-thread reentrant foreign work by default instead of allowing
 thread-recursive collection locks to admit two writers.
 
-Disposing a non-last facade rolls back its own idle transaction on the current thread;
-it does not dispose a peer's transaction. Last dispose uses the engine-close transaction cleanup.
+Disposing a non-last facade ends its own transactions, on whichever thread they are; it does not
+touch a peer's. An idle one is rolled back at once. One that a call is using at that moment is only
+cut off: that call fails at its next step, and rolls it back and returns its lease as it leaves
+(see [Dispose during a call](#dispose-during-a-call)). Last dispose uses the engine-close transaction cleanup.
 
 The final close is elected once, by whichever release completes last. A sole
 facade closes at once. Otherwise each release reserves itself, runs its owner
@@ -65,18 +68,53 @@ and then opens fresh, as after any last close. A sibling disposed from inside an
 rollback callback never runs the final close inside that callback: the outer
 release keeps its reservation until its cleanup returns.
 
-Disposing an idle write transaction
-from another thread stops the host and throws rather than leaving a
-thread-owned write lock on a still-running host. Operations concurrent with
-disposal of their own facade remain unsupported, by the connection lifetime contract.
 There are no operation or cursor host leases and no per-call context binding.
+
+### Dispose during a call
+
+Do not dispose a facade while its calls run: they fail. But only they do (#3208):
+
+- A call that a `Dispose` of its own facade overtakes throws `LiteException` 137
+  (`ENGINE_DISPOSED`), whatever it ran into when the files closed (the inner exception), and what it
+  had not committed is rolled back. Peers, the host and the file
+  are not affected. `Dispose` does not wait for the call, except for transaction-handle calls
+  ([handle lifetime](transaction-handles/lifetime.md)).
+- A commit that has begun completes and is reported as a success, also when the last `Dispose` ends the
+  automatic checkpoint that follows it. Only when the *last* facade closes
+  can a commit find the engine gone before its device sync. It then throws 137 with a message that says a
+  commit was running: its outcome is unknown. A commit whose device sync has succeeded is a success, also when
+  the last facade closed during that sync. An `IOException` always means that a write or sync failed.
+- A `Checkpoint` or `Rebuild` that a `Dispose` of its own facade overtakes is refused, also when one other
+  facade is left: that one's engine is not touched.
+- An open explicit transaction is rolled back. Its thread can use another facade as soon as `Dispose` has
+  returned; until then the other facade can still refuse that thread.
+- A rollback that fails still stops the host, as any failed rollback does.
+
+How it works: each transaction counts the calls that use it, in the same `int` as the mark that cuts
+it off. Whoever brings that count to zero on a transaction that was cut off (`Dispose`, or the last call)
+ends it, so its pages are never released under a running call. A query of `$dump`, `$page_list` or
+`$indexes` reads through the transaction that the query itself has entered. When the engine closes, its state
+(disposed, not stopped by a failure) decides that a call ends with 137, never the type of the exception.
+A lease goes back to the gate only through `TransactionLease.TryReturn`, which succeeds once.
+
+The last `Dispose` does not wait for calls, but it waits for three things that a call can be doing with the
+files, so that the next engine finds them free: opening the data file or the log, writing a batch or a
+checkpoint, and the device sync of a commit. These waits have no time limit, like the syncs of the checkpoint
+that a close makes itself. If the storage never answers a sync, `Dispose` does not return either, and opening
+the same file in this process waits for it. (If a transaction handle's commit is in that sync, `Dispose` returns
+after its limit for handle calls, and the engine stays open until the sync ends.) A call that is reading a page keeps its read-only handle until
+the page is read; on Windows that can only delay the deletion or replacement of the file.
 
 ## Settings and maintenance
 
 Attach validates password, read-only mode, durability, compact storage, legacy
-scan mode, effective cache/page limits, initial size, migration limit, requested
-collation, upgrade/rebuild flags, invalid-time policy/timezone, read transform and
-custom `LogStream`/`TempStream` (both by reference). The host holds a read transform
+scan mode, effective cache/page limits, requested collation, invalid-time
+policy/timezone, read transform and custom `LogStream`/`TempStream` (both by
+reference). A refusal names the first option that differs; another password fails
+with `LiteException` 217 (or 216 for a file without one), as the first open would.
+Options that only act while a file is opened, created or converted are not
+compared, because the host has the file open already: `Upgrade`, `AutoRebuild`,
+`InitialSize` and `IndexMigrationLimitSize`. The host holds a read transform
 only weakly, so a callback that captures its facade cannot keep that facade alive;
 each facade roots its own delegate. A host whose callback was collected while its
 final release is pending still counts as having one and refuses every attach.
@@ -102,8 +140,25 @@ lock inode. These commands are present in Apple's
 [fcntl.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/fcntl.h)
 and handled by
 [kern_descrip.c](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_descrip.c).
-Unsupported kernels/filesystems fail closed. There is no classic POSIX-lock
+Storage that cannot hold these locks is refused unless the connection opts in
+(D-23, [storage support](storage-support.md)). There is no classic POSIX-lock
 fallback, so closing an unrelated descriptor cannot release admission.
+
+After taking admission, the opener checks that the lock is enforced against a
+fresh open file description of the same file: `F_OFD_GETLK` (Windows: a
+`LockFileEx` trial with `LOCKFILE_FAIL_IMMEDIATELY`, which is how Windows always
+probed) must report the opener's own lock, and a writer additionally tries a
+non-blocking `F_OFD_SETLK` through that description, which must be refused. A
+writable Direct opener tries a read lock on its exclusive admission byte; a
+writable Shared participant briefly takes `admission + 6` exclusively and tries
+it from the second description. GETLK alone is not enough: a lock-forwarding
+FUSE mount reports the conflict and still grants the lock. Read-only admissions
+hold no exclusive byte and cannot take one through a read-only descriptor, so
+they keep the GETLK probe; every writer on the same storage runs the trial.
+Storage whose trial lock is granted, or whose lock calls (also the trial's)
+fail with ENOLCK, ENOSYS or EOPNOTSUPP, is treated like unqualified storage.
+EINVAL is not: it also means a kernel without OFD locks or a bad call, and is
+reported as an admission error.
 
 Darwin's OFD byte locks and whole-file `flock` locks share a conflict domain
 ([kern_lockf.c](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_lockf.c)).
@@ -124,17 +179,25 @@ non-regular lock files, and symlink lock directories, are refused. The same phys
 always selects the same lock inode, including through symlink aliases.
 
 On Linux and macOS the path fence (creation of a missing database, Direct
-maintenance, rebuild replacement and mapped recovery) is the named mutex
-`LiteDB.Admission.Path.<sha1>` followed by an exclusive `flock` on
+maintenance, rebuild replacement and mapped recovery) is a lock inside the process,
+which orders its threads, followed by an exclusive `flock` on
 `.litedb-admission/path-<sha1 of the canonical path>.lock`, released in the
-reverse order, as Shared's database mutex pairs with `<database>-lock`. A Unix named
-mutex is shared only among processes that share one runtime backing store, and
-under Native AOT it is process-local; the flock excludes every process that opens
-the same inode. File systems without `flock` keep the mutex alone, like other
-storage without native admission (D-23). An ordinary Shared open of an existing
+reverse order. The flock excludes every process that opens the same inode,
+whatever its runtime, account or container. On Windows the fence is the
+machine-wide named mutex `LiteDB.Admission.Path.<sha1>`. Unix uses no named mutex
+here: current .NET versions keep those below `XDG_RUNTIME_DIR` or the user's home,
+and Direct mode also works for an account that has neither, such as a container
+with a numeric user or a read-only root file system, as in LiteDB 5.0.21. Two
+operations still need named mutexes there: Shared mode itself, and finishing a
+Shared rebuild that was interrupted; their error names `XDG_RUNTIME_DIR`.
+A Direct open that a lingering Shared process refuses cannot ask that process to
+leave without one; it gets the ordinary refusal.
+
+An ordinary Shared open of an existing
 database, which creates and replaces nothing, takes the flock only when the lock
-file already exists; otherwise it keeps the mutex alone and may not create the
-database, so a refused or read-only open leaves no new file. A database that
+file already exists; otherwise it orders only its own process and may not create the
+database, so a refused or read-only open leaves no new file; native admission
+refuses it while another process replaces the file. A database that
 disappears under such an open (a replacement in another process, which holds the
 lock file) is refused as busy instead of being created afresh.
 
@@ -162,27 +225,31 @@ inheritance flags; its mode bits are copied as above. A lock file is created
 with `O_NOFOLLOW | O_NONBLOCK`, readable by the accounts the directory grants
 read access to, and opened with `O_NOFOLLOW | O_NONBLOCK`: like the identity
 lock files, symlink, hard-link and non-regular path lock files (a FIFO is
-refused at once instead of waiting for a writer while the path mutex is held),
+refused at once instead of waiting for a writer while the path fence is held),
 and a symlink lock directory, are refused, and LiteDB never creates a
 symlink's target. `.litedb-admission` itself is checked by path before the
 lock file is opened by name, so an account that may write the database
 directory could swap it for a symlink in between and move the lock elsewhere;
 that account can already delete or replace the database itself, and the macOS
 identity lock files have the same window (opening the directory with
-`O_DIRECTORY | O_NOFOLLOW` and the lock with `openat` would close it). Where
-the cross-process half cannot serve, the fence keeps the mutex alone:
+`O_DIRECTORY | O_NOFOLLOW` and the lock with `openat` would close it). Where no
+lock file can be made, the fence orders only the threads of its own process.
+These are the cases, and what orders two processes in each:
 
-- the file system has no `flock`;
-- the database directory is not writable by this process, or is on a read-only
-  file system, so the process can create neither the database nor a
-  replacement there (an explicit checkpoint of an existing WAL still works, as
-  before the lock file existed; on macOS a writable open also needs the identity
-  lock file in `.litedb-admission`, so there it still needs that directory to
-  exist or be creatable, as before this lock file existed);
-- a read-only open cannot create a missing lock file;
-- any other failure on storage that native admission does not qualify
-  (network, FUSE, file systems outside the allow-list): D-23 does not refuse a
-  Direct open because of the file system.
+- The database directory is not writable by this process, or is on a read-only
+  file system. The process can neither create nor rename a file there, so it can
+  replace nothing; all it does under the fence is an explicit checkpoint of an
+  existing WAL, and for that it holds the database's exclusive native admission.
+  Another process with more rights needs the same admission to replace the file,
+  so it is refused. (On macOS a writable open also needs the identity
+  lock file in `.litedb-admission`, so there that directory must exist or be
+  creatable.)
+- A read-only open cannot create a missing lock file. It creates and replaces
+  nothing; its native admission refuses a writer or a replacement.
+- The file system has no `flock`, or any other failure on storage that cannot hold
+  native admission (network, virtual or unknown storage). An open there is refused
+  by default. With the opt-in (D-23) nothing orders two processes, as in 5.0.21:
+  the application must keep the database to one process.
 
 A holder in another process is never a fallback; it refuses as busy. A writer
 on qualified storage whose database directory is writable but whose
@@ -198,6 +265,18 @@ replacement or deletion of the database and its sidecars, and `<database>-lock`
 exists only for Shared, whose own flock on it would conflict with the fence
 held by the same process during mapped recovery.
 
+A host runs only on an admission of its own strength: exclusive for a writable
+host, shared with other read-only processes for a read-only one (D-24). An open
+takes its admission before it enters the registry gate, because it may have to
+wait for a lingering Shared process, so the host whose entry it found can close or
+fail in between. The entry then does not carry over: an open of the other strength
+gets no reference to it, only its name for the host lookup, and under the gate a new
+host needs a referenced, unfailed admission of its own strength; otherwise the
+open takes a new one. The host's constructor checks this again before it opens the
+storage. A read-only open that upgrades or repairs the file keeps the locks of a
+reader on the installed file. If the file at the path is not the one a rebuild
+installed and locked, the rebuild fails and the database must be closed.
+
 Lock files contain no database state and are never truncated, renamed or
 automatically deleted, including after an unsuccessful open or last close.
 Deleting an unlocked file would race an opener retaining its old inode and
@@ -208,12 +287,14 @@ Writable admission requires access to this lock directory/file. Read-only Direct
 opens the data descriptor and sibling lock descriptor read-only. If permissions
 or a read-only filesystem prevent opening/creating the sibling lock, macOS can
 fall back to a shared OFD lock on the read-only data inode **only when the data
-file has no Unix write permission bits (0222)**. A writable data file still
+file has no Unix write permission bits (0222), or its volume is mounted
+read-only** (`MNT_RDONLY`, as a `.dmg` image often is). Any other data file still
 refuses admission when its sibling lock cannot be obtained. The fallback keeps
 process-local Direct/Shared exclusion and data-inode advisory locking; it does
 not share the sibling inode's cross-process exclusion domain. Its writer fence
-is the data file's OS permissions, which must remain non-writable to every
-potential writer for the full open lifetime. Changing permissions, privileged
+is the data file's OS permissions or the read-only mount, which must remain
+non-writable to every potential writer for the full open lifetime. Changing
+permissions, remounting the volume writable, privileged
 writers, and participants that can bypass that fence are outside this fallback's
 guarantee. It creates no lock directory/file in a read-only directory.
 Admission does not support external removal/replacement of its
@@ -242,25 +323,60 @@ permission-fenced fallback above. Admission never locks page data. Hard links ar
 names are path-based. Symlinks canonicalize, and a file alias with its own WAL is
 refused. File-only bind mounts are refused.
 
-Native admission is qualified only on Windows and on x64/ARM64 Linux and macOS,
-and only on allow-listed local filesystems (ext2/3/4, XFS, btrfs, tmpfs and
-overlayfs on Linux; APFS/HFS on macOS; local NTFS/ReFS on Windows). Elsewhere a
-file database is not refused (D-23): Direct opens without native admission or a
-process host, as dev and 5.0.21 did and as a custom `DataStream` engine does,
-keeping only the runtime's best-effort file-sharing locks; legacy Shared keeps
-its named mutex without native admission; an explicit Shared one-file request
-refuses, and the default selection uses legacy coordination. Examples are
-FUSE, NFS, SMB, 9p (WSL `/mnt/c`), virtiofs (Docker Desktop), ZFS, exFAT/FAT,
-32-bit ARM and x86 Linux, and other Unixes. `$database` reports
-`nativeAdmission` as `on`, `off` (with the reason in `nativeAdmissionOff`) or
-`none` (no physical file). Without native admission nothing excludes an
-incompatible process or a second in-process engine on the same file beyond those
-runtime locks, so keep one writer per file there. A file that does not exist
-yet is qualified by its directory before admission creates it, so a refused
-create leaves no file.
-Windows qualifies the filesystem of the opened admission handle with
-`GetVolumeInformationByHandleW`, retaining the canonical namespace's local-drive
-check and the NTFS/ReFS allowlist. It does not cache locality by pathname or
+Native admission runs on every local kernel file system: NTFS, ReFS, FAT,
+FAT32 and exFAT on a local drive on Windows, every `MNT_LOCAL` volume except
+FUSE on macOS, and on Linux the local types known by their `statfs` magic
+(ext2/3/4, XFS, btrfs, tmpfs, ramfs, overlayfs, ZFS, exFAT, vfat, f2fs, ntfs3
+and others) and any other file system on a block device of this kernel (from
+the mount table). Network storage (NFS, SMB/CIFS, Windows remote drives, UNC
+paths and Cluster Shared Volumes, macOS volumes without `MNT_LOCAL`), virtual storage (FUSE, except
+`fuseblk` on a local block device, which is local behind the trial lock (D-30),
+9p, virtiofs, WSL drvfs, VM shared folders) and storage of unknown locality are
+**refused** by default (D-23, owner decision 2026-12-21; unknown: D-25), for
+Direct, legacy Shared and the coordinated engine alike (D-26). The refusal names
+the storage class, the file system, why, and the opt-in. With
+`Admission=unsafe-shared-storage` (`EngineSettings.Admission =
+AdmissionMode.UnsafeSharedStorage`) such storage opens without native admission:
+Direct still attaches to this process's host through an *unlocked entry* keyed
+by the canonical path, so facades of one process that use the same path share
+one storage core,
+transaction monitor and commit group; other processes, hosts and VMs are not
+kept out, as in dev and 5.0.21. Legacy Shared keeps its named mutex; Shared
+one-file always refuses there. The opt-in refuses the experimental checkpoint
+modes 2 and 1 where it opened a file without native admission, and writes a
+warning once per process and file (`Trace.TraceWarning` and event 1 of the
+`LiteDB.Admission` event source). It is not part of host compatibility: on
+local storage it changes nothing, and elsewhere a facade without it is refused
+at admission before it could attach (D-28b, revised in D-29). See
+[storage support](storage-support.md) for the per-file-system matrix and
+[#3186](https://github.com/litedb-org/LiteDB/issues/3186) for the planned
+cross-host admission.
+
+32-bit ARM Linux (armv7, glibc 2.28 or later and musl) takes native admission
+through the large-file entry points (`fcntl64`, `fstat64`, `fstatfs64` on glibc;
+D-31). Platforms still without the native lock ABI (x86 Linux, FreeBSD and other
+Unixes, glibc before 2.28 or an unidentified C library on 32-bit ARM) are not refused (D-27, owner decision 2026-12-21): Direct opens there with an unlocked entry keyed by the full
+path and writes the same warning with reason `platform`. On Linux the mount
+table of the real path (symlinks resolved in managed code) still names the file
+system, so known network and virtual formats are refused there as elsewhere
+unless opted in, and `$database` names that storage. Storage that cannot be
+classified there opens, and refuses checkpoint modes 2 and 1; storage the mount
+table names as local accepts them. The database path
+is resolved in managed code there, never through the native layer. The policy is
+one switch (`NativeAdmission.PlatformRefusedByDefault`, off).
+
+`$database` reports `nativeAdmission` as `on`, `off` (with the reason in
+`nativeAdmissionOff`, for example `unsafe-shared-storage: network storage
+(nfs4), network` or `unsupported platform (...)`) or `none` (no physical file).
+A file that does not exist yet is classified by its directory before anything is
+created, so a refused create (Direct, Shared or coordinated) leaves neither the
+file nor a path-fence file. Native entries are keyed by file identity, also on
+FAT and exFAT: the entry's descriptor pins the inode while it is registered.
+There a rename can change the file ID, so a rebuild re-registers the entry by
+the identity of the file now at the live path.
+Windows classifies the filesystem of the opened admission handle with
+`GetVolumeInformationByHandleW` and the drive type of the canonical path's root
+(UNC paths are remote); both must be local. It does not cache locality by pathname or
 volume serial: replacement, aliases and later external opens still obtain and
 validate fresh physical handles.
 
@@ -339,6 +455,9 @@ a file symlink; Windows and Framework use an equivalent dotted path spelling.
 `DirectHostAllocation_Tests` interleaves facade-owned allocations with a peer
 header commit, checking commit/rollback, full payloads and indexes through two
 reopens and further allocations.
+`DirectHostAdmissionStrength_Tests` forces an open between its admission and the
+registry while the last host of the file closes, or its rebuild fails: two real
+processes that switch from reading to writing never both write.
 `DirectColdReplacementProcess_Tests` verifies names and bytes stay unchanged
 when admission is refused at three replacement boundaries.
 

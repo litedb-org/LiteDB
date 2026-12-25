@@ -3,13 +3,21 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
     internal partial class DiskService
     {
-        internal object WalWriterLock => _writer.Value;
+        internal object WalWriterLock => this.WalWriter;
+
+        /// <summary>
+        /// The log's writer. Its first use opens it, and a second thread waits for that on a lock of
+        /// <see cref="Lazy{T}"/>: a commit must not end there.
+        /// </summary>
+        private Stream WalWriter => _writer.IsValueCreated ? _writer.Value : UninterruptedLock.Finish(() => _writer.Value);
+
         internal WalRetirement Retirement => _checksums.Retirement;
 
         internal WalRetirement PrepareRetirement(IReadOnlyCollection<long> positions)
@@ -95,13 +103,18 @@ namespace LiteDB.Engine
                     Buffer.BlockCopy(_checksums.Salt, 0, header.Array, WalChecksum.SaltPosition, 16);
                     header.Write(0u, WalGeneration.RedoSequencePosition);
                 }
-                PageChecksum.Write(header);
-                data.Position = 0;
-                CheckpointStage("retirement-before-header-write");
-                data.Write(header.Array, 0, PAGE_SIZE);
-                CheckpointStage("retirement-after-header-write");
-                data.FlushToDisk();
-                CheckpointStage("retirement-header-flushed");
+                // The data must not name a log that goes with the engine: without it, the database could
+                // not be opened. This engine keeps the witnesses in memory and reuses the slots as usual.
+                if (!LogIsVolatile)
+                {
+                    PageChecksum.Write(header);
+                    data.Position = 0;
+                    CheckpointStage("retirement-before-header-write");
+                    data.Write(header.Array, 0, PAGE_SIZE);
+                    CheckpointStage("retirement-after-header-write");
+                    data.FlushToDisk();
+                    CheckpointStage("retirement-header-flushed");
+                }
                 FileVersion = header[HeaderPage.P_FILE_VERSION];
                 if (anchor) _checksums.Publish(_checksums.Salt, 0);
                 _checksums.Retirement = WalRetirement.Load(header, raw, _checksums);

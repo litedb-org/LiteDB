@@ -22,6 +22,174 @@
       "owner": "JKamsker",
       "review": "2026-12-31",
       "gap": "Back-to-back file-backed inserts into 100 recreated databases do not run in CI; the original race cannot recur, so the test is a candidate to retire as obsolete."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.RealStorageAdmission_Tests.Local_storage_gets_native_admission_across_processes",
+      "reason": "StorageMatrixFact: runs only on a real mount that the storage-matrix CI job creates with root rights (loop images, FUSE, NFS, an SMB share), selected by LITEDB_STORAGE_DIR/LITEDB_STORAGE_EXPECT. The partition legs have no such mount, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers native admission, cross-process writer refusal, joining after a rebuild and D-24 read-only coexistence on exFAT, vfat and ntfs-3g fuseblk (Linux loop images), exFAT and FAT32 (macOS disk images, full tier) and the runner's disk under 32-bit ARM (glibc only, storage-linux-arm32; on musl that job's harness steps cover the lock record, writer and read-only refusal next to a writer, D-24 read-only coexistence and refusal between x64 and arm32 processes in both directions, but not the rebuild rekey or the in-process join) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.RealStorageAdmission_Tests.A_platform_without_the_native_lock_abi_opens_with_one_warning_and_no_admission_files",
+      "reason": "StorageMatrixFact(\"abi-less\"): asserts that the process has no native lock ABI, so it runs only in the abi-less leg of the storage-linux-arm32 CI job (ubuntu:18.04, glibc 2.27, 32-bit ARM under QEMU), selected by LITEDB_STORAGE_EXPECT=abi-less. Every partition leg has the ABI, so the test is skipped there; the storage-linux-arm32 job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-27 on a real platform without the native lock ABI (Direct, rebuild and legacy Shared open, one warning with reason platform, no .litedb-admission directory, a second process opens after close) only through the storage-linux-arm32 job's own TRX check, not through the per-leg evidence manifest. The UnsupportedPlatform hook tests in UnsafeSharedStorage_Tests cover the same route on every leg."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.RealStorageAdmission_Tests.Network_and_virtual_storage_is_refused_unless_opted_in",
+      "reason": "StorageMatrixFact: runs only on a real mount that the storage-matrix CI job creates with root rights (loop images, FUSE, NFS, an SMB share), selected by LITEDB_STORAGE_DIR/LITEDB_STORAGE_EXPECT. The partition legs have no such mount, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers the default refusal and the Admission=unsafe-shared-storage opt-in on bindfs (Linux), loopback NFS (Linux; required, the job fails when the runner cannot serve it) and an SMB share (Windows UNC path) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.RealStorageAdmission_Tests.The_enforcement_probe_detects_storage_that_grants_a_conflicting_lock",
+      "reason": "StorageMatrixFact: runs only on a real mount that the storage-matrix CI job creates with root rights (loop images, FUSE, NFS, an SMB share), selected by LITEDB_STORAGE_DIR/LITEDB_STORAGE_EXPECT. The partition legs have no such mount, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers the SETLK trial of the enforcement probe, for Direct and legacy Shared, on a default bindfs mount (locks enforced) and a lock-forwarding one (conflicting lock granted) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Two_writers_in_one_folder_are_refused_for_the_same_and_for_another_database",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.One_process_writes_several_databases_of_a_folder_and_keeps_other_processes_out",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Read_only_openers_of_a_folder_coexist_and_keep_writers_out",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Other_spellings_of_an_open_database_are_refused_also_with_invariant_globalization",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_database_created_under_the_decomposed_spelling_with_invariant_globalization_keeps_others_out",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_case_variant_of_an_open_database_is_refused",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Renaming_an_open_database_keeps_other_writers_out",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_database_that_grows_after_its_creation_keeps_other_writers_out",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Reopening_the_old_name_of_a_renamed_open_database_is_refused_and_creates_nothing",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.An_open_database_moved_to_another_folder_gets_no_second_host",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.An_open_database_renamed_to_the_other_normalization_gets_no_second_host",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_database_created_under_a_spelling_the_volume_does_not_store_has_one_host",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Two_processes_creating_databases_in_one_folder_admit_one",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_Shared_database_admits_its_peers_under_any_spelling_and_is_alone_in_its_folder",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_rebuild_keeps_every_spelling_of_the_database_out",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_Shared_rebuild_keeps_the_folder_and_admits_peers_after",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_folder_that_takes_the_name_of_a_renamed_folder_is_not_joined",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_folder_whose_lock_file_was_replaced_is_not_joined",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.An_open_database_deleted_and_copied_back_is_not_taken_for_the_new_file",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.An_open_database_replaced_by_a_rename_is_not_taken_for_the_new_file",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     }
   ],
   "dispositions": [
@@ -709,6 +877,18 @@
       "disposition": "strengthened",
       "invariant": "The pinned corpus producer must match its exact recorded source hash; all 56 fixture/archive/database hashes and pending-failure diagnostics remain enforced.",
       "reason": "Preserves the byte-identical original generator in tools/ReleaseCompatibility/provenance/generate-release-corpus.py while the current operational tool gains bounded timeouts. The verifier still requires an exact producer hash match and rejects unknown producer hashes."
+    },
+    {
+      "id": "3219-bounded-download-retry",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-release-compatibility.py",
+        "scripts/test-5021-regression-compatibility.py",
+        "scripts/test-prerelease-compatibility.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The same files and versions are checked. Every pinned file must match its SHA-256, and a file that cannot be downloaded fails the script.",
+      "reason": "A download is asked again at most three times, and only after HTTP 429, HTTP 5xx, a timeout or a broken connection (scripts/download_retry.py). The manifest of the released databases, which had no hash check, is now pinned by tools/ReleaseCompatibility/artifacts-manifest.sha256. .github/scripts/test_download_retry.py covers the retry, HTTP 404 and a wrong hash."
     },
     {
       "id": "3059-refuse-volatile-only-writes",
@@ -1640,6 +1820,39 @@
       "followUp": "https://github.com/litedb-org/LiteDB/issues/3141"
     },
     {
+      "id": "ci-arm64-registration-without-lse-atomics",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The full tier's ARM64 legs still run every partition of the complete suite with unchanged filters, limits and guards.",
+      "reason": "Adds one step after the partitions; its filter and its 5-minute limit belong only to that step. It repeats Issue3206_Tests with DOTNET_EnableArm64Atomics=0, because the hosted cores have LSE atomics and the JIT otherwise never emits the code that lost admission leases (#3206). Issue3206_Tests also stays in the ordinary issues partition, and the step's result file is judged like any other. No test, leg, limit or timeout is removed or changed."
+    },
+    {
+      "id": "index-compatibility-interrupted-drain",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-index-compatibility.py",
+        "tools/IndexCompatibility/Current/Current.csproj",
+        "tools/IndexCompatibility/Legacy/Legacy.csproj",
+        "tools/IndexCompatibility/Program.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The four existing steps (create, migrate, refuse, verify) run with the same arguments, fixtures and checks, and a failing step still fails the script.",
+      "reason": "Adds six databases after those steps: LiteDB 5.0.21 is killed with commits in its log, the current engine is killed while it drains that log, 5.0.21 commits and is killed, and the current engine must return every commit. The projects compile one more file and the program dispatches its modes. Each child process now has a limit of 600 seconds; it had none."
+    },
+    {
+      "id": "3208-vector-compatibility-open-transaction",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/VectorCompatibility/Current/WalReuseCompatibility.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The reclaimed-WAL fixture still compares the IDs of the delayed, the abandoned and the recovered transaction, plain and encrypted, and LiteDB 5.0.21 must still refuse the reclaimed file and leave it unchanged. Every check, order and time limit is unchanged.",
+      "reason": "TransactionMonitor.GetThreadTransaction is gone: it guessed, and could return the transaction of another reader (#3208). All three calls come right after BeginTrans on the same thread, where GetTransaction without creating returns the same transaction. The tool now also fails by name if that transaction is missing."
+    },
+    {
       "id": "3163-unix-lock-file-coordination-artifact",
       "kind": "harness-changed",
       "subjects": [
@@ -1932,6 +2145,428 @@
       "disposition": "strengthened",
       "invariant": "No existing CI job, test selection or timeout changes; the Native AOT jobs only add coverage. Every AOT parity leg (Linux x64/arm64/musl, Windows, macOS; net8.0 and net10.0) runs the whole LiteDB.Tests suite under the JIT and as Native AOT across its shards (three on Windows, two elsewhere), and fails on any test that passes under the JIT and fails as Native AOT unless it is a listed known difference or a failure that observed the exact Unix Shared/coordinated rejection.",
       "reason": "#3184 (Native AOT, from #2907/#2766) adds the Native AOT smoke job (timeout-minutes: 30) and the aot-parity and aot-parity-alpine matrices (timeout-minutes: 45 each). Run 50623152566 ran the whole suite under the JIT and then as Native AOT in one job; the JIT run alone took 1872 s on windows-latest and 1837 s on macos-latest, and the Windows legs were cancelled at 45 minutes. Instead of raising the timeout, each leg is split into two shards of whole test classes (AOT_TEST_SHARD=1/2 and 2/2), and the JIT build runs only the tests that failed as Native AOT (it lists every discovered test, which the Native AOT run must match); every test still runs as Native AOT. The feature-parity step runs once per leg, in shard 1. Run 50649507565 took up to 34.2 min of 45 for a Windows shard (Windows runs every Shared test as Native AOT), so Windows uses three shards (AOT_TEST_SHARD=1/3..3/3) instead of a longer timeout."
+    },
+    {
+      "id": "review-m11-aot-jobs-in-evidence-gate",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The Safety evidence job is green only when every other job of _reusable-ci.yml finished as its tier requires.",
+      "reason": "Review finding M11 of #3184: aot-smoke-linux, aot-parity and aot-parity-alpine were neither declared here nor in the job's needs, so the evidence job could pass while they failed. All three are declared for both tiers and needed. check_test_evidence.py now also reads the workflow file and fails on a job that is not declared, and test_test_evidence.py compares the three lists of the real files."
+    },
+    {
+      "id": "review-l11-release-workflow-partitioned-suite",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/publish-release.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A stable release is packed only after every LiteDB.Tests, LiteDB.Fuzz.Tests, LiteDB.ReproRunner.Tests and LiteDB.AotTests test passed on the release commit.",
+      "reason": "Review finding L11 of #3184: the Test step (timeout-minutes: 8) ran the whole solution in one session, which tests.runsettings ends after 300 seconds while the suite needs about 30 minutes, so the step always failed and nothing behind it ever ran. The suite now runs in the partitions of the ordinary CI (run-ci-tests.ps1 -PartitionSuite, timeout-minutes: 40) on .NET 8 and .NET 10, the two smaller projects run beside it (timeout-minutes: 10), and packing needs both. test_run_ci_tests.py fails on any workflow that runs the suite in one session."
+    },
+    {
+      "id": "review-pr3147-l8-contract-evidence-true-and-in-place",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "durable-ack",
+        "recovery-generation",
+        "reader-snapshot",
+        "query-meaning",
+        "safety-machinery",
+        "shared-one-file"
+      ],
+      "disposition": "obsolete",
+      "invariant": "Each evidence item names a test that observes what its own 'proves' text says, in a contract that text belongs to. No test, assertion or CI selection changes.",
+      "reason": "Groups of up to 22 tests shared one text that listed what the group as a whole covers, so single tests were cited for a process kill, an indexed query or a bound reader they do not contain, and the texts were copied into several contracts. Every shared text is replaced by one per test, read from the test body. Removed are entries whose test does not observe the contract (for example a rolled-back handle without any reader under reader-snapshot, or the public member list under durable-ack), legacy Shared and Direct tests under the one-file contract, and exact duplicates. The one-file contract now names the Mapped_ variants of the split transaction-handle tests; their legacy twins moved to durable-ack. No longer in the index because they prove no indexed contract: Close_cancels_Direct_begin_behind_exclusive_admission_without_waiting_on_its_owner, Begin_publication_after_close_rolls_back_without_returning_a_handle, Turnstile_deadline_releases_partial_request_and_next_handle_progresses (legacy), Handles_work_on_memory_and_temporary_storage, Collection_waiter_advances_only_after_final_owner_release, Large_graph_mutations_dirty_only_neighbourhood_pages, Articulation_mutation_never_rewrites_surviving_index_pages, Network_storage_refuses_create_and_open_by_default, Refused_create_leaves_no_file_and_names_no_other_process. They still run in the suite. check_contracts.py now fails when two tests share a text or an item is listed twice."
+    },
+    {
+      "id": "review-m12-both-mode-failures-gated",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-aot-test-suite-gate.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A test that fails as Native AOT and does not pass under the JIT fails scripts/validate-aot-test-suite.sh, unless LiteDB.AotTestHost/known-host-failures.tsv lists it for that runtime identifier with a reason.",
+      "reason": "Such failures were printed and passed. The Alpine legs are the only ones that run the suite on musl, so 28 failures there went unseen: 24 because the container's overlayfs /tmp is refused by the mapped Shared layout, and 4 because the container runs as root. With a volume for /tmp 22 of the 24 pass and 2 end at the documented refusal of Shared under Unix Native AOT, as on the other Linux legs; the 4 are listed. The gate test now expects a both-mode failure to fail on linux-x64, win-x64 and, with an entry without a reason, linux-arm64, and to pass only where it is listed; a JIT skip explains nothing either."
+    },
+    {
+      "id": "v6-storage-refused-unless-opted-in",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.DirectHostSafety_Tests.Unsupported_native_volume_creates_and_opens_without_native_admission",
+        "LiteDB.Tests.Engine.DirectHostSafety_Tests.Direct_open_on_a_local_filesystem_outside_the_allow_list",
+        "LiteDB.Tests.Engine.DirectHostSafety_Tests.Shared_on_unqualified_storage_keeps_the_legacy_protocol_without_native_admission"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-23 (owner, 2026-12-21; supersedes the delegated D-23 of 2026-12-18) and D-25/D-26 (delegated), docs/v6-decisions.md; litedb-org/LiteDB#3186 tracks the follow-up",
+      "invariant": "Storage without native admission never opens by default: network, virtual and unknown storage (and storage that grants a conflicting lock) is refused before a database file is created, in Direct, legacy Shared and coordinated modes. With Admission=unsafe-shared-storage it opens through the process host without native admission, reports it in $database, refuses checkpoint modes 2 and 1, and one-file Shared stays refused. Every local file system (including exFAT, vfat, f2fs and ZFS) gets native admission.",
+      "reason": "The owner reversed D-23: v6 no longer opens unqualified storage silently. The removed tests pinned the old behaviour: an unqualified volume opened without native admission by default, a local file system outside the old allow-list opened without it, and Shared on unqualified storage kept the legacy protocol by default. Each is replaced by a refusal test plus an opt-in variant; the local file system case now gets native admission (StorageClassification_Tests and the storage-matrix job on real exFAT/vfat mounts).",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Network_storage_refuses_create_and_open_by_default",
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Network_storage_opens_creates_and_rebuilds_with_the_unsafe_shared_storage_opt_in",
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Unknown_and_virtual_storage_open_read_only_and_writable_only_with_the_opt_in",
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Shared_on_network_storage_is_refused_and_keeps_the_legacy_protocol_with_the_opt_in",
+        "LiteDB.Tests/Engine/StorageClassification_Tests.cs",
+        "LiteDB.Tests/Engine/UnsafeSharedStorage_Tests.cs",
+        "LiteDB.Tests/Engine/RealStorageAdmission_Tests.cs#Local_storage_gets_native_admission_across_processes"
+      ]
+    },
+    {
+      "id": "v6-storage-admission-jobs-added",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml",
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "No existing CI job, test selection or timeout changes. Three jobs are added and Safety evidence requires each on both tiers: storage-admission runs the Direct host suites (DirectProcessHost*, DirectHost*) with every database classified as network storage under Admission=unsafe-shared-storage, excluding only the tests that need native admission or the platform/one-file paths; storage-matrix runs RealStorageAdmission_Tests on real exFAT, vfat, ntfs-3g (fuseblk), bindfs (default and lock-forwarding) and loopback NFS mounts on Linux, an SMB share on Windows and (full tier) exFAT and FAT32 images on macOS, where MacFatAdmission_Tests also runs; storage-linux-arm32 runs NativeStatLayout_Tests, StorageClassification_Tests, UnstableIdentityAdmission_Tests, UnsafeSharedStorage_Tests and the cross-process RealStorageAdmission native test in arm32v7 containers under QEMU on glibc (Debian), one session each; on musl (Alpine) it runs the layout and opt-in sessions without the cross-process session and without the one UnstableIdentityAdmission_Tests test that starts a .NET child (see v6-storage-arm32-abi-less-and-cross-arch). Every session must execute at least one test and skip none (check_trx_executed.py); the 300-second session limit of tests.runsettings is unchanged.",
+      "reason": "Owner decisions D-23 and D-27 (2026-12-21): network and virtual storage is refused unless opted in, native admission covers every local file system, and 32-bit ARM Linux gets native admission. The forced-classification sessions keep the opt-in path from rotting; the real mounts are the only evidence that classification and the enforcement probe match what the kernel reports, and the arm32v7 containers the only evidence that the 32-bit lock and stat layouts are right. storage-admission and storage-matrix have timeout-minutes: 30, storage-linux-arm32 40 (QEMU); each session stays within the unchanged 300 s limit."
+    },
+    {
+      "id": "v6-direct-container-accounts",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "No existing CI job, step, test selection or timeout changes. The Linux item of the storage-matrix job gets one step more: direct-container-accounts.sh runs the harness mode direct-host-container-account in the official .NET 8 runtime image as a numeric user, as www-data and as app on a read-only root file system. Direct must create, checkpoint, rebuild and reopen a database there, and Shared must refuse with the message that names XDG_RUNTIME_DIR; an account that can open Shared fails the step.",
+      "reason": "Finding H2 of the review of litedb-org/LiteDB#3131: current .NET versions cannot create a named mutex for an account without a usable home directory, and the Direct path fence used one. Only a container with such an account and a serviced runtime shows the real failure; DirectWithoutNamedMutex_Tests simulate it everywhere else."
+    },
+    {
+      "id": "v6-storage-arm32-abi-less-and-cross-arch",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Relative to dev, no existing job, session, test selection or timeout is removed or relaxed; within this PR the musl leg narrows the arm32 selection added here, as described below. The storage-linux-arm32 job gains a third matrix leg, abi-less (ubuntu:18.04, glibc 2.27, with the .NET 8 SDK copied from the arm32 SDK image), which runs RealStorageAdmission_Tests.A_platform_without_the_native_lock_abi_* in one session and checks that /proc/locks holds no lock on the admission byte and no .litedb-admission directory exists while that process holds the file. The glibc leg keeps its three sessions; the musl leg runs layout and opt-in but not the xUnit cross-process session, and its layout session leaves out UnstableIdentityAdmission_Tests.Facades_join_after_a_rebuild_and_other_processes_stay_excluded, the one test there that starts a .NET child (it timed out at 20.2 s in CI run 50954310093 after passing narrowly before; glibc runs it), because under QEMU every .NET process on musl takes about 20 s to start (17-18 s per child on hosted runners), the test's fixed bound for one child, which stays unchanged. Both legs add four harness steps: /proc/locks must show the arm32 holder's OFD write lock at long.MaxValue - 4096; a second arm32 process must be refused (Direct and read-only) next to an arm32 holder; read-only arm32 and x64 processes must open next to an arm32 read-only holder while an arm32 writer is refused (D-24; every process of that step runs with invariant globalization, because a file's collation stamp belongs to the ICU of the process that created it); and x64 and arm32 processes must refuse each other's Direct and read-only opens in both directions. A holder that does not report ready is killed at once (its container and process, bounded), not left to its timeout. Every arm32 process runs with DOTNET_EnableWriteXorExecute=0 (the VSTest host crashes under QEMU 10.2 with W^X on) and DOTNET_TieredCompilation=0, under docker run --init (as PID 1 a process that aborts under QEMU hangs until the job timeout). Every session must execute at least one test and skip none (check_trx_executed.py); each harness process runs under timeout (280 s at most); the 300-second session limit of tests.runsettings and the job's 40-minute timeout are unchanged.",
+      "reason": "Third storage review (2026-12-21): the hook for platforms without the native lock ABI was the only evidence for D-27, and no real ABI-less process ran in CI; the arm32 sessions proved the lock only between arm32 processes, so a wrong struct flock64 that both sides misread the same way would pass. The new leg and steps close both gaps. The arm32 legs had never run a test in CI: first .NET's named mutex (NuGet-Migrations) failed for a container uid without a passwd entry (the script now mounts one), then the VSTest host crashed under QEMU with W^X on. Both were reproduced locally with QEMU 10.2.3 in a binfmt_misc instance of a nested user namespace and pass with the fixes."
+    },
+    {
+      "id": "v6-storage-reader-snapshot-evidence",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "reader-snapshot"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-23 (owner, 2026-12-21) and D-26 (delegated), docs/v6-decisions.md",
+      "invariant": "Storage without native admission still opens only when opted in, and then keeps every committed row across checkpoint, rebuild and reopen, with all facades of the file on one host core; legacy Shared connections on such storage still share writes.",
+      "reason": "The two removed evidence tests pinned the superseded default (unqualified storage opening without the opt-in). Their replacements prove the same reader-visible outcomes under Admission=unsafe-shared-storage and add the default refusal and the shared host core.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Network_storage_opens_creates_and_rebuilds_with_the_unsafe_shared_storage_opt_in",
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Shared_on_network_storage_is_refused_and_keeps_the_legacy_protocol_with_the_opt_in",
+        "LiteDB.Tests/Engine/UnsafeSharedStorage_Tests.cs#Facades_on_opted_in_storage_share_one_host_core"
+      ]
+    },
+    {
+      "id": "v6-storage-macos-fat-one-writer-per-folder",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.MacFatAdmission_Tests.Two_processes_creating_one_database_admit_one",
+        "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_Shared_creator_admits_Shared_peers_under_any_spelling_and_refuses_Direct"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-33 (owner, 2026-12-22), docs/v6-decisions.md; it supersedes D-32(b)",
+      "invariant": "On macOS FAT and exFAT every database admission of a directory takes the native byte protocol on the directory's one lock file (.litedb-admission/dir.lock): while a process writes a database of a folder, no other process opens any database of that folder except as a Shared peer of the same database; read-only Direct openers coexist (D-24); every name of an open database (NFC or NFD, any case, a renamed one, from a process with or without invariant globalization) is refused next to a writer; two processes creating one database, or two databases of a folder, admit one; a rebuild keeps the folder. Every refusal names \"macOS FAT/exFAT: one writer per folder\" and is a lock conflict, never a busy, retry or timeout refusal. No file ID, path hash or normalization keys a database admission there.",
+      "reason": "The fourth storage review showed on macOS 15 that a file ID on these volumes is not stable once the file has data (FAT32 keeps the provisional ID and changes it while open; exFAT IDs count in-memory vnodes), so the round-4 file-ID keys and creation gate could admit a second writer. The owner decided one writer per folder. The two removed tests are renamed and widened: the create race now also races two databases of one folder, and the Shared test also refuses other databases of the folder.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#Two_writers_in_one_folder_are_refused_for_the_same_and_for_another_database",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#One_process_writes_several_databases_of_a_folder_and_keeps_other_processes_out",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#Read_only_openers_of_a_folder_coexist_and_keep_writers_out",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#Other_spellings_of_an_open_database_are_refused_also_with_invariant_globalization",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_database_created_under_the_decomposed_spelling_with_invariant_globalization_keeps_others_out",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_case_variant_of_an_open_database_is_refused",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#Renaming_an_open_database_keeps_other_writers_out",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_database_that_grows_after_its_creation_keeps_other_writers_out",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#Reopening_the_old_name_of_a_renamed_open_database_is_refused_and_creates_nothing",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#An_open_database_moved_to_another_folder_gets_no_second_host",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#An_open_database_renamed_to_the_other_normalization_gets_no_second_host",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_database_created_under_a_spelling_the_volume_does_not_store_has_one_host",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#Two_processes_creating_databases_in_one_folder_admit_one",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_Shared_database_admits_its_peers_under_any_spelling_and_is_alone_in_its_folder",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_rebuild_keeps_every_spelling_of_the_database_out",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_Shared_rebuild_keeps_the_folder_and_admits_peers_after",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.Replaced.cs#A_folder_that_takes_the_name_of_a_renamed_folder_is_not_joined",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.Replaced.cs#A_folder_whose_lock_file_was_replaced_is_not_joined",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.Replaced.cs#An_open_database_deleted_and_copied_back_is_not_taken_for_the_new_file",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.Replaced.cs#An_open_database_replaced_by_a_rename_is_not_taken_for_the_new_file",
+        "LiteDB.Tests/Internals/NativeBindingResolution_Tests.cs#The_folder_admission_lock_file_has_one_fixed_name"
+      ]
+    },
+    {
+      "id": "v6-compat-global-mapper-is-not-cloned",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Database.MapperOwnership_Tests.Mapperless_databases_clone_global_configuration_independently",
+        "LiteDB.Tests.Database.MapperColdClone_Tests.Base_mapper_clone_keeps_overridden_and_builtin_serializers_and_independent_mappings",
+        "LiteDB.Tests.Mapper.AttributeMappingClone_Tests.Later_registrations_are_isolated_in_both_directions"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-34 (owner, 2026-12-22) and D-35(a) (implementing agent), docs/v6-decisions.md",
+      "invariant": "A database that gets its own mapper is isolated from BsonMapper.Global and from other databases in both directions; a mapper subclass keeps its overrides; custom converters win over the built-in ones.",
+      "reason": "The removed tests pinned the copy of BsonMapper.Global that a database opened without a mapper made. The copy ignored settings applied after the open, which stored a value in plain text although a converter was registered. Such databases use Global itself again, as 5.0.21 did, and BsonMapper.Clone is gone, so there is no copy left to assert. The replacements assert what 5.0.21 stored for each late setting, Global identity, derived Global mappers, and the isolation of a database with its own mapper.",
+      "coveredBy": [
+        "LiteDB.Tests/Database/LateGlobalMapper_Tests.cs#Late_RegisterType_stores_and_reads_through_the_converter",
+        "LiteDB.Tests/Database/LateGlobalMapper_Tests.cs#Every_database_without_a_mapper_uses_Global_itself",
+        "LiteDB.Tests/Database/LateGlobalMapper_Tests.cs#A_database_with_its_own_mapper_is_not_reached_by_Global_and_does_not_reach_it",
+        "LiteDB.Tests/Database/MapperOwnership_Tests.cs#Mapperless_database_keeps_a_derived_global_mapper_and_its_overrides",
+        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Later_registrations_reach_open_databases_except_those_with_their_own_mapper"
+      ]
+    },
+    {
+      "id": "v6-compat-delimiter-regex-test-moved",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Database.MapperColdClone_Tests.Shared_delimiter_regex_keeps_each_mappers_resolver_and_persisted_field_names_independent"
+      ],
+      "disposition": "relocated",
+      "invariant": "Mappers with different delimiters keep their own field names, also in persisted documents and index lookups.",
+      "reason": "Moved with the same name to MapperOwnership_Tests, because its old file tested the removed BsonMapper.Clone. It uses two independent mappers instead of a clone.",
+      "coveredBy": [
+        "LiteDB.Tests/Database/MapperOwnership_Tests.cs#Shared_delimiter_regex_keeps_each_mappers_resolver_and_persisted_field_names_independent"
+      ]
+    },
+    {
+      "id": "v6-compat-v4-cache-size",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Database.ConnectionString_Tests.ConnectionString_Requires_Units_For_Small_Cache_Sizes"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-34 (owner, 2026-12-22) and D-35(d) (implementing agent), docs/v6-decisions.md",
+      "invariant": "A cache size below 1 MB without a unit is never taken as a number of bytes.",
+      "reason": "The refusal broke a leftover LiteDB 4 option that 5.0.21 ignored. The value now selects the default cache, and a small explicit size survives a round trip through the connection string.",
+      "coveredBy": [
+        "LiteDB.Tests/Database/ConnectionString_Tests.cs#ConnectionString_Ignores_A_V4_Cache_Size_Page_Count",
+        "LiteDB.Tests/Database/ConnectionString_Tests.cs#ConnectionString_Round_Trips_Small_Cache_Sizes"
+      ]
+    },
+    {
+      "id": "v6-compat-readonly-opens-read-the-data",
+      "kind": "assertions-reduced",
+      "subjects": [
+        "LiteDB.Tests/Internals/ChecksumCheckpointCrash_Tests.cs",
+        "LiteDB.Tests/Internals/EncryptedWalCreation_Tests.cs",
+        "LiteDB.Tests/Internals/LegacyJournalTail_Tests.cs",
+        "LiteDB.Tests/Internals/PageChecksum_Tests.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A read-only open of a legacy file, also with an outstanding WAL or an interrupted conversion, changes no byte of data or WAL.",
+      "reason": "These tests expected a read-only open of an unmigrated file to be refused and then only compared bytes. The open now succeeds (D-35b), so the same assertions that check the writable case read every document through the read-only engine first and then compare the bytes. The lower count is the removed refusal branch."
+    },
+    {
+      "id": "v6-compat-readonly-harnesses",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-v8-differential.py",
+        "tools/V8Differential/Program.cs",
+        "tools/V9Compatibility/Program.cs",
+        "tools/VectorCompatibility/Current/CompactCompatibility.cs",
+        "tools/VectorCompatibility/Current/Program.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A read-only open of a file from a released engine never changes it, and its refusal names the writable open.",
+      "reason": "The refusal is now requested with legacy index scan=false and still checked. The V8 differential also verifies the default read-only open: documents, _id order and the order by a secondary key must equal what 5.0.21 read from the same plain or encrypted file. The V9 bridge and the compact check read the documents the same way."
+    },
+    {
+      "id": "v6-compat-clone-attribute-proof-guard",
+      "kind": "proof-guard-removed",
+      "subjects": [
+        "Issue_2722_MapperCloneAttributes"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-34 (owner, 2026-12-22) and D-35(a) (implementing agent), docs/v6-decisions.md",
+      "invariant": "Opt-in id and ignore attribute registrations made on BsonMapper.Global shape the documents of databases opened without a mapper.",
+      "reason": "The renamed guard asserted that registrations made after the open stay out of the copied mapper. There is no copy any more: they must reach the open database, and must not reach one with its own mapper. The persistence guard of the same proof is unchanged.",
+      "coveredBy": [
+        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Registered_attributes_survive_database_persistence",
+        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Later_registrations_reach_open_databases_except_those_with_their_own_mapper"
+      ]
+    },
+    {
+      "id": "v6-compat-strong-name-harness",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/VectorCompatibility/Current/Current.csproj"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-36 (orchestrating agent, 2026-12-23), docs/v6-decisions.md",
+      "invariant": "The current engine's vector compatibility program sees LiteDB internals and runs the same checks.",
+      "reason": "LiteDB is strong-named again (D-36), so InternalsVisibleTo names a public key and this program is signed with the same key. No check changed."
+    },
+    {
+      "id": "v6-compat-read-only-transactions-parity",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-transaction-handle-compatibility.py"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-34 (owner, 2026-12-22) and D-37(c) (implementing agent), docs/v6-decisions.md",
+      "invariant": "Every legacy transaction outcome is the same on the PR base and the head, except one exact line: BeginTrans and Rollback on a read-only connection succeed, and the write between them is still refused with the same exception and changes no row.",
+      "reason": "BeginTrans on a read-only connection is accepted again, as 5.0.21 did. The base refuses it, so the comparison needs this one difference. Only the exact pair of old and new line passes; the reverse and any other outcome of the scenario still fail.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/ReadOnlyTransaction_Tests.cs#A_read_only_connection_accepts_a_transaction"
+      ]
+    },
+    {
+      "id": "v6-3210-close-waits-for-the-running-sync",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Internals.DirectHostGroupCommit_Tests.Final_facade_close_fails_pending_writer_and_zero_frame_follower"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-38(c) (orchestrating agent, 2026-12-24), docs/v6-decisions.md",
+      "invariant": "A final close during a device sync does not sync the group again, and every acknowledged commit is recovered with exact indexes, with the close checkpoint on or off.",
+      "reason": "The old test expected a commit to fail with an IOException when the last Dispose came during its sync, although the sync worked and the row was saved. Such a commit now succeeds, and the close waits for the sync. The renamed test holds the sync, checks that the close waits and that the commit succeeds, and recovers its row too.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/DirectHostGroupCommit_Tests.cs#Final_facade_close_waits_for_the_running_sync_and_saves_what_it_covers",
+        "LiteDB.Tests/Issues/Issue3208CommitSync_Tests.cs#The_sync_decides_what_a_commit_under_the_last_Dispose_reports"
+      ]
+    },
+    {
+      "id": "v6-3210-close-sync-contract-evidence",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "durable-ack",
+        "recovery-generation"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-38(c) (orchestrating agent, 2026-12-24), docs/v6-decisions.md",
+      "invariant": "Both contracts keep executable evidence for a final close that meets a running group commit.",
+      "reason": "The evidence follows the renamed test, in both contracts.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/DirectHostGroupCommit_Tests.cs#Final_facade_close_waits_for_the_running_sync_and_saves_what_it_covers",
+        "LiteDB.Tests/Issues/Issue3208CommitSync_Tests.cs#The_sync_decides_what_a_commit_under_the_last_Dispose_reports"
+      ]
+    },
+    {
+      "id": "v6-review-file-storage-mapper",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Database.Storage_Mapping_Tests.A_Customized_Mapper_Does_Not_Affect_File_Storage"
+      ],
+      "disposition": "replaced",
+      "invariant": "An ID type with a registered converter works with a customized mapper, and a customized mapper shapes the file records exactly as 5.0.21 did.",
+      "reason": "Renamed without changing its checks. The old name stated the defect that a review found: a customized mapper must affect file storage, as in 5.0.21.",
+      "coveredBy": [
+        "LiteDB.Tests/Database/Storage_Mapping_Tests.cs#An_Id_With_A_Converter_Works_With_A_Customized_Mapper",
+        "LiteDB.Tests/Database/Compatibility5021_Tests.cs#File_storage_answers_as_5_0_21"
+      ]
+    },
+    {
+      "id": "v6-review-date-offset-dictionary-keys",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Issues.Issue2255_Tests.Resaving_a_dictionary_should_keep_its_existing_field_name"
+      ],
+      "disposition": "replaced",
+      "invariant": "A Dictionary<DateTimeOffset, T> member comes back with the keys it was saved with, under every current culture, also when an earlier version wrote the keys.",
+      "reason": "The removed test asserted that a key written by an earlier version keeps its culture-dependent field name. Read with the invariant culture, that name is another date under cultures such as de-DE (review of #3174, finding M6). Keys are now written in the round-trip format, and the new tests check the values instead of the spelling.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue2255_Tests.cs#DateTimeOffset_dictionary_keys_round_trip_under_every_culture",
+        "LiteDB.Tests/Issues/Issue2255_Tests.cs#DateTimeOffset_dictionary_keys_of_earlier_versions_are_read_in_the_culture_that_wrote_them"
+      ]
+    },
+    {
+      "id": "v6-interrupt-release-finishes",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.DirectHostReleaseReentry_Tests.Interrupted_release_before_admission_is_retryable_and_counts_once"
+      ],
+      "disposition": "replaced",
+      "invariant": "An interrupted release of a Direct facade gives back its reference exactly once: the last release closes the engine, and a repeated release changes nothing.",
+      "reason": "Decided by the orchestrating agent (docs/v6-decisions.md, D-39), not by the owner: an interrupt no longer ends a release. The release finishes and the thread gets its interrupt back, so there is nothing to retry. The replacement interrupts the release at the same lock and keeps the assertions on the reference count, the repeated release and the closed engine.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/DirectHostReleaseReentry_Tests.cs#Interrupted_release_before_admission_finishes_and_counts_once"
+      ]
+    },
+    {
+      "id": "v6-interrupt-cap-eviction-finishes",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerTickerRaces_Tests.Interrupted_cap_eviction_keeps_the_oldest_registered_for_the_ticker"
+      ],
+      "disposition": "replaced",
+      "invariant": "A lingering connection that the cap evicts is closed even when the evicting thread is interrupted; it is never forgotten.",
+      "reason": "Decided by the orchestrating agent (docs/v6-decisions.md, D-39), not by the owner: an interrupt no longer ends the eviction, so the oldest connection does not go back to the ticker but is closed by the interrupted call. The replacement interrupts the eviction at the same lock.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerTickerRaces_Tests.cs#Interrupted_cap_eviction_still_closes_the_oldest"
+      ]
+    },
+    {
+      "id": "v6-review-shared-open-leftover-reset",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedOneFileBootstrap_Tests.Empty_and_zero_partial_initialization_reset_but_declared_wrong_length_refuses",
+        "LiteDB.Internals.SharedOneFileBootstrap_Tests.Replay_or_copied_path_cannot_authorize_another_database",
+        "LiteDB.Internals.SharedOneFileEnvelopeCut_Tests.Conflicting_unexplained_unknown_or_live_partial_copies_still_refuse_without_mutation",
+        "LiteDB.Internals.SharedOneFileEnvelopeCut_Tests.Sparse_or_non_prefix_images_are_preserved_and_refused",
+        "LiteDB.Internals.SharedOneFileLiveDimensions_Tests.Checksummed_impossible_dimensions_refuse_without_storage_mutation",
+        "LiteDB.Internals.SharedOneFileReuse_Tests.Untrusted_namespace_unknown_layout_and_wrong_physical_size_refuse_without_reset"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Review of #3146, findings 1 and 7 (orchestrating agent, 2026-12-24)",
+      "invariant": "A coordination file never decides about committed data: a first opener validates and recovers the data file and the log itself. With a participant attached every difference is still refused without a change. A file that no build of this ABI major wrote is still refused and kept.",
+      "reason": "The removed tests pinned a refusal of maps that a moved or copied folder, a changed mutex name strategy, a cut length, a power loss inside a rekey or bootstrap, or another build leaves, although exclusive DMS proves that nobody is attached. Such a database could not be opened in Shared mode any more. All of their inputs are kept and now require a reset with one storage validation; the unknown ABI input is a newer major and still refuses, the partial copy beside a live participant too.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedOneFileBootstrap_Tests.cs#Empty_zero_partial_and_wrong_length_leftovers_reset",
+        "LiteDB.Tests/Internals/SharedOneFileBootstrap_Tests.cs#Copied_coordination_file_is_reset_and_never_authorizes_another_database",
+        "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Partial_copy_beside_a_live_participant_refuses_without_mutation",
+        "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Sparse_and_conflicting_images_left_behind_are_reset",
+        "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#Fields_of_another_build_are_reset_when_nobody_is_attached",
+        "LiteDB.Tests/Internals/SharedOneFileLiveDimensions_Tests.cs#Checksummed_impossible_dimensions_that_nobody_uses_are_reset_without_storage_mutation",
+        "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#File_that_no_build_of_this_abi_wrote_is_refused_and_kept"
+      ]
+    },
+    {
+      "id": "v6-review-shared-open-leftover-reset-evidence",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "shared-one-file"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Review of #3146, findings 1 and 7 (orchestrating agent, 2026-12-24)",
+      "invariant": "A coordination file never decides about committed data: a first opener validates and recovers the data file and the log itself. With a participant attached every difference is still refused without a change. A file that no build of this ABI major wrote is still refused and kept.",
+      "reason": "The contract named the three tests that pinned the refusal. It now names the tests that require the reset, the refusal beside a live participant, and the refusal of files that no build of this ABI major wrote.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Partial_copy_beside_a_live_participant_refuses_without_mutation",
+        "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Sparse_and_conflicting_images_left_behind_are_reset",
+        "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#Fields_of_another_build_are_reset_when_nobody_is_attached",
+        "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#File_that_no_build_of_this_abi_wrote_is_refused_and_kept"
+      ]
+    },
+    {
+      "id": "v6-review-shared-open-idle-tenure",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedWriterTenure_Tests.Alone_keeps_main_WRITE_and_the_same_core_across_transactions_and_idle"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Review of #3146, finding 4 (orchestrating agent, 2026-12-24)",
+      "invariant": "A busy writer that nobody asks keeps main, WRITE and one core between two operations. An idle one does not keep them from other processes.",
+      "reason": "The removed test also required that an idle tenure lasts for ever. A process that is paused while idle then stops every other process, because only its holder thread can answer a request. The renamed test keeps the assertions about the busy writer; the end of an idle tenure has its own tests.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedWriterTenure_Tests.cs#Alone_keeps_main_WRITE_and_the_same_core_across_transactions",
+        "LiteDB.Tests/Internals/SharedWriterTenureIdle_Tests.cs#An_idle_tenure_ends_without_being_asked_and_the_next_write_starts_one",
+        "LiteDB.Tests/Internals/SharedWriterTenureIdle_Tests.cs#A_process_that_is_paused_while_idle_stops_nobody"
+      ]
+    },
+    {
+      "id": "v6-review-shared-open-protected-reader",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.SharedOneFileDefaultFallback_Tests.Default_read_only_with_an_unusable_authority_still_refuses_a_live_one_file_participant"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Review of #3132, finding 5, and of #3146, finding 5 (orchestrating agent, 2026-12-24)",
+      "invariant": "A reader without write access to the coordination file never reads data that a participant of either Shared protocol changes meanwhile, and changes nothing itself.",
+      "reason": "The removed test pinned that such a reader is refused next to a one-file participant, because it used the legacy protocol. It now uses neither protocol and owns the database mutex during each read, which writers and checkpoints of both protocols need, so it works next to them.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_without_write_access_to_the_authority_reads_next_to_a_writer",
+        "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#A_reader_without_write_access_that_dies_during_a_read_leaves_the_writer_free"
+      ]
     },
     {
       "id": "compact-borrowed-evaluation-full-scan-counts",

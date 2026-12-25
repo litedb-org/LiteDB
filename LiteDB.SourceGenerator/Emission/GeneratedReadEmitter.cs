@@ -41,7 +41,7 @@ internal static class GeneratedReadEmitter
         var arguments = access.Model.Constructor.Parameters.Select(name => properties.FindIndex(property => property.Name == name)).ToArray();
         foreach (var index in arguments)
         {
-            AppendArgument(source, shapes, properties[index], getField(properties[index], index), index);
+            AppendArgument(source, shapes, access.Model, properties[index], getField(properties[index], index), index);
         }
 
         source.Append("            var entity = ").Append(access.GetCreation(arguments.Select(index => GetArgument(properties[index], index)))).AppendLine(";");
@@ -56,7 +56,7 @@ internal static class GeneratedReadEmitter
             }
 
             var (start, end) = access.GetAssignment(property);
-            AppendProperty(source, shapes, property, getField(property, index), index, "                " + start, end);
+            AppendProperty(source, shapes, access.Model, property, getField(property, index), index, "                " + start, end);
         }
 
         source.AppendLine("            return entity;");
@@ -67,7 +67,7 @@ internal static class GeneratedReadEmitter
     /// Append the variables for the argument of a constructor parameter: the value, which for a missing field is the
     /// default of the type and not of the parameter, and whether the setter has to be called with it.
     /// </summary>
-    private static void AppendArgument(StringBuilder source, GeneratedShapes shapes, PropertyDescriptor property, FieldSource field, int index)
+    private static void AppendArgument(StringBuilder source, GeneratedShapes shapes, ModelDescriptor model, PropertyDescriptor property, FieldSource field, int index)
     {
         source.Append("            ").Append(property.Value.TypeName).Append(" argument").Append(index).AppendLine(" = default!;");
         var isStored = "";
@@ -77,7 +77,7 @@ internal static class GeneratedReadEmitter
             isStored = "                isStored" + index + " = true;";
         }
 
-        AppendProperty(source, shapes, property, field, index, "                argument" + index + " = ", ";", isStored);
+        AppendProperty(source, shapes, model, property, field, index, "                argument" + index + " = ", ";", isStored);
     }
 
     private static string GetArgument(PropertyDescriptor property, int index) => "argument" + index + (property.Value.IsValueType ? "" : "!");
@@ -106,7 +106,7 @@ internal static class GeneratedReadEmitter
         source.AppendLine("            }");
     }
 
-    private static void AppendProperty(StringBuilder source, GeneratedShapes shapes, PropertyDescriptor property, FieldSource field, int index, string start, string end, string then = "")
+    private static void AppendProperty(StringBuilder source, GeneratedShapes shapes, ModelDescriptor model, PropertyDescriptor property, FieldSource field, int index, string start, string end, string then = "")
     {
         source.Append("            if (").Append(field.HasValue).AppendLine(")");
         source.AppendLine("            {");
@@ -114,6 +114,10 @@ internal static class GeneratedReadEmitter
         if (property.Kind is PropertyKind.StringList or PropertyKind.StringArray)
         {
             AppendStrings(source, property.Kind, start, end, field, index);
+        }
+        else if (property.Value.ScalarKind != ScalarConversionKind.None)
+        {
+            source.Append(start).Append(field.Convert(GetMemberName(model, property), variable => GetScalarExpression(property.Value, variable))).AppendLine(end);
         }
         else
         {
@@ -129,6 +133,10 @@ internal static class GeneratedReadEmitter
             AppendEnd(source, then);
         }
     }
+
+    /// <summary>The member as the runtime mapper names it when a stored value cannot be converted.</summary>
+    private static string GetMemberName(ModelDescriptor model, PropertyDescriptor property) =>
+        model.TypeName.Substring(model.TypeName.LastIndexOfAny(['.', ':']) + 1).TrimStart('@') + "." + property.Name;
 
     private static void AppendEnd(StringBuilder source, string then)
     {
@@ -154,25 +162,24 @@ internal static class GeneratedReadEmitter
         };
     }
 
+    /// <summary>
+    /// Converts a stored value like the runtime mapper. The types that it only reads from a value of the same BSON type
+    /// also accept other numbers here, as long as they do not change.
+    /// </summary>
     private static string GetScalarExpression(ValueDescriptor value, FieldSource field)
     {
         return value.ScalarKind switch
         {
             ScalarConversionKind.Boolean => field.Read("Boolean"),
-            ScalarConversionKind.Byte => "(byte)" + field.Read("Int32"),
-            ScalarConversionKind.SByte => "(sbyte)" + field.Read("Int32"),
-            ScalarConversionKind.Char => field.Read("String") + "[0]",
-            ScalarConversionKind.Int16 => "(short)" + field.Read("Int32"),
-            ScalarConversionKind.UInt16 => "(ushort)" + field.Read("Int32"),
-            ScalarConversionKind.Int32 => field.Read("Int32"),
-            ScalarConversionKind.UInt32 => "(uint)" + field.Read("Int64"),
-            ScalarConversionKind.Int64 => field.Read("Int64"),
+            // Convert rounds and parses these in the same way on the way over Int64, and that needs no boxed number.
+            ScalarConversionKind.Byte or ScalarConversionKind.SByte or ScalarConversionKind.Int16 or ScalarConversionKind.UInt16 or
+                ScalarConversionKind.UInt32 => "global::System.Convert.To" + value.ScalarKind + "(" + field.Read("Int64") + ")",
+            ScalarConversionKind.Char => field.IsString + " ? global::System.Convert.ToChar(" + field.Read("String") + ") : global::System.Convert.ToChar(" + field.Value + ".RawValue)",
+            ScalarConversionKind.Int32 or ScalarConversionKind.Int64 or ScalarConversionKind.Single or ScalarConversionKind.Double or
+                ScalarConversionKind.Decimal => "global::LiteDB.GeneratedConversion.To" + value.ScalarKind + "(" + field.Arguments + ")",
             ScalarConversionKind.UInt64 => "unchecked((global::System.UInt64)" + field.Read("Int64") + ")",
-            ScalarConversionKind.Single => "(float)" + field.Read("Double"),
-            ScalarConversionKind.Double => field.Read("Double"),
-            ScalarConversionKind.Decimal => field.Read("Decimal"),
             ScalarConversionKind.String => field.Read("String"),
-            ScalarConversionKind.ByteArray => field.Read("Binary"),
+            ScalarConversionKind.ByteArray => field.Position is null ? "(global::System.Byte[])" + field.Value + ".RawValue" : field.Read("Binary"),
             ScalarConversionKind.DateTime => field.Read("DateTime"),
             ScalarConversionKind.DateTimeOffset => "new global::System.DateTimeOffset(" + field.Read("DateTime") + ".ToUniversalTime())",
             ScalarConversionKind.Guid => field.Read("Guid"),
@@ -184,17 +191,13 @@ internal static class GeneratedReadEmitter
 
     private static string GetEnumExpression(ValueDescriptor value, FieldSource field)
     {
-        var integerExpression = value.EnumUnderlyingKind switch
-        {
-            ScalarConversionKind.UInt32 or ScalarConversionKind.Int64 or ScalarConversionKind.UInt64 =>
-                "unchecked((" + value.ScalarTypeName + ")" + field.Read("Int64") + ")",
-            ScalarConversionKind.Byte or ScalarConversionKind.SByte or ScalarConversionKind.Int16 or
-                ScalarConversionKind.UInt16 or ScalarConversionKind.Int32 =>
-                "(" + value.ScalarTypeName + ")" + field.Read("Int32"),
-            _ => throw new InvalidOperationException("Unsupported generated enum underlying type.")
-        };
+        // An enum value of UInt64 is stored as the Int64 with the same bits.
+        var number = value.EnumUnderlyingKind == ScalarConversionKind.UInt64
+            ? "unchecked((" + value.ScalarTypeName + ")" + field.Read("Int64") + ")"
+            : "(" + value.ScalarTypeName + ")checked((global::System." + value.EnumUnderlyingKind + ")" + field.Read("Int64") + ")";
 
-        return field.IsString + " ? global::System.Enum.Parse<" + value.ScalarTypeName + ">(" + field.Read("String") + ") : " + integerExpression;
+        return field.IsString + " ? global::System.Enum.Parse<" + value.ScalarTypeName + ">(" + field.Read("String") + ") : " +
+            field.IsNumber + " ? " + number + " : (" + value.ScalarTypeName + ")" + field.Value + ".RawValue";
     }
 
     private static void AppendStrings(StringBuilder source, PropertyKind kind, string start, string end, FieldSource field, int index)

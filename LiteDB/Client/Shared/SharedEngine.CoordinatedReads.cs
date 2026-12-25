@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -24,7 +25,7 @@ namespace LiteDB
 
 #if DEBUG || TESTING
         internal TimeSpan CoordinatedIdleLimit { get => _readCache.IdleLimit; set => _readCache.IdleLimit = value; }
-        internal bool HasCachedSnapshot { get { lock (_snapshotGate) return _cachedSnapshot != null; } }
+        internal bool HasCachedSnapshot { get { using (UninterruptedLock.Enter(_snapshotGate)) return _cachedSnapshot != null; } }
         internal int CoordinatedReadHits;
         internal int MeasuredStreamingReaders;
         internal System.Runtime.InteropServices.Architecture? CoordinationArchitectureOverride;
@@ -139,7 +140,7 @@ namespace LiteDB
             if (_transactionRunning || _owner.IsOwnedByCurrentThread) return null;
             bool yieldToWriter;
             int delay;
-            lock (_snapshotGate)
+            using (UninterruptedLock.Enter(_snapshotGate))
             {
                 yieldToWriter = _cachedSnapshot != null && (MappedReads?.ShouldYieldToWriter(Environment.TickCount64) ??
                     (_coordination?.ShouldYieldToWriter(Environment.TickCount64) ?? false));
@@ -158,14 +159,14 @@ namespace LiteDB
                 var started = Stopwatch.GetTimestamp();
                 if (delay != 0) Thread.Sleep(delay);
                 else Thread.Yield();
-                lock (_snapshotGate) _readPacer.RecordDelay(delay, Stopwatch.GetTimestamp() - started);
+                using (UninterruptedLock.Enter(_snapshotGate)) _readPacer.RecordDelay(delay, Stopwatch.GetTimestamp() - started);
             }
             var workStarted = yieldToWriter ? Stopwatch.GetTimestamp() : 0;
             CachedSharedSnapshot snapshot;
-            lock (_snapshotGate)
+            using (UninterruptedLock.Enter(_snapshotGate))
             {
                 snapshot = _cachedSnapshot;
-                if (snapshot == null || !this.TryReadStatus(out var status, hint: true) ||
+                if (snapshot == null || snapshot.Engine.ReadLocksReleased || !this.TryReadStatus(out var status, hint: true) ||
                     status.Version != snapshot.Status.Version || !status.SameStorage(snapshot.Status)) return null;
 #if DEBUG || TESTING
                 CoordinationStage?.Invoke("cached-status");
@@ -192,7 +193,7 @@ namespace LiteDB
                             return null;
                         }
                     }
-                    lock (_useLock) this.AdmitLocked();
+                    using (UninterruptedLock.Enter(_useLock)) this.AdmitLocked();
                 }
                 catch
                 {
@@ -235,7 +236,7 @@ namespace LiteDB
             var installed = false;
             try
             {
-                lock (_snapshotGate)
+                using (UninterruptedLock.Enter(_snapshotGate))
                 {
                     if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(SharedEngine));
                     var previous = _cachedSnapshot;
@@ -254,7 +255,7 @@ namespace LiteDB
             {
                 if (!installed)
                 {
-                    lock (_snapshotGate)
+                    using (UninterruptedLock.Enter(_snapshotGate))
                         if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
                     snapshot.Close();
                 }
@@ -265,7 +266,7 @@ namespace LiteDB
 
         private void RecordCachedWork(long ticks)
         {
-            lock (_snapshotGate) _readPacer.RecordWork(ticks);
+            using (UninterruptedLock.Enter(_snapshotGate)) _readPacer.RecordWork(ticks);
         }
 
         private IBsonDataReader ReadCached(string collection, Query query, CachedSharedSnapshot snapshot, long workStarted = 0)
@@ -289,7 +290,7 @@ namespace LiteDB
                     return buffered;
                 }
                 local = this.AddLocalReader();
-                lock (_snapshotGate) snapshot.HadStreamingReader = true;
+                using (UninterruptedLock.Enter(_snapshotGate)) snapshot.HadStreamingReader = true;
                 IBsonDataReader continued = new PrefixedDataReader(prefix, reader);
                 if (workStarted != 0)
                 {
@@ -310,7 +311,7 @@ namespace LiteDB
                 try { reader?.Dispose(); }
                 finally
                 {
-                    lock (_snapshotGate)
+                    using (UninterruptedLock.Enter(_snapshotGate))
                     {
                         snapshot.Retired = true;
                         if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
@@ -327,7 +328,7 @@ namespace LiteDB
             var checkpoint = false;
             try
             {
-                lock (_snapshotGate)
+                using (UninterruptedLock.Enter(_snapshotGate))
                 {
                     snapshot.Readers--;
                     snapshot.LastUse = Environment.TickCount64;
@@ -351,8 +352,8 @@ namespace LiteDB
             }
             finally
             {
-                if (local != null) this.RemoveLocalReader(local);
-                else if (checkpoint) this.CheckpointAfterLastReader();
+                if (local != null) this.RemoveLocalReader(local, snapshot.Engine);
+                else if (checkpoint) this.CheckpointAfterLastReader(snapshot.Engine);
             }
         }
 
@@ -360,7 +361,7 @@ namespace LiteDB
 
         private void RetireCachedSnapshot()
         {
-            lock (_snapshotGate)
+            using (UninterruptedLock.Enter(_snapshotGate))
             {
                 _snapshotIdle?.Dispose();
                 _snapshotIdle = null;

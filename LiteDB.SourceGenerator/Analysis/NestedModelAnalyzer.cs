@@ -48,12 +48,7 @@ internal sealed class NestedModelAnalyzer(ValueAnalyzer values)
                 return null;
             }
 
-            var property = PropertyAnalyzer.Describe(symbol, value, bound, values.Uses);
-            if (SymbolEqualityComparer.Default.Equals(symbol, id))
-            {
-                property = property with { FieldName = "_id", IsId = true };
-            }
-
+            var property = PropertyAnalyzer.Describe(symbol, value, bound, values.Uses, SymbolEqualityComparer.Default.Equals(symbol, id));
             if (!names.Add(property.Name) || !fields.Add(property.FieldName))
             {
                 reason = $"its property '{symbol.Name}' has a name or BSON field name that another property has or that is reserved";
@@ -78,15 +73,6 @@ internal sealed class NestedModelAnalyzer(ValueAnalyzer values)
                 reason = $"its property '{symbol.Name}' {error}";
                 return null;
             }
-        }
-
-        // Expressions use the field names of the annotated type for both.
-        if (MappingAttributes.Has(type, BsonSourceGenerationMetadataNames.Attribute) &&
-            BsonModelAnalyzer.TrySelectId(properties, out var annotatedId, out _) &&
-            annotatedId?.Name != properties.FirstOrDefault(static property => property.IsId)?.Name)
-        {
-            reason = "it has another ID as a nested object than as an annotated type; mark the ID with BsonId";
-            return null;
         }
 
         return new ModelDescriptor(typeName, new EquatableArray<PropertyDescriptor>(properties), constructor, IsSealed: type.IsSealed);
@@ -178,17 +164,17 @@ internal sealed class NestedModelAnalyzer(ValueAnalyzer values)
         return result;
     }
 
-    /// <summary>BsonMapper.GetIdMember, which also considers ignored properties.</summary>
-    public static IPropertySymbol? SelectId(List<IPropertySymbol> properties, INamedTypeSymbol type)
-    {
-        return properties.Find(static property => MappingAttributes.Has(property, MappingAttributes.BsonId)) ??
-            Find(static _ => "Id") ??
-            Find(_ => type.Name + "Id") ??
-            Find(static property => property.ContainingType.Name + "Id");
-
-        IPropertySymbol? Find(Func<IPropertySymbol, string> name) =>
-            properties.Find(property => string.Equals(property.Name, name(property), StringComparison.OrdinalIgnoreCase));
-    }
+    /// <summary>
+    /// The ID that BsonMapper.GetIdMember selects from the readable properties, of the class before those of its bases.
+    /// It can be an ignored one, and then the class has no ID.
+    /// </summary>
+    public static IPropertySymbol? SelectId(IReadOnlyList<IPropertySymbol> properties, INamedTypeSymbol type) => IdMemberRule.Select(
+        // Reflection does not return a property that is hidden by another one of the same type.
+        properties.GroupBy(static property => property.Name + " " + SymbolNameFormatter.GetRuntimeName(property.Type)).Select(static group => group.First()),
+        static property => property.Name,
+        _ => type.Name,
+        static property => property.ContainingType.Name,
+        static property => MappingAttributes.Has(property, MappingAttributes.BsonId));
 
     private string? GetPropertyError(IPropertySymbol property, INamedTypeSymbol type)
     {

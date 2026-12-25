@@ -13,6 +13,7 @@ namespace LiteDB.Client.Shared
     /// and sticky) instead of this process's umask. Under the common umask 022 a plain mkdir would make it
     /// 0755 in a 2775 group directory, and the first account to touch any database there would lock every
     /// other account out of creation, checkpoints and rebuilds of every database that has no lock file yet.
+    /// For the same reason it gets the owner (from root) and the group of the database directory.
     /// On Linux a POSIX access ACL on the database directory (without a default ACL, which the kernel
     /// already inherits) is copied too: with an ACL the group bits are the mask, so copying them alone would
     /// give the owning group write access it does not have and lock the named entries out. Until the ACL is
@@ -42,13 +43,9 @@ namespace LiteDB.Client.Shared
 
         private static void Create(string directory)
         {
-            int mode;
-            byte[] acl;
-            using (var parent = DatabaseFileIdentity.OpenDirectory(Path.GetDirectoryName(directory)))
-            {
-                mode = Mode(parent) & 0x7ff; // 03777
-                acl = AccessAclToCopy(parent);
-            }
+            using var parent = DatabaseFileIdentity.OpenDirectory(Path.GetDirectoryName(directory));
+            var mode = Mode(parent) & 0x7ff; // 03777
+            var acl = AccessAclToCopy(parent);
             // With an ACL to copy, no group or other write even before the ACL is written (see the summary).
             if (DatabaseUnixNative.Api.MakeDirectory(directory, (acl == null ? mode : mode & ~0x12) & 0x1ff) != 0)
             {
@@ -62,6 +59,7 @@ namespace LiteDB.Client.Shared
             // mkdir applied the umask; restore the directory's bits on the new inode, never through a symlink.
             using var created = Open(directory);
             if (created.IsInvalid || (Mode(created) & 0xf000) != 0x4000) return;
+            DatabaseFileRights.GiveToOwnerOf(created, parent);
             if (acl == null) { DatabaseUnixNative.Api.ChangeMode(created, mode); return; }
             // The parent's group bits are its ACL mask: first take no group or other write at all, then
             // let the copied ACL grant exactly what the parent grants.
@@ -78,12 +76,12 @@ namespace LiteDB.Client.Shared
         {
             var directoryMode = 0x1ed; // 0755
             byte[] acl = null;
-            using (var directory = Open(Path.GetDirectoryName(path)))
-                if (!directory.IsInvalid)
-                {
-                    directoryMode = Mode(directory);
-                    acl = ReadOnly(AccessAclToCopy(directory));
-                }
+            using var directory = Open(Path.GetDirectoryName(path));
+            if (!directory.IsInvalid)
+            {
+                directoryMode = Mode(directory);
+                acl = ReadOnly(AccessAclToCopy(directory));
+            }
             var mode = 0x180 | (directoryMode & 0x24); // 0600 plus the group and other read bits of the directory
             using var file = new SafeFileHandle((IntPtr)DatabaseUnixNative.Api.Open(path, ReadOnlyFlags | Creat, mode), true);
             if (file.IsInvalid)
@@ -94,6 +92,8 @@ namespace LiteDB.Client.Shared
                 throw new IOException("Creating '" + path + "' failed with errno " + errno + ".", errno == EROFS ? EROFS : -1);
             }
             if ((Mode(file) & 0xf000) != 0x8000) throw new IOException("Database admission lock file '" + path + "' must be a regular file.");
+            // Not through another name of a file: root must not give away what a hard link planted here points to.
+            if (!directory.IsInvalid && Links(file) == 1) DatabaseFileRights.GiveToOwnerOf(file, directory);
             // Best effort: the umask removed bits; a foreign file keeps its own. With a directory ACL the
             // group bits are a mask, so the file starts private and the read-only copy of the ACL grants reads.
             DatabaseUnixNative.Api.ChangeMode(file, acl == null ? mode : 0x180);
@@ -111,6 +111,9 @@ namespace LiteDB.Client.Shared
         private static byte[] AccessAclToCopy(SafeFileHandle directory) =>
             ReadAttribute(directory, DefaultAcl) == null ? ReadAttribute(directory, AccessAcl) : null;
 
+        /// <summary>The POSIX access ACL of an open file (Linux); null when it only has mode bits.</summary>
+        internal static byte[] ReadAccessAcl(SafeFileHandle file) => ReadAttribute(file, AccessAcl);
+
         private static byte[] ReadAttribute(SafeFileHandle handle, string name)
         {
             var get = DatabaseUnixNative.Api.GetAttribute;
@@ -127,7 +130,7 @@ namespace LiteDB.Client.Shared
             catch (EntryPointNotFoundException) { return null; }
         }
 
-        private static void WriteAcl(SafeFileHandle handle, byte[] acl)
+        internal static void WriteAcl(SafeFileHandle handle, byte[] acl)
         {
             if (acl.Length == 0) return; // a torn read: the conservative mode stays
             try { DatabaseUnixNative.Api.SetAttribute?.Invoke(handle, AccessAcl, acl, (UIntPtr)acl.Length, 0); }
@@ -159,6 +162,9 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static int ReadOnlyFlags => Darwin ? 0x1000104 : 0x80800 | NoFollow;
 
+        /// <summary>Open flags to create a file that is not there (O_EXCL, which never follows a link) for reading and writing.</summary>
+        internal static int CreateNewFlags => 2 | ReadOnlyFlags | Creat | (Darwin ? 0x800 : 0x80);
+
         private static int Creat => Darwin ? 0x200 : 0x40;
 
         // O_NOFOLLOW is 0x20000 on x86 Linux and 0x8000 on the asm-generic ABIs (arm64, arm).
@@ -173,9 +179,7 @@ namespace LiteDB.Client.Shared
         {
             var stat = new byte[256];
             if (DatabaseUnixNative.Stat(handle, stat) != 0) throw DatabaseFileLock.Error("Admission directory fstat");
-            if (Darwin) return BitConverter.ToUInt16(stat, 4);
-            return (int)BitConverter.ToUInt32(stat, RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ||
-                RuntimeInformation.ProcessArchitecture == Architecture.Arm ? 16 : 24);
+            return DatabaseUnixNative.StatMode(stat);
         }
 
         /// <summary>Hard links of an open file.</summary>
@@ -183,9 +187,7 @@ namespace LiteDB.Client.Shared
         {
             var stat = new byte[256];
             if (DatabaseUnixNative.Stat(handle, stat) != 0) throw DatabaseFileLock.Error("Admission lock file fstat");
-            if (Darwin) return BitConverter.ToUInt16(stat, 6);
-            return RuntimeInformation.ProcessArchitecture == Architecture.Arm64 || RuntimeInformation.ProcessArchitecture == Architecture.Arm
-                ? BitConverter.ToUInt32(stat, 20) : BitConverter.ToUInt64(stat, 16);
+            return DatabaseUnixNative.StatLinks(stat);
         }
     }
 }

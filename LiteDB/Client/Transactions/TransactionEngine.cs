@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using LiteDB.Engine;
 
 namespace LiteDB
@@ -10,6 +11,10 @@ namespace LiteDB
         internal TransactionEngine(LiteTransaction owner) : base(null) { _owner = owner; }
         protected override ILiteEngine Inner => _owner.Storage;
         protected override T Invoke<T>(Func<T> action) => _owner.Dispatch(action);
+        public override int Insert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId) => base.Insert(collection, _owner.Calls.Input(docs), autoId);
+        public override int Update(string collection, IEnumerable<BsonDocument> docs) => base.Update(collection, _owner.Calls.Input(docs));
+        public override int Upsert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId) => base.Upsert(collection, _owner.Calls.Input(docs), autoId);
+        public override int Delete(string collection, IEnumerable<BsonValue> ids) => base.Delete(collection, _owner.Calls.Input(ids));
         public override IBsonDataReader Query(string collection, Query query) => _owner.Query(collection, query);
 
         /// <summary>A query of a generated collection; see <see cref="UnboundEngine.Query(ILiteEngine, string, Query, MappedFields)"/>.</summary>

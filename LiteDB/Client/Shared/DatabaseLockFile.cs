@@ -8,8 +8,28 @@ namespace LiteDB.Client.Shared
     // Darwin has a common conflict domain for OFD byte locks and flock. Keep
     // admission away from the data inode's FileStream sharing locks. The sibling
     // name depends on physical identity, so replacement carries its lock with it.
+    // On macOS FAT and exFAT, whose file IDs are not stable, every database admission in a
+    // directory uses that directory's one lock file (D-33: one writer per folder).
     internal static class DatabaseLockFile
     {
+        /// <summary>D-33: the name of the directory's admission lock file on macOS FAT and exFAT (<c>dir.lock</c>).
+        /// Fixed: no file ID, no path, no normalization.</summary>
+        internal const string Folder = "dir";
+
+        /// <summary>
+        /// The lock name of a Shared coordination file on macOS FAT or exFAT, whose file ID is not stable: its path,
+        /// hashed byte for byte (no culture or normalization API). Only the one Shared database of the directory
+        /// (D-33) has coordination files, and every participant names them after its one canonical path, which
+        /// DatabasePathLock enforces on the directory's lock file. The prefix
+        /// keeps it apart from the dev-ino names and the path fence's <c>path-*.lock</c> files in the same directory.
+        /// </summary>
+        internal static string PathKey(string canonicalPath)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            var hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(canonicalPath));
+            return "name-" + BitConverter.ToString(hash, 0, 16).Replace("-", "");
+        }
+
         internal static string Filename(string database, string identity) =>
             Path.Combine(Path.GetDirectoryName(database), ".litedb-admission", identity + ".lock");
 
@@ -20,7 +40,11 @@ namespace LiteDB.Client.Shared
         {
             var filename = Filename(database, identity);
             var directory = Path.GetDirectoryName(filename);
-            if (create) AdmissionDirectory.Ensure(directory);
+            if (create)
+            {
+                AdmissionDirectory.Ensure(directory);
+                DatabaseFileRights.Create(filename, database);
+            }
             var attributes = File.GetAttributes(directory);
             if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
                 throw new IOException("Database admission lock directory must be a real directory.");
@@ -38,13 +62,13 @@ namespace LiteDB.Client.Shared
                 {
                     var code = Marshal.GetLastWin32Error();
                     var error = DatabaseFileLock.Error("Opening database admission lock file");
+                    if (code == 13) error = new IOException("Access to '" + filename + "' is denied. " + DatabaseFileRights.Advice(database), error) { Data = { [SharedLockFile.ErrnoKey] = code } };
                     if (code == 13 || code == 30 || code == 1) error.Data["AdmissionPermissionFailure"] = true;
                     throw error;
                 }
                 var stat = new byte[256];
                 if (DatabaseUnixNative.Stat(handle, stat) != 0) throw DatabaseFileLock.Error("Admission lock file fstat");
-                var modeOffset = darwin ? 4 : LinuxStatModeOffset();
-                if ((BitConverter.ToUInt16(stat, modeOffset) & 0xf000) != 0x8000)
+                if ((DatabaseUnixNative.StatMode(stat) & 0xf000) != 0x8000)
                     throw new IOException("Database admission lock file must be a regular file.");
                 DatabaseFileIdentity.Read(handle); // Reject hard-linked lock files too.
                 return handle;
@@ -61,7 +85,8 @@ namespace LiteDB.Client.Shared
         {
             var stat = new byte[256];
             if (DatabaseUnixNative.Stat(handle, stat) != 0) throw DatabaseFileLock.Error("Read-only admission fstat");
-            return (BitConverter.ToUInt16(stat, 4) & 0x92) == 0; // Darwin mode: no 0222 write bits.
+            // Darwin mode: no 0222 write bits. On a volume mounted read-only the bits do not matter.
+            return (BitConverter.ToUInt16(stat, 4) & 0x92) == 0 || DatabaseVolumePolicy.DarwinReadOnly(handle);
         }
 
         private static int LinuxOpenFlags()
@@ -81,9 +106,5 @@ namespace LiteDB.Client.Shared
                     throw new PlatformNotSupportedException("Unsupported Linux process architecture for database admission.");
             }
         }
-
-        private static int LinuxStatModeOffset() =>
-            RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ||
-            RuntimeInformation.ProcessArchitecture == Architecture.Arm ? 16 : 24;
     }
 }

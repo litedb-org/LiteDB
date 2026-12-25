@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Threading;
 using IOPath = System.IO.Path;
 
 namespace LiteDB.Tests
@@ -20,6 +22,7 @@ namespace LiteDB.Tests
         public const string RawBaseUrl = "https://raw.githubusercontent.com/litedb-org/LiteDB-Artifacts/";
 
         private static readonly Lazy<ArtifactManifest> _manifest = new Lazy<ArtifactManifest>(LoadEmbeddedManifest);
+        private static readonly ArtifactDownloader _downloader = new ArtifactDownloader();
 
         /// <summary>
         /// Return a local, hash-verified path for the named artifact.
@@ -31,7 +34,7 @@ namespace LiteDB.Tests
                 name,
                 Environment.GetEnvironmentVariable(DirectoryVariable),
                 IOPath.Combine(IOPath.GetTempPath(), "litedb-artifacts"),
-                Download);
+                _downloader.Download);
         }
 
         internal static string Resolve(
@@ -177,29 +180,6 @@ namespace LiteDB.Tests
             }
         }
 
-        private static void Download(string url, string target)
-        {
-#if NETFRAMEWORK
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-#endif
-            using (var client = new HttpClient { Timeout = TimeSpan.FromMinutes(5) })
-            using (var response = client.GetAsync(url).GetAwaiter().GetResult())
-            {
-                if (!response.IsSuccessStatusCode)
-                {
-                    throw new IOException(
-                        $"Downloading '{url}' failed with HTTP {(int)response.StatusCode}. " +
-                        $"Set {DirectoryVariable} to a local LiteDB-Artifacts checkout for offline runs.");
-                }
-
-                using (var input = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
-                using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    input.CopyTo(output);
-                }
-            }
-        }
-
         private static ArtifactManifest LoadEmbeddedManifest()
         {
             using (var stream = typeof(ArtifactFixtures).Assembly.GetManifestResourceStream(ManifestResource))
@@ -213,6 +193,133 @@ namespace LiteDB.Tests
                 {
                     return ParseManifest(reader.ReadToEnd(), "LiteDB.Tests/Resources/artifacts.json");
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Downloads one file, asking again after HTTP 429, HTTP 5xx, a timeout or a broken connection.
+    /// Any other answer fails at once, and the caller verifies the content.
+    /// scripts/download_retry.py and scripts/download-retry.ps1 follow the same rules.
+    /// </summary>
+    internal sealed class ArtifactDownloader
+    {
+        internal static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// Time all downloads of this process may spend on waiting and asking again, so that a host that
+        /// refuses many requests cannot use up the 300 s test session. A first attempt is always made and
+        /// not counted: if the host never answers, each test waits for its own first attempt.
+        /// </summary>
+        internal static readonly TimeSpan RetryBudget = TimeSpan.FromSeconds(60);
+
+        private static readonly TimeSpan _attemptTimeout = TimeSpan.FromSeconds(60);
+
+        // Four attempts in all.
+        private static readonly int[] _pauseSeconds = { 3, 9, 27 };
+
+        private readonly TimeSpan _minRetryTimeout;
+        private readonly Action<TimeSpan> _sleep;
+        private long _budgetTicks = RetryBudget.Ticks;
+
+        public ArtifactDownloader(Action<TimeSpan> sleep = null, int minRetrySeconds = 10)
+        {
+            _sleep = sleep ?? Thread.Sleep;
+            _minRetryTimeout = TimeSpan.FromSeconds(minRetrySeconds);
+        }
+
+        public void Download(string url, string target)
+        {
+#if NETFRAMEWORK
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+#endif
+            var attempts = new List<string>();
+            var timeout = _attemptTimeout;
+
+            using (var client = new HttpClient())
+            {
+                while (true)
+                {
+                    var watch = Stopwatch.StartNew();
+                    var retry = this.TryDownload(client, url, target, timeout, attempts, out var retryAfter);
+
+                    // The first attempt is not a retry; every later one is paid from the budget.
+                    if (attempts.Count > 1) Interlocked.Add(ref _budgetTicks, -watch.Elapsed.Ticks);
+
+                    if (retry == null) return;
+
+                    var budget = TimeSpan.FromTicks(Interlocked.Read(ref _budgetTicks));
+
+                    if (retry == false || attempts.Count > _pauseSeconds.Length || budget <= TimeSpan.Zero)
+                    {
+                        throw new IOException(
+                            $"Downloading '{url}' failed. Attempts: {string.Join("; ", attempts)}. " +
+                            (retry == true && budget <= TimeSpan.Zero ? $"The {RetryBudget.TotalSeconds} s for retries are used up. " : "") +
+                            $"Set {ArtifactFixtures.DirectoryVariable} to a local LiteDB-Artifacts checkout for offline runs.");
+                    }
+
+                    var pause = TimeSpan.FromSeconds(_pauseSeconds[attempts.Count - 1]);
+                    if (retryAfter > pause) pause = retryAfter < MaxRetryAfter ? retryAfter : MaxRetryAfter;
+                    if (pause > budget) pause = budget;
+
+                    Interlocked.Add(ref _budgetTicks, -pause.Ticks);
+                    _sleep(pause);
+
+                    // A retry gets the time that is left, but enough to be of use after the last pause.
+                    timeout = budget - pause;
+                    if (timeout < _minRetryTimeout) timeout = _minRetryTimeout;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Return null after a success, otherwise whether another attempt can help.
+        /// </summary>
+        private bool? TryDownload(HttpClient client, string url, string target, TimeSpan timeout, List<string> attempts, out TimeSpan retryAfter)
+        {
+            retryAfter = TimeSpan.Zero;
+
+            HttpResponseMessage response;
+
+            try
+            {
+                // Reads the whole body, so a connection lost halfway fails here as well.
+                using (var cancellation = new CancellationTokenSource(timeout))
+                {
+                    response = client.GetAsync(url, cancellation.Token).GetAwaiter().GetResult();
+                }
+            }
+            catch (HttpRequestException ex)
+            {
+                attempts.Add(ex.GetBaseException().Message);
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                attempts.Add($"no answer within {timeout.TotalSeconds:0} s");
+                return true;
+            }
+
+            using (response)
+            {
+                var status = (int)response.StatusCode;
+                attempts.Add("HTTP " + status);
+
+                if (response.IsSuccessStatusCode)
+                {
+                    using (var input = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+                    using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        input.CopyTo(output);
+                    }
+
+                    return null;
+                }
+
+                var header = response.Headers.RetryAfter;
+                retryAfter = header?.Delta ?? (header?.Date - DateTimeOffset.UtcNow) ?? TimeSpan.Zero;
+
+                return status == 429 || status >= 500;
             }
         }
     }

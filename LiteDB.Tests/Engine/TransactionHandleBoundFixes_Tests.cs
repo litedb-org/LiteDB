@@ -49,7 +49,7 @@ namespace LiteDB.Tests.Engine
                     .Select(x => (Expression<Func<LinqLiftedComparison_Tests.Row, bool>>)x[0]).ToArray();
                 predicates.Should().NotBeEmpty();
 
-                // The database clones the global mapper once; a handle binds that same clone.
+                // The database uses the global mapper itself; a handle binds that same mapper.
                 using (var db = Open(file, mode))
                 {
                     using var tx = db.BeginTransaction();

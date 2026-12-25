@@ -31,7 +31,7 @@ namespace LiteDB
                 case "ToUniversalTime": return c => c.Call("TO_UTC", c.Object());
                 case "ToLocalTime": return c => c.Call("TO_LOCAL", c.Object());
                 // static methods
-                case "Parse": return c => c.Call("DATETIME", c.Argument(0));
+                case "Parse": return c => c.Parse("DATETIME");
                 case "Equals": return c => c.Binary("=", c.Object(), c.Argument(0));
             };
 

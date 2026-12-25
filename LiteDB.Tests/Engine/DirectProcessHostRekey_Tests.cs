@@ -46,7 +46,7 @@ namespace LiteDB.Tests.Engine
                 });
                 WriteThroughBoth(owner, Filename);
             }
-            finally { host.Release(null); }
+            finally { host.Release((DirectFacadeLifetime)null); }
             VerifyCold();
         }
 

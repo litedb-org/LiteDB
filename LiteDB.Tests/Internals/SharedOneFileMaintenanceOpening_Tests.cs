@@ -73,7 +73,7 @@ namespace LiteDB.Internals
             {
                 await peer.Expect("ready");
                 Action open = () => { using var engine = new SharedEngine(files.Settings); };
-                open.Should().Throw<LiteException>().WithMessage("*another mapped process*");
+                open.Should().Throw<LiteException>().WithMessage("*Another process has it open in Shared mode*");
                 MappedPlatformTestNative.ReadAllBytes(files.Filename).Should().Equal(before);
                 await peer.Finish(release: true);
             }
@@ -103,6 +103,31 @@ namespace LiteDB.Internals
             using var recovered = new SharedEngine(settings);
             using var db = new LiteDatabase(recovered, disposeOnClose: false);
             Verify(db, 0);
+        }
+        // Review of #3132, finding 8: another AutoRebuild value does not refuse a second connection of the process.
+        // The rebuild it asks for still needs the only connection.
+        [OneFileFact]
+        public void AutoRebuild_with_a_sibling_connection_refuses_before_replacement_and_keeps_bytes()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            var settings = files.Settings;
+            settings.AutoRebuild = true;
+            using (var engine = new SharedEngine(settings))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            using (var sibling = new SharedEngine(files.Settings))
+            {
+                sibling.MappedReaderTable.Should().BeSameAs(engine.MappedReaderTable);
+                MarkInvalid(files);
+                var data = MappedPlatformTestNative.ReadAllBytes(files.Filename);
+                Action write = () => db.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1 });
+                write.Should().Throw<InvalidOperationException>().WithMessage("*only participant*");
+                MappedPlatformTestNative.ReadAllBytes(files.Filename).Should().Equal(data);
+            }
+            // The mark stays in the file: the next connection that opens it alone rebuilds it.
+            using var next = new SharedEngine(settings);
+            File.Exists(FileHelper.GetSuffixFile(files.Filename, "-backup", false)).Should().BeTrue();
+            using var rebuilt = new LiteDatabase(next, disposeOnClose: false);
+            Verify(rebuilt, 0);
         }
         [OneFileTheory]
         [InlineData("v4.db", null)]

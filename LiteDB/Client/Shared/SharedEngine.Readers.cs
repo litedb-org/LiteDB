@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using LiteDB.Client.Shared;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -39,7 +40,7 @@ namespace LiteDB
         private Thread AddLocalReader()
         {
             var thread = Thread.CurrentThread;
-            lock (_localReaders)
+            using (UninterruptedLock.Enter(_localReaders))
             {
                 _localReaders.TryGetValue(thread, out var count);
                 _localReaders[thread] = count + 1;
@@ -47,9 +48,9 @@ namespace LiteDB
             return thread;
         }
 
-        private void RemoveLocalReader(Thread owner)
+        private void RemoveLocalReader(Thread owner, Engine.LiteEngine snapshot)
         {
-            lock (_localReaders)
+            using (UninterruptedLock.Enter(_localReaders))
             {
                 if (--_localReaders[owner] > 0) return;
                 _localReaders.Remove(owner);
@@ -68,12 +69,12 @@ namespace LiteDB
                 pin.WaitReleased();
                 this.NoteReaderCleanup("pin-released");
             }
-            this.CheckpointAfterLastReader();
+            this.CheckpointAfterLastReader(snapshot);
         }
 
         private bool HasLocalReaders(Thread thread)
         {
-            lock (_localReaders) return _localReaders.ContainsKey(thread);
+            using (UninterruptedLock.Enter(_localReaders)) return _localReaders.ContainsKey(thread);
         }
 
         /// <summary>
@@ -94,7 +95,7 @@ namespace LiteDB
             {
                 // Reused pins still validate the live authority before every
                 // write, just like OpenDatabase's ordinary ownership path.
-                if (_mappedWriterHeld) this.EnterMappedWriter();
+                this.ValidateMappedWriter();
                 this.StartWriterPressure();
                 var result = write();
                 if (!_engine.HasActiveTransaction) this.ObserveHandleTimeout(_engine.HandleTimeout);
@@ -114,7 +115,7 @@ namespace LiteDB
             if (pin == null || !pin.TryEnter()) return false;
             try
             {
-                lock (_useLock) this.AdmitLocked();
+                using (UninterruptedLock.Enter(_useLock)) this.AdmitLocked();
                 return true;
             }
             catch { this.CloseDatabase(pin); throw; }
@@ -174,7 +175,7 @@ namespace LiteDB
                 _databaseUsers++;
                 pin.RetainCore(_engine);
                 pin.MarkReady(open.Elapsed + _lastPinClose);
-                lock (_useLock)
+                using (UninterruptedLock.Enter(_useLock))
                 {
                     // Dispose reads the pin under this lock after marking itself disposed:
                     // it either sees this pin and ends it, or this start is refused.
@@ -203,7 +204,7 @@ namespace LiteDB
             try
             {
                 this.AtOwnershipStage("before-tenure-close");
-                lock (_useLock)
+                using (UninterruptedLock.Enter(_useLock))
                 {
                     // ReadTransform may run in a retained result after Query has
                     // returned. Its admission must drain before forced/owner-exit
@@ -296,10 +297,20 @@ namespace LiteDB
         /// engine here so the data file alone is again the whole database, as it
         /// was after the pre-v13 reader closed its engine. Best effort: it never
         /// waits for another owner of the mutex, whose own close checkpoints.
+        /// Beside a <paramref name="snapshot"/> of a log of 5.x there were no such writes: the first one
+        /// converts the file, which waits for the reader. Closing an engine here would do the same, for a
+        /// caller that only read, and its refusal would reach that caller after the last row. Only a torn log
+        /// has no page to wait for: what a writer adds beside its reader stays in the log until the final
+        /// close, or the next automatic checkpoint.
         /// </summary>
-        private void CheckpointAfterLastReader()
+        private void CheckpointAfterLastReader(Engine.LiteEngine snapshot)
         {
-            if (_settings.ReadOnly || !LogHasContent(_settings.Filename))
+            if (snapshot.ReadsLegacyLog)
+            {
+                this.NoteReaderCleanup("legacy-log");
+                return;
+            }
+            if (_settings.ReadOnly || !this.LogHasContent())
             {
                 this.NoteReaderCleanup(_settings.ReadOnly ? "read-only" : "no-log-content");
                 return;
@@ -320,7 +331,7 @@ namespace LiteDB
             var depth = this.AdmittedDepth();
             try
             {
-                lock (_useLock)
+                using (UninterruptedLock.Enter(_useLock))
                 {
                     // A disposed connection's final close does this cleanup itself.
                     if (Volatile.Read(ref _disposed) != 0)
@@ -336,7 +347,7 @@ namespace LiteDB
                     return;
                 }
                 using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally();
-                this.NoteReaderCleanup(LogHasContent(_settings.Filename) ? "closed-log-left" : "truncated");
+                this.NoteReaderCleanup(this.LogHasContent() ? "closed-log-left" : "truncated");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -368,7 +379,7 @@ namespace LiteDB
             // exclusive DMS. A facade's cleanup must not reopen and bless a core
             // whose holder just failed its close and left an uncertain fence.
             if (_settings.SharedOneFile) return;
-            if (_settings.ReadOnly || !LogHasContent(_settings.Filename)) return;
+            if (_settings.ReadOnly || !this.LogHasContent()) return;
             if (!this.TryEnterForDispose(out var abandoned)) return;
             try
             {
@@ -394,8 +405,10 @@ namespace LiteDB
             while (true)
             {
                 if (this.TryEnterForCleanup(out abandoned)) return true;
-                if (waited.Elapsed >= DisposeCheckpointWait || !LogHasContent(_settings.Filename)) return false;
-                Thread.Sleep(10);
+                // An open BeginTrans of this thread cannot end while it waits; that connection's close checkpoints.
+                if (SharedTransactionOwnership.IsHeldByOther(_mutexName, this, Thread.CurrentThread)) return false;
+                if (waited.Elapsed >= DisposeCheckpointWait || !this.LogHasContent()) return false;
+                UninterruptedLock.Finish(() => Thread.Sleep(10));
             }
         }
 
@@ -407,10 +420,17 @@ namespace LiteDB
         /// </summary>
         private bool TryEnterForCleanup(out bool abandoned)
         {
-            try { return _owner.TryEnter(out abandoned, scoped: this.CanScope); }
+            abandoned = false;
+            var foundAbandoned = false;
+            try
+            {
+                // Neither waits nor holds anything when an interrupt ends it.
+                var entered = UninterruptedLock.Finish(() => _owner.TryEnter(out foundAbandoned, scoped: this.CanScope));
+                abandoned = foundAbandoned;
+                return entered;
+            }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is PlatformNotSupportedException)
             {
-                abandoned = false;
                 return false;
             }
         }
@@ -425,11 +445,12 @@ namespace LiteDB
             this.NoteFinalCloseErrors(errors);
         }
 
-        private static bool LogHasContent(string filename)
+        private bool LogHasContent()
         {
             SharedCoordinationDiagnostics.Operation();
-            var log = new FileInfo(FileHelper.GetLogFile(filename));
-            return log.Exists && log.Length > 0;
+            try { return !_settings.SharedLogIsEmpty(); }
+            // Not a log of this database, or not readable now: the open that needs it says why.
+            catch (Exception ex) when (ex is LiteException || ex is IOException || ex is UnauthorizedAccessException) { return true; }
         }
     }
 }

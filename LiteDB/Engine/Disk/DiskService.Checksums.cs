@@ -68,7 +68,8 @@ namespace LiteDB.Engine
                     page[WalGeneration.CopyFlagPosition] = _generationCopy ? WalGeneration.CopyFlag : (byte)0;
                 page.Write(WalChecksum.HeaderMarker, WalChecksum.MarkerPosition);
                 _dataChecksums.Write(page);
-                _checksums.Retirement.WriteHeader(page);
+                // The witnesses in a log that goes with the engine are for this engine only.
+                (LogIsVolatile ? new WalRetirement() : _checksums.Retirement).WriteHeader(page);
             }
             PageChecksum.Write(page);
         }
@@ -229,7 +230,7 @@ namespace LiteDB.Engine
         internal void ForgetWalTransaction(uint transactionID)
         {
             if (!_writer.IsValueCreated) return;
-            lock (_writer.Value) _checksums.Forget(transactionID);
+            using (UninterruptedLock.Enter(_writer.Value)) _checksums.Forget(transactionID);
         }
 
         /// <summary>

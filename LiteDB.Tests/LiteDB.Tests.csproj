@@ -14,6 +14,8 @@
     <DefineConstants Condition="'$(TargetFramework)' == 'net462'">$(DefineConstants);NETFRAMEWORK</DefineConstants>
     <DefineConstants Condition="'$(TargetFramework)' == 'net481'">$(DefineConstants);NETFRAMEWORK</DefineConstants>
     <DefineConstants>$(DefineConstants);TESTING</DefineConstants>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>../LiteDB/LiteDB.snk</AssemblyOriginatorKeyFile>
   </PropertyGroup>
 
   <ItemGroup>
@@ -38,7 +40,10 @@
     <EmbeddedResource Include="Resources\zip.json" />
     <EmbeddedResource Include="Resources\IndexMigration_5_0_21.zip" />
     <EmbeddedResource Include="Resources\LegacyWal_5_0_21.zip" />
+    <EmbeddedResource Include="Resources\LegacyWalLarge_5_0_21.zip" />
     <EmbeddedResource Include="Resources\IndexMigrationLegacyKeys_5_0_21.zip" />
+    <EmbeddedResource Include="Resources\MapperScenarios_5_0_21.zip" />
+    <EmbeddedResource Include="Resources\FileStorage_5_0_21.zip" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'">
@@ -48,7 +53,7 @@
 
   <ItemGroup>
     <PackageReference Include="FluentAssertions" Version="6.12.2" />
-    <PackageReference Include="MathNet.Numerics" Version="5.0.0" />
+    <PackageReference Include="MathNet.Numerics.Signed" Version="5.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" Condition="'$(TargetFrameworkIdentifier)' != '.NETFramework'" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.0.0" Condition="'$(TargetFramework)' == 'net481'" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="16.11.0" Condition="'$(TargetFramework)' == 'net462'" />
@@ -105,5 +110,23 @@
     <Error Condition="'@(MvccProbeFiles)' == ''"
            Text="MVCC testing probe output not found. Build LiteDB.Tests.SharedMutexHarness with TestingEnabled=true before LiteDB.Tests." />
     <Copy SourceFiles="@(MvccProbeFiles)" DestinationFolder="$(OutDir)mvcc-probe" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- The netstandard2.0 build and the 4.6.2 reference assemblies that NetFramework462_Tests compares it with. -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <DefineConstants>$(DefineConstants);NET462_SURFACE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <PackageDownload Include="Microsoft.NETFramework.ReferenceAssemblies.net462" Version="[1.0.3]" />
+    <ProjectReference Include="../LiteDB/LiteDB.csproj" ReferenceOutputAssembly="false" OutputItemType="Net462SurfaceBuild"
+      AdditionalProperties="TestingEnabled=true" SetTargetFramework="TargetFramework=netstandard2.0" />
+  </ItemGroup>
+  <Target Name="CopyNet462Surface" AfterTargets="Build" Condition="'$(TargetFramework)' == 'net10.0'">
+    <PropertyGroup>
+      <Net462Reference>$(NuGetPackageRoot)microsoft.netframework.referenceassemblies.net462/1.0.3/build/.NETFramework/v4.6.2/</Net462Reference>
+    </PropertyGroup>
+    <Error Condition="'@(Net462SurfaceBuild)' == ''" Text="The netstandard2.0 build of LiteDB was not found." />
+    <Copy SourceFiles="@(Net462SurfaceBuild)" DestinationFolder="$(OutDir)net462-surface" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(Net462Reference)mscorlib.dll;$(Net462Reference)System.dll;$(Net462Reference)System.Core.dll;$(Net462Reference)System.Numerics.dll"
+      DestinationFolder="$(OutDir)net462-surface/reference" SkipUnchangedFiles="true" />
   </Target>
 </Project>

@@ -12,7 +12,7 @@ namespace LiteDB.Engine
     internal class SystemCollection
     {
         private readonly string _name;
-        private readonly Func<IEnumerable<BsonDocument>> _input = null;
+        private readonly Func<TransactionService, IEnumerable<BsonDocument>> _input = null;
 
         public SystemCollection(string name)
         {
@@ -22,6 +22,11 @@ namespace LiteDB.Engine
         }
 
         public SystemCollection(string name, Func<IEnumerable<BsonDocument>> input)
+            : this(name, _ => input())
+        {
+        }
+
+        public SystemCollection(string name, Func<TransactionService, IEnumerable<BsonDocument>> input)
             : this(name)
         {
             _input = input;
@@ -35,7 +40,11 @@ namespace LiteDB.Engine
         /// <summary>
         /// Get input data source factory
         /// </summary>
-        public virtual IEnumerable<BsonDocument> Input(BsonValue options) => _input();
+        /// <param name="options">The argument of the collection name, or null.</param>
+        /// <param name="transaction">The transaction of the query that reads this source. The query has entered
+        /// it, so no Dispose ends it meanwhile. A source reads pages through this transaction only: another one
+        /// of the same thread can belong to another reader or database, whose end would release those pages.</param>
+        public virtual IEnumerable<BsonDocument> Input(BsonValue options, TransactionService transaction) => _input(transaction);
 
         /// <summary>
         /// Get output data source factory (must implement in inherit class)

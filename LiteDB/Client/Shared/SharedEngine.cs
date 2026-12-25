@@ -68,7 +68,7 @@ namespace LiteDB
                 SharedFileHandles.IsSupportedFor(_settings.Filename))
                 _settings.SharedFileHandles = _handles = new SharedFileHandles();
 
-            var name = _mutexName = SharedMutexNameFactory.Create(_settings.Filename, _settings.SharedMutexNameStrategy);
+            var name = _mutexName = _settings.WaitBudgetKey = SharedMutexNameFactory.Create(_settings.Filename, _settings.SharedMutexNameStrategy);
 
             try
             {
@@ -91,7 +91,9 @@ namespace LiteDB
                 // Legacy family: wait for a local idle mapped close before admission, holding nothing.
                 if (!_settings.SharedOneFile) SharedParticipantRegistry.ReleaseIdleBeforeExclusive(_settings);
 #endif
-                if (NativeAdmission.IsFile(_settings))
+                // Another connection of this process reads that way already: join it, and do not try to attach.
+                var protectedReads = this.MayReadProtected && NativeAdmission.HasProtectedReaders(_settings.Filename);
+                if (!protectedReads && NativeAdmission.IsFile(_settings))
                 {
                     try { _settings.SharedAdmission = _admission = this.OpenAdmission(); }
                     catch (Exception error) when (this.CanFallBackToLegacyReadOnlyAdmission(error))
@@ -102,16 +104,19 @@ namespace LiteDB
                         _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings, readOnlyFallback: true);
                     }
                 }
-                try { _readers = _readers ?? CreateReaderRegistry(_settings); }
-                catch (Exception error) when (this.CanFallBackToLegacyReadOnly(error))
+                try { if (!protectedReads) _readers = _readers ?? CreateReaderRegistry(_settings); }
+                catch (Exception error) when (this.MayReadProtected && _admission != null && DatabaseLockFile.IsPermissionFailure(error))
                 {
-                    // Legacy admission still refuses a live ABI-2 participant (family claim).
                     _admission.Dispose();
                     _settings.SharedAdmission = _admission = null;
+                    protectedReads = true;
+                }
+                if (protectedReads)
+                {
                     _settings.SharedOneFile = false;
                     _readOnlyLegacyFallback = true;
-                    _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings);
-                    _readers = CreateReaderRegistry(_settings);
+                    _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings, protectedReads: true);
+                    _readers = new SharedProtectedReaders();
                 }
                 _settings.SharedReaderVersions = _readers.LiveVersions;
                 BindParticipantSettings(_settings, _readers);
@@ -146,11 +151,19 @@ namespace LiteDB
             if (writing || _localTransactions != null) this.ThrowIfForeignLocalTransaction(writing);
             // Writers retire idle read handles before _useLock, preserving lock order.
             if (writing) this.RetireCoordinatedReads();
-            if (writing && _mappedWriterHeld) this.EnterMappedWriter();
             var pin = _pin;
             if (pin != null)
             {
-                if (this.TryEnterPin(pin)) return pin;
+                if (this.TryEnterPin(pin))
+                {
+                    try
+                    {
+                        if (writing) this.ValidateMappedWriter();
+                        else if (!_transactionRunning) _engine.RequireAdmittedFile(); // a write is checked at its commit
+                    }
+                    catch { this.CloseDatabase(pin); throw; }
+                    return pin;
+                }
                 // Another thread needs the mutex: end the pin at its next idle moment.
                 if (!ReferenceEquals(pin.Owner, Thread.CurrentThread)) pin.RequestRelease(force: false);
             }
@@ -158,23 +171,31 @@ namespace LiteDB
             if (this.UsesMappedTenure && !_owner.IsOwnedByCurrentThread && !_transactionRunning)
                 return this.StartPin();
 
+            // A write uses this connection's participant from here until it is admitted. Dispose, which
+            // detaches the participant, waits for it as for a starting pin.
+            using var acquiring = writing ? this.EnterAcquiring() : default;
             // Acquire mutex for every call to open DB.
             var recoveredAbandonedOwner = this.EnterOwner(scoped && this.CanScope, writing);
+            // A nested write uses the turn of the call around it, which goes on when this one is refused.
+            var tookTurn = false;
 
             try
             {
+                // A Dispose that did not see this write above may have detached the participant already.
+                if (writing && Volatile.Read(ref _disposed) != 0) throw RefusedAfterDispose();
                 RejectAbandonedTransaction();
-                if (writing) this.EnterMappedWriter(recoveredAbandonedOwner);
+                if (writing) tookTurn = this.EnterMappedWriter(recoveredAbandonedOwner);
+                this.AtOwnershipStage("before-admission");
             }
-            catch { this.ExitMappedWriter(false); this.EndWriterPressure(); _owner.Exit(); throw; }
+            catch { this.GiveBack(tookTurn); throw; }
 
             // Check, open and count under one lock. A reader disposed on another thread
             // closes the engine in CloseDatabase once the count reaches zero; between a
             // separate check and increment it could close the engine this call relies on.
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
                 try { this.AdmitLocked(); }
-                catch { this.ExitMappedWriter(false); this.EndWriterPressure(); _owner.Exit(); throw; }
+                catch { this.GiveBack(tookTurn); throw; }
                 // Don't create a new engine while a transaction is running.
                 if (!_transactionRunning && _engine == null)
                 {
@@ -182,12 +203,7 @@ namespace LiteDB
                     {
                         this.OpenEngine(recoveredAbandonedOwner, writing: writing);
                     }
-                    catch
-                    {
-                        this.ExitMappedWriter(false);
-                        this.EndWriterPressure(); _owner.Exit();
-                        throw;
-                    }
+                    catch { this.GiveBack(tookTurn); throw; }
                 }
 #if DEBUG || TESTING
                 this.BeforeCountingUser?.Invoke();
@@ -197,9 +213,20 @@ namespace LiteDB
             return null;
         }
 
+        private void GiveBack(bool turn)
+        {
+            try { if (turn) this.ExitMappedWriter(false); }
+            finally
+            {
+                this.EndWriterPressure();
+                _owner.Exit();
+            }
+        }
+
         private LiteEngine CreateEngine(bool recoveredAbandonedOwner, EngineSettings settings = null)
         {
-            _admission?.EnsureValid();
+            if (_settings.SharedOneFile) _admission?.EnsureValid();
+            else _admission?.FollowFile(_settings);
             const int retries = 100;
             for (var attempt = 0; ; attempt++)
             {
@@ -240,6 +267,8 @@ namespace LiteDB
                 // A stopped core cannot linger or publish from a later idle close.
                 var stopped = _engine?.StorageUncertain == true;
                 if (stopped) use.RequestRelease(force: true);
+                // This write is done, and an idle tenure is no reason for the readers of the cache to make room.
+                if (!hold && this.UsesMappedTenure) this.EndWriterPressure();
                 // The pin keeps the engine; its holder closes it.
                 use.Exit(hold);
                 if (stopped && waitForStopped && use.CanWaitFrom(Thread.CurrentThread)) use.WaitReleased();
@@ -248,7 +277,7 @@ namespace LiteDB
 
             try
             {
-                lock (_useLock)
+                using (UninterruptedLock.Enter(_useLock))
                 {
                     // A reader of an ownership that already ended (Dispose, exited
                     // owner) was counted by that ownership, which reset the count.
@@ -280,7 +309,7 @@ namespace LiteDB
         {
             // The mutex stays owned until this cleanup returns; its closes reach caller streams.
             using (this.OwnershipFrame(HolderRetains))
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
                 _databaseUsers = 0;
                 var engine = _engine;
@@ -400,6 +429,8 @@ namespace LiteDB
                     ThreadPool.QueueUserWorkItem(_ => { try { this.Dispose(true); } catch { } });
                 return;
             }
+            // Dispose inside a call of another database waits by this one's rules.
+            using var own = TransactionWaitBudget.Of(_mutexName);
             // A later Dispose returns only once the first has closed the connection.
             if (Volatile.Read(ref _disposed) != 0) { this.AwaitDisposeCompletion(); return; }
             this.ThrowIfTeardownReentry();
@@ -417,7 +448,7 @@ namespace LiteDB
             // Whatever ends this Dispose, a later one stops waiting; unless the close was handed
             // to the outermost call, which signals when it has finished.
             try { deferred = this.DisposeFirst(); }
-            finally { if (!deferred) _disposeDone.Set(); }
+            finally { if (!deferred) UninterruptedLock.Set(_disposeDone); }
         }
 
         /// <summary>The first Dispose. Returns true when the close was deferred to the outermost call.</summary>
@@ -427,7 +458,7 @@ namespace LiteDB
             // Any thread can end a pin; its holder closes the engine and releases. Read
             // under the lock that orders a starting pin's publication with this Dispose.
             SharedMutexPin pin;
-            lock (_useLock) pin = _pin;
+            using (UninterruptedLock.Enter(_useLock)) pin = _pin;
             this.MarkDisposeOverlaps(pin);
             this.CaptureHandoffPublication();
             if (pin != null)

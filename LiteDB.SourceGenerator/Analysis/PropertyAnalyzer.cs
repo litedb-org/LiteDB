@@ -11,15 +11,14 @@ namespace LiteDB.SourceGenerator.Analysis;
 /// <summary>Describes one mapped property and how a stored value gets into it.</summary>
 internal static class PropertyAnalyzer
 {
-    public static PropertyDescriptor Describe(IPropertySymbol property, ValueDescriptor value, IReadOnlyList<IPropertySymbol> bound, MemberUseAnalyzer uses) => new(
+    public static PropertyDescriptor Describe(IPropertySymbol property, ValueDescriptor value, IReadOnlyList<IPropertySymbol> bound, MemberUseAnalyzer uses, bool isId) => new(
         Name: property.Name,
         Identifier: SymbolNameFormatter.EscapeIdentifier(property.Name),
-        FieldName: MappingAttributes.GetFieldName(property),
+        FieldName: isId ? "_id" : MappingAttributes.GetFieldName(property),
         Value: value,
-        HasBsonId: MappingAttributes.Has(property, MappingAttributes.BsonId),
-        IsDeclaringTypeId: string.Equals(property.Name, property.ContainingType.Name + "Id", StringComparison.OrdinalIgnoreCase),
         AutoId: MappingAttributes.GetAutoId(property),
-        IsId: false,
+        // Like EntityMapper.Id, which also finds a property that is only stored as "_id".
+        IsId: isId || MappingAttributes.GetFieldName(property) == "_id",
         Setter: GetSetterKind(property, bound.Contains(property, SymbolEqualityComparer.Default), uses),
         DeclaringTypeName: SymbolNameFormatter.GetTypeName(property.ContainingType),
         IsBound: bound.Contains(property, SymbolEqualityComparer.Default));

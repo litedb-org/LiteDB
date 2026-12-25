@@ -5,8 +5,6 @@ internal sealed record PropertyDescriptor(
     string Identifier,
     string FieldName,
     ValueDescriptor Value,
-    bool HasBsonId,
-    bool IsDeclaringTypeId,
     bool AutoId,
     bool IsId,
     SetterKind Setter,

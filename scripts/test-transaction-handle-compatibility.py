@@ -9,7 +9,8 @@ LiteDB.dll and then run, unchanged, against the candidate DLL:
   engine (disposeOnClose: false), and the candidate refuses handles for providers that do
   not support them before any side effect;
 - parity: a transcript of legacy-API outcomes (nesting, rollback, statement errors,
-  foreign-thread completion, read-only, Direct and Shared files) is identical on both.
+  foreign-thread completion, read-only, Direct and Shared files) is identical on both,
+  except for the exact lines in INTENDED_CHANGES.
 
 Then the same source is rebuilt against the candidate: with TreatWarningsAsErrors it must
 fail on CS0618 (against a pre-handle parent it must build), the documented WarningsNotAsErrors=CS0618
@@ -31,6 +32,13 @@ import time
 SOURCE = Path(__file__).resolve().parent.parent / "tools" / "TransactionHandleValidation"
 BINARY_PASS = "PASS precompiled old ILiteDatabase implementation and legacy consumer"
 NEW_API_PASS = "PASS new transaction API consumer"
+
+# Parent line -> candidate line. A read-only connection accepts BeginTrans again, as 5.0.21 did
+# (D-37(c)); its write is still refused. Any other outcome of this scenario stays a difference.
+INTENDED_CHANGES = {
+    "parity:read-only=1,throw System.IO.IOException,throw System.IO.IOException,False,1":
+        "parity:read-only=1,True,throw System.IO.IOException,True,1",
+}
 
 
 class Runner:
@@ -121,11 +129,12 @@ def check(runner, args, root):
 
     (runner.output / "parity-parent.txt").write_text("\n".join(transcripts["parent"]) + "\n", encoding="utf-8")
     (runner.output / "parity-candidate.txt").write_text("\n".join(transcripts["candidate"]) + "\n", encoding="utf-8")
-    if not transcripts["parent"] or transcripts["parent"] != transcripts["candidate"]:
-        differences = [f"parent:    {old}\ncandidate: {new}"
-                       for old, new in zip(transcripts["parent"], transcripts["candidate"]) if old != new]
+    pairs = list(zip(transcripts["parent"], transcripts["candidate"]))
+    intended = [old for old, new in pairs if INTENDED_CHANGES.get(old) == new]
+    differences = [f"parent:    {old}\ncandidate: {new}" for old, new in pairs if old != new and old not in intended]
+    if differences or not pairs or len(transcripts["parent"]) != len(transcripts["candidate"]):
         raise RuntimeError("legacy outcomes differ:\n" + "\n".join(differences or ["(transcript length differs)"]))
-    print(f"ok   legacy-parity ({len(transcripts['parent'])} identical outcome lines)", flush=True)
+    print(f"ok   legacy-parity ({len(transcripts['parent'])} outcome lines, {len(intended)} changed as intended)", flush=True)
 
     strict = ["-p:TreatWarningsAsErrors=true"]
     parent_strict = build_command(copy_source(root, "strict-parent") / consumer.name, parent_dll, framework,
@@ -215,7 +224,7 @@ def main():
     if manifest["status"] != "pass":
         return 1
     print(f"{BINARY_PASS} (parent and candidate, {args.framework})")
-    print("PASS legacy outcomes identical; CS0618 fails the warnings-as-errors consumer; "
+    print("PASS legacy outcomes identical except the intended changes; CS0618 fails the warnings-as-errors consumer; "
           "WarningsNotAsErrors=CS0618 builds; new API builds warning-free and runs")
     return 0
 

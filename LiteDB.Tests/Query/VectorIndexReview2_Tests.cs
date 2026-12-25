@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using FluentAssertions;
 using LiteDB.Engine;
@@ -20,7 +19,8 @@ namespace LiteDB.Tests.QueryTest
         [InlineData(2053, 2048, VectorDistanceMetric.Cosine)]
         public void Review2_seeded_file_graph_property(int seed, int dimensions, VectorDistanceMetric metric)
         {
-            var filename = Path.Combine(Path.GetTempPath(), "review2-hnsw-" + Guid.NewGuid().ToString("N") + ".db");
+            using var file = new TempFile();
+            var filename = file.Filename;
             var model = new Dictionary<int, VectorDocument>();
             var random = new Random(seed);
             LiteDatabase db = null;
@@ -88,8 +88,6 @@ namespace LiteDB.Tests.QueryTest
             {
                 db?.Dispose();
                 VectorIndexService.LevelRandomFactory = null;
-                File.Delete(filename);
-                File.Delete(FileHelper.GetLogFile(filename));
             }
         }
 

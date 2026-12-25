@@ -103,6 +103,9 @@ namespace LiteDB.Engine
                 using (var engine = new LiteEngine(new EngineSettings
                 {
                     Filename = tempFilename,
+                    RebuildCandidate = true,
+                    // The candidate is on the database's storage and takes its admission route, also the opt-in (D-23).
+                    Admission = _settings.Admission,
                     CompactStorage = compactStorage,
                     Collation = options.Collation ?? currentCollation,
                     Password = options.ResolvePassword(_settings.Password),
@@ -210,6 +213,9 @@ namespace LiteDB.Engine
                 Reachability.FaultPoint("before-source-backup");
                 SimulateInstallFailure?.Invoke("before-source-backup");
 #endif
+
+                // the replacement keeps the rights of the file it replaces, whoever rebuilds
+                LiteDB.Client.Shared.DatabaseFileRights.Copy(tempFilename, _settings.Filename);
 
                 // rename source filename to backup name
                 FileHelper.Exec(5, () => File.Move(_settings.Filename, backupFilename));

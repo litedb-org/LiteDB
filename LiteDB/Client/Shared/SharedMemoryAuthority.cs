@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -23,27 +24,30 @@ namespace LiteDB.Client.Shared
         private FileStream _file;
         private IDisposable _binding;
         private bool _disposed;
-        // One limit for storage validation at open. An attach spends it on its request's turn,
+        // One limit for the way to the writer at open. An attach spends it on its request's turn,
         // the turnstile and main together, each wait getting only what the earlier ones left.
-        internal static readonly TimeSpan ValidationLimit = TimeSpan.FromSeconds(5);
-        internal const string ValidationTimedOut = "Protected Shared storage validation timed out.";
-        private long _validationDeadline;
-        /// <summary>What is left of this open's validation limit (all of it before the attach starts).</summary>
-        internal TimeSpan ValidationRemaining
-        {
-            get
-            {
-                if (_validationDeadline == 0) return ValidationLimit;
-                var left = System.Diagnostics.Stopwatch.GetElapsedTime(System.Diagnostics.Stopwatch.GetTimestamp(), _validationDeadline);
-                return left > TimeSpan.Zero ? left : TimeSpan.Zero;
-            }
-        }
+        internal const string WriterBusy = "another connection holds the writer, with an open transaction or one long write. " +
+            "Complete it sooner, or raise the pragma.";
+        private readonly SharedOpenWait _wait;
+        private readonly System.Diagnostics.Stopwatch _validating = new System.Diagnostics.Stopwatch();
         // Passed to the request as its cancellation: it is asked at every turn of the request's
-        // waits, and refuses the attach as validation would, so the request retires its ticket.
+        // waits, and refuses the attach as the wait for main would, so the request retires its ticket.
         private bool RefuseExpiredValidation()
         {
-            if (ValidationRemaining <= TimeSpan.Zero) throw new IOException(ValidationTimedOut);
+            if (_validating.Elapsed >= SharedOpenWait.Short && _validating.Elapsed >= _wait.Limit) throw _wait.Refused(WriterBusy);
             return false;
+        }
+
+        /// <summary>
+        /// Own main for this open's storage validation, queued at the turnstile: a short try, which is
+        /// all that a free writer needs, then for what is left of the limit.
+        /// </summary>
+        internal void EnterMain(SharedMainMutex main, Mutex turn, out bool abandoned)
+        {
+            _validating.Start();
+            if (main.TryEnterQueued(turn, SharedOpenWait.Short, out abandoned)) return;
+            var left = _wait.Limit - _validating.Elapsed;
+            if (left <= TimeSpan.Zero || !main.TryEnterQueued(turn, left, out abandoned)) throw _wait.Refused(WriterBusy);
         }
         internal static string PathFor(string path)
         {
@@ -56,20 +60,7 @@ namespace LiteDB.Client.Shared
 #endif
             return path + "-shm";
         }
-        // Opening precedes reading persisted pragmas: one default TIMEOUT covers
-        // both DMS waits made under bootstrap.
-        private static TimeSpan DmsBudget
-        {
-            get
-            {
 #if DEBUG || TESTING
-                if (DmsWait.HasValue) return DmsWait.Value;
-#endif
-                return TimeSpan.FromSeconds(60);
-            }
-        }
-#if DEBUG || TESTING
-        [ThreadStatic] internal static TimeSpan? DmsWait;
         /// <summary>Process-wide: this process reaches a different coordination file, as a per-namespace bind mount of <c>-shm</c> would.</summary>
         internal static Func<string, string> CoordinationPath;
         [ThreadStatic] internal static Action<string> BootstrapStage;
@@ -79,7 +70,7 @@ namespace LiteDB.Client.Shared
         internal static int BootstrapResetCount;
 #endif
 
-        private SharedMemoryAuthority(string path) { Locks = new SharedRangeLocks(path); }
+        private SharedMemoryAuthority(string path, string database, SharedOpenWait wait) { _wait = wait; Locks = new SharedRangeLocks(path, database); }
 
         /// <summary>
         /// Linger: an idle participant holds no reader, tenure or core, and never opens storage once
@@ -96,9 +87,8 @@ namespace LiteDB.Client.Shared
             var binding = NativeAdmission.BindCoordination(identity, Locks.Identity);
             if (Interlocked.CompareExchange(ref _binding, binding, null) != null) binding.Dispose();
         }
-        // A map this first opener resets without a reusable envelope: one left by a build with
-        // other capabilities, or an interrupted publication of this build. Its wake name is retired.
-        private Guid _otherBuildAuthority;
+        // The authorities a first opener found for this path: a reset retires their wake names.
+        private readonly List<Guid> _retired = new List<Guid>();
 
         internal static SharedMemoryAuthority Open(EngineSettings settings, string identity, Action validateStorage) =>
             Open(settings, identity, _ => validateStorage());
@@ -112,15 +102,23 @@ namespace LiteDB.Client.Shared
             SharedSidecarMounts.Require(settings.Filename, path);
             using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(path) + ".Bootstrap");
             var held = false;
+            // One wait for whoever opens, closes or rebuilds the database: at the bootstrap mutex, or
+            // at DMS where that process has its named mutexes in another store.
+            var wait = new SharedOpenWait(settings);
             SharedMemoryAuthority result = null;
             try
             {
                 Stage("bootstrap-wait");
-                try { held = SharedNamedMutexWait.WaitOne(bootstrap, TimeSpan.FromSeconds(5)); }
-                catch (AbandonedMutexException) { held = true; }
-                if (!held) throw new IOException("Shared bootstrap is busy.");
+                while (!held)
+                {
+                    try { held = SharedNamedMutexWait.WaitOne(bootstrap, SharedOpenWait.Short); }
+                    catch (AbandonedMutexException) { held = true; }
+                    if (!held && wait.Expired())
+                        throw wait.Refused("another process is opening, closing or rebuilding it and has not changed a file of the " +
+                            "database in that time. Look for a LiteDB process that hangs or is suspended.");
+                }
                 RebuildRecovery.EnsureAvailable(settings);
-                result = new SharedMemoryAuthority(path);
+                result = new SharedMemoryAuthority(path, settings.Filename, wait);
                 Stage("created");
                 result._file = new FileStream(DatabaseFileIdentity.Open(path, false, false, writable: true), FileAccess.ReadWrite);
                 if (DatabaseFileIdentity.Read(result._file.SafeFileHandle) != result.Locks.Identity)
@@ -133,25 +131,16 @@ namespace LiteDB.Client.Shared
                 var first = result.Locks.TryExclusiveDms();
                 if (!first)
                 {
-                    var budget = DmsBudget;
-                    var waited = System.Diagnostics.Stopwatch.StartNew();
                     Stage("dms-share-wait");
-                    var remaining = budget - waited.Elapsed;
-                    result.Locks.ShareDms(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
-                    // Retiring needs exclusive DMS, so a retired or never-Ready map
-                    // with another DMS holder is a holder on its way out: a killed
-                    // closer whose descriptors are still closing, or a process it
-                    // forked that has not exec'd. Bootstrap is ours; once that
-                    // holder leaves, open as the sole participant.
-                    if (!result.IsReady())
+                    // Retiring needs exclusive DMS, so a retired or never-Ready map with another DMS
+                    // holder is a holder on its way out (a killed closer whose descriptors are still
+                    // closing, or a process it forked that has not exec'd) or, where that process has its
+                    // named mutexes in another store, one that opens the database just now.
+                    first = result.Locks.EnterDms(result.IsReady, notReady =>
                     {
-                        Stage("not-ready-wait");
-                        if (!result.WaitSole(waited, budget))
-                            throw new IOException("Live Shared authority is not Ready: another process still holds the " +
-                                "coordination lock (DMS) on '" + path + "'. Look for a LiteDB process that is hung or " +
-                                "stopped while closing this database, or a process it forked that has not exec'd.");
-                        first = true;
-                    }
+                        if (notReady) Stage("not-ready-wait");
+                        result.WaitForDms(path);
+                    });
                 }
                 // Bootstrap plus sole DMS exclude every live participant. A killed
                 // holder's teardown frees the mutex (robust, not always reported as
@@ -160,21 +149,20 @@ namespace LiteDB.Client.Shared
                 if (first) result.Locks.EnterWrite(abandonedOwner: true);
                 var old = result.ReadExisting(settings.Filename, identity, first, settings.SharedMutexNameStrategy);
                 var requested = SharedMemoryEnvelope.Create(settings, identity);
-                var reuse = old != null && first && result.CanReuse(old, requested, identity, settings.Filename,
-                    settings.SharedMutexNameStrategy);
+                var reuse = old != null && first && SameDimensions(old, requested);
                 if (first && !reuse)
                 {
-                    if (old != null) SharedWakeSignal.Retire(old.Authority);
-                    else if (result._otherBuildAuthority != Guid.Empty) SharedWakeSignal.Retire(result._otherBuildAuthority);
+                    foreach (var authority in result._retired) SharedWakeSignal.Retire(authority);
 #if DEBUG || TESTING
                     Interlocked.Increment(ref BootstrapResetCount);
 #endif
                     result.Header = SharedMemoryEnvelope.Create(settings, identity);
                     // Invalidate both old envelopes before changing length. A killed
                     // resizer must not leave old valid length declarations behind.
-                    if (result._file.Length != 0)
-                        using (var oldMap = new SharedMemoryMap(result._file, result._file.Length))
-                            oldMap.Zero(0, Math.Min(oldMap.Size, 2 * SharedMemoryLayout.Page));
+                    var length = result._file.Length;
+                    if (length != 0)
+                        using (var oldMap = new SharedMemoryMap(result._file, length, view: Math.Min(length, 2 * SharedMemoryLayout.Page)))
+                            oldMap.Zero(0, oldMap.Size);
                     Stage("invalidated");
                     result._file.SetLength(result.Header.Size);
                     Allocate(result._file, result.Header.Size);
@@ -244,8 +232,7 @@ namespace LiteDB.Client.Shared
                 held = false;
                 if (!first)
                 {
-                    result._validationDeadline = System.Diagnostics.Stopwatch.GetTimestamp() +
-                        (long)(ValidationLimit.TotalSeconds * System.Diagnostics.Stopwatch.Frequency);
+                    result._validating.Start();
                     using (result.Requests.Enter(result.RefuseExpiredValidation))
                     { Stage("before-storage"); validateStorage(result); Stage("after-storage"); }
                 }
@@ -255,17 +242,14 @@ namespace LiteDB.Client.Shared
             finally { if (held) bootstrap.ReleaseMutex(); }
         }
 
-        // Bootstrap is ours, so nobody new attaches while the holder leaves.
-        // Returns false, keeping shared DMS, if it stays past the budget.
-        private bool WaitSole(System.Diagnostics.Stopwatch elapsed, TimeSpan budget)
+        private void WaitForDms(string path)
         {
-            while (!Locks.TryExclusiveDms())
-            {
-                if (elapsed.Elapsed >= budget) return false;
-                Stage("not-ready-retry");
-                Thread.Sleep(1);
-            }
-            return true;
+            if (_wait.Expired())
+                throw _wait.Refused("another process still holds the coordination lock (DMS) on '" + path + "' and has not changed a file " +
+                    "of the database in that time. Look for a LiteDB process that is hung or stopped while opening or closing " +
+                    "this database, or a process it forked that has not exec'd.");
+            Stage("not-ready-retry");
+            Thread.Sleep(1);
         }
 
         // Control is stored Ready only after both envelopes and storage validation.
@@ -277,71 +261,31 @@ namespace LiteDB.Client.Shared
             return map.Load(SharedMemoryLayout.Control) == 1 && map.Load(SharedMemoryLayout.Control + 8) != 0;
         }
 
+        // With somebody attached every difference is refused. Alone, SharedMemoryEnvelope.Leftover decides.
         private SharedMemoryEnvelope ReadExisting(string path, string identity, bool first, SharedMutexNameStrategy strategy)
         {
             var length = _file.Length;
             if (length == 0) return null;
-            if (length > SharedMemoryEnvelope.MaximumSize) throw new IOException("Unsupported Shared map length.");
-            using var initial = new SharedMemoryMap(_file, length);
-            var count = (int)Math.Min(length, 2 * SharedMemoryLayout.Page);
-            var bytes = initial.Read(0, count);
-            if (SharedMemoryEnvelope.IsZero(bytes))
-            {
-                if (!first) throw new IOException("Live Shared authority is empty.");
-                return null;
-            }
-            // Inspect the copies independently. A publication killed inside one copy leaves a
-            // partial copy beside a zero or a complete one (see IsInterruptedPublication). As the
-            // first opener nobody is attached: reset it and retire a complete copy's wake name.
-            if (first && bytes.Length >= SharedMemoryLayout.Page + SharedMemoryLayout.EnvelopeBytes &&
-                SharedMemoryEnvelope.IsInterruptedPublication(bytes.Take(SharedMemoryLayout.EnvelopeBytes).ToArray(),
-                    bytes.Skip(SharedMemoryLayout.Page).Take(SharedMemoryLayout.EnvelopeBytes).ToArray(), path, strategy,
-                    out var interrupted))
-            {
-                _otherBuildAuthority = interrupted;
-                return null;
-            }
-            SharedMemoryEnvelope valid = null;
-            var missing = false;
-            foreach (var offset in new[] { 0, SharedMemoryLayout.Page })
-            {
-                if (bytes.Length < offset + SharedMemoryLayout.EnvelopeBytes)
-                    throw new IOException("Partial Shared envelope: stop participants and remove the damaged ephemeral authority.");
-                var candidate = bytes.Skip(offset).Take(SharedMemoryLayout.EnvelopeBytes).ToArray();
-                // A map left by a build with other coordination capabilities: as the first opener
-                // (bootstrap held, exclusive DMS) nobody of any build is attached, so reset it and
-                // retire its wake name. A live one refuses in Decode, with that build named.
-                if (first && SharedMemoryEnvelope.IsOtherBuild(candidate, path, strategy, out var otherBuild))
-                {
-                    _otherBuildAuthority = otherBuild;
-                    return null;
-                }
-                if (SharedMemoryEnvelope.IsZero(candidate))
-                {
-                    if (!first) throw new IOException("Live Shared envelope is incomplete.");
-                    missing = true;
-                    continue;
-                }
-                var decoded = SharedMemoryEnvelope.DecodeForReuse(candidate, path, quiescent: first, strategy: strategy);
-                if (!decoded.MatchesIdentity(identity) && !first)
-                    throw new IOException("Shared coordination database identity/namespace mismatch.");
-                if (valid != null && !valid.Bytes.SequenceEqual(decoded.Bytes)) throw new IOException("Shared envelopes disagree.");
-                valid = decoded;
-            }
-            if (missing) return null;
-            if (valid != null && length != valid.Size) throw new IOException("Shared map length disagrees with envelope.");
+            if (!first && length > SharedMemoryEnvelope.MaximumSize) throw new IOException("Unsupported Shared map length.");
+            var head = new byte[2 * SharedMemoryLayout.Page];
+            using (var initial = new SharedMemoryMap(_file, length, view: Math.Min(length, head.Length)))
+                initial.Read(0, (int)initial.Size).CopyTo(head, 0);
+            if (first)
+                return SharedMemoryEnvelope.Leftover(head, length, path, identity, strategy, PathFor(path), _retired);
+            var a = SharedMemoryEnvelope.Copy(head, 0);
+            var b = SharedMemoryEnvelope.Copy(head, SharedMemoryLayout.Page);
+            if (SharedMemoryEnvelope.IsZero(a) || SharedMemoryEnvelope.IsZero(b))
+                throw new IOException("Live Shared envelope is incomplete.");
+            var valid = SharedMemoryEnvelope.Decode(a, path, identity, strategy);
+            SharedMemoryEnvelope.Decode(b, path, identity, strategy);
+            if (!a.SequenceEqual(b)) throw new IOException("Shared envelopes disagree.");
+            if (length != valid.Size) throw new IOException("Shared map length disagrees with envelope.");
             return valid;
         }
 
-        private bool CanReuse(SharedMemoryEnvelope existing, SharedMemoryEnvelope requested, string identity,
-            string path, SharedMutexNameStrategy strategy)
-        {
-            if (!existing.HasValidChecksum() || !existing.MatchesIdentity(identity) || !existing.MatchesNamespace(path, strategy)) return false;
-            if (existing.Size != requested.Size || existing.Processes != requested.Processes ||
-                existing.Generations != requested.Generations || existing.Stride != requested.Stride)
-                return false;
-            return true;
-        }
+        private static bool SameDimensions(SharedMemoryEnvelope existing, SharedMemoryEnvelope requested) =>
+            existing.Size == requested.Size && existing.Processes == requested.Processes &&
+            existing.Generations == requested.Generations && existing.Stride == requested.Stride;
 
         internal void Rekey(EngineSettings settings, string identity)
         {

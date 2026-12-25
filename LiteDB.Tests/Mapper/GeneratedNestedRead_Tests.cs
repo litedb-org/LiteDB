@@ -119,10 +119,8 @@ namespace LiteDB.Tests.Mapper
             mapper.Invoking(m => m.RegisterGeneratedNestedMap<NestedOrder.Address>(entity, null)).Should().Throw<ArgumentNullException>().WithParameterName("map");
         }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Registered_nested_entity_can_be_queried_and_selected(bool clone)
+        [Fact]
+        public void Registered_nested_entity_can_be_queried_and_selected()
         {
             var mapper = NestedOrder.Mapper(true);
             using (var db = new LiteDatabase(new System.IO.MemoryStream(), mapper))
@@ -133,7 +131,6 @@ namespace LiteDB.Tests.Mapper
             var entity = NestedOrder.Entity(typeof(NestedOrder.Address));
             mapper.RegisterGeneratedNestedMap(entity, NestedOrder.AddressMap("first "));
             mapper.RegisterGeneratedNestedMap(entity, NestedOrder.AddressMap("second "));
-            if (clone) mapper = mapper.Clone();
             using (var db = new LiteDatabase(new System.IO.MemoryStream(), mapper))
             {
                 var orders = Orders(db);

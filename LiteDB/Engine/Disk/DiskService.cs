@@ -22,8 +22,18 @@ namespace LiteDB.Engine
         private readonly Action<int> _durableCommitPublication;
         internal bool CompactStorage { get; }
 
+        /// <summary>The connection asked for read-only access; its files are open for reading only.</summary>
+        internal bool IsReadOnly => _readOnly;
+
+        /// <summary>See <see cref="EngineSettings.LogIsVolatile"/>.</summary>
+        internal bool LogIsVolatile { get; }
+
         private IStreamFactory _dataFactory;
         private readonly IStreamFactory _logFactory;
+
+        /// <summary><see cref="FileStreamFactory.HoldReadLocks"/> for the data file and the WAL.</summary>
+        internal bool HoldReadLocks(bool hold) =>
+            (!(_dataFactory is FileStreamFactory data) || data.HoldReadLocks(hold)) & ((ChecksummedWalFactory)_logFactory).HoldReadLocks(hold);
 
         private StreamPool _dataPool;
         private readonly StreamPool _logPool;
@@ -56,6 +66,7 @@ namespace LiteDB.Engine
             _durableCommits = settings.DurableCommits;
             _checkpointSyncs = settings.EffectiveCheckpointSyncs();
             _sharedDurability = settings.SharedDurability;
+            LogIsVolatile = settings.LogIsVolatile;
             _logMayBuffer = settings.LogStream != null && !(settings.LogStream is MemoryStream);
             _signals = settings.CoordinationSignals;
             _sharedMode = settings.SharedMode;
@@ -344,7 +355,7 @@ namespace LiteDB.Engine
         public void WriteDataDisk(IEnumerable<PageBuffer> pages, bool publishGeneration = false)
         {
             var stream = _dataPool.Writer.Value;
-            lock (stream)
+            using (UninterruptedLock.Enter(stream))
             {
                 if (publishGeneration) this.CopyGeneration(stream, pages);
                 else this.WriteDataPages(stream, pages);

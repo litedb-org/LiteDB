@@ -97,7 +97,7 @@ namespace LiteDB.Tests.Mapper
             if (document.TryGetValue("When", out value) && !value.IsNull) entity.When = value.AsDateTime;
             if (document.TryGetValue("Key", out value) && !value.IsNull) entity.Key = value.AsGuid;
             if (document.TryGetValue("Oid", out value) && !value.IsNull) entity.Oid = value.AsObjectId;
-            if (document.TryGetValue("Blob", out value) && !value.IsNull) entity.Blob = value.AsBinary;
+            if (document.TryGetValue("Blob", out value) && !value.IsNull) entity.Blob = (byte[])value.RawValue;
             if (document.TryGetValue("State", out value) && !value.IsNull)
                 entity.State = value.IsString ? (ReadState)Enum.Parse(typeof(ReadState), value.AsString) : (ReadState)value.AsInt32;
             if (document.TryGetValue("Optional", out value) && !value.IsNull) entity.Optional = value.AsInt32;

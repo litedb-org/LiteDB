@@ -39,7 +39,7 @@ namespace LiteDB.Engine
                 if (_durableCommits && ChecksumsEnabled &&
                     ((!_sharedMode && _signals == null) || _durableCommitPublication != null) && !_logFlushDegraded &&
                     !LogSyncUnverified && ((ChecksummedWalFactory)_logFactory).IsFile &&
-                    ((ChecksummedWalStream)_writer.Value).RawStream.GetType() == typeof(FileStream))
+                    ((ChecksummedWalStream)_writer.Value).RawStream.IsPlainFile())
                 {
                     var group = Volatile.Read(ref _commitGroup);
                     if (group == null)
@@ -75,7 +75,8 @@ namespace LiteDB.Engine
             }
             // A concurrent uncertain append may have stopped the engine during the
             // descriptor sync. Do not start a new directory barrier on that instance.
-            _state.Validate();
+            // A Dispose does not count: it waits for this commit, which is then saved.
+            _state.ThrowIfStopped();
             SyncLogDirectory();
         }
     }

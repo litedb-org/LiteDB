@@ -3,6 +3,7 @@ using System;
 using System.IO;
 using System.Threading;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -33,12 +34,12 @@ namespace LiteDB.Client.Shared
         internal long Tenure { get; private set; }
         internal void BindState(EngineState state, long tenure)
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
                 if (_writerDepth != 0 && Tenure == tenure) _state = state;
         }
         internal void Stopped(long tenure)
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
                 if (_writerDepth != 0 && Tenure == tenure) FenceUncertain();
         }
         internal SharedMemoryWriter(SharedMemoryAuthority authority) => Authority = authority;
@@ -46,7 +47,7 @@ namespace LiteDB.Client.Shared
         private bool Fenced => _uncertain || _optedOut;
         internal int[] Scan(bool skipFree = false)
         {
-            lock (_writerGate) return SharedMemoryReaderTable.Scan(Authority, _writerDepth != 0 && !Fenced, skipFree);
+            using (UninterruptedLock.Enter(_writerGate)) return SharedMemoryReaderTable.Scan(Authority, _writerDepth != 0 && !Fenced, skipFree);
         }
         /// <summary>
         /// The lease scan that decides a truncation next to attached processes: refused (null)
@@ -55,7 +56,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal int[] ScanFenced(bool skipFree)
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
             {
                 if (_writerDepth == 0 || Fenced ||
                     (Authority.Map.Load(SharedMemoryLayout.Control + 8) & 1) == 0) return null;
@@ -65,11 +66,11 @@ namespace LiteDB.Client.Shared
         }
         public void ValidateWrite()
         {
-            lock (_writerGate) { EnsureWriter(); _restorable = false; }
+            using (UninterruptedLock.Enter(_writerGate)) { EnsureWriter(); _restorable = false; }
         }
         public void FenceUncertain()
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
             {
                 _uncertain = true;
                 _restorable = false;
@@ -88,7 +89,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         public void FenceOptedOut()
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
             {
                 _optedOut = true;
                 _optOutSerial++;
@@ -109,7 +110,7 @@ namespace LiteDB.Client.Shared
         {
             get
             {
-                lock (_writerGate)
+                using (UninterruptedLock.Enter(_writerGate))
                     return _writerDepth != 0 && _optedOut && !_uncertain && !_openFence && _structuralDepth == 0 ? _optOutSerial : 0;
             }
         }
@@ -125,7 +126,7 @@ namespace LiteDB.Client.Shared
         {
             get
             {
-                lock (_writerGate)
+                using (UninterruptedLock.Enter(_writerGate))
                 {
                     if (_writerDepth == 0 || !_optedOut || _uncertain) return false;
                     var versions = SharedMemoryReaderTable.Scan(Authority, allowWriterFence: true);
@@ -145,7 +146,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal bool RepairOptedOut(long serial, int version)
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
             {
                 EnsureWriter();
                 if (serial == 0 || serial != _optOutSerial || !_optedOut || _uncertain || _openFence || _structuralDepth != 0)
@@ -176,7 +177,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal void Enter(bool borrowedWrite = false, bool abandonedOwner = false)
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
             {
                 while (_writerDepth != 0 && !ReferenceEquals(_writerThread, Thread.CurrentThread))
                     Monitor.Wait(_writerGate);
@@ -232,7 +233,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal void Exit(bool publish, bool unopened = false)
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
             {
                 if (_writerDepth == 0) return;
                 if (!ReferenceEquals(_writerThread, Thread.CurrentThread) && _writerDepth > 1)
@@ -284,7 +285,7 @@ namespace LiteDB.Client.Shared
 
         internal void BeginOpenRecovery()
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
             {
                 EnsureWriter();
                 _openFence = true;
@@ -296,7 +297,7 @@ namespace LiteDB.Client.Shared
 
         internal void Opened(int version)
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
             {
                 EnsureWriter();
                 if (version >= 0) SetVersion(version);
@@ -353,7 +354,7 @@ namespace LiteDB.Client.Shared
 
         internal void Replaced(int version)
         {
-            lock (_writerGate) { EnsureWriter(); SetVersion(version); }
+            using (UninterruptedLock.Enter(_writerGate)) { EnsureWriter(); SetVersion(version); }
         }
 
         private void SetVersion(int version)
@@ -376,7 +377,7 @@ namespace LiteDB.Client.Shared
 
         public void StructuralBegin()
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
             {
                 EnsureWriter();
                 _restorable = false;
@@ -391,7 +392,7 @@ namespace LiteDB.Client.Shared
 
         public void StructuralEnd(int version)
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
             {
                 EnsureWriter();
                 if (_structuralDepth <= 0) throw new InvalidOperationException("Unbalanced Shared mapped structural publication.");
@@ -410,7 +411,7 @@ namespace LiteDB.Client.Shared
 
         public void SlotReused()
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
             {
                 EnsureWriter();
                 if (Fenced) return;
@@ -425,7 +426,7 @@ namespace LiteDB.Client.Shared
 
         public void Committed(int version)
         {
-            lock (_writerGate)
+            using (UninterruptedLock.Enter(_writerGate))
             {
                 EnsureWriter();
                 if (Fenced) return;

@@ -89,7 +89,7 @@ namespace LiteDB.Client.Shared
         internal IDisposable Lease(int version)
         {
             if (version < 0) throw new ArgumentOutOfRangeException(nameof(version));
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_closed) throw new ObjectDisposedException(nameof(SharedReaderSlots));
                 if (_lostPublishedContent) throw new IOException("The shared-reader slots lost published content.");
@@ -159,7 +159,7 @@ namespace LiteDB.Client.Shared
 
         private void Release(int index)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_closed) return;
                 _inUse--;
@@ -234,7 +234,7 @@ namespace LiteDB.Client.Shared
         /// <summary>Close once every lease has ended; a live reader keeps its lease valid.</summary>
         public void Dispose()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 _disposeRequested = true;
 #if DEBUG || TESTING

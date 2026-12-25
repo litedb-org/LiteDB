@@ -132,6 +132,9 @@ jobs:
         with:
           ref: ${{ inputs.ref && inputs.ref || github.ref }}
 
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
+
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
         with:

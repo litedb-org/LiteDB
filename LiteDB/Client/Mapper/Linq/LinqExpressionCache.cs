@@ -76,9 +76,11 @@ namespace LiteDB
             }
             // An entry holds the shape's types and members, and would keep an unloadable assembly in memory.
             if (shape.IsCollectible()) return result;
-            var entry = new Entry(shape.Tokens.ToArray(), slots, translator.MemberGuards.ToArray(),
+            var wallClock = translator.WallClockBindings.Count == 0 ? null : new bool[slots.Length];
+            foreach (var index in translator.WallClockBindings) wallClock[index] = true;
+            var entry = new Entry(shape.Tokens.ToArray(), slots, wallClock, translator.MemberGuards.ToArray(),
                 result.Bind(new BsonDocument()), mapper.EnumAsInteger, predicate, shape,
-                _generated || expression.Parameters[0].Type == typeof(BsonDocument));
+                LinqExpressionTranslator.GetCapturedMapping(_generated, expression.Parameters[0].Type));
             Publish(bucket, entry, shape, mapper.EnumAsInteger, predicate);
             return result;
         }
@@ -117,6 +119,7 @@ namespace LiteDB
         {
             private readonly LinqQueryShape.Token[] _tokens;
             private readonly int[] _slots;
+            private readonly bool[] _wallClock;
             private readonly string[] _names;
             private readonly Lazy<Func<List<Expression>, object>>[] _evaluators;
             private readonly LinqMemberGuard[] _members;
@@ -124,7 +127,7 @@ namespace LiteDB
             private readonly bool _enumAsInteger;
             private readonly bool _predicate;
             // Kept here because reading a lambda's parameter list allocates it on every new tree.
-            private readonly bool _withoutModelMapping;
+            private readonly LinqExpressionTranslator.CapturedMapping _capturedMapping;
 
             // An entry without a template marks a shape whose translation cannot be reused.
             internal bool Reusable => _template != null;
@@ -137,12 +140,13 @@ namespace LiteDB
                 _predicate = predicate;
             }
 
-            internal Entry(LinqQueryShape.Token[] tokens, int[] slots, LinqMemberGuard[] members,
-                BsonExpression template, bool enumAsInteger, bool predicate, LinqQueryShape shape, bool withoutModelMapping)
+            internal Entry(LinqQueryShape.Token[] tokens, int[] slots, bool[] wallClock, LinqMemberGuard[] members,
+                BsonExpression template, bool enumAsInteger, bool predicate, LinqQueryShape shape, LinqExpressionTranslator.CapturedMapping capturedMapping)
             {
-                _withoutModelMapping = withoutModelMapping;
+                _capturedMapping = capturedMapping;
                 _tokens = tokens;
                 _slots = slots;
+                _wallClock = wallClock;
                 _members = members;
                 _template = template;
                 _enumAsInteger = enumAsInteger;
@@ -173,7 +177,8 @@ namespace LiteDB
                 {
                     var value = _evaluators[i] == null ? LinqExpressionTranslator.Evaluate(shape.Expressions[_slots[i]]) :
                         _evaluators[i].Value(shape.Expressions);
-                    parameters[_names[i]] = LinqExpressionTranslator.SerializeCaptured(mapper, value, _withoutModelMapping);
+                    if (_wallClock != null && _wallClock[i]) value = LinqExpressionTranslator.WallClock(value);
+                    parameters[_names[i]] = LinqExpressionTranslator.SerializeCaptured(mapper, value, _capturedMapping);
                 }
                 return _template.Bind(parameters);
             }

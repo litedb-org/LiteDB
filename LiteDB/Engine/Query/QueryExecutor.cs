@@ -19,7 +19,7 @@ namespace LiteDB.Engine
         private readonly CursorInfo _cursor;
         private readonly string _collection;
         private readonly Query _query;
-        private readonly IEnumerable<BsonDocument> _source;
+        private readonly Func<TransactionService, IEnumerable<BsonDocument>> _source;
         private readonly MappedFields _mappedFields;
 
         public QueryExecutor(
@@ -31,7 +31,7 @@ namespace LiteDB.Engine
             EnginePragmas pragmas,
             string collection,
             Query query,
-            IEnumerable<BsonDocument> source,
+            Func<TransactionService, IEnumerable<BsonDocument>> source,
             MappedFields mappedFields = null)
         {
             _engine = engine;
@@ -72,12 +72,24 @@ namespace LiteDB.Engine
         internal BsonDataReader ExecuteQuery(bool executionPlan)
         {
             // get current transaction (if contains a explicit transaction) or a query-only transaction
-            var transaction = _monitor.GetTransaction(true, true, out var isNew);
+            TransactionService transaction = null;
 
-            transaction.AddCursor(_cursor);
+            try
+            {
+                transaction = _monitor.EnterTransaction(true, true, out var isNew);
+                transaction.AddCursor(_cursor);
 
-            // return new BsonDataReader with IEnumerable source
-            return new BsonDataReader(this.RunQuery(transaction, isNew, executionPlan), _collection, _state);
+                // return new BsonDataReader with IEnumerable source; this reads the first document
+                return new BsonDataReader(this.RunQuery(transaction, isNew, executionPlan), _collection, _state);
+            }
+            catch (Exception ex) when (_state.ClosedUnderCall(ex))
+            {
+                throw LiteException.CallCutOff(ex);
+            }
+            finally
+            {
+                transaction?.ExitCall();
+            }
         }
 
         /// <summary>
@@ -85,13 +97,19 @@ namespace LiteDB.Engine
         /// </summary>
         private IEnumerable<BsonDocument> RunQuery(TransactionService transaction, bool isNew, bool executionPlan)
         {
+            // the call that opens the reader covers everything up to the first document
+            var call = new CursorCall();
+
             try
             {
-                var snapshot = transaction.CreateSnapshot(_query.ForUpdate ? LockMode.Write : LockMode.Read, _collection, false);
+                // Nothing can be written here, so there is no writer to keep out either. A write snapshot would
+                // make Commit write a commit record to the log of a file that is open for reading only.
+                var forUpdate = _query.ForUpdate && !_disk.IsReadOnly;
+                var snapshot = transaction.CreateSnapshot(forUpdate ? LockMode.Write : LockMode.Read, _collection, false);
 
                 // Standalone FOR UPDATE queries release rather than commit their
                 // transaction. Cover its pending view before exposing any result.
-                if (_query.ForUpdate && transaction.QueryOnly)
+                if (forUpdate && transaction.QueryOnly)
                     _disk.CompleteCommitTicket(transaction.Pages.CommitTicket);
 
                 // no collection, no documents
@@ -100,6 +118,7 @@ namespace LiteDB.Engine
                     // if query use Source (*) need runs with empty data source
                     if (_query.Select.UseSource)
                     {
+                        call.Pause(transaction);
                         yield return _query.Select.ExecuteScalar(_pragmas.Collation).AsDocument;
                     }
 
@@ -107,7 +126,7 @@ namespace LiteDB.Engine
                 }
 
                 // execute optimization before run query (will fill missing _query properties instance)
-                var optimizer = new QueryOptimization(snapshot, _query, _source, _pragmas.Collation, _pragmas.IndexesOrdered);
+                var optimizer = new QueryOptimization(snapshot, _query, _source?.Invoke(transaction), _pragmas.Collation, _pragmas.IndexesOrdered);
 
                 var queryPlan = optimizer.ProcessQuery();
                 queryPlan.MappedFields = _mappedFields;
@@ -115,12 +134,16 @@ namespace LiteDB.Engine
                 // if execution is just to get explan plan, return as single document result
                 if (executionPlan)
                 {
-                    yield return this.ExplainPlan(queryPlan, snapshot);
+                    var plan = this.ExplainPlan(queryPlan, snapshot);
+                    call.Pause(transaction);
+                    yield return plan;
                     yield break;
                 }
 
                 // get node list from query - distinct by dataBlock (avoid duplicate)
-                queryPlan.Index.ForUpdate = _query.ForUpdate;
+                // a query that did not ask for update still reads the write snapshot when this
+                // transaction already has one; the snapshot chosen here is kept until the query ends
+                queryPlan.Index.OnWriteSnapshot = snapshot.Mode == LockMode.Write;
                 var nodes = queryPlan.Index.Run(snapshot.CollectionPage, new IndexService(snapshot, _pragmas.Collation, _disk.MAX_ITEMS_COUNT));
 
                 // get current query pipe: normal or groupby pipe
@@ -129,38 +152,64 @@ namespace LiteDB.Engine
                 // start cursor elapsed timer which stops on dispose
                 _cursor.Elapsed.Start();
 
+                var enumerator = pipe.Pipe(nodes, queryPlan).GetEnumerator();
+
                 try
                 {
-                    using (var enumerator = pipe.Pipe(nodes, queryPlan).GetEnumerator())
+                    var read = this.MoveNext(enumerator);
+
+                    while (read)
                     {
-                        while (this.MoveNext(enumerator))
-                        {
-                            _cursor.Fetched++;
-                            _cursor.Elapsed.Stop();
+                        _cursor.Fetched++;
+                        _cursor.Elapsed.Stop();
 
-                            yield return enumerator.Current;
+                        // the caller has the document: until it asks for the next one, a Dispose of
+                        // the engine on another thread may end the transaction
+                        var current = enumerator.Current;
+                        call.Pause(transaction);
+                        yield return current;
 
-                            if (transaction.State != TransactionState.Active) throw new LiteException(0, $"There is no more active transaction for this cursor: {_cursor.Query.ToSQL(_cursor.Collection)}");
+                        if (!call.Resume(transaction)) throw LiteException.CallCutOff();
+                        if (transaction.State != TransactionState.Active) throw new LiteException(0, $"There is no more active transaction for this cursor: {_cursor.Query.ToSQL(_cursor.Collection)}");
 
-                            _cursor.Elapsed.Start();
-                        }
+                        _cursor.Elapsed.Start();
+
+                        read = this.MoveNext(enumerator);
                     }
                 }
                 finally
                 {
-                    _cursor.Elapsed.Stop();
+                    try
+                    {
+                        // Also when the caller disposes the reader between two documents: the pipeline gives
+                        // back its pages. It reads none any more, so this works in a closed engine too.
+                        call.Resume(transaction);
+                        enumerator.Dispose();
+                    }
+                    finally
+                    {
+                        _cursor.Elapsed.Stop();
+                    }
                 }
             }
             finally
             {
-                // a failure to remove the cursor must not keep the transaction
+                // A transaction that was cut off between two documents is no longer this reader's.
+                var entered = call.Resume(transaction);
                 try
                 {
                     transaction.RemoveCursor(_cursor);
                 }
                 finally
                 {
-                    if (isNew) _monitor.ReleaseTransaction(transaction);
+                    try
+                    {
+                        if (entered && isNew) _monitor.ReleaseTransaction(transaction);
+                    }
+                    finally
+                    {
+                        call.Pause(transaction);
+                    }
                 }
             }
         }
@@ -174,7 +223,35 @@ namespace LiteDB.Engine
             catch (Exception ex)
             {
                 _state.Handle(ex);
+                if (_state.ClosedUnderCall(ex)) throw LiteException.CallCutOff(ex);
                 throw;
+            }
+        }
+
+        /// <summary>
+        /// The call in which a reader's pipeline runs: the one that opens the reader up to the first
+        /// document, then one for each further document and one to release the reader.
+        /// </summary>
+        private struct CursorCall
+        {
+            private enum Phase : byte { Opening, Paused, Entered }
+
+            private Phase _phase;
+
+            public void Pause(TransactionService transaction)
+            {
+                var entered = _phase == Phase.Entered;
+                _phase = Phase.Paused;
+                if (entered) transaction.ExitCall();
+            }
+
+            /// <summary>
+            /// False when the transaction was cut off meanwhile.
+            /// </summary>
+            public bool Resume(TransactionService transaction)
+            {
+                if (_phase == Phase.Paused && transaction.TryEnterCall()) _phase = Phase.Entered;
+                return _phase != Phase.Paused;
             }
         }
 

@@ -1231,6 +1231,20 @@
       "reason": "An idle participant whose files changed drains without opening storage or retiring the authority; so does a drain whose validation saw a difference next to a writer in flight when no content word moved by the time the close is exclusive."
     },
     {
+      "name": "situation:linger-released-at-previous-path",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedParticipantRegistry.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerMove_Tests.cs#Renamed_after_the_last_dispose_opens_under_its_new_name"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke never moves a database; the focused move tests force the branch on Linux and macOS (Windows refuses the move of an open file).",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "An open at a new path met this process's own participant of the moved file: it releases the participant when it is idle and opens once more."
+    },
+    {
       "name": "situation:linger-idle-close-waited",
       "kind": "situation",
       "paths": [
@@ -1689,6 +1703,71 @@
       "gateReason": "Phase 4 step 3 public contract is exercised by hosted deterministic Direct tests; integrated logical handle fuzz qualification remains step 8. Parser-derived Obsolete and ILiteCollection names represent attributes and generic return declarations."
     },
     {
+      "name": "api:ILiteRepository.Insert",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/ILiteRepository.Collections.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Database/RepositoryImplementation_Tests.cs#Arrays_and_lists_through_such_an_implementation_reach_its_sequence_methods"
+      ],
+      "gate": "advisory",
+      "gateReason": "A forwarding wrapper without storage behavior of its own; the listed xUnit tests call it and do not record markers.",
+      "reason": "The array and list overloads of Insert on an implementation that has only the 5.0.21 members forward to its IEnumerable<T> method (.NET 8+ default interface members)."
+    },
+    {
+      "name": "api:ILiteRepository.Update",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/ILiteRepository.Collections.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Database/RepositoryImplementation_Tests.cs#Arrays_and_lists_through_such_an_implementation_reach_its_sequence_methods"
+      ],
+      "gate": "advisory",
+      "gateReason": "A forwarding wrapper without storage behavior of its own; the listed xUnit tests call it and do not record markers.",
+      "reason": "The array and list overloads of Update on an implementation that has only the 5.0.21 members forward to its IEnumerable<T> method (.NET 8+ default interface members)."
+    },
+    {
+      "name": "api:ILiteRepository.Upsert",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/ILiteRepository.Collections.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Database/RepositoryImplementation_Tests.cs#Arrays_and_lists_through_such_an_implementation_reach_its_sequence_methods"
+      ],
+      "gate": "advisory",
+      "gateReason": "A forwarding wrapper without storage behavior of its own; the listed xUnit tests call it and do not record markers.",
+      "reason": "The array and list overloads of Upsert on an implementation that has only the 5.0.21 members forward to its IEnumerable<T> method (.NET 8+ default interface members)."
+    },
+    {
+      "name": "api:LiteRepositoryExtensions.SingleOrDefaultById",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/LiteRepositoryExtensions.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Database/RepositoryImplementation_Tests.cs#An_implementation_written_for_5_0_21_needs_no_new_member"
+      ],
+      "gate": "advisory",
+      "gateReason": "A forwarding wrapper without storage behavior of its own; the listed xUnit tests call it and do not record markers.",
+      "reason": "SingleOrDefaultById works on every ILiteRepository without a member to implement."
+    },
+    {
+      "name": "api:RepositoryItems.T",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/RepositoryItems.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Database/RepositoryImplementation_Tests.cs#The_repository_class_takes_collection_expressions_on_every_target"
+      ],
+      "gate": "advisory",
+      "gateReason": "A list with a conversion to an array and no storage behavior; the listed xUnit tests use it and do not record markers.",
+      "reason": "The compiler's target for a collection expression passed to a repository. The parser takes the element type of the conversion operator for a member name."
+    },
+    {
       "name": "api:ILiteTransaction.CollectionExists",
       "kind": "api",
       "paths": [
@@ -1804,6 +1883,140 @@
       "gateReason": "Phase 4 step 3 public contract is exercised by hosted deterministic Direct tests; integrated logical handle fuzz qualification remains step 8. Parser-derived Obsolete and ILiteCollection names represent attributes and generic return declarations."
     },
     {
+      "name": "api:BsonSourceGeneratedAttribute",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/Attributes/BsonSourceGeneratedAttribute.cs",
+        "LiteDB/Client/Mapper/BsonMapper.GetEntityMapper.cs",
+        "LiteDB.SourceGenerator/Emission/GeneratedMappingsEmitter.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The attribute has no runtime code; the marker counts the source generator's registration of the entity mapper it emitted for a [BsonSourceGenerated] fuzz entity, whose documents and objects then match runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.Read",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "Generated deserialization converts every scalar member of a [BsonSourceGenerated] fuzz entity through it, and the objects match runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.ToDecimal",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The decimal member of the [BsonSourceGenerated] fuzz entity is read with it and matches runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.ToDouble",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The double member of the [BsonSourceGenerated] fuzz entity is read with it and matches runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.ToInt32",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The int members of the [BsonSourceGenerated] fuzz entity are read with it and match runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.ToInt64",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The long member of the [BsonSourceGenerated] fuzz entity is read with it and matches runtime mapping."
+    },
+    {
+      "name": "api:GeneratedEntityMap.GeneratedEntityMap",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedEntityMap.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated execution map of a [BsonSourceGenerated] fuzz entity is constructed and registered, and GetGeneratedCollection stores and reads through it the same documents and objects as runtime mapping."
+    },
+    {
+      "name": "api:GeneratedExecutionOptions.GeneratedExecutionOptions",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedExecutionOptions.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "Generated execution options are built from the mapper's EnumAsInteger and SerializeNullValues settings, and generated serialization under them matches a runtime mapper with the same settings."
+    },
+    {
+      "name": "api:ILiteDatabase.GetCollection",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/ILiteDatabase.cs",
+        "LiteDB/Client/Database/LiteDatabase.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "ILiteDatabase.GetCollection<T> gained RequiresUnreferencedCode/RequiresDynamicCode: its runtime-mapped path runs and is the reference the source-generated collection must match."
+    },
+    {
+      "name": "api:ILiteDatabase.GetStorage",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/ILiteDatabase.cs",
+        "LiteDB/Client/Database/LiteDatabase.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "ILiteDatabase.GetStorage<TFileId> gained trimming annotations on the method and its file ID: a storage with a scalar custom ID uploads, finds and reads back a file through it."
+    },
+    {
       "name": "api:LiteTransactionExtensions.GetGeneratedCollection",
       "kind": "api",
       "paths": [
@@ -1826,21 +2039,6 @@
       ],
       "doc": "docs/transaction-handles.md",
       "reason": "The extension method calls it on the handle of each turn; cold reopens compare the entities with the model of committed turns."
-    },
-    {
-      "name": "api:BsonSourceGeneratedAttribute",
-      "kind": "api",
-      "paths": [
-        "LiteDB/Client/Mapper/Attributes/BsonSourceGeneratedAttribute.cs",
-        "LiteDB/Client/Mapper/BsonMapper.GetEntityMapper.cs",
-        "LiteDB.SourceGenerator/Emission/GeneratedMappingsEmitter.cs",
-        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
-      ],
-      "targets": [
-        "mapper"
-      ],
-      "doc": "docs/AOT.md",
-      "reason": "The attribute has no runtime code; the marker counts the source generator's registration of the entity mapper it emitted for a [BsonSourceGenerated] fuzz entity, whose documents and objects then match runtime mapping."
     },
     {
       "name": "api:BsonMapper.RegisterGeneratedNestedMap",
@@ -2116,58 +2314,30 @@
       "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadValue while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
     },
     {
-      "name": "api:GeneratedEntityMap.GeneratedEntityMap",
+      "name": "api:GeneratedDocumentReader.IsNumber",
       "kind": "api",
       "paths": [
-        "LiteDB/Client/Mapper/GeneratedEntityMap.cs",
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
         "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
       ],
       "targets": [
         "mapper"
       ],
       "doc": "docs/AOT.md",
-      "reason": "The generated execution map of a [BsonSourceGenerated] fuzz entity is constructed and registered, and GetGeneratedCollection stores and reads through it the same documents and objects as runtime mapping."
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls IsNumber while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
     },
     {
-      "name": "api:GeneratedExecutionOptions.GeneratedExecutionOptions",
+      "name": "api:GeneratedConversion.ToSingle",
       "kind": "api",
       "paths": [
-        "LiteDB/Client/Mapper/GeneratedExecutionOptions.cs",
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
         "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
       ],
       "targets": [
         "mapper"
       ],
       "doc": "docs/AOT.md",
-      "reason": "Generated execution options are built from the mapper's EnumAsInteger and SerializeNullValues settings, and generated serialization under them matches a runtime mapper with the same settings."
-    },
-    {
-      "name": "api:ILiteDatabase.GetCollection",
-      "kind": "api",
-      "paths": [
-        "LiteDB/Client/Database/ILiteDatabase.cs",
-        "LiteDB/Client/Database/LiteDatabase.cs",
-        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
-      ],
-      "targets": [
-        "mapper"
-      ],
-      "doc": "docs/AOT.md",
-      "reason": "ILiteDatabase.GetCollection<T> gained RequiresUnreferencedCode/RequiresDynamicCode: its runtime-mapped path runs and is the reference the source-generated collection must match."
-    },
-    {
-      "name": "api:ILiteDatabase.GetStorage",
-      "kind": "api",
-      "paths": [
-        "LiteDB/Client/Database/ILiteDatabase.cs",
-        "LiteDB/Client/Database/LiteDatabase.cs",
-        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
-      ],
-      "targets": [
-        "mapper"
-      ],
-      "doc": "docs/AOT.md",
-      "reason": "ILiteDatabase.GetStorage<TFileId> gained trimming annotations on the method and its file ID: a storage with a scalar custom ID uploads, finds and reads back a file through it."
+      "reason": "The float[] members of the [BsonSourceGenerated] fuzz entity are read with it and match runtime mapping."
     }
   ]
 }

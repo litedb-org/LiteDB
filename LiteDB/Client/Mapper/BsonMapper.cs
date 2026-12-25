@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.RegularExpressions;
@@ -28,6 +29,8 @@ namespace LiteDB
         /// </summary>
         private readonly ConcurrentDictionary<Type, Func<object, BsonValue>> _customSerializer = new ConcurrentDictionary<Type, Func<object, BsonValue>>();
 
+        private readonly Dictionary<Type, Func<object, BsonValue>> _builtInSerializer = new Dictionary<Type, Func<object, BsonValue>>();
+
         private readonly ConcurrentDictionary<Type, Func<BsonValue, object>> _customDeserializer = new ConcurrentDictionary<Type, Func<BsonValue, object>>();
 
         /// <summary>
@@ -43,7 +46,9 @@ namespace LiteDB
         private Func<Type, string> _resolveCollectionName;
 
         /// <summary>
-        /// Global mapper whose configuration is cloned when no mapper is supplied to LiteDatabase.
+        /// The mapper of every LiteDatabase opened without one. Configuration made here also reaches
+        /// databases that are already open. Configure a type before its first use, and pass a separate
+        /// mapper to a database that needs its own configuration.
         /// </summary>
         public static BsonMapper Global = new BsonMapper();
 
@@ -109,11 +114,6 @@ namespace LiteDB
         #endregion
 
         public BsonMapper(Func<Type, object> customTypeInstantiator = null, ITypeNameBinder typeNameBinder = null)
-            : this(customTypeInstantiator, typeNameBinder, registerDefaults: true)
-        {
-        }
-
-        private BsonMapper(Func<Type, object> customTypeInstantiator, ITypeNameBinder typeNameBinder, bool registerDefaults)
         {
             this.SerializeNullValues = false;
             this.TrimWhitespace = true;
@@ -132,10 +132,6 @@ namespace LiteDB
 
             #region Register CustomTypes
 
-            // A clone copies its source's exact registrations, including replaced
-            // defaults. Do not construct registrations only to clear them again.
-            if (!registerDefaults) return;
-
             _registeringBuiltInTypes = true;
             try
             {
@@ -151,6 +147,8 @@ namespace LiteDB
             {
                 _registeringBuiltInTypes = false;
             }
+
+            foreach (var type in _customSerializer) _builtInSerializer.Add(type.Key, type.Value);
 
             #endregion
 
@@ -198,6 +196,17 @@ namespace LiteDB
             _customSerializer[type] = (o) => serialize(o);
             _customDeserializer[type] = (b) => deserialize(b);
         }
+
+        /// <summary>
+        /// Whether a type is stored as one value by a converter of LiteDB that the application did not replace.
+        /// </summary>
+        internal bool IsBuiltInConverted(Type type) =>
+            _builtInSerializer.TryGetValue(type, out var builtIn) && _customSerializer.TryGetValue(type, out var current) && ReferenceEquals(builtIn, current);
+
+        /// <summary>
+        /// Whether the application registered a converter for a type, so only it knows the stored form.
+        /// </summary>
+        internal bool HasCustomConverter(Type type) => _customSerializer.ContainsKey(type) && !this.IsBuiltInConverted(type);
 
         #endregion
 

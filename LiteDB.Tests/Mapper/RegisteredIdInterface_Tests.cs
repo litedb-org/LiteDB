@@ -51,7 +51,7 @@ namespace LiteDB.Tests.Mapper
             using var file = new TempFile();
             try
             {
-                // WarmGlobal clones cached mappings; ColdGlobal clones only registrations.
+                // Warm: the entity is already mapped when the database opens. Cold: only the registrations exist.
                 if (warm) Warm(mapper);
                 BsonMapper.Global = mapper;
                 using (var database = new LiteDatabase(file.Filename, global ? null : mapper))

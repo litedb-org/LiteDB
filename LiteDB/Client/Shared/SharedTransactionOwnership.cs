@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
     /// <summary>
     /// Process-local visibility for legacy, thread-bound Shared transactions. The
     /// native mutex still orders storage access; this registry only prevents a
-    /// same-thread peer write from waiting on an owner that only that thread can
+    /// same-thread peer from waiting on an owner that only that thread can
     /// complete.
     /// </summary>
     internal static class SharedTransactionOwnership
@@ -36,7 +37,7 @@ namespace LiteDB.Client.Shared
             public void Dispose()
             {
                 if (Interlocked.Exchange(ref _released, 1) != 0) return;
-                lock (Gate)
+                using (UninterruptedLock.Enter(Gate))
                 {
                     if (Entries.TryGetValue(_entry.Namespace, out var current) && ReferenceEquals(current, _entry))
                     {
@@ -52,7 +53,7 @@ namespace LiteDB.Client.Shared
 
         internal static Lease Enter(string ns, object facade, Thread thread)
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 RemoveDeadOwnerLocked(ns);
                 if (Entries.ContainsKey(ns))
@@ -66,12 +67,17 @@ namespace LiteDB.Client.Shared
 
         internal static void EnsureWriteAllowed(string ns, object facade, Thread thread)
         {
-            lock (Gate)
+            if (IsHeldByOther(ns, facade, thread)) throw LiteDB.LiteException.SameThreadTransaction();
+        }
+
+        /// <summary>Whether another facade's transaction on <paramref name="thread"/> owns the database.</summary>
+        internal static bool IsHeldByOther(string ns, object facade, Thread thread)
+        {
+            using (UninterruptedLock.Enter(Gate))
             {
                 RemoveDeadOwnerLocked(ns);
-                if (Entries.TryGetValue(ns, out var entry) && !ReferenceEquals(entry.Facade, facade) &&
-                    ReferenceEquals(entry.Thread, thread))
-                    throw LiteDB.LiteException.SameThreadTransaction();
+                return Entries.TryGetValue(ns, out var entry) && !ReferenceEquals(entry.Facade, facade) &&
+                    ReferenceEquals(entry.Thread, thread);
             }
         }
 

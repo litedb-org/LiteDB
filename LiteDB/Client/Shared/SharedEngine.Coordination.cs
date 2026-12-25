@@ -1,5 +1,6 @@
 using System;
 using LiteDB.Client.Shared;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -21,6 +22,7 @@ namespace LiteDB
             var recovering = false;
             SharedMemoryReaderTable mapped = null;
 #endif
+            this.BeginConversionWait(final);
             try
             {
 #if NET8_0_OR_GREATER
@@ -56,10 +58,11 @@ namespace LiteDB
                 _engine = opened;
                 this.ObserveHandleTimeout(opened.HandleTimeout);
             }
-            catch
+            catch (Exception error)
             {
                 // Opening is not complete until publication succeeds. Keep failed
                 // engines out of connection state and preserve the original error.
+                this.EndConversionWait(error, final);
 #if NET8_0_OR_GREATER
                 try { if (writableMapped && _mappedWriterHeld) mapped?.Stopped(_settings.SharedWriterTenure); }
                 catch (Exception) { /* Unavailable authority already refuses readers. */ }
@@ -85,7 +88,7 @@ namespace LiteDB
         {
 #if NET8_0_OR_GREATER
             if (_settings.SharedOneFile && System.Threading.Volatile.Read(ref _disposed) != 0) return;
-            lock (_snapshotGate)
+            using (UninterruptedLock.Enter(_snapshotGate))
             {
                 _readCacheDemand = 0;
                 this.RetireCachedSnapshot();
@@ -96,7 +99,7 @@ namespace LiteDB
         private void DisposeCoordination()
         {
 #if NET8_0_OR_GREATER
-            lock (_snapshotGate)
+            using (UninterruptedLock.Enter(_snapshotGate))
             {
                 if (_coordination == null) return;
                 _coordination.Dispose();

@@ -34,8 +34,8 @@ namespace LiteDB.Engine
         {
             _state.Validate();
             if (this.GetFileLength(FileOrigin.Log) == 0) return;
-            var stream = _writer.Value;
-            lock (stream)
+            var stream = this.WalWriter;
+            using (UninterruptedLock.Enter(stream))
             {
                 this.FlushLogToDisk(stream);
                 if (!_logSyncProven || _logFlushDegraded || _logDirectoryUnsyncable || !_logDirectorySynced)
@@ -46,8 +46,8 @@ namespace LiteDB.Engine
         internal void FlushLog()
         {
             if (this.GetFileLength(FileOrigin.Log) == 0) return;
-            var stream = _writer.Value;
-            lock (stream) SyncLogBarrier(stream);
+            var stream = this.WalWriter;
+            using (UninterruptedLock.Enter(stream)) SyncLogBarrier(stream);
         }
 
         internal IEnumerable<PageBuffer> ReadCheckpointPages(IEnumerable<PagePosition> pages)

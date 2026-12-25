@@ -13,7 +13,7 @@ namespace LiteDB.Client.Shared
 
         internal static SafeFileHandle Open(string filename, bool readOnly, bool create, bool writable = false)
         {
-            RequirePlatform();
+            if (!SupportedFor(filename)) RequirePlatform(force: true);
             SafeFileHandle handle;
             if (Windows)
             {
@@ -54,29 +54,45 @@ namespace LiteDB.Client.Shared
             throw DatabaseFileLock.Error("Opening database directory");
         }
 
-        internal static string Read(SafeFileHandle handle)
+        /// <summary>
+        /// The identity of the file now at <paramref name="path"/>, or null when there is none. Needs no right on the
+        /// file itself on Windows and Linux, and reads nothing from it. A second link, which a backup tool can make
+        /// for a moment, is no other file.
+        /// </summary>
+        internal static string At(string path)
+        {
+            using var handle = Windows ? CreateFileW(WindowsPath(path), 0, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)
+                // O_RDONLY | O_CLOEXEC, on Linux O_PATH | O_CLOEXEC
+                : new SafeFileHandle((IntPtr)DatabaseUnixNative.Api.Open(path, Darwin ? 0x1000000 : 0x280000, 0), true);
+            if (!handle.IsInvalid) return Read(handle, singleLink: false);
+            var code = Marshal.GetLastWin32Error();
+            // Not found, or a part of the path is no directory any more.
+            if (code == 2 || code == (Windows ? 3 : 20)) return null;
+            if (code == (Windows ? 5 : 13)) throw new UnauthorizedAccessException("Database access denied: " + path);
+            throw DatabaseFileLock.Error("Looking for the database file");
+        }
+
+        internal static string Read(SafeFileHandle handle, bool singleLink = true)
         {
             if (Windows)
             {
                 if (!GetFileInformationByHandle(handle, out var info)) throw DatabaseFileLock.Error("File identity");
-                RequireSingleLink(info.Links);
+                if (singleLink) RequireSingleLink(info.Links);
                 // ReFS uses 128-bit IDs; the legacy 64-bit file index is insufficient.
                 var identity = new byte[24]; // FILE_ID_INFO: volume serial + FILE_ID_128
-                if (!GetFileInformationByHandleEx(handle, 18, identity, identity.Length))
-                    throw DatabaseFileLock.Error("128-bit file identity");
-                return BitConverter.ToString(identity);
+                if (GetFileInformationByHandleEx(handle, 18, identity, identity.Length)) return BitConverter.ToString(identity);
+                // FAT and exFAT may not implement FileIdInfo: use the volume serial and the 64-bit file index.
+                var code = Marshal.GetLastWin32Error();
+                if (code != 1 && code != 50 && code != 87) throw DatabaseFileLock.Error("128-bit file identity");
+                return info.Volume.ToString("X8") + "-" + info.IndexHigh.ToString("X8") + info.IndexLow.ToString("X8");
             }
-            // Only the supported 64-bit Unix ABIs reach here. Reserve more than
-            // sizeof(stat); never marshal an OS structure using another OS's layout.
+            // Only the supported Unix ABIs reach here (DatabaseUnixNative lists their stat layouts).
+            // Reserve more than sizeof(stat); never marshal an OS structure using another OS's layout.
             var bytes = new byte[256];
             var result = DatabaseUnixNative.Stat(handle, bytes);
             if (result != 0) throw DatabaseFileLock.Error("fstat");
-            var links = Darwin ? BitConverter.ToUInt16(bytes, 6) :
-                RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? BitConverter.ToUInt32(bytes, 20) :
-                BitConverter.ToUInt64(bytes, 16);
-            RequireSingleLink(links);
-            var device = Darwin ? BitConverter.ToUInt32(bytes, 0) : BitConverter.ToUInt64(bytes, 0);
-            return device.ToString("X16") + "-" + BitConverter.ToUInt64(bytes, 8).ToString("X16");
+            if (singleLink) RequireSingleLink(DatabaseUnixNative.StatLinks(bytes));
+            return DatabaseUnixNative.StatDevice(bytes).ToString("X16") + "-" + DatabaseUnixNative.StatInode(bytes).ToString("X16");
         }
 
         /// <summary>
@@ -94,9 +110,7 @@ namespace LiteDB.Client.Shared
             }
             var bytes = new byte[256];
             if (DatabaseUnixNative.Stat(handle, bytes) != 0) throw DatabaseFileLock.Error("fstat");
-            // Supported 64-bit layouts: Darwin st_ctimespec at 64; Linux x64 and arm64 st_ctim at 104.
-            var offset = Darwin ? 64 : 104;
-            return BitConverter.ToInt64(bytes, offset).ToString("X16") + "." + BitConverter.ToInt64(bytes, offset + 8).ToString("X16");
+            return DatabaseUnixNative.StatChangeTime(bytes);
         }
 
         private static void RequireSingleLink(ulong links)
@@ -107,7 +121,8 @@ namespace LiteDB.Client.Shared
 
         internal static string CanonicalPath(string filename)
         {
-            RequirePlatform();
+            // D-27: without the native ABI the file still opens (no admission); resolve its links in managed code.
+            if (!SupportedFor(filename)) return NativeAdmission.RealPath(filename);
             filename = System.IO.Path.GetFullPath(filename);
             if (!Windows)
             {
@@ -122,6 +137,9 @@ namespace LiteDB.Client.Shared
                 if (code == (Darwin ? 63 : 36)) throw new PathTooLongException("Database path is too long: " + filename);
                 if (code == 20) throw new DirectoryNotFoundException("Database directory does not exist: " + filename);
                 if (code != 2) throw DatabaseFileLock.Error("realpath");
+#if DEBUG || TESTING
+                PathMissing?.Invoke(filename);
+#endif
                 // A dangling file symlink can point into a guarded rebuild gap.
                 // Treating it as a new filename would create the target while
                 // consulting the alias's unrelated WAL/recovery marker names.
@@ -135,28 +153,24 @@ namespace LiteDB.Client.Shared
                 using var handle = CreateFileW(WindowsPath(filename), 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
                 if (!handle.IsInvalid)
                 {
-                    // Most paths fit in MAX_PATH. Preserve long-path support by retrying
-                    // with the required capacity rather than allocating 64 KiB per probe.
-                    var path = new StringBuilder(260);
-                    var size = GetFinalPathNameByHandleW(handle, path, path.Capacity, 0);
-                    if (size >= path.Capacity)
-                    {
-                        path.EnsureCapacity(checked((int)size + 1));
-                        size = GetFinalPathNameByHandleW(handle, path, path.Capacity, 0);
-                    }
-                    if (size == 0 || size >= path.Capacity) throw DatabaseFileLock.Error("Canonical database path");
-                    var value = path.ToString();
-                    return value.StartsWith(@"\\?\UNC\", StringComparison.Ordinal)
-                        ? @"\\" + value.Substring(8) : value.StartsWith(@"\\?\", StringComparison.Ordinal)
-                        ? value.Substring(4) : value;
+                    // No name from Windows: the full path stands for it. The file identity still keys the native
+                    // lock, so a second spelling (a junction into the drive) is refused as an alias.
+                    return FinalPath(handle, filename) ?? filename;
                 }
                 var error = Marshal.GetLastWin32Error();
                 if (error == 5) throw new UnauthorizedAccessException("Database path access denied: " + filename);
                 if (error == 206) throw new PathTooLongException("Database path is too long: " + filename);
                 if (error != 2 && error != 3) throw DatabaseFileLock.Error("Canonical database path");
+#if DEBUG || TESTING
+                PathMissing?.Invoke(filename);
+#endif
                 using var link = CreateFileW(WindowsPath(filename), 0, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
                 if (!link.IsInvalid)
+                {
+                    // Not a link: another opener created the file since the first look.
+                    if (!IsReparsePoint(link)) return FinalPath(link, filename) ?? filename;
                     throw new IOException("Cannot admit a database through an unresolved reparse point: " + filename);
+                }
                 var linkError = Marshal.GetLastWin32Error();
                 if (linkError != 2 && linkError != 3) throw DatabaseFileLock.Error("Reparse point inspection");
             }
@@ -166,21 +180,62 @@ namespace LiteDB.Client.Shared
             return System.IO.Path.Combine(CanonicalPath(parent), System.IO.Path.GetFileName(filename));
         }
 
-        internal static void RequireLocalVolume(SafeFileHandle handle, string filename)
+        private static bool IsReparsePoint(SafeFileHandle handle)
         {
-            if (!DatabaseVolumePolicy.IsNative(handle, filename, allowFallback: false))
-                throw new IOException("Unsupported database locking filesystem.");
+            var basic = new byte[40]; // FILE_BASIC_INFO: creation, access, write, change, attributes
+            if (!GetFileInformationByHandleEx(handle, 0, basic, basic.Length)) throw DatabaseFileLock.Error("Reparse point inspection");
+            return (BitConverter.ToInt32(basic, 32) & (int)FileAttributes.ReparsePoint) != 0;
         }
 
-        private static void RequirePlatform()
+        /// <summary>
+        /// Windows: the path of an open file or directory, without the \\?\ prefix. Null on a volume that has no such
+        /// name (ERROR_INVALID_FUNCTION): RAM disk drivers such as ImDisk do not register with the mount manager.
+        /// </summary>
+        internal static string FinalPath(SafeFileHandle handle, string filename)
         {
-            if (!PlatformSupported)
+#if DEBUG || TESTING
+            if (NoFinalPath?.Invoke(filename) == true) return null;
+#endif
+            // Most paths fit in MAX_PATH. Preserve long-path support by retrying
+            // with the required capacity rather than allocating 64 KiB per probe.
+            var path = new StringBuilder(260);
+            var size = GetFinalPathNameByHandleW(handle, path, path.Capacity, 0);
+            if (size >= path.Capacity)
+            {
+                path.EnsureCapacity(checked((int)size + 1));
+                size = GetFinalPathNameByHandleW(handle, path, path.Capacity, 0);
+            }
+            if (size == 0 && Marshal.GetLastWin32Error() == 1) return null;
+            if (size == 0 || size >= path.Capacity) throw DatabaseFileLock.Error("Canonical database path");
+            var value = path.ToString();
+            return value.StartsWith(@"\\?\UNC\", StringComparison.Ordinal)
+                ? @"\\" + value.Substring(8) : value.StartsWith(@"\\?\", StringComparison.Ordinal)
+                ? value.Substring(4) : value;
+        }
+
+        /// <summary>
+        /// <see cref="PlatformSupported"/> for one file. Under TESTING the <c>UnsupportedPlatform</c> hook
+        /// turns it off for that path, so a test takes every route a platform without the ABI takes.
+        /// </summary>
+        internal static bool SupportedFor(string filename)
+        {
+            if (!PlatformSupported) return false;
+#if DEBUG || TESTING
+            if (UnsupportedPlatform?.Invoke(System.IO.Path.GetFullPath(filename)) == true) return false;
+#endif
+            return true;
+        }
+
+        private static void RequirePlatform(bool force = false)
+        {
+            if (force || !PlatformSupported)
                 throw new PlatformNotSupportedException("Database admission requires Windows, or 64-bit Linux/macOS with OFD locks.");
         }
 
         /// <summary>
-        /// Windows, or Linux/macOS on x64/ARM64: the only targets whose native lock and stat ABIs this
-        /// code marshals. Elsewhere file databases open without native admission (D-23).
+        /// Windows, Linux/macOS on x64/ARM64, or Linux on 32-bit ARM whose C library exports the large-file
+        /// entry points: the only targets whose native lock and stat ABIs this code marshals. Elsewhere file
+        /// databases open without native admission, with the process host and a warning (D-23, D-27).
         /// </summary>
         internal static bool PlatformSupported
         {
@@ -188,19 +243,42 @@ namespace LiteDB.Client.Shared
             {
                 if (Windows) return true;
                 var architecture = RuntimeInformation.ProcessArchitecture;
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && architecture == Architecture.Arm) return _arm32.Value;
                 return (Darwin || RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) &&
-                    (architecture == Architecture.X64 || architecture == Architecture.Arm64);
+                    (architecture == Architecture.X64 || architecture == Architecture.Arm64) && DatabaseUnixNative.Api.HasLocks;
             }
         }
+
+        private static readonly Lazy<bool> _arm32 = new Lazy<bool>(DatabaseUnixNative.ResolvesLargeFileAbi);
 
         internal static string WindowsPath(string filename) => filename.StartsWith(@"\\?\", StringComparison.Ordinal)
             ? filename : filename.StartsWith(@"\\", StringComparison.Ordinal)
             ? @"\\?\UNC\" + filename.Substring(2) : @"\\?\" + filename;
 
 #if DEBUG || TESTING
-        internal static Func<string, bool> UnsupportedVolume;
+        /// <summary>Test hook: a non-null result replaces the volume classification of that canonical path.
+        /// LITEDB_TEST_STORAGE_CLASS (network, virtual or unknown) forces the class of every path.</summary>
+        internal static Func<string, StorageVolume> ForcedVolume = ForcedFromEnvironment();
         /// <summary>Test hook: true treats this process as an unsupported platform for that full path.</summary>
         internal static Func<string, bool> UnsupportedPlatform;
+        /// <summary>Test hook: true makes the trial lock of the enforcement probe succeed for that canonical path,
+        /// as on a lock-forwarding FUSE mount.</summary>
+        internal static Func<string, bool> IgnoredLocks;
+        /// <summary>Test hook: true makes Windows report no path name for that path, as an ImDisk volume does.</summary>
+        internal static Func<string, bool> NoFinalPath;
+        /// <summary>Test observer: CanonicalPath found no file, and has not looked for a dangling link yet.</summary>
+        internal static Action<string> PathMissing;
+
+        private static Func<string, StorageVolume> ForcedFromEnvironment()
+        {
+            var value = Environment.GetEnvironmentVariable("LITEDB_TEST_STORAGE_CLASS");
+            if (string.IsNullOrEmpty(value)) return null;
+            var forced = value == "network" ? new StorageVolume(StorageClass.Network, "nfs4")
+                : value == "virtual" ? new StorageVolume(StorageClass.Virtual, "fuse.test")
+                : value == "unknown" ? new StorageVolume(StorageClass.Unknown, "0x0")
+                : throw new InvalidOperationException("LITEDB_TEST_STORAGE_CLASS must be network, virtual or unknown.");
+            return _ => forced;
+        }
 #endif
         [StructLayout(LayoutKind.Sequential)]
         private struct FileInformation

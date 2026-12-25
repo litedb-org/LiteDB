@@ -5,6 +5,7 @@ using System.Threading;
 using FluentAssertions;
 using LiteDB.Engine;
 using LiteDB.Tests.Issues;
+using LiteDB.Utils;
 using Xunit;
 
 namespace LiteDB.Tests.Internals
@@ -12,7 +13,7 @@ namespace LiteDB.Tests.Internals
     // AS2-INPROC-02: a statement failure must settle its automatic transaction even when the
     // wait for a pending predecessor's group commit is interrupted. Otherwise the next write
     // on that thread reuses the stale transaction (isNew=false) and is acknowledged without
-    // ever being committed.
+    // ever being committed. The wait goes on, and the statement reports its own error.
     [Collection(NativeFileSyncCollection.Name)]
     public class GroupCommitDependencyInterrupt_Tests
     {
@@ -30,8 +31,7 @@ namespace LiteDB.Tests.Internals
                 using var held = new ManualResetEventSlim();
                 using var release = new ManualResetEventSlim();
                 using var waiting = new ManualResetEventSlim();
-                using var caught = new ManualResetEventSlim();
-                using var retry = new ManualResetEventSlim();
+                using var interrupted = new ManualResetEventSlim();
                 engine.SimulateCrashPoint = point =>
                 {
                     if (point == "wal-before-durable-flush" && !held.IsSet)
@@ -41,7 +41,7 @@ namespace LiteDB.Tests.Internals
                     }
                     if (point == "wal-before-ticket-completion" && held.IsSet) waiting.Set();
                 };
-                Exception leaderFailure = null, waiterFailure = null, firstError = null;
+                Exception leaderFailure = null, waiterFailure = null, firstError = null, handedBack = null;
                 var activeAfterError = true;
                 var retried = false;
                 var leader = new Thread(() =>
@@ -61,8 +61,7 @@ namespace LiteDB.Tests.Internals
                         {
                             firstError = error;
                             activeAfterError = engine.GetMonitor().GetThreadTransaction() != null;
-                            caught.Set();
-                            retry.Wait(Bound).Should().BeTrue();
+                            handedBack = Record.Exception(() => Thread.Sleep(1));
                         }
                         rows.Insert(new BsonDocument { ["_id"] = 2 });
                         retried = true;
@@ -72,17 +71,22 @@ namespace LiteDB.Tests.Internals
                 waiter.Start();
                 waiting.Wait(Bound).Should().BeTrue("the duplicate must wait for the predecessor's durability");
                 SpinWait.SpinUntil(() => waiter.ThreadState.HasFlag(ThreadState.WaitSleepJoin), Bound).Should().BeTrue();
-                waiter.Interrupt();
-                caught.Wait(Bound).Should().BeTrue();
+                UninterruptedLock.EntryInterrupted = () => { if (Thread.CurrentThread == waiter) interrupted.Set(); };
+                try
+                {
+                    waiter.Interrupt();
+                    interrupted.Wait(Bound).Should().BeTrue();
+                }
+                finally { UninterruptedLock.EntryInterrupted = null; }
 
                 release.Set();
                 leader.Join(Bound).Should().BeTrue();
-                retry.Set();
                 waiter.Join(Bound).Should().BeTrue();
                 engine.SimulateCrashPoint = null;
 
                 leaderFailure.Should().BeNull();
-                firstError.Should().BeOfType<ThreadInterruptedException>();
+                firstError.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+                handedBack.Should().BeOfType<ThreadInterruptedException>("the caller gets its interrupt back");
                 activeAfterError.Should().BeFalse("no exit may leave the statement's automatic transaction registered");
                 waiterFailure.Should().BeNull();
                 retried.Should().BeTrue();

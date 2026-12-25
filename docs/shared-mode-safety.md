@@ -92,10 +92,10 @@ can be disposed on any thread. An open explicit transaction is different: a writ
 through another connection on its owning thread throws
 `LiteException.SAME_THREAD_TRANSACTION` immediately. A read through another
 connection on that thread works when it can use a snapshot that connection
-already holds. With default one-file coordination, a read that would have to
-acquire the database first (a cold query, `FindById`, `Count`, a streaming
-result) throws `InvalidOperationException` ("Another connection ... owns the
-writable transaction on this thread") instead; this refusal is new in v6.
+already holds. A read that would have to acquire the database first (a cold
+query, `FindById`, `Count`, a streaming result) throws `InvalidOperationException` ("Another connection ... owns the
+writable transaction on this thread") instead, at once and in both Shared
+protocols; this refusal is new in v6.
 Complete the transaction before such reads. Waits that cross threads (a callback
 waiting for another thread's call) are not detected. Legacy transactions remain
 thread-bound; do not use `await` between `BeginTrans` and `Commit`/`Rollback`.
@@ -132,6 +132,41 @@ without its close checkpoint: another process may have committed or checkpointed
 meanwhile, so the engine's WAL index and cache can be stale. The next open
 recovers the WAL as usual.
 
+## Replacing the file of an open connection
+
+Close every connection to a database, in every process, before you replace, move or
+delete its file, and treat `<database>` and `<database>-log` as a pair. Windows
+refuses most of these operations while the file is open. Linux and macOS do not:
+the open connection keeps the old file, which has no name any more. 5.0.21 opened
+the file for every Shared operation and so went on with the new one.
+
+| Connection that was open | What happens |
+| --- | --- |
+| Shared, default (one-file) | Nothing more is written to the old file, and no write is confirmed there. The next commit, checkpoint or rebuild throws `IOException` ("The database file … was replaced, moved or deleted while a Shared connection had it open"); an open transaction is discarded. All further calls throw until every connection of the process to the file is closed. Reads can return the old data for up to the `shared linger` interval (1 second by default, 0.1 seconds without linger), and an open result can be read to its end |
+| Shared with `Shared One File=false` | Goes on with the file now at the path, as 5.0.21 did, together with the other such connections of the process. An open explicit transaction fails |
+| Direct | Keeps the old file until it is closed, as 5.0.21 did |
+
+The same process cannot open the new file while a connection still has the old one:
+both would use the same `-log` file. That open throws `IOException` ("this process
+still has the database open …"). A connection that is closed and only lingers is
+released first, so close, replace, open works. A close after a replacement does not
+touch the `-log` file at the path: it may belong to the new database.
+
+One-file Shared does not follow the new file, because the coordination file
+(`<database>-shm`) and other processes can still belong to the old one.
+
+A `-log` file of the old database that stays behind is not applied to another v6
+database. Next to a file of LiteDB 5.x it makes the open fail, and neither file
+changes. Only one case is not noticed: a backup of the same database, taken since its
+log was last emptied, matches the log, and the commits in the log are applied to it.
+Delete the old `-log` with the old database.
+
+What the check does not cover: a file whose content is overwritten in place is still
+the same file, a replacement in the moment between the check and the write counts as
+one after the commit, and on macOS FAT and exFAT the file cannot be recognised
+([storage support](storage-support.md#macos-fat-and-exfat-one-writer-per-folder)).
+Mounting another volume over the directory counts as a replacement.
+
 ## Cross-process exclusion on Unix
 
 A .NET named mutex on Unix is one object only among processes that share the
@@ -155,19 +190,43 @@ namespace. Within one mutex domain the lock is always free when the mutex is
 acquired, so it adds two system calls and no waiting. Windows keeps its
 machine-wide `Global\` mutex with a world-accessible ACL and creates no lock file.
 The mapped one-file path takes the database mutex outside an operation for its
-open-time validation (the first opener directly, an attaching opener queued at
-the turnstile), its final close and mapped rebuild recovery; those acquisitions
-take the same lock file in the same order within their existing timeouts, so a
+open-time validation (queued at the turnstile), its final close and mapped rebuild
+recovery; those acquisitions
+take the same lock file in the same order within their timeouts, so a
 peer in another mutex domain makes them wait or time out exactly like a peer
 holding the mutex.
 
 Deployment requirements on Unix:
 
+- **Several accounts.** Every file that LiteDB creates beside a database (`-shm`,
+  `-lock`, the log, the sort file, and on macOS the lock files in
+  `.litedb-admission`) gets the read and write bits, the group and, on Linux, the
+  access list of the data file, whatever the umask of the account that comes first.
+  Root also hands it to the owner of the data file. So:
+  - To **write**, an account needs read and write access to the data file and the
+    right to create files in its directory.
+  - To **read** next to a writer without waiting for it, an account needs the same:
+    such a reader publishes its snapshot in `-shm`. An account that may only read the
+    data file can use a connection with `readonly=true`. Each of its reads then holds
+    the writer lock until the result is complete, as every Shared read did in 5.0.21:
+    writers wait for it (dispose results promptly), and it waits for a transaction or a
+    writer without pauses. It needs read access to the log and to `<database>-lock`.
+    `-shm` is never opened to such accounts, because whoever may write it can disturb
+    the writers.
+  - An account cannot give a file to a group that it is not a member of. The group of
+    the new file then gets no more than everybody gets. Let the accounts share the
+    group of the data file, or use a directory with the setgid bit.
+  - Only new files are touched. After you change the rights of a data file, change
+    those of the files beside it too, for example `chmod 660 test.db* test-log.db`,
+    on macOS also `.litedb-admission/*`. That also helps with files that an earlier v6
+    prerelease has left behind.
+  - A rebuild keeps the rights of the data file.
 - The first connection creates `<database>-lock` (it is never deleted), so the
   first account to open the database needs permission to create files in its
   directory. Every participating account needs **read** access to the file; flock
-  needs no write access, and an existing file is opened without `O_CREAT`, so the
-  default `0644` file of another account is enough, including in a sticky
+  needs no write access (except on Linux NFS, where the lock is the server's: there every
+  account needs write access to it too), and an existing file is opened without `O_CREAT`, so a
+  `0644` file of another account is enough, including in a sticky
   world-writable directory under `fs.protected_regular` (a concurrent creator that
   wins the race is accepted the same way). If the file is missing and cannot be
   created, or cannot be opened for reading, operations refuse with an
@@ -189,9 +248,12 @@ Deployment requirements on Unix:
 - `<database>-lock` is **persistent**: Shared mode on Unix creates it as an empty
   file next to the database with the first mutex acquisition (also by an open that
   is then refused) and never deletes it, like the `-readers` directory. It holds no
-  data and never needs a backup. When you delete, move or rename a database, do the
-  same with its `-lock` (and `-log`, `-readers`) once every participant has closed;
-  a missing lock file is recreated on the next open. LiteDB itself has no API that
+  data and never needs a backup. Close every participant before you delete, move,
+  rename or copy a database, and always take the log (`name-log.db`) along if there
+  is one: it can hold committed data. `-lock`, `-shm` and `-readers` hold no data.
+  You may move them along or leave them out; a missing one is recreated on the next
+  open, and a `-shm` from another path is reset by the first process that opens the
+  database. LiteDB itself has no API that
   deletes a database, so it never removes the file.
 - The database directory must be on a file system that supports `flock` (local
   ext4, XFS, Btrfs, APFS and similar). A `flock` failure other than "held" refuses
@@ -200,8 +262,11 @@ Deployment requirements on Unix:
 - Containers must share the database directory itself (a bind mount of the same
   inodes). The lock then works even with private `/tmp` or separate accounts.
 - On the serviced runtimes above, a process whose UID has no user-database entry
-  (`docker run -u <uid>`, Kubernetes `runAsUser`) cannot create named mutexes at
-  all unless `XDG_RUNTIME_DIR` points to a writable directory it owns.
+  (`docker run -u <uid>`, Kubernetes `runAsUser`) or whose home it cannot write
+  (`www-data`, a read-only root file system) cannot create named mutexes at
+  all unless `XDG_RUNTIME_DIR` points to a writable directory it owns. A Shared
+  open then fails with an `IOException` that says so. Direct mode needs no named
+  mutex on Unix ([Direct process host](direct-process-host.md)).
 - Older builds, including 5.0.21, do not take the flock. Mixed versions remain
   unsupported: they do not exclude each other.
 - Process-isolated Windows containers have private object namespaces as well;
@@ -236,6 +301,7 @@ value describes that connection, not every writer that has accessed the file.
 | A pure read executes once on one snapshot: a result at the 100-value / 64 KiB budget completes under the mutex, one past it streams from the same snapshot under a lease registered before the mutex is released. Files that need a writable open (missing, legacy, invalid state with auto-rebuild) are still read through it. A held lease is live for other registries and a closed one leaves no file. Auto-rebuild never replaces files under a live reader. | [SharedReadPath_Tests](../LiteDB.Tests/Engine/SharedReadPath_Tests.cs) |
 | An abandoned explicit transaction's engine is discarded without a checkpoint, and another connection's commits made meanwhile survive. | [Issue3005_AbandonedOrphan_Tests](../LiteDB.Tests/Issues/Issue3005_AbandonedOrphan_Tests.cs): checkpoint stages observed during the discard (none allowed), plain/encrypted, with and without a reader lease held by the other connection; the concurrent-commit variant runs on Unix hosts, where a peer can write while the orphan's handles stay open. |
 | Cached handles are reused only while they name the file at their path: commits, checkpoints that delete the WAL and rebuilds by other connections or processes stay visible, no commit reaches a deleted WAL, and a killed process holding handles blocks no peer. | [SharedFileHandles_Tests](../LiteDB.Tests/Internals/SharedFileHandles_Tests.cs): cached reads compared with a fresh connection, plain and encrypted, real child processes; without the identity check four of seven fail: three lose an acknowledged commit to a deleted WAL, one reads the replaced data file. Direct mode and write-denying readers are refused while a shared connection is open; `File.Copy` works. |
+| No write is confirmed to a file that is no longer at its path, no log of one database is applied to or removed from another, and one process never has two owners for one path. | [SharedReplacedFile_Tests](../LiteDB.Tests/Engine/SharedReplacedFile_Tests.cs) and [ReplacedFileOwners_Tests](../LiteDB.Tests/Engine/ReplacedFileOwners_Tests.cs): replaced, deleted and moved files with idle, writing and reading connections, transactions, linger, legacy Shared across processes and Direct. |
 | Storage that cannot sync never has reclaimed WAL slots reused by later shared engines; a live reader keeps its snapshot and a crash image recovers. | [SharedUnsyncableLog_Tests](../LiteDB.Tests/Internals/SharedUnsyncableLog_Tests.cs): a leased reader across a snapshot checkpoint and later writes on fresh engines; fails with 315 overwritten slots when the reuse probe is removed. |
 | An operation's close checkpoints only a WAL past its threshold; the connection's final close, and the last streamed result's disposal, checkpoint the rest; read-only connections change neither file; the WAL between operations recovers every committed operation. | [SharedLazyCheckpoint_Tests](../LiteDB.Tests/Engine/SharedLazyCheckpoint_Tests.cs): counts reclaiming checkpoints below and past the threshold, a smaller or disabled CHECKPOINT pragma, explicit checkpoint, two connections closing in either order, byte-preserving read-only access and plain/encrypted crash images. Both the old close-every-operation behavior and a missing final checkpoint fail it. |
 | Confirmation respects the durability setting, and fallback cannot be hidden by the next shared operation. | [SharedDurability_Tests](../LiteDB.Tests/Internals/SharedDurability_Tests.cs): observed device syncs, automatic/explicit commits, encrypted wrappers, injected unsupported sync, retry and connection-local diagnostics. |

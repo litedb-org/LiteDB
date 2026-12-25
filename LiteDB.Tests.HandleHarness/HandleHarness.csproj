@@ -6,6 +6,8 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>SharedMutexHarness</AssemblyName>
     <DefineConstants>$(DefineConstants);TESTING</DefineConstants>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>../LiteDB/LiteDB.snk</AssemblyOriginatorKeyFile>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../LiteDB/LiteDB.csproj" AdditionalProperties="TestingEnabled=true" />

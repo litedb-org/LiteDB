@@ -11,7 +11,7 @@ namespace LiteDB.Engine
     /// This class monitor all open transactions to manage memory usage for each transaction
     /// [Singleton - ThreadSafe]
     /// </summary>
-    internal class TransactionMonitor : IDisposable
+    internal partial class TransactionMonitor : IDisposable
     {
         private readonly TransactionRegistry _transactions = new TransactionRegistry();
         private readonly ThreadLocal<TransactionService> _slot = new ThreadLocal<TransactionService>();
@@ -24,6 +24,7 @@ namespace LiteDB.Engine
 
         private readonly int _transactionPageLimit;
         private int _disposed;
+        private bool _facade;
         private object _owner = new TransactionOwnerToken();
         internal object Owner => _owner;
         internal void ValidateOwner() => this.ThrowIfDisposed();
@@ -31,6 +32,7 @@ namespace LiteDB.Engine
         {
             var view = (TransactionMonitor)this.MemberwiseClone();
             view._owner = new TransactionOwnerToken();
+            view._facade = true;
             view._handleOperations = new HandleOperationRegistry();
             view._explicitAborted = new ThreadLocal<bool>();
             return view;
@@ -43,6 +45,8 @@ namespace LiteDB.Engine
         internal void DrainHandleCalls()
         {
             _handleOperations.Refuse();
+            // One of them may hold what an executing handle call waits for.
+            if (_handleOperations.Running) this.EndOrdinaryTransactions();
             var handles = _transactions.Snapshot().Where(t => ReferenceEquals(t.FacadeOwner, _owner) &&
                 t.Lease.Kind == TransactionOwnerKind.Handle).ToArray();
             foreach (var transaction in handles) transaction.Lease.Calls.Refuse();
@@ -50,15 +54,7 @@ namespace LiteDB.Engine
             // makes idle stay idle; release those owners before draining calls.
             foreach (var transaction in handles.Where(t => !t.Lease.Calls.Running))
             {
-                // As in DisposeOwner: the lease belongs to whoever removes the registration
-                // (a concurrent completion may have released this snapshot's transaction).
-                var removed = false;
-                try
-                {
-                    if (transaction.State == TransactionState.Active) transaction.Rollback();
-                    this.RemoveTransaction(transaction, out removed);
-                }
-                finally { if (removed) _locker.ExitTransaction(transaction.Lease.Admission); }
+                if (transaction.CutOff()) this.EndTransaction(transaction);
             }
             _handleOperations.Drain();
         }
@@ -66,39 +62,24 @@ namespace LiteDB.Engine
         internal void CloseOwner()
         {
             Interlocked.Exchange(ref _disposed, 1);
-            _explicitAborted.Dispose();
+            this.DisposeExplicitAborted();
         }
+
+        // The runtime guards all its thread-local slots with one lock, and an owner whose cleanup fails
+        // stops the engine of every facade.
+        private void DisposeExplicitAborted() => UninterruptedLock.Finish(_explicitAborted.Dispose);
 
         internal void DisposeOwner()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            foreach (var transaction in _transactions.Snapshot())
+            this.EndOwned(transaction =>
             {
-                if (!ReferenceEquals(transaction.FacadeOwner, _owner)) continue;
-                // The lease belongs to whoever removes the registration. A concurrent Commit can
-                // release this snapshot's transaction first; its thread may then hold a newer lease
-                // (keyed by the same thread) on a surviving facade, which this Dispose must keep.
-                var removed = false;
-                try
-                {
 #if TESTING
-                    BeforeOwnerTransactionCleanup?.Invoke(transaction);
+                BeforeOwnerTransactionCleanup?.Invoke(transaction);
 #endif
-                    if (transaction.State == TransactionState.Active)
-                    {
-                        if (transaction.Lease.Kind == TransactionOwnerKind.Legacy && transaction.OwnerThread != Thread.CurrentThread && transaction.Mode == LockMode.Write)
-                            throw new InvalidOperationException("Dispose a Direct facade's active write transaction on its owning thread.");
-                        if (transaction.Lease.Kind == TransactionOwnerKind.Handle || transaction.OwnerThread == Thread.CurrentThread) transaction.Rollback();
-                    }
-                    this.RemoveTransaction(transaction, out removed);
-                }
-                finally
-                {
-                    if (ReferenceEquals(_slot.Value, transaction)) _slot.Value = null;
-                    if (removed) _locker.ExitTransaction(transaction.Lease.Admission);
-                }
-            }
-            _explicitAborted.Dispose();
+                return true;
+            });
+            this.DisposeExplicitAborted();
         }
 
 #if TESTING
@@ -139,12 +120,23 @@ namespace LiteDB.Engine
         {
             this.ThrowIfDisposed();
             var transaction = _slot.Value;
-            if (transaction != null && transaction.State != TransactionState.Disposed &&
+            if (transaction != null && transaction.State != TransactionState.Disposed && !transaction.IsAbandoned &&
                 (!ReferenceEquals(transaction.FacadeOwner, _owner) || TransactionContext.For(this) != null))
                 throw LiteException.SameThreadTransaction();
         }
 
+        /// <summary>
+        /// The transaction of this thread or handle, or a new one. A caller that another thread's
+        /// Dispose must not disturb uses <see cref="EnterTransaction"/>.
+        /// </summary>
         public TransactionService GetTransaction(bool create, bool queryOnly, out bool isNew)
+        {
+            var transaction = this.FindOrCreate(create, queryOnly, out isNew);
+            if (isNew) this.ExitCall(transaction);
+            return transaction;
+        }
+
+        private TransactionService FindOrCreate(bool create, bool queryOnly, out bool isNew)
         {
             this.ThrowIfDisposed();
             var context = TransactionContext.For(this);
@@ -157,6 +149,9 @@ namespace LiteDB.Engine
                 return bound;
             }
             var transaction = _slot.Value;
+            // A transaction of this facade that was ended answers for itself (see EnterTransaction). Its
+            // thread may have forgotten it for another facade's: "no transaction" would be wrong then.
+            if (!ReferenceEquals(transaction?.FacadeOwner, _owner)) this.ThrowIfOrdinaryEnded();
 
             if (create && transaction == null)
             {
@@ -171,31 +166,30 @@ namespace LiteDB.Engine
 #endif
                 this.ThrowIfDisposed();
 
-                var enteredTransaction = false;
-                var owner = TransactionLease.Legacy(_owner);
+                var lease = TransactionLease.Legacy(_owner);
                 try
                 {
                     // Checkpoint can reset the WAL ID sequence only while holding
                     // exclusive admission. Take our lease before reserving an ID.
-                    _locker.EnterTransaction(owner.Admission);
-                    enteredTransaction = true;
+                    if (_locker.EnterTransaction(lease.Admission)) lease.Take();
                     this.ThrowIfDisposed();
-                    transaction = new TransactionService(_header, _locker, _disk, _walIndex, _transactionPageLimit, this, queryOnly, owner);
+                    transaction = new TransactionService(_header, _locker, _disk, _walIndex, _transactionPageLimit, this, queryOnly, lease);
+                    transaction.StartInCall();
                     _transactions.Add(transaction);
 
                     this.ThrowIfDisposed();
+                    this.ThrowIfOrdinaryEnded();
                     if (queryOnly == false) _slot.Value = transaction;
                 }
                 catch
                 {
-                    if (transaction != null) _transactions.Remove(transaction);
                     try
                     {
-                        transaction?.Dispose();
+                        if (transaction != null) this.RemoveTransaction(transaction);
                     }
                     finally
                     {
-                        if (enteredTransaction) _locker.ExitTransaction(owner.Admission);
+                        this.ReturnLease(lease);
                     }
                     throw;
                 }
@@ -205,10 +199,11 @@ namespace LiteDB.Engine
                 isNew = false;
                 if (transaction != null && !ReferenceEquals(transaction.FacadeOwner, _owner))
                 {
-                    if (transaction.State == TransactionState.Disposed)
+                    // Its facade was disposed on another thread, which may still be rolling it back.
+                    if (transaction.State == TransactionState.Disposed || transaction.IsAbandoned)
                     {
                         _slot.Value = null;
-                        return this.GetTransaction(create, queryOnly, out isNew);
+                        return this.FindOrCreate(create, queryOnly, out isNew);
                     }
                     if (create && !queryOnly)
                     {
@@ -237,43 +232,43 @@ namespace LiteDB.Engine
                 !ReferenceEquals(lease.Facade, _owner))
                 throw new ArgumentException("Handle lease must belong to this facade.", nameof(lease));
             EnsureWriteAllowed();
-            if (_slot.Value != null && _slot.Value.State != TransactionState.Disposed)
+            if (_slot.Value != null && _slot.Value.State != TransactionState.Disposed && !_slot.Value.IsAbandoned)
                 throw LiteException.SameThreadTransaction();
             lease.Claim();
-            _locker.EnterTransaction(lease.Admission);
             TransactionService transaction = null;
             try
             {
+                if (_locker.EnterTransaction(lease.Admission)) lease.Take();
                 ThrowIfDisposed();
                 transaction = new TransactionService(_header, _locker, _disk, _walIndex,
                     _transactionPageLimit, this, false, lease);
+                transaction.StartInCall();
                 _transactions.Add(transaction);
                 ThrowIfDisposed();
-                return transaction;
             }
             catch
             {
-                if (transaction != null) _transactions.Remove(transaction);
-                try { transaction?.Dispose(); }
-                finally { _locker.ExitTransaction(lease.Admission); }
+                try { if (transaction != null) this.RemoveTransaction(transaction); }
+                finally { this.ReturnLease(lease); }
                 throw;
             }
+            this.ExitCall(transaction);
+            return transaction;
         }
 
         /// <summary>
         /// Dispose and remove transaction from monitor
         /// without releasing thread lock
         /// </summary>
-        private void RemoveTransaction(TransactionService transaction, out bool removed)
+        private void RemoveTransaction(TransactionService transaction)
         {
-            removed = false;
             try
             {
                 transaction.Dispose();
             }
             finally
             {
-                removed = _transactions.Remove(transaction);
+                _transactions.Remove(transaction);
             }
         }
 
@@ -282,10 +277,9 @@ namespace LiteDB.Engine
         /// </summary>
         public void ReleaseTransaction(TransactionService transaction)
         {
-            var removed = false;
             try
             {
-                this.RemoveTransaction(transaction, out removed);
+                this.RemoveTransaction(transaction);
             }
             finally
             {
@@ -295,20 +289,16 @@ namespace LiteDB.Engine
                     // lease is released. Finish service cleanup before admitting it.
                     if (!transaction.QueryOnly && transaction.Lease.Kind == TransactionOwnerKind.Legacy)
                     {
-                        ENSURE(_slot.Value == transaction, "current thread must contains transaction parameter");
-                        _slot.Value = null;
+                        ENSURE(this.ClearSlot(transaction), "current thread must contains transaction parameter");
                     }
                     _disk.Cache.TrimToLimit();
                 }
                 finally
                 {
-                    if (removed)
-                    {
-                        _locker.ExitTransaction(transaction.Lease.Admission);
+                    var returned = this.ReturnLease(transaction.Lease);
 #if DEBUG || TESTING
-                        AfterTransactionExit?.Invoke();
+                    if (returned) AfterTransactionExit?.Invoke();
 #endif
-                    }
                 }
             }
         }
@@ -324,7 +314,7 @@ namespace LiteDB.Engine
             // Dispose on another thread may already have released the slot; a closing engine has nothing left to complete.
             try
             {
-                _explicitAborted.Value = true;
+                UninterruptedLock.Finish(() => _explicitAborted.Value = true);
             }
             catch (ObjectDisposedException)
             {
@@ -351,16 +341,6 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Get transaction from current thread (from thread slot or from queryOnly) - do not created new transaction
-        /// Used only in SystemCollections to get running query transaction
-        /// </summary>
-        public TransactionService GetThreadTransaction()
-        {
-            this.ThrowIfDisposed();
-            return TransactionContext.For(this)?.Transaction ?? _slot.Value ?? _transactions.FindForThread(Thread.CurrentThread);
-        }
-
-        /// <summary>
         /// Check whether a transaction reached its fixed page-retention limit.
         /// </summary>
         public bool CheckSafepoint(TransactionService trans)
@@ -369,29 +349,39 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Dispose all open transactions
+        /// The engine closes: dispose all open transactions and return their leases. One that a call is
+        /// still using ends with that call; only its files are closed now.
         /// </summary>
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             var cleanup = new LiteDB.Utils.TryCatch();
+            // Cut off all of them before ending one: a write that waits for the collection of an idle
+            // transaction goes on as soon as that one ends, and must not commit any more.
+            var idle = new List<TransactionService>();
             foreach (var transaction in _transactions.Close())
             {
                 Reachability.Sometimes("maintenance:close-during-active-transaction");
 #if DEBUG || TESTING
                 if (!ReferenceEquals(transaction.OwnerThread, Thread.CurrentThread)) Reachability.Sometimes("maintenance:close-during-foreign-transaction");
 #endif
-                cleanup.Catch(transaction.Dispose);
+                if (transaction.CutOff()) idle.Add(transaction);
+                else cleanup.Catch(transaction.AbandonReader);
             }
+            foreach (var transaction in idle) cleanup.Catch(() => this.EndTransaction(transaction));
 
             cleanup.Catch(_slot.Dispose);
-            cleanup.Catch(_explicitAborted.Dispose);
+            cleanup.Catch(this.DisposeExplicitAborted);
             if (cleanup.Exceptions.Count > 0) throw new AggregateException(cleanup.Exceptions);
         }
 
         private void ThrowIfDisposed()
         {
-            if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(TransactionMonitor));
+            if (Volatile.Read(ref _disposed) == 0) return;
+            // The host's state stays valid while another facade is open, so a call after this facade's
+            // Dispose gets here: answer as a sole engine's state does.
+            if (_facade) throw LiteException.EngineDisposed();
+            throw new ObjectDisposedException(nameof(TransactionMonitor));
         }
     }
 }

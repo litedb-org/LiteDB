@@ -70,6 +70,7 @@ internal static class BsonModelAnalyzer
         }
 
         var mappingError = default(string);
+        var markedIds = 0;
         var properties = new List<PropertyDescriptor>();
         var memberNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var property in GetSelectedProperties(hierarchy, cancellationToken))
@@ -92,7 +93,8 @@ internal static class BsonModelAnalyzer
             }
 
             var isBound = bound.Contains(property, SymbolEqualityComparer.Default);
-            if (IsComputedProperty(property) && !isBound)
+            var isId = SymbolEqualityComparer.Default.Equals(property, memberId);
+            if (!isId && !isBound && IsComputedProperty(property))
             {
                 if (values.Uses.GetHiddenAccessorError(property, isBound: false) is { } accessorError)
                 {
@@ -130,7 +132,8 @@ internal static class BsonModelAnalyzer
                 return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' has an unsupported type '{property.Type.ToDisplayString()}': {reason}");
             }
 
-            properties.Add(PropertyAnalyzer.Describe(property, value, bound, values.Uses));
+            properties.Add(PropertyAnalyzer.Describe(property, value, bound, values.Uses, isId));
+            markedIds += MappingAttributes.Has(property, MappingAttributes.BsonId) ? 1 : 0;
         }
 
         if (mappingError is not null)
@@ -143,26 +146,14 @@ internal static class BsonModelAnalyzer
             return ModelAnalysisResult.InvalidModel("at least one supported property is required");
         }
 
-        if (!TrySelectId(properties, out var id, out var conflict))
+        if (markedIds > 1)
         {
-            return ModelAnalysisResult.MappingConflict(conflict!);
+            return ModelAnalysisResult.MappingConflict("multiple properties are marked with BsonId");
         }
 
-        if (id is { Value: { IsCollection: true } or { Kind: PropertyKind.Entity } })
+        if (properties.Find(static property => property.IsId) is { Value: { IsCollection: true } or { Kind: PropertyKind.Entity } } id)
         {
             return ModelAnalysisResult.InvalidProperty($"property '{id.Name}' is the ID and must be a scalar");
-        }
-
-        if (id is not null)
-        {
-            for (var index = 0; index < properties.Count; index++)
-            {
-                if (string.Equals(properties[index].Name, id.Name, StringComparison.Ordinal))
-                {
-                    properties[index] = properties[index] with { FieldName = "_id", IsId = true };
-                    break;
-                }
-            }
         }
 
         var fieldNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -180,47 +171,6 @@ internal static class BsonModelAnalyzer
             constructor,
             values.GetNestedModels(),
             Warnings: new EquatableArray<string>(values.Uses.Warnings)));
-    }
-
-    /// <summary>Select the ID of an annotated type, if it has one. False for a conflict.</summary>
-    public static bool TrySelectId(IReadOnlyList<PropertyDescriptor> properties, out PropertyDescriptor? id, out string? conflict)
-    {
-        id = null;
-        conflict = null;
-        var explicitIds = properties.Where(static property => property.HasBsonId).ToArray();
-        if (explicitIds.Length > 1)
-        {
-            conflict = "multiple properties are marked with BsonId";
-            return false;
-        }
-
-        if (explicitIds.Length == 1)
-        {
-            id = explicitIds[0];
-        }
-        else
-        {
-            // Match BsonMapper.GetIdMember: Id wins over <DeclaringTypeName>Id, including inherited members.
-            var conventionalIds = properties.Where(static property =>
-                string.Equals(property.Name, "Id", StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (conventionalIds.Length == 0)
-            {
-                conventionalIds = properties.Where(static property => property.IsDeclaringTypeId).ToArray();
-            }
-
-            if (conventionalIds.Length > 1)
-            {
-                conflict = "multiple properties match generated ID conventions across the inheritance hierarchy";
-                return false;
-            }
-
-            if (conventionalIds.Length == 1)
-            {
-                id = conventionalIds[0];
-            }
-        }
-
-        return true;
     }
 
     private static IReadOnlyList<IPropertySymbol> GetSelectedProperties(
@@ -263,12 +213,6 @@ internal static class BsonModelAnalyzer
             return false;
         }
 
-        if (MappingAttributes.Has(property, MappingAttributes.BsonId) || MappingAttributes.Has(property, MappingAttributes.BsonField))
-        {
-            return false;
-        }
-
-        return !string.Equals(property.Name, "Id", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(property.Name, property.ContainingType.Name + "Id", StringComparison.OrdinalIgnoreCase);
+        return !MappingAttributes.Has(property, MappingAttributes.BsonId) && !MappingAttributes.Has(property, MappingAttributes.BsonField);
     }
 }

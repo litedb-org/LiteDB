@@ -111,23 +111,48 @@ namespace LiteDB.Tests.Engine
             Assert.NotNull(cold.GetCollection("docs").FindById(1));
         }
 
-        // D-23: storage or a platform that native admission does not qualify opens as dev and
-        // 5.0.21 did, without native admission, and says so in $database.
+        // D-23 (2026-12-21): network, virtual and unknown storage is refused by default. A refused create
+        // leaves neither the database nor a path-fence file behind, and the refusal names the opt-in.
         [Fact]
-        public void Unsupported_native_volume_creates_and_opens_without_native_admission()
+        public void Network_storage_refuses_create_and_open_by_default()
         {
             var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
             using (AdmissionTestHooks.UnsupportedVolume(canonical))
             {
-                using (var db = new LiteDatabase(Filename))
+                Action create = () => { using var db = new LiteDatabase(Filename); };
+                var refusal = create.Should().Throw<IOException>().Which;
+                refusal.Message.Should().Contain("network storage (nfs4)").And.Contain("Admission=unsafe-shared-storage").And.NotContain("another process");
+                File.Exists(Filename).Should().BeFalse("a refused create must not leave an empty database file");
+                Directory.Exists(Path.Combine(_directory, ".litedb-admission")).Should().BeFalse("a refused create must not leave a path fence");
+            }
+            using (var seed = new LiteDatabase(Filename)) seed.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+            using (AdmissionTestHooks.UnsupportedVolume(canonical))
+            {
+                Action open = () => { using var db = new LiteDatabase(Filename); };
+                open.Should().Throw<IOException>().WithMessage("*network storage (nfs4)*Admission=unsafe-shared-storage*");
+                Action readOnly = () => { using var db = new LiteDatabase(new ConnectionString { Filename = Filename, ReadOnly = true }); };
+                readOnly.Should().Throw<IOException>().WithMessage("*network storage*");
+            }
+        }
+
+        // D-23 opt-in: the storage opens as dev and 5.0.21 did across processes, with the process host, and
+        // $database says why there is no native admission.
+        [Fact]
+        public void Network_storage_opens_creates_and_rebuilds_with_the_unsafe_shared_storage_opt_in()
+        {
+            // The whole directory, so that the rebuild's temporary file is on that storage too.
+            var directory = Path.GetDirectoryName(DatabaseFileIdentity.CanonicalPath(Filename));
+            using (AdmissionTestHooks.VolumeUnder(directory, StorageClass.Network, "nfs4"))
+            {
+                using (var db = new LiteDatabase(OptIn(Filename)))
                 {
                     db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
-                    AdmissionOff(db).Should().Be(NativeAdmission.UnqualifiedStorage);
+                    AdmissionOff(db).Should().Be("unsafe-shared-storage: network storage (nfs4), network");
                     db.Checkpoint();
                     db.Rebuild();
                     db.GetCollection("docs").Count().Should().Be(1);
                 }
-                using var reopened = new LiteDatabase(Filename);
+                using var reopened = new LiteDatabase(OptIn(Filename));
                 Assert.NotNull(reopened.GetCollection("docs").FindById(1));
             }
             using var good = new LiteDatabase(Filename);
@@ -136,21 +161,28 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
-        public void Direct_open_on_a_local_filesystem_outside_the_allow_list()
+        public void Unknown_and_virtual_storage_open_read_only_and_writable_only_with_the_opt_in()
         {
             using (var seed = new LiteDatabase(Filename))
                 seed.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
             var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
-            using (AdmissionTestHooks.UnsupportedVolume(canonical)) // ZFS, exFAT, FUSE, NFS, CIFS, 9p, virtiofs
+            foreach (var (storageClass, name, text) in new[] { (StorageClass.Unknown, "0x1234", "unknown locality"), (StorageClass.Virtual, "fuse.sshfs", "virtual storage") })
             {
-                using (var db = new LiteDatabase(Filename))
+                using (AdmissionTestHooks.UnsupportedVolume(canonical, storageClass, name))
                 {
-                    db.GetCollection("docs").Count().Should().Be(1);
-                    AdmissionOff(db).Should().Be(NativeAdmission.UnqualifiedStorage);
+                    Action open = () => { using var db = new LiteDatabase(Filename); };
+                    open.Should().Throw<IOException>().Which.Message.Should().Contain(text).And.Contain(name);
+                    using (var db = new LiteDatabase(OptIn(Filename)))
+                    {
+                        db.GetCollection("docs").Count().Should().Be(1);
+                        AdmissionOff(db).Should().StartWith("unsafe-shared-storage: ").And.Contain(name);
+                    }
+                    var readOnlyConnection = OptIn(Filename);
+                    readOnlyConnection.ReadOnly = true;
+                    using var readOnly = new LiteDatabase(readOnlyConnection);
+                    readOnly.GetCollection("docs").Count().Should().Be(1);
+                    AdmissionOff(readOnly).Should().StartWith("unsafe-shared-storage: ");
                 }
-                using var readOnly = new LiteDatabase(new ConnectionString { Filename = Filename, ReadOnly = true });
-                readOnly.GetCollection("docs").Count().Should().Be(1);
-                AdmissionOff(readOnly).Should().Be(NativeAdmission.UnqualifiedStorage);
             }
         }
 
@@ -177,18 +209,27 @@ namespace LiteDB.Tests.Engine
             good.GetCollection("docs").Count().Should().Be(2);
         }
 
+        // D-26 (delegated): legacy Shared's named mutex and -lock flock do not reach across hosts or VMs either,
+        // so the default refusal covers Shared too; with the opt-in it keeps the legacy protocol as before.
         [Fact]
-        public void Shared_on_unqualified_storage_keeps_the_legacy_protocol_without_native_admission()
+        public void Shared_on_network_storage_is_refused_and_keeps_the_legacy_protocol_with_the_opt_in()
         {
             var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
             using (AdmissionTestHooks.UnsupportedVolume(canonical))
             {
-                var connection = new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared };
+                // Before: a refused Shared create left .litedb-admission/path-<sha1>.lock (the path fence came first).
+                foreach (var oneFile in new bool?[] { null, false })
+                {
+                    Action refused = () => { using var db = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared, SharedOneFileOverride = oneFile }); };
+                    refused.Should().Throw<IOException>().WithMessage("*network storage*Admission=unsafe-shared-storage*");
+                    Directory.GetFileSystemEntries(_directory).Should().BeEmpty("a refused create must leave the directory unchanged");
+                }
+                var connection = OptIn(Filename, ConnectionType.Shared);
                 using var first = new LiteDatabase(connection);
                 using var second = new LiteDatabase(connection);
                 first.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
                 Assert.NotNull(second.GetCollection("docs").FindById(1));
-                AdmissionOff(first).Should().Be(NativeAdmission.UnqualifiedStorage);
+                AdmissionOff(first).Should().StartWith("unsafe-shared-storage: network storage");
             }
             using var shared = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared });
             Admission(shared).Should().Be("on");
@@ -201,33 +242,36 @@ namespace LiteDB.Tests.Engine
             var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
             using (AdmissionTestHooks.UnsupportedVolume(canonical))
             {
-                // Without allowUnqualified, admission refuses (Shared one-file does on such storage).
-                var settings = new EngineSettings { Filename = Filename };
+                // Without allowUnqualified, admission refuses even with the opt-in (Shared one-file does).
+                var settings = new EngineSettings { Filename = Filename, Admission = AdmissionMode.UnsafeSharedStorage };
                 Action admit = () => { using var admission = NativeAdmission.Open(settings, shared: false); };
                 var refusal = admit.Should().Throw<IOException>().Which;
-                refusal.Message.Should().Contain("qualified local filesystem").And.NotContain("another process");
+                refusal.Message.Should().Contain("network storage").And.NotContain("another process");
                 File.Exists(Filename).Should().BeFalse("a refused create must not leave an empty database file");
             }
         }
 
 #if NET8_0_OR_GREATER
-        // D-23: Shared one-file requires native admission. On unqualified storage an explicit
-        // one-file open refuses before creating the file; the legacy protocol still opens there.
+        // D-23: Shared one-file requires native admission. Off native storage an explicit one-file open refuses
+        // before creating the file, even with the opt-in; the legacy protocol opens there with the opt-in.
         [OneFileFact]
         public void Explicit_one_file_on_unqualified_storage_refuses_without_creating_the_file()
         {
             var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
             using (AdmissionTestHooks.UnsupportedVolume(canonical))
             {
-                Action open = () => { using var engine = new SharedEngine(new EngineSettings { Filename = Filename, SharedOneFile = true }); };
-                var refusal = open.Should().Throw<IOException>().Which;
-                refusal.Message.Should().Contain("qualified local filesystem").And.NotContain("another process");
-                refusal.Message.Should().Contain("Shared One File=true").And.Contain("legacy Shared coordination");
-                File.Exists(Filename).Should().BeFalse("a refused create must not leave an empty database file");
-                using (var legacy = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared }))
+                foreach (var admission in new[] { AdmissionMode.Native, AdmissionMode.UnsafeSharedStorage })
+                {
+                    Action open = () => { using var engine = new SharedEngine(new EngineSettings { Filename = Filename, SharedOneFile = true, Admission = admission }); };
+                    var refusal = open.Should().Throw<IOException>().Which;
+                    refusal.Message.Should().Contain("network storage").And.NotContain("another process");
+                    refusal.Message.Should().Contain("Shared One File=true").And.Contain("legacy Shared coordination");
+                    File.Exists(Filename).Should().BeFalse("a refused create must not leave an empty database file");
+                }
+                using (var legacy = new LiteDatabase(OptIn(Filename, ConnectionType.Shared)))
                 {
                     legacy.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
-                    AdmissionOff(legacy).Should().Be(NativeAdmission.UnqualifiedStorage);
+                    AdmissionOff(legacy).Should().StartWith("unsafe-shared-storage: ");
                 }
             }
             // The file now has legacy coordination; switching it to one-file is an offline step.
@@ -244,9 +288,9 @@ namespace LiteDB.Tests.Engine
         {
             var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
             using (AdmissionTestHooks.UnsupportedVolume(canonical))
-            using (var db = new LiteDatabase(Filename))
+            using (var db = new LiteDatabase(OptIn(Filename)))
             {
-                AdmissionOff(db).Should().Be(NativeAdmission.UnqualifiedStorage);
+                AdmissionOff(db).Should().StartWith("unsafe-shared-storage: ");
                 using (var tx = db.BeginTransaction())
                 {
                     tx.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
@@ -263,6 +307,9 @@ namespace LiteDB.Tests.Engine
             Assert.NotNull(cold.GetCollection("docs").FindById(1));
             Assert.Null(cold.GetCollection("docs").FindById(2));
         }
+
+        private static ConnectionString OptIn(string filename, ConnectionType connection = ConnectionType.Direct) =>
+            new ConnectionString { Filename = filename, Connection = connection, Admission = AdmissionMode.UnsafeSharedStorage };
 
         private static string Admission(LiteDatabase db) => db.GetCollection("$database").FindAll().Single()["nativeAdmission"].AsString;
 

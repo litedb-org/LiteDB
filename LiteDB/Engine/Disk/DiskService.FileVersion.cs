@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -24,7 +25,7 @@ namespace LiteDB.Engine
         {
             if (FileVersion >= version) return;
             if (!ChecksumsEnabled) throw new InvalidOperationException("Enable checksums before promoting index storage.");
-            var writer = _writer.Value;
+            var writer = this.WalWriter;
             _signals?.StructuralBegin();
             try
             {
@@ -40,11 +41,11 @@ namespace LiteDB.Engine
         {
             Exception failure = null;
             var ownsFailure = false;
-            lock (writer)
+            using (UninterruptedLock.Enter(writer))
             {
                 _state.ThrowIfStopped();
                 var stream = _dataPool.Writer.Value;
-                lock (stream)
+                using (UninterruptedLock.Enter(stream))
                 {
                     try
                     {

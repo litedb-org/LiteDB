@@ -17,6 +17,7 @@ CONFIG = {"jobs": {
     "test-macos": {"tiers": ["full"], "legs": {"full": {"item.runtimeMajor": [8]}}},
 }}
 NEEDS = {"build-linux": {"result": "success"}, "test-linux": {"result": "success"}, "test-macos": {"result": "skipped"}}
+WORKFLOW = "on: push\n\njobs:\n" + "".join(f"  {name}:\n    runs-on: x\n" for name in [*CONFIG["jobs"], check.EVIDENCE_JOB])
 SOURCE = {
     "LiteDB.Tests/Engine/TestHost_Tests.cs": csharp_class("TestHost_Tests", {
         "RequestedRuntimeAndArchitecture_AreActuallyRunning": ("Fact", "")}),
@@ -61,8 +62,8 @@ class EvidenceTests(unittest.TestCase):
             "job": job, "matrix": {"item": {"runtimeMajor": runtime}}, "sha": sha, "buildSha": sha,
             "format": "trx", "discovery": "discovered-tests.txt", "partitions": {"all": "TestResults-all.trx"}}))
 
-    def run_check(self, needs=NEEDS, quarantine=QUARANTINE, tier="pr"):
-        files = {**SOURCE, ".github/safety/ci-evidence.json": json.dumps(CONFIG),
+    def run_check(self, needs=NEEDS, quarantine=QUARANTINE, tier="pr", workflow=WORKFLOW):
+        files = {**SOURCE, ".github/safety/ci-evidence.json": json.dumps(CONFIG), check.WORKFLOW: workflow,
                  ".github/safety/coverage-ledger.json": json.dumps({"quarantine": quarantine, "dispositions": []})}
         with GitRepo() as repo, patch.dict(os.environ, {"NEEDS_JSON": json.dumps(needs)}):
             repo.commit(files)
@@ -90,6 +91,26 @@ class EvidenceTests(unittest.TestCase):
         code, output = self.run_check(needs={**NEEDS, "test-new": {"result": "success"}})
         self.assertEqual(code, 1)
         self.assertIn("Job test-new is not declared", output)
+
+    def test_a_workflow_job_in_neither_list_fails(self):
+        self.leg(8)
+        self.leg(10)
+        code, output = self.run_check(workflow=WORKFLOW + "  # a comment\n  aot-parity:\n    steps:\n      - run: x\n")
+        self.assertEqual(code, 1)
+        self.assertIn("Job aot-parity of", output)
+        code, output = self.run_check(workflow="jobs: {}\n")
+        self.assertEqual(code, 1)
+        self.assertIn("has no job safety-evidence", output)
+
+    def test_every_job_of_the_real_workflow_is_declared_and_needed(self):
+        root = Path(__file__).resolve().parents[2]
+        jobs = check.workflow_jobs((root / check.WORKFLOW).read_text(encoding="utf-8"))
+        needs = [line for line in jobs.pop(check.EVIDENCE_JOB) if line.startswith("    needs: [")]
+        self.assertEqual(len(needs), 1, "the evidence job lists its needs on one line")
+        needs = [name.strip() for name in needs[0].split("[", 1)[1].split("]", 1)[0].split(",")]
+        declared = json.loads((root / check.CONFIG).read_text(encoding="utf-8"))["jobs"]
+        self.assertEqual(sorted(jobs), sorted(declared))
+        self.assertEqual(sorted(jobs), sorted(needs))
 
     def test_missing_and_unexpected_legs_fail(self):
         self.leg(8)

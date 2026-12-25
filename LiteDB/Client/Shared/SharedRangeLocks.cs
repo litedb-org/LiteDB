@@ -23,16 +23,24 @@ namespace LiteDB.Client.Shared
 #endif
         internal string Identity => _owner.Identity;
 
-        internal SharedRangeLocks(string path)
+        /// <param name="path">The coordination file.</param>
+        /// <param name="database">The data file, whose rights a new coordination file gets.</param>
+        internal SharedRangeLocks(string path, string database = null)
         {
             try
             {
+                if (database != null) DatabaseFileRights.Create(path, database);
                 _owner = new DatabaseFileLock(path, false, true);
                 _probe = new DatabaseFileLock(path, false, false);
                 _writer = new DatabaseFileLock(path, false, false);
                 if (_owner.Identity != _probe.Identity || _owner.Identity != _writer.Identity ||
                     DatabaseFileIdentity.CanonicalPath(path) != Path.GetFullPath(path))
                     throw new IOException("Shared coordination pathname changed or is an alias.");
+            }
+            catch (UnauthorizedAccessException error) when (database != null)
+            {
+                this.Dispose();
+                throw new UnauthorizedAccessException(error.Message + ". " + DatabaseFileRights.Advice(database), error);
             }
             catch { this.Dispose(); throw; }
         }
@@ -58,20 +66,34 @@ namespace LiteDB.Client.Shared
             }
             finally { if (restore && !acquired) _owner.Lock(SharedMemoryLayout.Dms, false); }
         }
-        // Opening precedes reading persisted pragmas: use the default TIMEOUT
-        // (60 seconds), or the explicit caller budget. Never admit without DMS.
-        internal void ShareDms(TimeSpan? timeout = null)
+        internal bool TryShareDms()
         {
-            var budget = timeout ?? TimeSpan.FromSeconds(60);
-            var elapsed = Stopwatch.StartNew();
-            while (!_owner.TryLock(SharedMemoryLayout.Dms, false))
-            {
-                if (elapsed.Elapsed >= budget)
-                    throw new TimeoutException("Shared DMS admission exceeded TIMEOUT while waiting for its OS lock.");
-                Thread.Sleep(1);
-            }
+            if (!_owner.TryLock(SharedMemoryLayout.Dms, false)) return false;
             ExclusiveDms = false;
             _sharedDms = true;
+            return true;
+        }
+        /// <summary>
+        /// Exclusive DMS of a file that nobody uses (true: the first participant), or shared DMS of one that
+        /// is ready (false). Nothing is held while waiting: two openers that both kept shared DMS of a file
+        /// that is not ready would each wait for the other one's to go. Processes with their named mutexes in
+        /// different stores (accounts, containers) meet here, because the bootstrap mutex does not separate them.
+        /// </summary>
+        /// <param name="wait">Called between two attempts, with whether the file was there but not ready.</param>
+        internal bool EnterDms(Func<bool> ready, Action<bool> wait)
+        {
+            while (true)
+            {
+                var shared = this.TryShareDms();
+                if (shared)
+                {
+                    if (ready()) return false;
+                    _owner.Unlock(SharedMemoryLayout.Dms);
+                    _sharedDms = false;
+                }
+                wait(shared);
+                if (this.TryExclusiveDms()) return true;
+            }
         }
         internal void DowngradeDms() { _owner.Downgrade(SharedMemoryLayout.Dms); ExclusiveDms = false; _sharedDms = true; }
         /// <summary>
@@ -79,7 +101,7 @@ namespace LiteDB.Client.Shared
         /// (one deadline across all slots, see <see cref="SharedMemoryAuthority"/>'s Claim). A probe
         /// holds one for microseconds; a dead owner's lock on Windows is released asynchronously,
         /// measured at most 43 ms over ~10,000 kills on hosted runners. 500 ms is ten times that
-        /// and a tenth of the 5 s other openers wait for the bootstrap mutex this claim holds.
+        /// and far below what other openers wait for the bootstrap mutex this claim holds.
         /// </summary>
 #if DEBUG || TESTING
         internal static TimeSpan ClaimWait = TimeSpan.FromMilliseconds(500);

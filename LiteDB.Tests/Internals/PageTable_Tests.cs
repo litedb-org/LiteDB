@@ -56,6 +56,9 @@ namespace LiteDB.Tests.Internals
             var values = new List<int>();
             foreach (var value in table.Values) values.Add(value);
             values.SequenceEqual(expected.Values).Should().BeTrue();
+            var copy = new int[expected.Count + 1];
+            table.Values.CopyTo(copy, 1);
+            copy.Skip(1).SequenceEqual(expected.Values).Should().BeTrue();
             for (var i = 0u; i <= keys; i++)
             {
                 var found = expected.TryGetValue(i * spacing, out var value);
@@ -156,6 +159,9 @@ namespace LiteDB.Tests.Internals
             Action missing = () => _ = table[3];
             missing.Should().Throw<KeyNotFoundException>();
             table.Remove(3).Should().BeFalse();
+            // UnsynchronizedCopy takes a larger array then.
+            Action small = () => table.Values.CopyTo(new int[1], 0);
+            small.Should().Throw<IndexOutOfRangeException>();
 
             Action change = () => { foreach (var pair in table) table[pair.Key + 100] = 1; };
             change.Should().Throw<InvalidOperationException>();

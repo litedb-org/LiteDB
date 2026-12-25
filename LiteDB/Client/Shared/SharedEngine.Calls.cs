@@ -29,11 +29,7 @@ namespace LiteDB
         /// </summary>
         private void AdmitLocked()
         {
-            if (Volatile.Read(ref _disposed) != 0)
-            {
-                Reachability.Sometimes("refusal:shared-call-after-dispose");
-                throw new ObjectDisposedException(nameof(SharedEngine));
-            }
+            if (Volatile.Read(ref _disposed) != 0) throw RefusedAfterDispose();
             // Parked (Shared linger): nothing reaches the connection until an opener adopts it.
             if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
             var thread = Environment.CurrentManagedThreadId;
@@ -42,9 +38,15 @@ namespace LiteDB
             _admittedCalls++;
         }
 
+        private static ObjectDisposedException RefusedAfterDispose()
+        {
+            Reachability.Sometimes("refusal:shared-call-after-dispose");
+            return new ObjectDisposedException(nameof(SharedEngine));
+        }
+
         private int AdmittedDepth()
         {
-            lock (_useLock) return _admitted.TryGetValue(Environment.CurrentManagedThreadId, out var depth) ? depth : 0;
+            using (UninterruptedLock.Enter(_useLock)) return _admitted.TryGetValue(Environment.CurrentManagedThreadId, out var depth) ? depth : 0;
         }
 
         // User callbacks and custom streams may open readers that escape the call.
@@ -70,26 +72,37 @@ namespace LiteDB
         /// <summary>Run a public call; the admission it made, if any, ends when it returns.</summary>
         private T Call<T>(Func<T> call)
         {
-            using var budget = new TransactionWaitBudget(SharedHandleTimeout);
-            this.ThrowIfTeardownReentry();
-            // Parked (Shared linger): no call reaches the connection, not even a read served from the participant's cache.
-            if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
-            if (Volatile.Read(ref _disposed) == 0) _admission?.EnsureValid();
-            var depth = this.AdmittedDepth();
-            var frame = this.OwnershipFrame(this.CallRetains);
-            try
+            using var budget = new TransactionWaitBudget(SharedHandleTimeout, _mutexName);
+            var readers = default(ConversionTurns);
+            while (true)
             {
-                return call();
-            }
-            finally
-            {
-                frame.Dispose();
-                this.EndAdmissions(depth);
-                if (depth == 0 && ReferenceEquals(Volatile.Read(ref _disposeAfterCall), Thread.CurrentThread))
+                this.ThrowIfTeardownReentry();
+                // Parked (Shared linger): no call reaches the connection, not even a read served from the participant's cache.
+                if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
+                if (Volatile.Read(ref _disposed) == 0) _admission?.EnsureValid();
+                var depth = this.AdmittedDepth();
+                var frame = this.OwnershipFrame(this.CallRetains);
+                try
                 {
-                    Volatile.Write(ref _disposeAfterCall, null);
-                    this.CompleteDeferredDispose();
+                    return call();
                 }
+                // Only an open that would convert a 5.x file and met an open reader is repeated. It ran before
+                // the operation, changed nothing, and has given back the mutex and the fence by now.
+                catch (LiteException error) when (IsReaderRefusal(error))
+                {
+                    if (!readers.Next()) throw;
+                }
+                finally
+                {
+                    frame.Dispose();
+                    this.EndAdmissions(depth);
+                    if (depth == 0 && ReferenceEquals(Volatile.Read(ref _disposeAfterCall), Thread.CurrentThread))
+                    {
+                        Volatile.Write(ref _disposeAfterCall, null);
+                        this.CompleteDeferredDispose();
+                    }
+                }
+                readers.Pause();
             }
         }
 
@@ -197,19 +210,36 @@ namespace LiteDB
             }
         }
 
-        private void EnterMappedWriter(bool abandonedOwner = false)
+        /// <summary>
+        /// Take the write turn of this process, or validate the one this connection holds. Only for a thread
+        /// that owns the mutex: the next owner waits for the turn, so whoever took it first and then waited
+        /// for the mutex would block every writer. True if this call took it, and has to give it back.
+        /// </summary>
+        private bool EnterMappedWriter(bool abandonedOwner = false)
         {
 #if NET8_0_OR_GREATER
-            if (!_settings.SharedOneFile) return;
+            if (!_settings.SharedOneFile) return false;
+            this.AtOwnershipStage("write-turn");
             if (_mappedWriterHeld)
             {
-                (_readers as SharedMemoryReaders)?.Table.ValidateWriter();
-                return;
+                this.ValidateMappedWriter();
+                return false;
             }
             if (!(_readers is SharedMemoryReaders mapped))
                 throw new InvalidOperationException("SharedOneFile has no mapped participant.");
             mapped.Table.EnterWriter(abandonedOwner);
             _mappedWriterHeld = true;
+            return true;
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>Check the write turn this connection holds, if any. Never takes one.</summary>
+        private void ValidateMappedWriter()
+        {
+#if NET8_0_OR_GREATER
+            if (_mappedWriterHeld) (_readers as SharedMemoryReaders)?.Table?.ValidateWriter();
 #endif
         }
 
@@ -219,7 +249,8 @@ namespace LiteDB
             if (!_mappedWriterHeld) return;
             try
             {
-                if (_readers is SharedMemoryReaders mapped) mapped.Table.ExitWriter(publish);
+                // Null only after a Dispose that gave up waiting for this call (DisposeCallWait).
+                (_readers as SharedMemoryReaders)?.Table?.ExitWriter(publish);
             }
             finally { _mappedWriterHeld = false; }
 #endif
@@ -228,7 +259,7 @@ namespace LiteDB
         private void EndAdmissions(int depth)
         {
             var thread = Environment.CurrentManagedThreadId;
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
                 if (!_admitted.TryGetValue(thread, out var current) || current <= depth) return;
                 _admittedCalls -= current - depth;
@@ -247,19 +278,16 @@ namespace LiteDB
         /// </summary>
         private void WaitForAdmittedCalls()
         {
-            var waited = Stopwatch.StartNew();
             var thread = Environment.CurrentManagedThreadId;
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
-                while (true)
+                UninterruptedLock.WaitUntil(_useLock, DisposeCallWait, () =>
                 {
                     _admitted.TryGetValue(thread, out var own);
-                    if (_admittedCalls - own <= 0) return;
+                    if (_admittedCalls - own <= 0) return true;
                     Reachability.Sometimes("maintenance:shared-dispose-during-active-call");
-                    var remaining = DisposeCallWait - waited.Elapsed;
-                    if (remaining <= TimeSpan.Zero) return;
-                    Monitor.Wait(_useLock, remaining);
-                }
+                    return false;
+                });
             }
         }
     }

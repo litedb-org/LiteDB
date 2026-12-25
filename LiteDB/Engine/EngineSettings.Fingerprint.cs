@@ -24,7 +24,8 @@ namespace LiteDB.Engine
                 this.SharedReaderVersions != null || this.AutoRebuildAllowed != null || this.SharedMaintenance != null ||
                 this.CheckpointBackoff != null || this.SharedReaderFiles != null || this.SharedDurability != null ||
                 this.SharedFileHandles != null || this.CoordinationSignals != null || this.DurableCommitPublication != null ||
-                this.TransactionOwner != null || this.OpenValidated != null || this.SharedAdmission != null) return null;
+                this.TransactionOwner != null || this.OpenValidated != null || this.SharedAdmission != null ||
+                this.ConversionWait != null) return null;
 #if DEBUG || TESTING
             if (this.CheckpointStage != null || this.CheckpointOutcome != null || this.BeforeLogValidationOpen != null) return null;
 #endif
@@ -99,6 +100,7 @@ namespace LiteDB.Engine
                 // connection is only matched under the same admission state.
                 this.NativeAdmitted,
                 this.NativeAdmissionOff,
+                this.RebuildCandidate,
 #if DEBUG || TESTING
                 this.CheckpointDrainMilliseconds,
 #endif
@@ -115,7 +117,7 @@ namespace LiteDB.Engine
             nameof(SharedOneFileOverride), nameof(SharedOneFile), nameof(SharedTruncateWithPeersOverride), nameof(SharedTruncateWithPeers),
             nameof(SharedMemorySize), nameof(SharedProcessCapacity), nameof(SharedGenerationCapacity), nameof(SharedReadSnapshot),
             nameof(CloseCheckpointPages), nameof(CheckpointEachCommit), nameof(SharedWriterTenure), nameof(BypassDirectHost), nameof(SharedMode),
-            nameof(NativeAdmitted), nameof(NativeAdmissionOff),
+            nameof(NativeAdmitted), nameof(NativeAdmissionOff), nameof(RebuildCandidate),
 #if DEBUG || TESTING
             nameof(CheckpointDrainMilliseconds),
 #endif
@@ -127,7 +129,7 @@ namespace LiteDB.Engine
             nameof(ReadTransform), nameof(DataStream), nameof(LogStream), nameof(TempStream), nameof(SharedReaderVersions),
             nameof(AutoRebuildAllowed), nameof(SharedMaintenance), nameof(CheckpointBackoff), nameof(SharedReaderFiles),
             nameof(SharedDurability), nameof(SharedFileHandles), nameof(CoordinationSignals), nameof(DurableCommitPublication),
-            nameof(TransactionOwner), nameof(OpenValidated), nameof(SharedAdmission),
+            nameof(TransactionOwner), nameof(OpenValidated), nameof(SharedAdmission), nameof(ConversionWait),
 #if DEBUG || TESTING
             nameof(CheckpointStage), nameof(CheckpointOutcome), nameof(BeforeLogValidationOpen),
 #endif
@@ -136,8 +138,17 @@ namespace LiteDB.Engine
         /// <summary>Properties that only expose another compared property.</summary>
         internal static readonly string[] FingerprintDerived =
         {
+            // What LegacyIndexScan was set to; the compared property is the effective value.
+            nameof(LegacyIndexScanOverride),
+            // LogStream and Filename.
+            nameof(LogIsVolatile),
+            // Made from the filename and the mutex name strategy.
+            nameof(WaitBudgetKey),
             // The same field as SharedLinger.
             nameof(SharedLingerMilliseconds),
+            // The requested admission mode acts only through NativeAdmissionOff: on native storage the opt-in
+            // changes nothing, and elsewhere a default opener is refused before it could reuse anything (D-28b).
+            nameof(Admission),
         };
     }
 

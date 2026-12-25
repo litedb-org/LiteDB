@@ -10,8 +10,8 @@ namespace LiteDB.Engine
         {
             body = 0;
             var wal = (ChecksummedWalStream)_writer.Value;
-            if (wal.RawStream.GetType() != typeof(FileStream) || wal.RawStream.Length % PAGE_SIZE != 0) return false;
-            var raw = wal.RawReader();
+            if (!wal.RawStream.IsPlainFile() || wal.RawStream.Length % PAGE_SIZE != 0) return false;
+            var raw = wal.RawStream;
             // BeginHeaderJournal materializes zero padding. Reuse a hash only if
             // that write will leave every byte hashed by this scan unchanged.
             var padding = new byte[raw.Length % WalChecksum.FrameSize];

@@ -16,35 +16,27 @@ namespace LiteDB.Tests.Issues
         [InlineData(true, true)]
         public void Missing_read_only_database_has_a_contextual_LiteException_and_is_not_created(bool missingDirectory, bool encrypted)
         {
-            var filename = Path.Combine(
-                Path.GetTempPath(),
-                "litedb-readonly-missing-" + Guid.NewGuid().ToString("N") + ".db");
+            using var file = new TempFile();
+            var filename = file.Filename;
             if (missingDirectory) filename = Path.Combine(filename, "missing.db");
 
-            try
+            Action open = () =>
             {
-                Action open = () =>
+                using var db = new LiteDatabase(new ConnectionString
                 {
-                    using var db = new LiteDatabase(new ConnectionString
-                    {
-                        Filename = filename,
-                        ReadOnly = true,
-                        Password = encrypted ? "secret" : null
-                    });
-                    db.GetCollectionNames().ToArray();
-                };
+                    Filename = filename,
+                    ReadOnly = true,
+                    Password = encrypted ? "secret" : null
+                });
+                db.GetCollectionNames().ToArray();
+            };
 
-                var failure = open.Should().Throw<LiteException>().Which;
-                failure.Message.Should().Contain(Path.GetFileName(filename));
-                failure.Message.Should().ContainEquivalentOf("read-only");
-                failure.ErrorCode.Should().Be(LiteException.FILE_NOT_FOUND);
-                failure.InnerException.Should().BeAssignableTo<IOException>();
-                File.Exists(filename).Should().BeFalse();
-            }
-            finally
-            {
-                if (File.Exists(filename)) File.Delete(filename);
-            }
+            var failure = open.Should().Throw<LiteException>().Which;
+            failure.Message.Should().Contain(Path.GetFileName(filename));
+            failure.Message.Should().ContainEquivalentOf("read-only");
+            failure.ErrorCode.Should().Be(LiteException.FILE_NOT_FOUND);
+            failure.InnerException.Should().BeAssignableTo<IOException>();
+            File.Exists(filename).Should().BeFalse();
         }
 
         [Theory]

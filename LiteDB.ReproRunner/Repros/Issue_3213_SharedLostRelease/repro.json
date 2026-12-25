@@ -1,0 +1,31 @@
+{
+  "id": "Issue_3213_SharedLostRelease",
+  "title": "Shared connection hangs for good after a transaction owner thread ended",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3213"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 300,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "shared",
+    "concurrency"
+  ],
+  "supports": ["linux"],
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "PROVEN_HANG"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 2,
+      "logContains": "FIXED_VERIFIED"
+    }
+  },
+  "state": "green"
+}

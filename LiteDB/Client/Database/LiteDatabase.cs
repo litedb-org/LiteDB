@@ -23,7 +23,8 @@ namespace LiteDB
         private readonly string _closeName;
 
         /// <summary>
-        /// Get the BsonMapper used by this database instance and all objects it creates.
+        /// Get the BsonMapper used by this database instance and all objects it creates:
+        /// the one passed to the constructor, otherwise <see cref="BsonMapper.Global"/> itself.
         /// </summary>
         public BsonMapper Mapper => _context.Mapper;
 
@@ -101,12 +102,10 @@ namespace LiteDB
 
         private static BsonMapper ResolveMapper(BsonMapper mapper)
         {
-            if (mapper != null) return mapper;
-
-            var global = BsonMapper.Global ??
+            // Global itself, never a copy: applications configure it after opening the database, and a
+            // copy would silently store and read their data without that configuration.
+            return mapper ?? BsonMapper.Global ??
                 throw new InvalidOperationException("BsonMapper.Global cannot be null when no mapper is supplied.");
-
-            return global.Clone();
         }
 
         #endregion
@@ -221,8 +220,8 @@ namespace LiteDB
         /// </summary>
         public ILiteStorage<string> FileStorage
         {
-            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The ID type is string, which uses BSON-native conversion; LiteFileInfo<string> has a statically authored map. No application type is reflected.")]
-            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "String IDs and the statically authored LiteFileInfo<string> map require no runtime type construction.")]
+            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The ID type is string. LiteStorage keeps the members of LiteFileInfo<string>, all of which are BSON-native. No application type is reflected.")]
+            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "LiteFileInfo<string> has only BSON-native members, so mapping it constructs no array or generic type at run time.")]
             get { return _fs ??= this.GetStorage<string>(); }
         }
 
@@ -450,7 +449,9 @@ namespace LiteDB
             Exception failure = null;
             // False past the close's bound: the thread that finishes the close then releases the engine.
             var settled = false;
-            try { settled = _transactionHandles.Close(this.ReleaseAfterClose, _closeName); }
+            // An engine that stays open keeps its ordinary transactions: they are the engine owner's.
+            var endOrdinary = _disposeOnClose && _engine is LiteEngine direct ? direct.EndOrdinaryTransactions : (Action)null;
+            try { settled = _transactionHandles.Close(this.ReleaseAfterClose, _closeName, endOrdinary); }
             catch (Exception error) { failure = error; settled = true; throw; }
             finally { if (settled && _disposeOnClose) this.ReleaseEngine(failure); }
         }

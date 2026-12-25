@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Direct
 {
@@ -37,17 +38,24 @@ namespace LiteDB.Client.Direct
 
         private DirectProcessHost(EngineSettings settings, NativeAdmission admission)
         {
+            // The rule that keeps writers of two processes apart: a host runs only on an admission of its own
+            // strength, confirmed under the registry gate (Attach). Checked again where the storage is opened.
+            if (!admission.Admits(settings.ReadOnly))
+                throw new IOException("Database admission refused: the open holds no admission of its own strength; retry opening.");
             Settings = settings;
             Settings.ReadTransform = DirectReadTransform.Wrap(settings.ReadTransform);
             _admission = admission;
             _registryKey = admission.RegistryKey;
             Settings.BypassDirectHost = true;
-            Settings.NativeAdmitted = true;
+            // An unlocked entry (D-23) still shares this host; $database reports why it holds no native admission.
+            Settings.NativeAdmitted = !admission.Unlocked;
+            Settings.NativeAdmissionOff = admission.OffReason;
             Engine = new LiteEngine(Settings);
         }
 
-        private static NativeAdmission OpenAdmission(EngineSettings settings, bool create)
+        private static NativeAdmission OpenAdmission(EngineSettings settings, bool create, string platform)
         {
+            if (platform != null) return NativeAdmission.OpenPlatformUnlocked(settings, platform);
 #if NET8_0_OR_GREATER
             return Shared.SharedExclusiveRequest.Run(settings, _ => NativeAdmission.Open(settings, shared: false, normalized: true, create: create, allowUnqualified: true));
 #else
@@ -56,37 +64,62 @@ namespace LiteDB.Client.Direct
         }
 
         /// <summary>
-        /// Attaches to this process's host for the file, or creates it. Null when the file's storage
-        /// is not qualified for native admission: the caller opens without a host (D-23).
+        /// Attaches to this process's host for the file, or creates it. Every file database gets a host, also
+        /// without native admission (opted-in storage, a platform without the native lock ABI; D-23): facades of
+        /// this process then still share one storage core, transaction monitor and commit group.
         /// </summary>
         internal static DirectProcessHost Attach(EngineSettings settings)
         {
 #if DEBUG || TESTING
             OwnershipAssertions.RequireNotHeld(Gate, "Path admission must precede the host registry.");
 #endif
-            NativeAdmission.Normalize(settings);
+            var platform = NativeAdmission.PlatformFailure(settings.Filename);
+            IDisposable path = null;
+            if (platform != null)
+            {
+                // No native call: the full path keys the host, and no path fence can be taken.
+                settings.Filename = Path.GetFullPath(settings.Filename);
+                platform = NativeAdmission.RequirePlatformStorage(settings, platform);
+            }
+            else
+            {
+                NativeAdmission.Normalize(settings);
 #if NET8_0_OR_GREATER
-            // Wait for this process's idle Shared close before any gate or path mutex.
-            Shared.SharedParticipantRegistry.ReleaseIdleBeforeExclusive(settings);
+                // Wait for this process's idle Shared close before any gate or path fence.
+                Shared.SharedParticipantRegistry.ReleaseIdleBeforeExclusive(settings);
 #endif
-            // Existing files are fenced by native admission. Only creation needs
-            // the path mutex, acquired BEFORE local gates (replacement uses that order).
-            using var path = File.Exists(settings.Filename) ? null : NativeAdmission.EnterPath(settings.Filename);
-            // The first admission is taken before the registry gate: when another process refuses it and
-            // only lingers on the database (Shared linger), the exclusive request waits for it to leave,
-            // bounded, and must not hold the process-wide host registry while it does.
-            NativeAdmission first = OpenAdmission(settings, create: path != null);
-            if (first == null) return null;
+                // Existing files are fenced by native admission. Only creation needs the path fence,
+                // acquired BEFORE local gates (replacement uses that order). Refused storage creates nothing.
+                if (!File.Exists(settings.Filename))
+                {
+                    NativeAdmission.QualifyCreation(settings);
+                    path = NativeAdmission.EnterPath(settings.Filename);
+                }
+            }
+            DirectProcessHost host;
+            using (path) host = Attach(settings, platform, create: path != null);
+            NativeAdmission.ReportUnsafeStorage(host._registryKey);
+            return host;
+        }
+
+        private static DirectProcessHost Attach(EngineSettings settings, string platform, bool create)
+        {
             while (true)
             {
                 DirectProcessHost waiting = null;
-                NativeAdmission admission = null;
                 NativeAdmission.Entry openingKey = null;
-                lock (Gate)
+                var stale = false;
+                // The admission is taken before the registry gate: when another process refuses it and
+                // only lingers on the database (Shared linger), the exclusive request waits for it to leave,
+                // bounded, and must not hold the process-wide host registry while it does. So it can be the
+                // admission of a host that closes, or fails, before this open gets the gate: under the gate it
+                // only finds that host, and a new host needs it confirmed (Admits).
+                var admission = OpenAdmission(settings, create, platform);
+#if DEBUG || TESTING
+                BeforeHostRegistry?.Invoke(settings.Filename);
+#endif
+                using (UninterruptedLock.Enter(Gate))
                 {
-                    admission = first ?? NativeAdmission.Open(settings, shared: false, normalized: true, create: path != null, allowUnqualified: true);
-                    first = null;
-                    if (admission == null) return null;
                     try
                     {
                         if (Hosts.TryGetValue(admission.RegistryKey, out var host))
@@ -104,8 +137,10 @@ namespace LiteDB.Client.Direct
                                     Utils.Reachability.Sometimes("refusal:direct-attach-during-maintenance");
                                     throw new InvalidOperationException("The Direct host is performing maintenance. Retry when it finishes.");
                                 }
+                                admission.EnsureValid();
                                 host.Engine.ValidateHost();
-                                DirectHostSettings.RequireCompatible(host.Settings, settings, host.Engine.Pragma(Pragmas.COLLATION).AsString);
+                                DirectHostSettings.RequireCompatible(host.Settings, settings, host.Engine.Pragma(Pragmas.COLLATION).AsString,
+                                    legacyScan: !host.Engine.IndexesOrdered);
                                 host._references++;
                                 return host;
                             }
@@ -120,6 +155,11 @@ namespace LiteDB.Client.Direct
                             BeforeHostWait?.Invoke(settings.Filename);
 #endif
                             Monitor.Wait(Gate);
+                        }
+                        else if (!admission.Admits(settings.ReadOnly))
+                        {
+                            // The host whose entry this is closed since. Take a new admission.
+                            stale = true;
                         }
                         else
                         {
@@ -142,7 +182,7 @@ namespace LiteDB.Client.Direct
                         BeforeHostConstruction?.Invoke(settings.Filename);
 #endif
                         var host = new DirectProcessHost(settings, admission);
-                        lock (Gate)
+                        using (UninterruptedLock.Enter(Gate))
                         {
                             host._references = 1;
                             Hosts.Add(openingKey, host);
@@ -155,7 +195,7 @@ namespace LiteDB.Client.Direct
                         try { admission?.Dispose(); }
                         finally
                         {
-                            lock (Gate)
+                            using (UninterruptedLock.Enter(Gate))
                             {
                                 Opening.Remove(openingKey);
                                 Monitor.PulseAll(Gate);
@@ -163,38 +203,37 @@ namespace LiteDB.Client.Direct
                         }
                     }
                 }
+                // Holds nothing: an interrupt may end this wait.
                 if (waiting != null) lock (waiting._lifecycle) { }
+                // The entry lives on while other opens hold it. They only need the gate to build or give up.
+                if (stale) Thread.Sleep(1);
             }
         }
 
-        internal void Release(TransactionMonitor owner)
-        {
-            var admitted = false;
-            this.Release(owner, ref admitted);
-        }
+        internal void Release(TransactionMonitor owner) => this.Release(owner, null);
 
         /// <summary>
-        /// Releases one facade. <paramref name="admitted"/> becomes true once this call owns
-        /// the release: before that point a failure (an interrupted monitor entry) changes
-        /// nothing and the caller may retry; after it, the reference is released exactly once.
+        /// Releases one facade, exactly once. An interrupt never ends it: a reference that stays behind
+        /// keeps the file open, and other processes out, until a garbage collection finds the facade.
         /// </summary>
-        internal void Release(TransactionMonitor owner, ref bool admitted)
+        internal void Release(DirectFacadeLifetime facade) => this.Release(null, facade);
+
+        private void Release(TransactionMonitor owner, DirectFacadeLifetime facade)
         {
             // A sole facade closes immediately. Otherwise reserve the release under the gate,
             // run the owner's rollback WITHOUT the lifecycle monitor (a log callback may hold
             // the header and dispose a sibling), and elect the final closer atomically once
             // the last reserved cleanup completes. Final teardown therefore never runs inside
             // an outer facade's rollback callback, which still holds its reservation.
-            lock (_lifecycle)
+            using (UninterruptedLock.Enter(_lifecycle))
             {
                 bool final;
-                lock (Gate)
+                // Only here: a rebuild replaces the owner of its facade while it holds this monitor.
+                if (facade != null) owner = facade.Owner;
+                using (UninterruptedLock.Enter(Gate))
                 {
-                    if (_closed)
-                    {
-                        admitted = true;
-                        return;
-                    }
+                    if (facade != null) facade.Released = true;
+                    if (_closed) return;
                     final = _references == 1 && _releasing == 0;
                     if (final)
                     {
@@ -205,7 +244,6 @@ namespace LiteDB.Client.Direct
                     {
                         _releasing++;
                     }
-                    admitted = true;
                 }
                 if (final)
                 {
@@ -228,24 +266,17 @@ namespace LiteDB.Client.Direct
             }
         }
 
-        // Runs after an admitted non-final cleanup. The count must be released even when
-        // the thread is interrupted while it waits for a monitor; the interrupt is restored
-        // afterwards so the caller still observes it.
+        // Runs after the cleanup of a non-final release, whether that failed or not.
         private void CompleteRelease()
         {
-            var interrupted = false;
-            var lifecycleTaken = false;
-            try
-            {
 #if DEBUG || TESTING
-                BeforeReleaseCompletion?.Invoke(Settings.Filename);
+            BeforeReleaseCompletion?.Invoke(Settings.Filename);
 #endif
-                EnterUninterruptibly(_lifecycle, ref lifecycleTaken, ref interrupted);
+            using (UninterruptedLock.Enter(_lifecycle))
+            {
                 bool final;
-                var gateTaken = false;
-                try
+                using (UninterruptedLock.Enter(Gate))
                 {
-                    EnterUninterruptibly(Gate, ref gateTaken, ref interrupted);
                     --_releasing;
                     --_references;
                     final = _references == 0 && !_closed;
@@ -255,23 +286,13 @@ namespace LiteDB.Client.Direct
                         _closingThread = Thread.CurrentThread;
                     }
                 }
-                finally
-                {
-                    if (gateTaken) Monitor.Exit(Gate);
-                }
                 if (final) this.CloseFinal(null, counted: false);
-            }
-            finally
-            {
-                if (lifecycleTaken) Monitor.Exit(_lifecycle);
-                if (interrupted) Thread.CurrentThread.Interrupt();
             }
         }
 
         // Called with the lifecycle monitor held after this thread set _closed.
         private void CloseFinal(TransactionMonitor owner, bool counted = true)
         {
-            var interrupted = false;
             try
             {
                 try
@@ -293,10 +314,8 @@ namespace LiteDB.Client.Direct
             }
             finally
             {
-                var gateTaken = false;
-                try
+                using (UninterruptedLock.Enter(Gate))
                 {
-                    EnterUninterruptibly(Gate, ref gateTaken, ref interrupted);
                     if (counted) --_references;
                     try { _admission.Dispose(); }
                     finally
@@ -305,45 +324,27 @@ namespace LiteDB.Client.Direct
                         Hosts.Remove(_registryKey);
                     }
                 }
-                finally
-                {
-                    if (gateTaken) Monitor.Exit(Gate);
-                    if (interrupted) Thread.CurrentThread.Interrupt();
-                }
             }
         }
 
-        private static void EnterUninterruptibly(object gate, ref bool taken, ref bool interrupted)
-        {
-            while (true)
-            {
-                try
-                {
-                    Monitor.Enter(gate, ref taken);
-                    return;
-                }
-                catch (ThreadInterruptedException)
-                {
-                    interrupted = true;
-#if DEBUG || TESTING
-                    MonitorEntryInterrupted?.Invoke();
-#endif
-                }
-            }
-        }
-
-        internal T Maintain<T>(Func<T> action)
+        /// <summary>
+        /// Run <paramref name="action"/> with the files to itself: only for the last facade, and only while
+        /// <paramref name="facade"/>, whose call this is, still holds its reference. A Dispose can overtake
+        /// the call; the reference that is left is then another database's, whose engine this would close.
+        /// </summary>
+        internal T Maintain<T>(Func<T> action, DirectFacadeLifetime facade = null)
         {
 #if DEBUG || TESTING
+            BeforeMaintenance?.Invoke(Settings.Filename);
             OwnershipAssertions.RequireNotHeld(Gate, "Maintenance path admission must precede the host registry.");
             OwnershipAssertions.RequireNotHeld(_lifecycle, "Maintenance path admission must precede lifecycle admission.");
 #endif
-            using var path = NativeAdmission.EnterPath(Settings.Filename);
+            using var path = NativeAdmission.EnterPathIfSupported(Settings.Filename);
             lock (_lifecycle)
             {
-                lock (Gate)
+                using (UninterruptedLock.Enter(Gate))
                 {
-                    if (_closed) throw new ObjectDisposedException(nameof(LiteDatabase));
+                    if (_closed || facade?.Released == true) throw LiteException.EngineDisposed();
                     if (_references != 1) throw new InvalidOperationException("Close other Direct facades before checkpointing or replacing database files.");
                     if (_maintaining) throw new InvalidOperationException("Recursive Direct maintenance is unsupported.");
                     _maintaining = true;
@@ -358,7 +359,7 @@ namespace LiteDB.Client.Direct
                 }
                 finally
                 {
-                    lock (Gate)
+                    using (UninterruptedLock.Enter(Gate))
                     {
                         _maintaining = false;
                     }
@@ -367,12 +368,14 @@ namespace LiteDB.Client.Direct
         }
 
 #if DEBUG || TESTING
+        /// <summary>After an open took its admission and before it enters the host registry.</summary>
+        internal static Action<string> BeforeHostRegistry;
         internal static Action<string> BeforeHostConstruction;
         internal static Action<string> BeforeHostWait;
         internal static Action<string> BeforeFinalClose;
+        internal static Action<string> BeforeMaintenance;
         internal static Action<string> BeforeMaintenanceRelease;
         internal static Action<string> BeforeReleaseCompletion;
-        internal static Action MonitorEntryInterrupted;
 #endif
     }
 }

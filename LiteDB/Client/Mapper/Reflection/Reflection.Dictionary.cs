@@ -65,6 +65,13 @@ namespace LiteDB
                 var map = type.GetInterfaceMap(typeof(IDictionary));
                 var setter = typeof(IDictionary).GetProperty("Item").GetSetMethod();
                 var implementation = map.TargetMethods[Array.IndexOf(map.InterfaceMethods, setter)].DeclaringType;
+                // .NET 8 Native AOT names the open generic type here (Dictionary<TKey, TValue>): its closed form is
+                // the type itself or one of its base types.
+                for (var closed = type; implementation.ContainsGenericParameters && closed != null; closed = closed.BaseType)
+                {
+                    if (closed.IsGenericType && closed.GetGenericTypeDefinition() == implementation.GetGenericTypeDefinition())
+                        implementation = closed;
+                }
                 var arguments = implementation.GetGenericArguments();
                 if (IsStandardDictionaryImplementation(implementation))
                 {

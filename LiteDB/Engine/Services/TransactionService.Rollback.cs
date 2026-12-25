@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -60,7 +61,7 @@ namespace LiteDB.Engine
             var transactionPages = new TransactionPages { TransactionID = _walIndex.NextTransactionID() };
 
             // now lock header to update LastTransactionID/FreePageList
-            lock (_header)
+            using (UninterruptedLock.Enter(_header))
             {
                 // persist all empty pages into wal-file
                 var pagePositions = new PageTable<PagePosition>();

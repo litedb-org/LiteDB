@@ -50,6 +50,17 @@ namespace LiteDB
             return value.IsPresent && value.Type == BsonType.String;
         }
 
+        /// <summary>Whether the document has the field and its value is a number.</summary>
+        /// <param name="field">The position of the field.</param>
+        public bool IsNumber(int field)
+        {
+            Utils.Reachability.Sometimes("api:GeneratedDocumentReader.IsNumber");
+            ref readonly var value = ref this.At(field);
+            return value.IsPresent && value.Type is BsonType.Int32 or BsonType.Int64 or BsonType.Double or BsonType.Decimal;
+        }
+
+        internal bool Has(int field, BsonType type) => this.At(field).Type == type;
+
         /// <summary>Reads a field as a value of its own, for types without a dedicated method.</summary>
         /// <param name="field">The position of the field.</param>
         public BsonValue ReadValue(int field)
@@ -111,13 +122,14 @@ namespace LiteDB
             return _values.ToText(this.At(field));
         }
 
-        /// <summary>Reads a field like <see cref="BsonValue.AsBinary"/>. The array belongs to the caller.</summary>
+        /// <summary>Reads binary data. The array belongs to the caller.</summary>
         /// <param name="field">The position of the field.</param>
+        /// <exception cref="InvalidCastException">The stored value is something else.</exception>
         public byte[] ReadBinary(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadBinary");
             ref readonly var value = ref this.At(field);
-            return value.Type == BsonType.Binary ? (byte[])value.Reference : _values.ToBson(value).AsBinary;
+            return value.Type == BsonType.Binary ? (byte[])value.Reference : (byte[])_values.ToBson(value).RawValue;
         }
 
         /// <summary>Reads a field like <see cref="BsonValue.AsDateTime"/>.</summary>
@@ -185,7 +197,7 @@ namespace LiteDB
             for (var i = 0; i < count; i++)
             {
                 if (i > 0) item = this.NextItem(item);
-                if (this.HasValue(item)) array[i] = (float)this.ReadDouble(item);
+                if (this.HasValue(item)) array[i] = GeneratedConversion.ToSingle(this, item);
             }
 
             return array;

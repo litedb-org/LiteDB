@@ -324,7 +324,6 @@ namespace LiteDB.AotTests
         [DataRow("Secret Value", "'Consumer.Model.Secret' must be public or internal")]
         [DataRow("List<Outer> Value", "it contains 'Consumer.Outer': its property 'Inner' has an unsupported type 'Consumer.WithPrivateGetter': its property 'Text'")]
         [DataRow("Dictionary<string, Outer[]> Value", "it contains 'Consumer.Outer[]': it contains 'Consumer.Outer': its property 'Inner'")]
-        [DataRow("TwoIds Value", "another ID as a nested object")]
         [DataRow("[BsonId] public Fine Value", "is the ID and must be a scalar")]
         [DataRow("[BsonId] public List<int> Value", "is the ID and must be a scalar")]
         public void RefusedShape_ReportsLdbsg002WithTheMemberAndTheReason(string member, string reason)
@@ -363,9 +362,6 @@ namespace LiteDB.AotTests
                     public class WithHiddenMember : Fine { public new int Text { get; set; } }
                     public class WithFieldsThatDifferInCase { [BsonField("a")] public string First { get; set; } [BsonField("A")] public string Second { get; set; } }
                     public class Outer { public WithPrivateGetter Inner { get; set; } }
-                    public class TwoIdsBase { public int TwoIdsId { get; set; } }
-                    [BsonSourceGenerated]
-                    public sealed class TwoIds : TwoIdsBase { public string Text { get; set; } }
                 }
                 """;
             AssertDiagnostic(source, "Model.cs", "LDBSG002", "Model", reason);

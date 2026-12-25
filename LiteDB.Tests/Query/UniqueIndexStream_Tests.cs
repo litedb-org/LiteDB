@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Linq;
 using FluentAssertions;
 using Xunit;
@@ -54,25 +53,23 @@ namespace LiteDB.Tests.QueryTest
         [Fact]
         public void Persisted_unique_indexes_keep_one_result_per_document_after_updates()
         {
-            var filename = Path.GetTempFileName();
-            try
+            using var file = new TempFile();
+            var filename = file.Filename;
+
+            using (var db = new LiteDatabase(filename))
             {
-                using (var db = new LiteDatabase(filename))
-                {
-                    var rows = db.GetCollection("rows");
-                    rows.InsertBulk(Enumerable.Range(1, 10).Select(i => new BsonDocument { ["_id"] = i, ["Score"] = i }));
-                    rows.EnsureIndex("score", "Score", true);
-                    rows.Update(new BsonDocument { ["_id"] = 1, ["Score"] = 11 });
-                }
-                using (var db = new LiteDatabase(filename))
-                {
-                    var rows = db.GetCollection("rows");
-                    rows.Query().Where("Score >= 2").Count().Should().Be(10);
-                    rows.DeleteMany("Score IN [2,2,3,3]").Should().Be(2);
-                    rows.Query().Where("Score >= 2").Count().Should().Be(8);
-                }
+                var rows = db.GetCollection("rows");
+                rows.InsertBulk(Enumerable.Range(1, 10).Select(i => new BsonDocument { ["_id"] = i, ["Score"] = i }));
+                rows.EnsureIndex("score", "Score", true);
+                rows.Update(new BsonDocument { ["_id"] = 1, ["Score"] = 11 });
             }
-            finally { File.Delete(filename); }
+            using (var db = new LiteDatabase(filename))
+            {
+                var rows = db.GetCollection("rows");
+                rows.Query().Where("Score >= 2").Count().Should().Be(10);
+                rows.DeleteMany("Score IN [2,2,3,3]").Should().Be(2);
+                rows.Query().Where("Score >= 2").Count().Should().Be(8);
+            }
         }
     }
 }

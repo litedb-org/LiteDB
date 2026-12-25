@@ -34,8 +34,9 @@ include null rows because BSON null sorts below numbers; LINQ now excludes them,
 matching C# lifted comparisons. Nullable `==` and `!=` retain their existing null
 semantics (two nulls equal, exactly one null unequal). Explicit expression-tree
 comparisons with `liftToNull: true` return null instead. Plain member comparisons
-retain index-planning terms; computed operands are evaluated once before applying
-the null rule. Raw BSON expressions, SQL and persisted expression text keep their
+retain index-planning terms, also with a computed bound that does not read the
+document (`x.End > DateTime.Now`); other computed operands are evaluated once before
+applying the null rule. Raw BSON expressions, SQL and persisted expression text keep their
 existing total-order null comparisons.
 
 ## Reusing a compiled expression

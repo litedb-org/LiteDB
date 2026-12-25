@@ -5,6 +5,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# The strong name of LiteDB 5.x. .NET Framework binds signed applications and 5.x plugins by it.
+$publicKeyToken = '4ee40123013c9f27'
 $temporaryDirectory = Join-Path ([IO.Path]::GetTempPath()) ('litedb-package-versions-' + [guid]::NewGuid())
 [IO.Directory]::CreateDirectory($temporaryDirectory) | Out-Null
 
@@ -21,9 +23,16 @@ try {
             foreach ($entry in $assemblies) {
                 $destination = Join-Path $temporaryDirectory ($entry.FullName.Replace('/', '-'))
                 [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destination)
-                $actual = [Reflection.AssemblyName]::GetAssemblyName($destination).Version
+                $name = [Reflection.AssemblyName]::GetAssemblyName($destination)
+                $actual = $name.Version
                 if ($actual -ne $AssemblyVersion) {
                     throw "$packagePath/$($entry.FullName) has AssemblyVersion $actual; expected $AssemblyVersion. Rebuild with release versioning before packing."
+                }
+                if ($packageId -eq 'LiteDB') {
+                    $token = -join ($name.GetPublicKeyToken() | ForEach-Object { $_.ToString('x2') })
+                    if ($token -ne $publicKeyToken) {
+                        throw "$packagePath/$($entry.FullName) has public key token '$token'; expected '$publicKeyToken'. Sign LiteDB with LiteDB/LiteDB.snk."
+                    }
                 }
                 Write-Output "[PACKAGE-VERSION] $packageId/$($entry.FullName): $actual"
             }

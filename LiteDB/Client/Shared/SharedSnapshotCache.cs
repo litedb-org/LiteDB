@@ -2,6 +2,7 @@
 using System;
 using System.Threading;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -32,10 +33,23 @@ namespace LiteDB.Client.Shared
         {
             try
             {
-                lock (Gate)
+                // Cached reads look at nothing but mapped memory. This tick bounds how long they can go on with the
+                // database that was at the path before its file was replaced; the next read then opens an engine.
+                var replaced = Volatile.Read(ref Snapshot);
+                if (replaced?.Engine.AdmittedFileReplaced != true) replaced = null;
+                using (UninterruptedLock.Enter(Gate))
                 {
                     var snapshot = Snapshot;
                     if (snapshot == null) return;
+                    if (ReferenceEquals(snapshot, replaced))
+                    {
+                        Snapshot = null;
+                        Idle?.Dispose();
+                        Idle = null;
+                        snapshot.Retired = true;
+                        if (snapshot.Readers == 0) snapshot.Close();
+                        return;
+                    }
                     var now = Environment.TickCount64;
                     var remaining = Math.Max(IdleLimit.TotalMilliseconds - (now - snapshot.LastUse),
                         Interlocked.Read(ref LingerDeadline) - now);
@@ -62,7 +76,7 @@ namespace LiteDB.Client.Shared
         }
         public void Dispose()
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 Idle?.Dispose();
                 Idle = null;

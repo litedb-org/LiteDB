@@ -18,7 +18,7 @@ namespace LiteDB.Tests.Engine
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) Skip = "Unix permission bits; Windows has no path lock file";
             else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
                 Skip = "Darwin's identity admission lock of a writable open needs .litedb-admission, so it is not created " +
-                    "in a directory this process cannot write (docs/migration-v6.md); only the Linux path fence falls back to its mutex";
+                    "in a directory this process cannot write (docs/migration-v6.md); only the Linux path fence works without its lock file";
         }
     }
 
@@ -156,7 +156,7 @@ namespace LiteDB.Tests.Engine
             var finished = ((IAsyncResult)create).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(30));
             if (!finished) using (new FileStream(this.LockFilename, FileMode.Open, FileAccess.Write)) { } // release the blocked open
 
-            finished.Should().BeTrue("a FIFO's open must not wait for a writer while the path mutex is held");
+            finished.Should().BeTrue("a FIFO's open must not wait for a writer while the path fence is held");
             create.Exception.Should().NotBeNull();
             create.Exception.InnerException.Should().BeOfType<IOException>()
                 .Which.Message.Should().Contain("The lock file must be a regular file");
@@ -245,8 +245,9 @@ namespace LiteDB.Tests.Engine
             create.Should().Throw<IOException>("qualified storage refuses a fence it cannot take")
                 .Which.Message.Should().Contain("must be a real directory");
 
+            // D-23: such storage opens only with the opt-in, and then without the fence's lock file.
             using (AdmissionTestHooks.UnsupportedVolume(DatabaseFileIdentity.CanonicalPath(this.Filename)))
-            using (var db = this.Open(ConnectionType.Direct))
+            using (var db = new LiteDatabase(new ConnectionString { Filename = this.Filename, Admission = AdmissionMode.UnsafeSharedStorage }))
             {
                 db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
                 db.Checkpoint();

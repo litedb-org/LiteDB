@@ -33,6 +33,15 @@ namespace LiteDB.Engine
             // IN can also reach this path with user-supplied MinValue/MaxValue.
             if (_value.IsMinValue || _value.IsMaxValue) yield break;
 
+            if (indexer.StepOverDocument)
+            {
+                var range = new IndexRange(this.Name, _value, _value, true, true, this.Order);
+
+                foreach (var equal in range.Execute(indexer, index)) yield return equal;
+
+                yield break;
+            }
+
             var node = indexer.Find(index, _value, false, Query.Ascending);
 
             if (node == null) yield break;

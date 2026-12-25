@@ -165,6 +165,17 @@ namespace LiteDB.Engine
             return journal;
         }
 
+        /// <summary>
+        /// The second page of the journal a drain appended to the legacy log at <paramref name="position"/>.
+        /// 5.x never writes page 0 with type 0, and an unconfirmed page is not redo, so its magic and
+        /// position identify it even when the write of the journal was torn. The first page is an
+        /// unconfirmed copy of the header, an ordinary page to legacy recovery.
+        /// </summary>
+        internal static bool IsDrainDescriptor(BufferSlice page, long position) =>
+            page.ReadInt64(P_MAGIC) == Magic && page.ReadInt64(P_POSITION) == position - PAGE_SIZE &&
+            page.ReadUInt32(BasePage.P_PAGE_ID) == 0 && page.ReadByte(BasePage.P_PAGE_TYPE) == 0 &&
+            !page.ReadBool(BasePage.P_IS_CONFIRMED);
+
         private static HeaderJournal ReadPrepared(Stream stream)
         {
             // The conversion's final legacy confirmation can itself tear. The

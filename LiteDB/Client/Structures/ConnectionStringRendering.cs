@@ -58,9 +58,9 @@ namespace LiteDB
                     .Append(';');
             }
 
-            if (connection.LegacyIndexScan)
+            if (connection.LegacyIndexScanOverride is bool legacyIndexScan)
             {
-                bld.Append("legacy index scan=true;");
+                bld.Append(legacyIndexScan ? "legacy index scan=true;" : "legacy index scan=false;");
             }
 
             if (connection.Collation != null)
@@ -113,6 +113,7 @@ namespace LiteDB
             }
 
             if (connection.CheckpointSyncsExperimental) bld.Append("Checkpoint Syncs Experimental=true;");
+            if (connection.Admission == AdmissionMode.UnsafeSharedStorage) bld.Append("Admission=unsafe-shared-storage;");
 
             if (connection.SharedLinger != LiteDB.Client.Shared.SharedProtocolDefaults.LingerMilliseconds) bld.Append("Shared Linger=").Append(connection.SharedLinger.ToString(CultureInfo.InvariantCulture)).Append(';');
             if (connection.SharedOneFileOverride.HasValue) bld.Append("Shared One File=").Append(connection.SharedOneFile ? "true;" : "false;");
@@ -131,7 +132,8 @@ namespace LiteDB
             {
                 bld.Append("Cache Size=")
                     .AppendFormat(CultureInfo.InvariantCulture, "{0:D}", connection.CacheSize)
-                    .Append(';');
+                    // Without a unit, a value below 1 MB is parsed as a v4 page count and ignored.
+                    .Append(connection.CacheSize < 1024L * 1024 ? "B;" : ";");
             }
 
             if (explicitTransactionPages)

@@ -35,6 +35,7 @@ namespace LiteDB.Engine
         private Action<long, BufferSlice> _read;
 
         private int _disposed;
+        private volatile bool _abandoned;
         private readonly DataChecksumPolicy _checksums;
 
         public DiskReader(EngineState state, MemoryCache cache, StreamPool dataPool, StreamPool logPool, DataChecksumPolicy checksums = null)
@@ -48,7 +49,7 @@ namespace LiteDB.Engine
 
         public PageBuffer ReadPage(long position, bool writable, FileOrigin origin)
         {
-            if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(DiskReader));
+            if (_abandoned || Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(DiskReader));
             ENSURE(position % PAGE_SIZE == 0, "invalid page position");
 
             // rent the stream even if the page is in cache
@@ -66,6 +67,15 @@ namespace LiteDB.Engine
             var page = writable ?
                 _cache.GetWritablePage(position, origin, factory) :
                 _cache.GetReadablePage(position, origin, factory);
+
+            // The closing checkpoint may have overwritten this page of the data file with a newer version
+            // before it was read. It starts after Abandon, so a page read before that is always the right one.
+            if (_abandoned && origin == FileOrigin.Data)
+            {
+                if (writable) _cache.DiscardPage(page);
+                else page.Release();
+                throw new ObjectDisposedException(nameof(DiskReader));
+            }
 
 #if DEBUG || TESTING
             try
@@ -132,6 +142,11 @@ namespace LiteDB.Engine
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (_abandoned)
+            {
+                this.CloseStreams();
+                return;
+            }
             try
             {
                 var stream = Volatile.Read(ref _dataStream);
@@ -141,6 +156,31 @@ namespace LiteDB.Engine
             {
                 var stream = Volatile.Read(ref _logStream);
                 if (stream != null) _logPool.Return(stream);
+            }
+        }
+
+        /// <summary>
+        /// The engine closes while a call may still be reading here: release the files at once. The
+        /// streams never go back to their pools, where the closing checkpoint could rent one that this
+        /// call is still moving. A stream the call opens meanwhile is closed by <see cref="Dispose"/>.
+        /// </summary>
+        internal void Abandon()
+        {
+            _abandoned = true;
+            this.CloseStreams();
+        }
+
+        private void CloseStreams()
+        {
+            try
+            {
+                var stream = Volatile.Read(ref _dataStream);
+                if (stream != null) _dataPool.Close(stream);
+            }
+            finally
+            {
+                var stream = Volatile.Read(ref _logStream);
+                if (stream != null) _logPool.Close(stream);
             }
         }
     }

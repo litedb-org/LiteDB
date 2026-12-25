@@ -19,7 +19,7 @@ namespace LiteDB.Client.Shared
     /// takes the OS mutex directly on that thread instead: nothing but that thread can
     /// end it, so it needs no holder and saves two thread handoffs per operation.
     /// </summary>
-    internal sealed class SharedMutexOwner
+    internal sealed partial class SharedMutexOwner
     {
         private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(20);
         // A holder that owns nothing exits after this long, so an undisposed
@@ -33,6 +33,7 @@ namespace LiteDB.Client.Shared
         private readonly SharedMutexScope _scope;
         private readonly SharedMutexTurnstile _turnstile;
         private readonly Action _ownerExited;
+        private readonly Func<bool> _giveUp;
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
         private readonly object _send = new object();
         private readonly object _sync = new object();
@@ -51,6 +52,8 @@ namespace LiteDB.Client.Shared
         private bool _acquired;
         private bool _abandoned;
         private Exception _error;
+        // The caller of the running acquisition gave up: the holder ends its wait for the OS mutex.
+        private volatile bool _withdrawn;
         private bool _held;
         private Thread _owner;
         private int _recursion;
@@ -62,19 +65,20 @@ namespace LiteDB.Client.Shared
             _scope = new SharedMutexScope(mutex, turnstile, cancelled);
             _turnstile = turnstile;
             _ownerExited = ownerExited;
+            _giveUp = () => _withdrawn || cancelled?.Invoke() == true;
         }
 
         public bool OwnsDirectly
         {
-            get { lock (_sync) return _owner != null && ReferenceEquals(_scope.Owner, Thread.CurrentThread); }
+            get { using (UninterruptedLock.Enter(_sync)) return _owner != null && ReferenceEquals(_scope.Owner, Thread.CurrentThread); }
         }
 
         private bool TakeDirect(bool block, out bool abandoned)
         {
             try
             {
-                if (!_scope.Take(block, out abandoned)) { _gate.Release(); return false; }
-                lock (_sync)
+                if (!_scope.Take(block, out abandoned)) { UninterruptedLock.Release(_gate); return false; }
+                using (UninterruptedLock.Enter(_sync))
                 {
                     _owner = Thread.CurrentThread;
                     _scope.Owner = _owner;
@@ -82,7 +86,7 @@ namespace LiteDB.Client.Shared
                 }
                 return true;
             }
-            catch { _gate.Release(); throw; }
+            catch { UninterruptedLock.Release(_gate); throw; }
         }
 
         public Mutex Mutex => _mutex;
@@ -90,37 +94,35 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
         /// <summary>Runs on the holder before it performs a release posted by <see cref="Exit"/>.</summary>
         internal Action BeforePostedRelease { get; set; }
-
         /// <summary>Runs on a caller after it published a command, before it signals the holder.</summary>
         internal Action BeforeNotify { get; set; }
-
         /// <summary>Holder wake-ups by a signal that carried no command.</summary>
         internal int EmptySignaledWakes;
-
         /// <summary>Runs on the holder after it found the owner thread exited, before it cleans up.</summary>
         internal Action BeforeOwnerExitedCleanup { get; set; }
-#endif
-
-#if DEBUG || TESTING
+        /// <summary>Runs on a caller after it found the owner thread exited, before it sends the cleanup.</summary>
+        internal Action BeforeExitedOwnerSend { get; set; }
+        /// <summary>Runs on the holder after it woke, before it reads the pending command.</summary>
+        internal Action BeforeTakeCommand { get; set; }
         /// <summary>Test hook: whether a holder thread was started and has not exited.</summary>
         internal bool HasHolderThread
         {
-            get { lock (_sync) return _holder != null; }
+            get { using (UninterruptedLock.Enter(_sync)) return _holder != null; }
         }
 #endif
 
         /// <summary>Changes whenever ownership ends, so a stale release is ignored.</summary>
-        public int Generation { get { lock (_sync) return _generation; } }
+        public int Generation { get { using (UninterruptedLock.Enter(_sync)) return _generation; } }
 
         public bool IsOwnedByCurrentThread
         {
-            get { lock (_sync) return ReferenceEquals(_owner, Thread.CurrentThread); }
+            get { using (UninterruptedLock.Enter(_sync)) return ReferenceEquals(_owner, Thread.CurrentThread); }
         }
 
         /// <summary>Whether any thread of the connection owns the mutex now.</summary>
         public bool IsHeld
         {
-            get { lock (_sync) return _owner != null; }
+            get { using (UninterruptedLock.Enter(_sync)) return _owner != null; }
         }
 
         /// <summary>
@@ -170,7 +172,7 @@ namespace LiteDB.Client.Shared
         public void Exit(int generation = -1)
         {
             Thread direct;
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 direct = _scope.Owner;
                 // Dispose can end an acquisition before its caller is admitted. Its
@@ -205,7 +207,7 @@ namespace LiteDB.Client.Shared
             if (direct != null)
             {
                 try { _scope.Release(); }
-                finally { _gate.Release(); }
+                finally { UninterruptedLock.Release(_gate); }
                 return;
             }
             // The caller need not wait: the holder releases the OS mutex and only then
@@ -219,7 +221,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         public void ReleaseAll()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 if (_owner == null) return;
 #if DEBUG || TESTING
@@ -234,7 +236,7 @@ namespace LiteDB.Client.Shared
             }
             try { this.Send(Command.Release); }
             catch (Exception) { /* Disposal must not fail; process exit releases the mutex. */ }
-            finally { _gate.Release(); }
+            finally { UninterruptedLock.Release(_gate); }
         }
 
         /// <summary>
@@ -242,11 +244,11 @@ namespace LiteDB.Client.Shared
         /// connection holds neither the gate nor the OS mutex on its own account.
         /// The holder completes it without waiting for anything else.
         /// </summary>
-        public void WaitForRelease() => _released.Wait();
+        public void WaitForRelease() => UninterruptedLock.Wait(_released);
 
         private bool TryRecurse()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 if (!ReferenceEquals(_owner, Thread.CurrentThread)) return false;
                 _recursion++;
@@ -260,9 +262,9 @@ namespace LiteDB.Client.Shared
             abandoned = false;
             try
             {
-                if (!this.Send(command)) { _gate.Release(); return false; }
+                if (!this.Send(command)) { UninterruptedLock.Release(_gate); return false; }
                 abandoned = _abandoned;
-                lock (_sync)
+                using (UninterruptedLock.Enter(_sync))
                 {
                     _owner = Thread.CurrentThread;
                     _recursion = 1;
@@ -271,7 +273,7 @@ namespace LiteDB.Client.Shared
             }
             catch
             {
-                _gate.Release();
+                UninterruptedLock.Release(_gate);
                 throw;
             }
         }
@@ -284,7 +286,7 @@ namespace LiteDB.Client.Shared
         {
             Thread owner;
             var direct = false;
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 owner = _owner ?? _scope.Owner;
                 if (owner == null || owner.IsAlive) return false;
@@ -303,9 +305,12 @@ namespace LiteDB.Client.Shared
             {
                 try { _ownerExited(); }
                 catch (Exception) { /* The next open recovers. */ }
-                _gate.Release();
+                UninterruptedLock.Release(_gate);
                 return true;
             }
+#if DEBUG || TESTING
+            this.BeforeExitedOwnerSend?.Invoke();
+#endif
             this.Send(Command.ReleaseExitedOwner);
             return true;
         }
@@ -313,9 +318,9 @@ namespace LiteDB.Client.Shared
         /// <summary>Queue a command whose completion opens the gate; nobody waits for it.</summary>
         private void Post(Command command)
         {
-            lock (_send)
+            using (UninterruptedLock.Enter(_send))
             {
-                lock (_sync)
+                using (UninterruptedLock.Enter(_sync))
                 {
                     this.EnsureHolder();
                     _command = command;
@@ -324,7 +329,7 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
                     this.BeforeNotify?.Invoke();
 #endif
-                    _posted.Set();
+                    UninterruptedLock.Set(_posted);
                 }
             }
         }
@@ -338,163 +343,76 @@ namespace LiteDB.Client.Shared
 
         /// <summary>
         /// Run a command on the holder thread and wait for it. Only the gate's holder,
-        /// or a caller that finds the gate's owner exited, sends; a posted release
-        /// opens the gate only after it completed, so one command is pending at most.
+        /// or a caller while the gate's owner is exited, sends; a posted release opens
+        /// the gate only after it completed, so one command is pending at most.
         /// </summary>
         private bool Send(Command command)
         {
-            lock (_send)
+            using (UninterruptedLock.Enter(_send))
             {
-                lock (_sync)
+                if (!this.Publish(command)) return false;
+                if (command == Command.Acquire || command == Command.TryAcquire)
                 {
-                    this.EnsureHolder();
-                    _command = command;
-                    _commandTimeout = Engine.TransactionWaitBudget.Remaining(TimeSpan.FromDays(20));
-                    _done.Reset();
-#if DEBUG || TESTING
-                    this.BeforeNotify?.Invoke();
-#endif
-                    _posted.Set();
+                    try { Engine.TransactionWaitBudget.Block(() => _done.Wait()); }
+                    catch
+                    {
+                        this.Withdraw();
+                        throw;
+                    }
                 }
-                Engine.TransactionWaitBudget.Block(() => _done.Wait());
-                lock (_sync)
-                {
-                    var error = _error;
-                    _error = null;
-                    if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
-                    return _acquired;
-                }
+                else UninterruptedLock.Wait(_done);
+                return this.TakeAnswer();
             }
         }
 
-        private void Run()
+        /// <summary>False when the command is not needed any more: then there is no answer to wait for.</summary>
+        private bool Publish(Command command)
         {
-            var idleSince = DateTime.UtcNow;
-            while (true)
+            using (UninterruptedLock.Enter(_sync))
             {
-                var signaled = _posted.Wait(Poll);
-                Command command;
-                var ownerExited = false;
-                lock (_sync)
-                {
-                    command = _command;
-                    // Publication and signal happen under this lock, so a signal without a
-                    // command is stale. Reset it either way, or the next wait would return
-                    // immediately and the holder would spin.
-                    _posted.Reset();
+                // The exited ownership may have ended since the caller saw it, and the slot may hold a
+                // later owner's posted release. While the exited owner is still set, the slot is empty.
+                if (command == Command.ReleaseExitedOwner && (_owner == null || _owner.IsAlive)) return false;
+                this.EnsureHolder();
+                _command = command;
+                _commandTimeout = Engine.TransactionWaitBudget.Remaining(TimeSpan.FromDays(20));
+                _done.Reset();
 #if DEBUG || TESTING
-                    if (signaled && command == Command.None) Interlocked.Increment(ref EmptySignaledWakes);
+                this.BeforeNotify?.Invoke();
 #endif
-                    if (command == Command.None && _held && _owner != null && !_owner.IsAlive) ownerExited = true;
-                    else if (command == Command.None && !_held && DateTime.UtcNow - idleSince > HolderIdle)
-                    {
-                        _holder = null;
-                        return;
-                    }
-                }
-
-                if (command == Command.None)
-                {
-                    // Nobody waits for this; a caller's command is taken next round.
-                    if (ownerExited)
-                    {
-                        try { this.ReleaseExitedOwner(); }
-                        catch (Exception) { /* Retried by the next caller or poll. */ }
-                    }
-                    continue;
-                }
-
-                var acquired = false;
-                var abandoned = false;
-                var posted = false;
-                Exception error = null;
-                try
-                {
-                    switch (command)
-                    {
-                        case Command.Acquire: acquired = this.WaitMutex(block: true, out abandoned); break;
-                        case Command.TryAcquire: acquired = this.WaitMutex(block: false, out abandoned); break;
-                        case Command.Release: this.ReleaseMutex(); break;
-                        case Command.ReleaseAndOpenGate:
-#if DEBUG || TESTING
-                            this.BeforePostedRelease?.Invoke();
-#endif
-                            this.ReleaseMutex();
-                            break;
-                        case Command.ReleaseExitedOwner: this.ReleaseExitedOwner(); break;
-                    }
-                }
-                catch (Exception ex) { error = ex; }
-
-                lock (_sync)
-                {
-                    if (command == Command.Acquire || command == Command.TryAcquire) _held = acquired;
-                    idleSince = DateTime.UtcNow;
-                    _acquired = acquired;
-                    _abandoned = abandoned;
-                    _command = Command.None;
-                    if (command == Command.ReleaseAndOpenGate) posted = true;
-                    else _error = error;
-                }
-                if (posted)
-                {
-                    lock (_sync) { _gate.Release(); _released.Set(); }
-                }
-                else _done.Set();
-            }
-        }
-
-        private bool WaitMutex(bool block, out bool abandoned)
-        {
-            abandoned = false;
-            try
-            {
-                // Queued at the turnstile within the sampled budget; slices only notice a Dispose or a cancelled begin.
-                if (!block) return _turnstile.TryWait(_mutex);
-                _turnstile.WaitCancellable(_mutex, _commandTimeout, CancellationToken.None, _scope.Cancelled);
-                return true;
-            }
-            catch (AbandonedMutexException)
-            {
-                abandoned = true;
+                UninterruptedLock.Set(_posted);
                 return true;
             }
         }
 
-        private void ReleaseMutex()
+        private bool TakeAnswer()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
-                if (!_held) return;
-                _held = false;
+                var error = _error;
+                _error = null;
+                if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
+                return _acquired;
             }
-            SharedOwnershipEvents.Release(_mutex);
-            _turnstile.Release(_mutex);
         }
 
-        /// <summary>On the holder: the owner thread exited while owning the mutex.</summary>
-        private void ReleaseExitedOwner()
+        /// <summary>
+        /// The caller of an acquisition was interrupted, or its begin cancelled, but the holder still waits for
+        /// the OS mutex and would take it for nobody (#3218). End that wait, and give back a mutex it took
+        /// meanwhile, before the gate opens for the next caller.
+        /// </summary>
+        private void Withdraw()
         {
-            lock (_sync)
-            {
-                if (!_held || _owner == null || _owner.IsAlive) return;
-                // Claim the ending ownership before cleanup. A release of it on another
-                // thread (a reader disposed with its generation) then finds it ended; else
-                // both would release the mutex and reopen the gate, and the second gate
-                // release throws on this thread. The mutex and the gate stay held until
-                // the cleanup below finishes, so nobody enters meanwhile.
-                _released.Reset();
-                _owner = null;
-                _recursion = 0;
-                _generation++;
-            }
-#if DEBUG || TESTING
-            this.BeforeOwnerExitedCleanup?.Invoke();
-#endif
-            try { _ownerExited(); }
-            catch (Exception) { /* The next open recovers; the mutex must still be released. */ }
-            this.ReleaseMutex();
-            lock (_sync) { _gate.Release(); _released.Set(); }
+            _withdrawn = true;
+            UninterruptedLock.Wait(_done);
+            _withdrawn = false;
+            bool taken;
+            try { taken = this.TakeAnswer(); }
+            catch (Exception) { return; /* The wait ended without the mutex. */ }
+            if (!taken) return;
+            this.Publish(Command.Release);
+            UninterruptedLock.Wait(_done);
+            this.TakeAnswer();
         }
     }
 }

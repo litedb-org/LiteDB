@@ -28,7 +28,7 @@ namespace LiteDB.Engine
                 ((collection.StartsWith("$") && collection != "$cols" && collection != "$indexes") || query.Into?.StartsWith("$") == true))
                 throw new TransactionCapabilityException("Handle queries cannot access external input/output.");
 
-            IEnumerable<BsonDocument> source = null;
+            Func<TransactionService, IEnumerable<BsonDocument>> source = null;
 
             // test if is an system collection
             if (collection.StartsWith("$"))
@@ -38,7 +38,7 @@ namespace LiteDB.Engine
                 // get registered system collection to get data source
                 var sys = this.GetSystemCollection(name);
 
-                source = sys.Input(options);
+                source = transaction => sys.Input(options, transaction);
                 collection = sys.Name;
             }
 

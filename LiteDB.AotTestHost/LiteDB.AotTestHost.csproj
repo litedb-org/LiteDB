@@ -29,6 +29,8 @@
     <IlcGenerateStackTraceData>true</IlcGenerateStackTraceData>
     <!-- Native AOT turns EventSource off by default; tests listen to LiteDB's diagnostics events. -->
     <EventSourceSupport>true</EventSourceSupport>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>../LiteDB/LiteDB.snk</AssemblyOriginatorKeyFile>
   </PropertyGroup>
 
   <ItemGroup>
@@ -41,7 +43,10 @@
     <EmbeddedResource Include="..\LiteDB.Tests\Resources\zip.json" LogicalName="LiteDB.Tests.Resources.zip.json" />
     <EmbeddedResource Include="..\LiteDB.Tests\Resources\IndexMigration_5_0_21.zip" LogicalName="LiteDB.Tests.Resources.IndexMigration_5_0_21.zip" />
     <EmbeddedResource Include="..\LiteDB.Tests\Resources\LegacyWal_5_0_21.zip" LogicalName="LiteDB.Tests.Resources.LegacyWal_5_0_21.zip" />
+    <EmbeddedResource Include="..\LiteDB.Tests\Resources\LegacyWalLarge_5_0_21.zip" LogicalName="LiteDB.Tests.Resources.LegacyWalLarge_5_0_21.zip" />
     <EmbeddedResource Include="..\LiteDB.Tests\Resources\IndexMigrationLegacyKeys_5_0_21.zip" LogicalName="LiteDB.Tests.Resources.IndexMigrationLegacyKeys_5_0_21.zip" />
+    <EmbeddedResource Include="..\LiteDB.Tests\Resources\MapperScenarios_5_0_21.zip" LogicalName="LiteDB.Tests.Resources.MapperScenarios_5_0_21.zip" />
+    <EmbeddedResource Include="..\LiteDB.Tests\Resources\FileStorage_5_0_21.zip" LogicalName="LiteDB.Tests.Resources.FileStorage_5_0_21.zip" />
     <None Include="..\LiteDB.Tests\Resources\**\*" Exclude="..\LiteDB.Tests\Resources\person.json;..\LiteDB.Tests\Resources\zip.json" Link="Resources\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
@@ -56,7 +61,7 @@
 
   <ItemGroup>
     <PackageReference Include="FluentAssertions" Version="6.12.2" />
-    <PackageReference Include="MathNet.Numerics" Version="5.0.0" />
+    <PackageReference Include="MathNet.Numerics.Signed" Version="5.0.0" />
     <PackageReference Include="System.Text.Json" Version="9.0.9" />
     <PackageReference Include="xunit.abstractions" Version="2.0.3" />
     <PackageReference Include="xunit.assert" Version="2.9.2" />

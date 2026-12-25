@@ -11,7 +11,11 @@ namespace LiteDB.Engine
     {
         private IEnumerable<BsonDocument> SysDatabase()
         {
-            var version = typeof(LiteEngine).GetTypeInfo().Assembly.GetName().Version;
+            // The assembly version names only the major version (GitVersion.yml); the file version is the full one.
+            var assembly = typeof(LiteEngine).GetTypeInfo().Assembly;
+            var version = Version.TryParse(assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version, out var fileVersion)
+                ? fileVersion
+                : assembly.GetName().Version;
 
             var transactions = _monitor.Transactions.Select(x => new BsonDocument
             {

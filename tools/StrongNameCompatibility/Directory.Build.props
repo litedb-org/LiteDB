@@ -1,0 +1,14 @@
+<Project>
+  <!-- Built by scripts/test-strong-name-compatibility.py against packages, as an application would use them. -->
+  <PropertyGroup>
+    <TargetFramework>net481</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)../../LiteDB/LiteDB.snk</AssemblyOriginatorKeyFile>
+    <!-- CS8002: a signed assembly references one without a strong name. -->
+    <WarningsAsErrors>CS8002</WarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

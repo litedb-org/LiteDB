@@ -13,7 +13,10 @@ namespace LiteDB.AotSmokeTests
     {
         private static void Main(string[] args)
         {
-            var databasePath = Path.Combine(Path.GetTempPath(), $"litedb-aot-{Guid.NewGuid():N}.db");
+            // An own directory: the engine creates more files beside the database.
+            var directory = Directory.CreateDirectory(
+                Path.Combine(Path.GetTempPath(), $"litedb-aot-{Guid.NewGuid():N}")).FullName;
+            var databasePath = Path.Combine(directory, "smoke.db");
 
             Console.WriteLine("LiteDB Native AOT smoke test");
             Console.WriteLine("This executable validates core document operations, stream-backed storage, and source-generated typed mappings.");
@@ -38,7 +41,7 @@ namespace LiteDB.AotSmokeTests
             }
             finally
             {
-                File.Delete(databasePath);
+                Directory.Delete(directory, recursive: true);
             }
         }
 

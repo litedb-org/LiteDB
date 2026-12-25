@@ -8,6 +8,8 @@
     <OutputPath Condition="'$(TestingEnabled)' == 'true'">bin/$(Configuration)/testing/</OutputPath>
     <IntermediateOutputPath Condition="'$(TestingEnabled)' == 'true'">obj/$(Configuration)/testing/</IntermediateOutputPath>
     <DefineConstants Condition="'$(TestingEnabled)' == 'true'">$(DefineConstants);TESTING</DefineConstants>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>../LiteDB/LiteDB.snk</AssemblyOriginatorKeyFile>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\LiteDB\LiteDB.csproj" />
@@ -17,6 +19,7 @@
     <Compile Include="../LiteDB.Tests/Utils/ChildProcessTermination.cs" Link="ChildProcessTermination.cs" />
     <Compile Include="../LiteDB.Tests/Utils/WindowsFileRelease.cs" Link="WindowsFileRelease.cs" />
     <Compile Include="../LiteDB.Tests/Utils/DatabaseEngine.cs" Link="DatabaseEngine.cs" />
+    <Compile Include="../LiteDB.Tests/Utils/DirectHandoff.cs" Link="DirectHandoff.cs" Condition="'$(TestingEnabled)' == 'true'" />
   </ItemGroup>
 </Project>
 

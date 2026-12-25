@@ -3,11 +3,86 @@
 See the consolidated [5.x to v6 migration guide](migration-v6.md) for defaults,
 offline Shared rollout, transaction handles, breaking changes and troubleshooting.
 
+## Network and virtual storage is refused by default (v6 migration note)
+
+**Breaking change against 5.0.21** (D-23, owner decision 2026-12-21). Native
+admission, the OS lock that keeps a second writer out, now runs on every local
+file system, including exFAT, FAT, ZFS and f2fs. Storage whose locks cannot keep
+a second writer out is refused by default, for Direct, Shared and the
+coordinated engine:
+
+- network storage: NFS, SMB/CIFS, Windows UNC paths and mapped network drives,
+  macOS network volumes (smbfs, nfs, afpfs, webdav);
+- virtual storage: FUSE (sshfs, bindfs, rclone, Docker Desktop file sharing;
+  `fuseblk` on a local block device, such as `ntfs-3g`, is local), 9p (WSL2
+  `/mnt/c`, QEMU), virtiofs, WSL1 drvfs, VM shared folders;
+- storage of unknown locality (a Linux file system that is neither a known local
+  type nor backed by a local block device).
+
+The refusal names the storage class, the file system, the reason and the
+opt-in. `Admission=unsafe-shared-storage` in the connection string
+(`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`) opens such
+storage as 5.0.21 did, without cross-process locking. Direct connections of one
+process that use the same path still share one engine, but other processes,
+hosts and VMs that open the same file are not kept out. Hosted setups this
+affects (Azure App Service `/home`, AWS EFS, Azure Files and GCP Filestore
+volumes, rootless Podman on `fuse-overlayfs`, WSL2 `/mnt/c`,
+Docker Desktop bind mounts) are listed in the
+[migration guide](migration-v6.md#network-and-virtual-storage). Under the opt-in:
+
+- a warning is written once per process and file, with the path, the storage
+  class, the file system and the reason: with `Trace.TraceWarning` (any trace
+  listener; also under Native AOT) and as event 1 (`OpenedWithoutAdmission`,
+  Warning) of the new `LiteDB.Admission` event source (Native AOT needs
+  `<EventSourceSupport>true</EventSourceSupport>` for it);
+- `$database.nativeAdmission` is `off`, and `nativeAdmissionOff` starts with
+  `unsafe-shared-storage:`;
+- Shared one-file and the experimental checkpoint modes 2 and 1 stay refused;
+- on local storage the setting changes nothing, so facades with and without it
+  share one Direct host.
+
+The lock check at admission also got stricter: a writer now also tries a
+non-blocking conflicting lock through a second file description, which must be
+refused. GETLK alone was fooled by lock-forwarding FUSE mounts. 32-bit ARM Linux
+(armv7, glibc 2.28 or later and musl) now gets native admission. Platforms
+without native lock support (x86 Linux, FreeBSD and other Unixes, glibc before
+2.28 on 32-bit ARM) are not refused; they report reason `platform` the same way. There, symlinks are
+resolved before the mount table is read, network and virtual mounts found there
+are refused unless opted in, and storage that cannot be classified refuses
+checkpoint modes 2 and 1. On Windows a local drive letter is not enough: the
+file system must be NTFS, ReFS, FAT, FAT32 or exFAT (Cluster Shared Volumes are
+network storage, WinFsp FUSE drives virtual, others unknown). See
+[storage support](storage-support.md). Cross-host admission for network storage
+is planned in [#3186](https://github.com/litedb-org/LiteDB/issues/3186).
+
+**macOS FAT and exFAT: one writer per folder** (D-33, owner decision 2026-12-22;
+breaking against 5.0.21 for these drives). macOS does not give files on FAT and
+exFAT volumes stable IDs: on macOS 15 an ID can even change while the file is
+open. Admission there therefore uses one lock file per directory
+(`.litedb-admission/dir.lock`). Two processes cannot both write databases in
+the same folder on such a drive. Read-only Direct processes still coexist, one
+process may write several databases of a folder, and a Shared database must be
+the only open database of its folder. The refusal names the reason:
+`Database admission refused: another process holds incompatible Direct/Shared access. macOS FAT/exFAT: one writer per folder; another process has a database in this directory open.`
+Moving an open database into another directory is unsupported on these drives.
+Linux and Windows FAT and exFAT keep per-file admission. See
+[storage support](storage-support.md#macos-fat-and-exfat-one-writer-per-folder).
+
 ## v6 synchronous transaction handles
 
 Use the [transaction handle migration guide](transaction-handles.md) for bound
 collections, sequential thread handoff, TIMEOUT and error 141, Shared writer
 reservations, disposal, and migration from BeginTrans.
+
+## Shared calls wait at most TIMEOUT (v6 migration note)
+
+A call on a Shared connection waits for the other connections to the file at most
+`TIMEOUT` (`LiteDatabase.Timeout`, 60 seconds by default). Then it throws `LiteException`
+120 (`LOCK_TIMEOUT`) and has changed nothing. 5.0.21 waited for the writer without a
+limit: a write behind another connection's long transaction or import succeeded once that
+ended. Code that relied on it needs a `Timeout` above its longest transaction, or has to
+catch 120 and repeat the call. A call made inside a call on another database (in its input
+sequence, for example) has the `TIMEOUT` of its own database.
 
 ## Same-thread transaction writes (Phase 5 migration note)
 
@@ -16,8 +91,15 @@ another facade for the same file on that transaction's thread now fails
 immediately with `LiteException.SAME_THREAD_TRANSACTION`. Finish the transaction
 on its owning thread before using the peer facade. Use the [synchronous transaction handle API](transaction-handles.md) for
 coordinated cross-thread completion.
-Reads keep their existing behavior, and legacy transactions remain thread-bound
-across `await` continuations.
+A read through the peer facade on that thread fails immediately too, with
+`InvalidOperationException` ("owns the writable transaction on this thread"), in
+Direct and in Shared mode. In Shared mode on .NET 8+ it still succeeds on a snapshot
+the peer already holds. In the `netstandard2.0` build (.NET Framework, .NET 6 and 7)
+a Shared read used to wait 60 seconds first, for a transaction that only the waiting
+thread could complete. 5.0.21 let such reads and writes through. Pass the
+`LiteDatabase` that began the transaction to the code that needs it.
+Legacy transactions remain thread-bound across `await` continuations: `Commit()` on
+another thread throws, where 5.0.21 returned `false` and had lost the work.
 
 ## Shared explicit transactions after a storage failure (v6 migration note)
 
@@ -63,7 +145,7 @@ retirement in place. Interrupted retirement is retryable; ephemeral
 entries may reappear after power loss and are revalidated on the next open.
 
 Facades in one process using ABI-2 must match Password, DurableCommits,
-CompactStorage, LegacyIndexScan, effective CacheSize, TransactionPageLimit,
+CompactStorage, effective CacheSize, TransactionPageLimit,
 InitialSize, IndexMigrationLimitSize, Upgrade, AutoRebuild, RejectInvalidLocalTime,
 LocalTimeZone, ReadTransform delegate identity, SharedMutexNameStrategy and the
 internal SharedReaderFiles delegate identity. An explicit Collation must match the
@@ -175,7 +257,7 @@ connection first runs one checkpoint (as 5.0.21 did on every close) and empties
 No writer tenure, main mutex or WRITE lock survives `Dispose`, and a commit by
 another process ends the idle state at the next 20 ms tick.
 
-**Non-durable connections (owner decision 2026-12-17).** With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file. Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring. The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (a writable one completes the file when it leaves; after a read-only one the next opener replays the WAL), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL). A writer with
+**Non-durable connections (owner decision 2026-12-17).** With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the `.db` file, also when `.db` and `-log` are copied together: a release between the two copies moves the commits from `-log` into `.db`, and the pair then misses them. Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring. The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (a writable one completes the file when it leaves; after a read-only one the next opener replays the WAL), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL). A writer with
 `DurableCommits=false` syncs and publishes its own commits when its tenure ends,
 then lingers next to that WAL while it is below 50 pages instead of running the
 idle checkpoint; the release completes the `.db` file. A killed process loses
@@ -198,12 +280,10 @@ unchanged: their `.db` file is complete when `Dispose` returns.
 - by a Direct or legacy-family open of the same file in the same process, which
   releases this process's idle participant first.
 
-The read-only legacy fallback does not ask: a default read-only open that falls
-back to legacy reads because it cannot create or open the one-file coordination
-files (no permission, or a read-only file system) is refused with an
-`IOException` while another process's participant lingers, that is for up to
-that process's interval (1 s by default). Retry after the interval, or set
-`shared linger=0` in the other process.
+A default read-only open that cannot create or open the one-file coordination
+files (no permission, or a read-only file system) need not ask: it reads under the
+database mutex, as 5.0.21 did, next to a lingering or active participant of another
+process.
 
 **Windows: `File.Delete` and other exclusive file operations.** A lingering
 process keeps the database files open. On Windows, `File.Delete`, `File.Move`,
@@ -212,7 +292,17 @@ another tool are refused (sharing violation) for up to the interval after the
 last `Dispose`, for at most 8 databases per process. Call
 `LiteDatabase.ReleaseIdle(filename)` (or `ReleaseAllIdle()`) after disposing
 every owner and before such an operation, or set `shared linger=0`. On Linux and
-macOS the operations succeed; the next open sees the new file.
+macOS the operations succeed, also `File.Copy` over the database and
+`File.Create`; the next open sees the new file.
+
+**A file moved while another process lingers (every platform).** A process that
+moves or renames a database after its own last `Dispose` opens it under the new
+name at once. When *another* process lingers on it, the new name does not lead to
+that process: the open is refused with an `IOException` until that process's
+interval ends. Call `LiteDatabase.ReleaseIdle` with the previous name, or
+`ReleaseAllIdle()`, in that process before the move, or set `shared linger=0`
+there. The message names this. On macOS FAT and exFAT volumes this applies to the
+same process as well.
 
 **Checking that `.db` alone is complete.** The contract belongs to the last
 writable connection to leave: when it was writable and no other process has the
@@ -225,14 +315,20 @@ example a read-only process left last, another writable process was attached, or
 event 1 `IdleCheckpointFailed` (Warning) and event 2 `IdleCheckpointSkipped`
 (Informational, with a reason). Callers that need a hard guarantee call
 `Checkpoint()` themselves, which throws normally. Copying `.db` and `-log`
-together needs no check.
+together needs no check with durable commits (the default). With
+`durable commits=false` call `ReleaseIdle(file)` first, also for that copy: the
+release at the end of the interval can fall between the two copies.
 
 **Mixed runtimes.** The coordination that lets a process ask a lingering one to
 leave exists only in .NET 8 and later builds. A .NET Framework or netstandard2.0
 process that opens the file exclusively (Direct mode) next to a lingering .NET 8+
 process is refused until the interval ends, in every release. In mixed-runtime
-deployments set `shared linger=0` on the .NET 8+ side, or call `ReleaseIdle` there
-before the other process opens the file.
+deployments of that kind set `shared linger=0` on the .NET 8+ side, or call `ReleaseIdle`
+there before the other process opens the file. When both kinds of process open the file
+with `connection=shared`, set `Shared One File=false` in the .NET 8+ processes instead:
+.NET Framework, netstandard2.0 and 32-bit processes use the older coordination files, the
+two families refuse each other ("Incompatible Shared coordination ABI family"), and
+`shared linger=0` does not change that.
 
 **Reserved key.** The connection-string key `shared linger checkpoint` is
 reserved for a possible later opt-out from the idle checkpoint (lingering with
@@ -249,7 +345,7 @@ See [Shared one-file linger](shared-one-file-linger.md) for the full behaviour.
   name) and SQL `CREATE UNIQUE INDEX` now throw `LiteException` code 135
   (`INDEX_ALREADY_EXIST`, "already exist and is not unique") when an index of that
   name and expression exists but is not unique; they used to return `false` and
-  leave the weaker index in place. The auto-named overloads already threw. The check
+  leave the weaker index in place. This includes the auto-named overloads (`EnsureIndex(x => x.Name, unique: true)`). The check
   runs on the writer's view, so a pending or newer non-unique index is also refused.
   A unique index still satisfies a non-unique request, and a scalar ensure on a
   vector index of the same name throws code 135 too. Drop the index first to
@@ -369,9 +465,10 @@ See `compact-document-storage.md`.
 
 New files use v11. Writable opens automatically migrate v8/v9/v10 indexes for corrected
 nested collation, unsigned ObjectId, canonical document and exact numeric ordering.
-Read-only files needing migration must first be opened writable, or opened with
-`legacy index scan=true`, which leaves them unchanged and answers queries with
-full scans instead of their unmigrated indexes. Unique-key
+A read-only open leaves such a file unchanged and answers queries with full scans
+instead of its unmigrated indexes, so a 5.0.21 file opens read-only without a
+setting, as it did in 5.0.21. Open the file writable once to get indexed lookups.
+`legacy index scan=false` makes a read-only open refuse the file instead. Unique-key
 collisions abort before changing data or WAL. Computed/multikey keys regenerate
 from documents; scalar member-path indexes reuse their pages after keys that
 released updates left stale (for example `19.99` for a stored `19.99m`, including
@@ -392,6 +489,17 @@ registry keeps refusing until it can be read, and the file converts once the rea
 Before, the conversion checkpointed only what the readers allowed and then emptied the WAL
 anyway, losing the transactions 5.0.21 had committed there.
 
+The same holds for an open query result or snapshot in the process that converts. Before,
+the default Shared mode checked only that no other process was attached and emptied the WAL
+under a reader of its own process, which then failed. The writable call now waits up to about
+one second for the open results of its process to end, so short reads on other threads do not
+refuse it. It waits in short turns that hold back new reads. Between them it holds nothing, so
+that a loop over one result which reads again inside can go on and end. It gets `LOCK_TIMEOUT`
+if a result stays open, and succeeds after that result is disposed. Several threads that run
+such loops without any pause can still keep it out: one of their results is always open. Two-file Shared waits in the same way, also for the
+results of other processes. Next to another process that has the file open in one-file Shared
+it still refuses at once.
+
 A stopped 5.x database whose WAL is not empty also converts on the first writable default
 (one-file) Shared open: that open proves it is the only participant (bootstrap mutex and
 exclusive DMS) before it drains the WAL. Earlier v6 builds refused it with `LOCK_TIMEOUT`
@@ -402,12 +510,18 @@ that is not a page of its type (an unknown type, or page 0 that is not the heade
 names a page beyond both files and every page a committed header counts, and a committed
 header of another database (another creation time), fail the open with `INVALID_DATABASE`,
 changing neither file (5.0.21 wrote it over the header, that far into the data file, or
-replayed the other database into it). Committed pages that concurrent 5.x writers allocated
+replayed the other database into it). Keep both files then: the log can hold commits that the
+data file does not have. Committed pages that concurrent 5.x writers allocated
 above the data file's last page stay valid, and a torn tail after the last commit is ignored
 as before. The creation time identifies the database that was created, not each copy of it: a
 log left beside a fresh copy of the same seed file still passes, as in 5.0.21 (#3043 tracks
 the ambiguous ownership cases). A 5.x data file found beside its conversion's WAL (whose
 converted header never reached the device) fails to open instead of being replayed.
+
+The first writable open can be stopped while it copies the 5.x WAL into the data file (a killed
+process, a power cut). 5.0.21 can still open that database, commit to it and end without closing.
+v6 recognises what its own stopped open appended to that WAL, between the commits of both 5.0.21
+sessions, and replays every commit. The v6 prereleases refused this WAL as damaged.
 
 ## Breaking change: exact numeric comparison
 
@@ -429,6 +543,13 @@ col.Find(BsonExpression.Create("$.price = @0", 19.99m)); // decimal parameter
 col.Find(Query.EQ("price", 19.99m));
 col.Find("$.price = DECIMAL(19.99)");                    // rounds the literal to decimal
 ```
+
+The same applies to a `double` passed as a parameter (`"$.price = @0", 19.99`), to
+`Query.EQ("price", 19.99)`, and to LINQ that casts between the types:
+`(double)x.Price == d` and `x.Price == (decimal)d` with `double d = 19.99` match no
+stored `19.99m`, because the cast is not applied in the query. Use a `decimal`
+variable: `x.Price == 19.99m`. Ranges are affected at the boundary: `price >= 19.99`
+does not return a stored `19.99m`. Whole numbers match across all numeric types.
 
 Use one numeric type per field, or convert explicitly, when a field holds values of
 both types.
@@ -674,6 +795,63 @@ old-implementer limitation on dev, Phase 3 and Phase 4.
 The released-caller tests do not cover the query, mapper and packaging changes in
 the next section; some of them break 5.0.21-compiled callers as well.
 
+## LINQ changes
+
+- **Ranges on an enum stored by name throw** `InvalidOperationException`
+  ("Numeric operations are not supported for enums stored by name"). Names sort as
+  text, so 5.0.21 returned wrong rows for `x.Level >= Level.Mid`. The message names
+  the fix: list the values (`x.Level == Level.Mid || x.Level == Level.High`, or
+  `levels.Contains(x.Level)`), or store the enum as a number from the start with
+  `BsonMapper.EnumAsInteger`.
+- **The `StringComparison` argument counts.** `x.Name.StartsWith("bob",
+  StringComparison.Ordinal)`, `EndsWith`, `Contains` and `Equals` are now
+  case-sensitive when the argument says so (litedb-org/LiteDB#2847). 5.0.21 ignored
+  it and used the collation of the database. Use `OrdinalIgnoreCase`, or drop the
+  argument.
+- **`<`, `<=`, `>` and `>=` on a nullable member do not match null**, as in C#. Add
+  `|| x.N == null` where the rows are wanted. See
+  [LINQ comparisons](shared-query-ir.md#linq-numeric-and-nullable-comparisons).
+- **A query that the engine cannot compute throws** `NotSupportedException`. For the
+  shapes below, 5.0.21 mostly read a field that does not exist or used an operator
+  that does not fit the value. The result was null, or a value of another type. Null
+  sorts below every value, so `<` matched every document, and `DeleteMany` deleted it.
+  - The length of a period: `x.End - x.Start`, `(DateTime.Now - x.Created).TotalDays`.
+    Compare the dates: `x.Created > DateTime.Now.AddDays(-30)`.
+  - Members of a `TimeSpan`, `DateTimeOffset` or `Uri`, which are stored as one value:
+    `x.Length.TotalHours`, `x.Offset.Year`, `x.Address.Host`. Compare the whole value.
+  - Elements of a string, a `byte[]` or a dictionary: `x.Name.First()`, `x.Bytes[0]`,
+    `x.Numbers.Any(pair => pair.Value == 2)`, and the indexer of a dictionary whose key
+    is not a string. `x.Numbers["a"]`, `ContainsKey`, `Count` and `Any()` work.
+  - Casts without a function: a fraction to anything but `int` or `long`
+    (`(short)x.Price`), a `char` to a number (`x.Code < 'c'`), an enum stored by name to
+    a number outside `==` and `!=` (`OrderBy(x => (int)x.Level)`), and
+    `Convert.ToInt32` and its siblings for `bool`, `char` or a number base.
+  - Operators that you defined for a class (`x.Price + x.Tax`), and `&` and `|` on
+    integers.
+
+  Only shapes that read the document are refused. Without a member of it, the client
+  computes the value: `x.Length > end - start` works. A converter registered with
+  `BsonMapper.RegisterType` keeps the members and operators of its type available,
+  because only the application knows what it stores.
+- **Invalid text in a query throws** `LiteException` instead of becoming null:
+  `x.At > DateTime.Parse(text)`, and the same for the other parsers (`int.Parse`,
+  `Guid.Parse`, `new ObjectId(text)`, `Convert.ToDateTime` and so on). 5.0.21 compared
+  with null, so `>` matched every document, and `DeleteMany` deleted it. Null text is
+  invalid too, also for `Convert`, where C# returns 0. As in C#, only text that a
+  document reaches is parsed: `text == null || x.At > DateTime.Parse(text)` works. The
+  database parses with its own culture, as before. Text of the document, such as
+  `int.Parse(x.Text)`, still gives null for that document.
+- **`x.Code == 'b'` works for a `char` member.** 5.0.21 compared the stored text with a
+  number and never matched. `Count` of a dictionary or a `BsonDocument` member is its
+  number of entries; it was always 1. `(int)` and `(long)` also convert `float` and
+  nullable fractions; 5.0.21 dropped those casts.
+
+## Connection strings from LiteDB 4
+
+A plain number below 1 MB in `cache size`, such as the LiteDB 4 page count
+`cache size=5000`, is ignored, as in 5.0.21 and like the other LiteDB 4 options.
+Prereleases refused it. Write a unit for a small cache: `cache size=512KB`.
+
 ## API, mapper and package changes since 5.0.21 (v6 migration note)
 
 These changes come from the dev line, not from the v6 phases, and were not
@@ -681,12 +859,29 @@ listed before. Recompile every assembly that references LiteDB; binaries compile
 against 5.0.21 can fail with `MissingMethodException` at the first call below.
 
 - **`ILiteQueryable.Select` returns `ILiteQueryable<K>`** instead of
-  `ILiteQueryableResult<K>` (both overloads). Source compiles unchanged; a
-  compiled 5.0.21 caller of `Query().Select(...)` fails to bind. Custom
-  `ILiteQueryable` implementations must change the return type.
+  `ILiteQueryableResult<K>` (both overloads), so `Where` and `OrderBy` work after
+  it. Most source compiles unchanged. Three shapes do not: assigning the result
+  again (`var q = col.Query().Select(...); q = q.Limit(10);`, CS0266: declare `q` as
+  `ILiteQueryableResult<K>`), wrapping it (`Task.FromResult(....Select(...))` as a
+  `Task<ILiteQueryableResult<K>>`, CS0029: name the type argument), and mocks that
+  return an `ILiteQueryableResult<K>` (CS1503: return an `ILiteQueryable<K>`). A
+  compiled 5.0.21 caller of `Query().Select(...)` fails to bind.
+- **`ILiteQueryable<T>` has new members.** Custom implementations change the return
+  type of `Select` and add `ThenBy` (2), `ThenByDescending` (2), `GroupBy<K>` and
+  `SingleOrDefaultById`.
+- **`ILiteRepository` has no new members to implement.** `SingleOrDefaultById` is an
+  extension method; the array and list overloads, and the one for collection
+  expressions (`RepositoryItems<T>`), are default interface members on .NET 8+. Moq
+  mocks of the `IEnumerable<T>` methods need `CallBase = true` there, strict ones
+  a setup of each overload. See
+  [repository overloads](repository-bulk-overloads.md).
+- **`BsonMapper.ResolveCollectionName` is a property** (a field in 5.0.21). Source
+  compiles unchanged; compiled callers fail with `MissingFieldException`.
+- **`AesStream` constructors changed**: compiled callers must be rebuilt.
 - **`Query.OrderBy` is a list of `QueryOrder`, and `Query.Order` is gone.** Replace
   `new Query { OrderBy = "$.Name", Order = Query.Descending }` with
-  `query.OrderBy.Add(new QueryOrder("$.Name", Query.Descending))`.
+  `new Query { OrderBy = { new QueryOrder("$.Name", Query.Descending) } }`, or call
+  `query.OrderBy.Add(...)`. `Query.All("Name", Query.Descending)` still works.
 - **`new EntityMapper(Type)`** is now `EntityMapper(Type, CancellationToken = default)`:
   source compiles, compiled callers must be rebuilt.
 - **`BsonMapper.BuildAddEntityMapper(Type)` was removed.** Subclasses that override
@@ -695,36 +890,66 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
   members with `GetIdMember`, `ResolveMember` or `Entity<T>()` (all in 5.0.21), or
   with the `SerializeObject` / `DeserializeObject` overrides (new overridable
   members in v6; private in 5.0.21), instead.
-- **Every database opened without its own mapper uses a copy of `BsonMapper.Global`**
-  taken when it opens (litedb-org/LiteDB#2949). In 5.0.21 `db.Mapper` was
-  `BsonMapper.Global` itself, so `Entity<T>()`, `RegisterType`, `IncludeFields` and
-  other settings applied to Global after `new LiteDatabase(...)`, or applied through
-  `db.Mapper`, reached every database. Now a change to Global after the open
-  reaches only databases opened later, and a change through `db.Mapper` reaches
-  only that database. Configure `BsonMapper.Global` before opening any database,
-  or pass the same mapper to `new LiteDatabase(connection, mapper)` wherever it
-  must be shared.
-- **A `BsonMapper` subclass assigned to `BsonMapper.Global` is cloned into a plain
-  `BsonMapper`** by every database opened without its own mapper, silently losing
-  the subclass's overrides (for example `GetIdMember`): ids and `FindById` then
-  differ from 5.0.21. Pass the mapper to `new LiteDatabase(connection, mapper)`, or
-  override `CreateCloneInstance()` to return a new instance of the subclass.
-- **Typed dictionary keys are read and written with the invariant culture**
-  (except `DateTimeOffset` keys, below). 5.0.21 wrote them with the current
+- **Databases opened without their own mapper use `BsonMapper.Global` itself**, as
+  in 5.0.21, so `Entity<T>()`, `RegisterType`, `ResolveCollectionName` and other
+  settings apply whenever they are made, also after `new LiteDatabase(...)`. The v6
+  prereleases copied Global at each open (litedb-org/LiteDB#2949): later settings
+  were silently ignored, so a converter registered after the open did not run and
+  the plain value was stored. Pass a mapper of its own to `new LiteDatabase(connection,
+  mapper)` to keep the settings of one database apart. `BsonMapper.Clone()` and
+  `CreateCloneInstance()`, which only prereleases had, are gone.
+- **Mapping failures throw `LiteException` 221** (`MAPPING_ERROR`), which names the
+  member. 5.0.21 threw `InvalidCastException`, `ArgumentException` and others.
+  `mapper.ToDocument(...)` of an array or list throws it too; 5.0.21 returned null.
+- **A `ulong` converted to a `BsonValue`** (`doc["n"] = 5UL`, `FindById(5UL)`) becomes
+  an Int64 (a Double in 5.0.21). Raw documents of 5.0.21 with a `ulong` key or field
+  above 2^53 hold the rounded Double and are not found by the exact value: use
+  `(double)id`, or
+  [rewrite them](migration-v6.md#large-ulong-values-in-raw-documents). Members of
+  mapped classes are not affected.
+- **A pragma value that the pragma cannot hold** is refused in every spelling. 5.0.21
+  took a negative number as text and a fraction below 1 (`PRAGMA TIMEOUT = '-5'`,
+  `PRAGMA TIMEOUT = 0.4`); after the first of these every call failed.
+- **`Min` and `Max` of an empty collection** return null or the default instead of
+  throwing.
+- **Other exception types**: use after `Dispose` throws `LiteException` 137 instead
+  of `ObjectDisposedException`, and a missing file opened read-only throws
+  `LiteException` 101 instead of `FileNotFoundException`.
+- **A read-only connection accepts `BeginTrans`, `Commit` and `Rollback` again**, as
+  in 5.0.21, in every mode; the v6 prereleases threw `IOException` from `BeginTrans`.
+  A write throws `IOException` when it is made and leaves the transaction open.
+  5.0.21 accepted the write and failed at `Commit`.
+- **New names can clash with yours.** A type of your own named like a new public
+  type, such as `QueryOrder` or `MemoryProfile`, needs an alias (CS0104). Your own
+  `BeginTransaction()` extension method on `ILiteDatabase` is hidden by the new
+  method: rename it. The misspelled parameter `rigth` of `Collation.Compare` is now
+  `right`.
+- **LINQ on a `BsonDocument` collection or on `FileStorage` does not map your own
+  objects.** `col.Find(x => owners.Contains(x["owner"]))` with captured `Person`
+  objects throws `NotSupportedException`; 5.0.21 mapped them through reflection.
+  Register a converter for the type, or convert the objects to `BsonDocument`
+  before the query. BSON-native values, values with a registered converter and
+  typed collections work as before. See [AOT](AOT.md).
+- **Trimmed and Native AOT applications get new warnings** (IL2026, IL3050) from
+  typed collections. 5.0.21 gave none, though it was no safer. See [AOT](AOT.md).
+- **Typed dictionary keys are read and written with the invariant culture.** 5.0.21 wrote them with the current
   culture: a `Dictionary<double, T>` written under a culture with a decimal comma
   stored `"9,9"`, which v6 refuses: with `LiteException` 221 (`MAPPING_ERROR`) when
   the dictionary is a member of a mapped entity, and with the key converter's
   `ArgumentException` when the dictionary itself is deserialized. Before upgrading,
   rewrite such documents (read them as `BsonDocument` and rename the keys to the
-  invariant spelling, for example `"9.9"`). `DateTimeOffset` keys are still written
-  with the current culture but read with the invariant culture, so under a culture
-  such as de-DE they read back as a different date or fail (a known open bug of
-  the dev line).
+  invariant spelling, for example `"9.9"`). `DateTimeOffset` keys are written in the
+  round-trip format (`"2024-04-03T10:20:30.0000000+02:00"`). Earlier versions wrote
+  them with the current culture, and 5.0.21 could not read them back into an entity;
+  v6 reads such keys with the current culture, so read them once under the culture
+  that wrote them and save. Saving writes the new spelling.
 - **Id inference also accepts `<ReflectedType>Id`** (#2867). For `class Invoice : InvoiceBase`
   where `InvoiceBase` declares `InvoiceId`, 5.0.21 mapped `InvoiceId` as an ordinary field
   and stored a generated `_id`; v6 maps `InvoiceId` to `_id`, so documents 5.0.21
-  wrote no longer read back correctly. Mark the intended id with `[BsonId]` (or
-  `Entity<T>().Id(...)`) before upgrading such types.
+  wrote no longer read back (221), and lookups by id find nothing. If the class has no
+  other id member, `mapper.Entity<Invoice>().Field(x => x.InvoiceId, "InvoiceId")`
+  keeps the 5.0.21 mapping. If it has one, mark that one with `[BsonId]` or
+  `Entity<T>().Id(...)`. Do this before you open such a file.
 - **Constructor-bound members are not set again when equal.** After a mapped
   constructor runs (a `[BsonCtor]` constructor, or the parameterized constructor
   the mapper picks for a type without a parameterless one, such as a record), a
@@ -733,9 +958,34 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
   whose constructor substitutes another object keeps that object, and re-saving
   persists it. Make `Equals` compare the full state, or have the
   constructor keep the argument.
-- **The assembly is no longer strong-name signed.** .NET Framework applications
-  and signed plugins that reference the 5.0.21 identity (public key token) cannot
-  bind to v6, even with a binding redirect: recompile them against v6.
+- **The assembly keeps the strong name of 5.x** (public key token
+  `4ee40123013c9f27`), and its assembly version is 6.0.0.0 in every 6.x release;
+  the file version carries the full version. Signed .NET Framework applications can
+  reference v6. A library compiled against 5.x runs with v6 through a
+  [binding redirect](migration-v6.md#binding-redirect), except for calls to the
+  changed members above. LiteDB's own dependencies need no redirect on .NET
+  Framework 4.7.2 and later: the `netstandard2.0` build is compiled against the
+  `System.Buffers.dll` that its package ships (4.0.3.0). .NET Core 2.0 has an older
+  one and can no longer load LiteDB; .NET Core 2.1 can. The v6 prereleases before this change were unsigned:
+  recompile what was built against one of them on .NET Framework.
 - **Targets: `netstandard2.0`, `net8.0` and `net10.0`.** The `net45` and
   `netstandard1.3` assets are gone; .NET Framework applications need 4.6.2 or
   later (through `netstandard2.0`).
+
+### JSON text is read strictly
+
+`JsonSerializer.Deserialize(string)` reads a text that holds exactly one value. These
+texts, which 5.0.21 read, are refused with `LiteException` 203 (`UNEXPECTED_TOKEN`):
+
+- anything but whitespace and comments after the value: `{a:1};`, `{a:1} {b:2}`. 5.0.21
+  ignored it, with whatever data it held;
+- a backslash before a character that JSON does not escape, such as `"it\'s"` or `"\q"`.
+  5.0.21 dropped both characters. A backslash before the quote that encloses the string is
+  still read: `'it\'s'`;
+- `\u` without four hexadecimal digits, which 5.0.21 read as some other character;
+- a text that is one string without its closing quote: `'abc`.
+
+The expression function `JSON()` returns null for such a text, as for any text it cannot
+read. Reading several values from one reader is unchanged: `new JsonReader(textReader)`
+returns one after the other, and `JsonSerializer.Deserialize(TextReader)` returns the first
+without looking at what follows.

@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory(prefix="litedb-v8-differential-") as temporary:
             shutil.copyfile(legacy, converted)
             before = converted.read_bytes()
             invoke("Current", "needs-migration", converted, baseline)
+            invoke("Current", "verify", converted, baseline)
             if converted.read_bytes() != before:
                 raise AssertionError("Read-only legacy verification changed its file")
             mutation_seed = seed ^ 0x51ED270B
@@ -66,6 +67,7 @@ with tempfile.TemporaryDirectory(prefix="litedb-v8-differential-") as temporary:
             invoke("Legacy", "reject", converted, expected)
             before = legacy.read_bytes()
             invoke("Current", "needs-migration", legacy, expected)
+            invoke("Current", "verify", legacy, expected)
             if legacy.read_bytes() != before:
                 raise AssertionError("Read-only legacy verification changed its file")
             invoke("Current", "create", fresh, actual)

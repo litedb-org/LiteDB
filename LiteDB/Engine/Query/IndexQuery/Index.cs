@@ -24,9 +24,10 @@ namespace LiteDB.Engine
         // index definition. No catalog parsing or persistent format flag is needed.
         internal bool SingleKeyPerDocument { get; set; }
 
-        // Updates can move a document into a later part of the same secondary
-        // scan, even when its index definition permits only one key at a time.
-        internal bool ForUpdate { get; set; }
+        // A write snapshot shows this transaction's own changes while a scan is
+        // suspended. An update can move a returned document into a later part of the
+        // same scan, even when its index permits only one key at a time.
+        internal bool OnWriteSnapshot { get; set; }
 
         internal Index(string name, int order)
         {
@@ -56,18 +57,25 @@ namespace LiteDB.Engine
 
             if (index == null) throw LiteException.IndexNotFound(this.Name);
 
-            var nodes = this.Execute(indexer, index);
             // Primary and unique indexes have one key/node per document: index
             // creation rejects unique multikey expressions. A matched scalar IR
             // expression proves the same guarantee. IN already deduplicates seek
             // values; other scans retain their multikey address filtering.
-            return index.Slot == 0 || (!ForUpdate && (index.Unique || SingleKeyPerDocument))
-                ? nodes : nodes.DistinctBy(x => x.DataBlock, null);
+            // All of this holds only while the index does not change: scans of a
+            // write snapshot always filter by address, including the primary key.
+            var singleKey = index.Slot == 0 || index.Unique || SingleKeyPerDocument;
+
+            // The scan must also survive the change of the document it just returned.
+            indexer.StepOverDocument = OnWriteSnapshot && !singleKey;
+
+            var nodes = this.Execute(indexer, index);
+
+            return !OnWriteSnapshot && singleKey ? nodes : nodes.DistinctBy(x => x.DataBlock, null);
         }
 
-        public IEnumerable<IndexNode> Run(CollectionPage col, IndexService indexer, bool forUpdate)
+        public IEnumerable<IndexNode> Run(CollectionPage col, IndexService indexer, bool onWriteSnapshot)
         {
-            this.ForUpdate = forUpdate;
+            this.OnWriteSnapshot = onWriteSnapshot;
             return this.Run(col, indexer);
         }
 

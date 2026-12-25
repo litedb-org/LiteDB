@@ -24,7 +24,7 @@ namespace LiteDB
             var lambda = Expression.Lambda<Func<List<Expression>, object>>(body, compiler._expressions);
             // Do not pay for a second compilation when a shape is used only once.
             // This tree has already replaced every caller-owned constant.
-            return new Lazy<Func<List<Expression>, object>>(() => lambda.Compile(preferInterpretation: true));
+            return new Lazy<Func<List<Expression>, object>>(() => lambda.Compile());
         }
 
         private Expression Evaluate(Expression node, int position)

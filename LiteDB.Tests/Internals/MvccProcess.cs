@@ -23,7 +23,7 @@ namespace LiteDB.Internals
         private readonly HashSet<string> _childReaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         internal MvccProcess(string mode, string filename, string password, string value = null, bool disableFileLocking = false, bool disableMappedReads = false,
-            string testingHook = null, bool? truncateWithPeers = null, string mutexStore = null)
+            string testingHook = null, bool? truncateWithPeers = null, string mutexStore = null, IReadOnlyDictionary<string, string> environment = null)
         {
             _filename = filename;
             _existingReaders = new HashSet<string>(ReaderFiles(), StringComparer.OrdinalIgnoreCase);
@@ -56,6 +56,7 @@ namespace LiteDB.Internals
                 start.Environment["XDG_RUNTIME_DIR"] = mutexStore;
                 start.Environment["TMPDIR"] = mutexStore + "/";
             }
+            if (environment != null) foreach (var variable in environment) start.Environment[variable.Key] = variable.Value;
             start.Environment["LITEDB_MVCC_RUNTIME"] = Environment.Version.ToString();
             start.Environment["LITEDB_MVCC_ARCHITECTURE"] = RuntimeInformation.ProcessArchitecture.ToString();
             if (!selfContained)
@@ -98,6 +99,13 @@ namespace LiteDB.Internals
         }
 
         internal int ProcessId => _process.Id;
+
+        /// <summary>The child's exit code and everything it wrote to stderr, once it has exited.</summary>
+        internal async Task<(int ExitCode, string Errors)> Exited(TimeSpan timeout)
+        {
+            await _process.WaitForExitAsync().WaitAsync(timeout);
+            return (_process.ExitCode, await _errors);
+        }
 
         internal async Task Expect(string expected, TimeSpan? timeout = null)
         {
@@ -162,9 +170,10 @@ namespace LiteDB.Internals
             return paths.ToArray();
         }
 
-        internal static async Task Run(string mode, string filename, string password, string value = null)
+        internal static async Task Run(string mode, string filename, string password, string value = null,
+            IReadOnlyDictionary<string, string> environment = null)
         {
-            using var process = new MvccProcess(mode, filename, password, value);
+            using var process = new MvccProcess(mode, filename, password, value, environment: environment);
             await process.Expect("done");
             await process.Finish();
         }

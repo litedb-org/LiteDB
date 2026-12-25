@@ -82,13 +82,22 @@ namespace LiteDB
         /// <summary>
         /// "legacy index scan": With ReadOnly, open a file whose indexes still need the v11
         /// ordering migration without migrating it; queries then use full scans instead of
-        /// those indexes. Ignored by writable opens, which always migrate (default: false).
+        /// those indexes. Ignored by writable opens, which always migrate. An explicit false
+        /// makes a read-only open refuse such a file (default: the value of ReadOnly).
         /// </summary>
-        public bool LegacyIndexScan { get; set; } = false;
+        public bool LegacyIndexScan
+        {
+            get => this.LegacyIndexScanOverride ?? this.ReadOnly;
+            set => this.LegacyIndexScanOverride = value;
+        }
+
+        /// <summary>Null until <see cref="LegacyIndexScan"/> is set or parsed.</summary>
+        internal bool? LegacyIndexScanOverride { get; set; }
 
         /// <summary>
         /// "cache size": Soft page-cache target in bytes. Supports KB, MB,
         /// and GB suffixes. Zero selects the profile's storage-specific default.
+        /// A connection-string value below 1 MB without a unit is a LiteDB 4 page count, and is ignored.
         /// </summary>
         public long CacheSize { get; set; } = 0;
 
@@ -146,6 +155,14 @@ namespace LiteDB
         /// refused without it; 4, the default, needs no opt-in. Not stored in the data file (default: false)
         /// </summary>
         public bool CheckpointSyncsExperimental { get; set; } = false;
+
+        /// <summary>
+        /// "admission": "native" (default) refuses network storage (NFS, SMB/CIFS, UNC paths and mapped drives),
+        /// virtual storage (FUSE, 9p, virtiofs, WSL drvfs) and storage of unknown locality. "unsafe-shared-storage"
+        /// opens it anyway without cross-process locking, as LiteDB 5 did: other processes, hosts or VMs that open
+        /// the same file are not kept out. See docs/storage-support.md.
+        /// </summary>
+        public AdmissionMode Admission { get; set; } = AdmissionMode.Native;
 
         /// <summary>
         /// "collation": Set default collaction when database creation (default: "[CurrentCulture]/IgnoreCase")
@@ -215,7 +232,7 @@ namespace LiteDB
             if (_values.ContainsKey("index migration limit size"))
                 this.IndexMigrationLimitSize = _values.GetFileSize("index migration limit size", 0);
             this.ReadOnly = _values.GetValue("readonly", this.ReadOnly);
-            this.LegacyIndexScan = _values.GetValue("legacy index scan", this.LegacyIndexScan);
+            if (_values.ContainsKey("legacy index scan")) this.LegacyIndexScan = _values.GetValue("legacy index scan", false);
 
             this.Collation = _values.ContainsKey("collation") ? new Collation(_values.GetValue<string>("collation")) : this.Collation;
 
@@ -234,6 +251,17 @@ namespace LiteDB
                 throw new ArgumentException("Checkpoint Syncs must be 4, 2 or 1.", "checkpoint syncs");
             if (this.CheckpointSyncs != 4 && !this.CheckpointSyncsExperimental)
                 throw EngineSettings.CheckpointSyncsExperimentalRequired(this.CheckpointSyncs, "checkpoint syncs experimental");
+            if (_values.TryGetValue("admission", out var admission)) this.Admission = ParseAdmission(admission);
+        }
+
+        internal static AdmissionMode ParseAdmission(string value)
+        {
+            switch (value.Trim().ToLowerInvariant())
+            {
+                case "native": return AdmissionMode.Native;
+                case "unsafe-shared-storage": return AdmissionMode.UnsafeSharedStorage;
+                default: throw new ArgumentException("Admission must be native or unsafe-shared-storage.", "admission");
+            }
         }
 
         private static bool LooksLikeKeyValueConnectionString(string connectionString)
@@ -263,6 +291,7 @@ namespace LiteDB
                 firstKey.Equals("checkpoint syncs", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("checkpoint syncs experimental", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("collation", StringComparison.OrdinalIgnoreCase) ||
+                firstKey.Equals("admission", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("memory profile", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("cache size", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("transaction pages", StringComparison.OrdinalIgnoreCase) ||
@@ -320,7 +349,9 @@ namespace LiteDB
 
             if (value > 0 && value < 1024L * 1024 && unit.Length == 0 && match.Groups[3].Length == 0)
             {
-                throw new LiteException(0, "`cache size` values below 1 MB must include a size unit (for example, `512KB`)");
+                // A page count from a LiteDB 4 connection string (`cache size=5000`), which 5.x ignored
+                // like the other v4 options. As bytes it could only be a mistake: keep the default.
+                return 0;
             }
 
             return value;
@@ -342,7 +373,7 @@ namespace LiteDB
                 TransactionPageLimit = this.TransactionPageLimit,
                 ReadOnly = this.ReadOnly,
                 CompactStorage = this.CompactStorage,
-                LegacyIndexScan = this.LegacyIndexScan,
+                LegacyIndexScanOverride = this.LegacyIndexScanOverride,
                 Collation = this.Collation,
                 Upgrade = this.Upgrade,
                 AutoRebuild = this.AutoRebuild,
@@ -358,6 +389,8 @@ namespace LiteDB
             // Leave the default unset (test builds may run suites in another mode).
             if (this.CheckpointSyncs != 4) settings.CheckpointSyncs = this.CheckpointSyncs;
             settings.CheckpointSyncsExperimental = this.CheckpointSyncsExperimental;
+            // Leave the default unset (test builds may run suites under the opt-in).
+            if (this.Admission != AdmissionMode.Native) settings.Admission = this.Admission;
 
             engineSettingsAction?.Invoke(settings);
 

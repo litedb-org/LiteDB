@@ -218,13 +218,32 @@ namespace LiteDB.Engine
             public void Dispose() { }
         }
 
-        internal readonly struct ValueCollection : IReadOnlyCollection<T>
+        internal readonly struct ValueCollection : IReadOnlyCollection<T>, ICollection<T>
         {
             private readonly PageTable<T> _table;
 
             internal ValueCollection(PageTable<T> table) => _table = table;
 
             public int Count => _table.Count;
+
+            /// <summary>Like the values of a Dictionary: checks no version, so another thread may change the table meanwhile
+            /// (see <see cref="UnsynchronizedCopy"/>), unless it outgrows <paramref name="array"/>.</summary>
+            public void CopyTo(T[] array, int arrayIndex)
+            {
+                var entries = _table._entries;
+                var used = Math.Min(_table._used, entries.Length);
+                for (var i = 0; i < used; i++)
+                {
+                    if (entries[i].Next >= End) array[arrayIndex++] = entries[i].Value;
+                }
+            }
+
+            bool ICollection<T>.IsReadOnly => true;
+            bool ICollection<T>.Contains(T item) => throw new NotSupportedException();
+            void ICollection<T>.Add(T item) => throw new NotSupportedException();
+            void ICollection<T>.Clear() => throw new NotSupportedException();
+            bool ICollection<T>.Remove(T item) => throw new NotSupportedException();
+
             public ValueEnumerator GetEnumerator() => new ValueEnumerator(_table);
             IEnumerator<T> IEnumerable<T>.GetEnumerator() => this.GetEnumerator();
             IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
