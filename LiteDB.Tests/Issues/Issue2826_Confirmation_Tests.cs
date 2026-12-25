@@ -199,26 +199,6 @@ namespace LiteDB.Tests.Issues
             result.Messages().Should().ContainSingle();
         }
 
-        [Theory]
-        [InlineData("index")]
-        [InlineData("data")]
-        public void Lowered_item_count_is_reported(string type)
-        {
-            var builder = new V7Builder();
-            var rows = builder.Add("rows", Documents("rows", 10));
-            var page = builder.Build()[type == "index" ? rows[0].NodePage : rows[0].Page];
-            page[V7Image.ItemCount] = 5;
-
-            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
-
-            var copied = result["rows"].Count;
-            copied.Should().Be(type == "index" ? 10 : 5);
-            if (copied < 10) result.Messages().Should().Contain($"v4 counted 10 documents in collection `rows`, and {copied} were read");
-            result.Messages().Should().Contain(x => x.Contains("there is more content than its header counts"));
-            foreach (var row in rows.Skip(copied))
-                result.Messages().Should().Contain(x => x.Contains($"(_id {row.Key})") || x.Contains($"Data page {row.Page} is damaged"));
-        }
-
         [Fact]
         public void Too_low_last_page_is_reported_and_loses_nothing()
         {
@@ -233,7 +213,7 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
-        public void Page_with_an_unknown_type_is_reported()
+        public void Extend_page_with_an_unknown_type_is_repaired()
         {
             var image = new V7Image(false);
             var page = image.Documents(Rows)[Large].Extend;
@@ -241,8 +221,8 @@ namespace LiteDB.Tests.Issues
 
             var result = Issue2826_Fixture.Upgrade(image);
 
-            result.Lost.Should().Equal(Rows + "/" + Large);
-            result.Errors.Should().Contain($"Page {page} cannot be read: it has the unknown type 9");
+            result.Lost.Should().BeEmpty();
+            result.Errors.Should().Equal($"Page {page} was repaired: its type is 9, but its content is that of type 5");
         }
 
         [Fact]

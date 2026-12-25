@@ -70,6 +70,10 @@ entry, these numbers are the only sign.
   unconfirmed index link is followed only if all collection pages are readable and
   no other index claims the target. Without these rules a damaged link could move
   documents into another collection.
+- If one value in the frame of a page is damaged (its type, its number of items, or
+  the length of one item), the rest of the page shows the right value. The page is
+  repaired in memory and a row says so. The same is true for two pages that were
+  written to each other's place.
 - Extend chains are read up to the length that the document declares. A repeated,
   missing, foreign or incomplete page ends the document, not the upgrade.
 - If the `_id` index does not lead to all documents that the collection page
@@ -84,6 +88,19 @@ entry, these numbers are the only sign.
 - v4 writes in place and keeps the original pages behind the last page until the
   write is complete. If the header still has the recovery flag, the reader uses
   these originals, as v4 does on its next open.
+
+Some losses cannot be avoided:
+
+- v4 tells field names apart that differ only in case, and v5 does not. One of the
+  two fields is kept, and a row counts these documents. The `_id` in exactly this
+  spelling is always kept.
+- If a page of the `_id` index is destroyed, and the collection has no other index,
+  its documents are copied only if their data page has another document of the
+  collection. The others are listed with their address.
+- An index on an expression that v4 did not have, or that could take unlimited time
+  or memory, is not created.
+- v7 has no checksums. Changed bytes inside a document that is still valid cannot be
+  found, and neither can two exchanged links of the same kind.
 
 These cases still fail the upgrade. The source is then unchanged, the temporary
 file is removed, and the upgrade can be repeated:

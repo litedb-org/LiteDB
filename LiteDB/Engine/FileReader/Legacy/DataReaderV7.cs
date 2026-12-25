@@ -46,6 +46,9 @@ namespace LiteDB.Engine
         // extend pages that data blocks name, and those that more than one block names
         private HashSet<uint> _starts;
         private HashSet<uint> _shared;
+
+        // extend page => the page before it, or 0 if several pages name it
+        private Dictionary<uint, uint> _previous;
         private bool _allBlocksRead;
 
         public DataReaderV7(PageReaderV7 reader)
@@ -163,13 +166,26 @@ namespace LiteDB.Engine
 
                 if (other?.PageType == PageV7.TYPE_EXTEND && other.NextPageID == page.PageID)
                 {
-                    throw PageV7.Damaged($"extend page {page.PageID} belongs to the chain of page {named}");
+                    throw PageV7.Damaged($"extend page {page.PageID} belongs to the chain of page {named}, unless the link of that page is the wrong one");
                 }
 
                 if (other != null && this.CanPrecede(other))
                 {
                     throw PageV7.Damaged($"extend page {page.PageID} seems to belong to the chain of the damaged page {named}");
                 }
+            }
+
+            this.LoadStarts();
+
+            // the link to this page is as good as that of another page or data block
+            if ((previous == uint.MaxValue ? _shared : _starts).Contains(page.PageID))
+            {
+                throw PageV7.Damaged($"extend page {page.PageID} is the start of another document");
+            }
+
+            if (_previous.TryGetValue(page.PageID, out var first) && first != previous)
+            {
+                throw PageV7.Damaged($"several extend pages link to page {page.PageID}");
             }
 
             if (_joined.TryGetValue(page.PageID, out var known) == false)
@@ -220,6 +236,7 @@ namespace LiteDB.Engine
 
             _starts = new HashSet<uint>();
             _shared = new HashSet<uint>();
+            _previous = new Dictionary<uint, uint>();
             _allBlocksRead = _reader.FilePages >= _reader.ExpectedPages;
 
             // page 1 is reserved for the file locks of v4
@@ -228,6 +245,11 @@ namespace LiteDB.Engine
                 var page = _reader.ReadPage(pageID, out _);
 
                 if (page.Damage != null || page.IsMisnamed || page.PageType > PageV7.TYPE_EXTEND) _allBlocksRead = false;
+
+                if (page.PageType == PageV7.TYPE_EXTEND && page.NextPageID != uint.MaxValue)
+                {
+                    _previous[page.NextPageID] = _previous.ContainsKey(page.NextPageID) ? 0 : pageID;
+                }
 
                 foreach (var other in page.Blocks.Where(x => x.IsExtended))
                 {
