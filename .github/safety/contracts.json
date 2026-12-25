@@ -543,7 +543,7 @@
         {
           "test": "LiteDB.Tests/Engine/RebuildBesideDispose_Tests.cs#A_dispose_in_a_callback_does_not_wait_for_a_dispose_that_waits_for_the_call",
           "model": "exception",
-          "proves": "A Dispose from the caller's log stream during a rebuild or a checkpoint returns although another thread's Dispose already waits for that call; both threads end and the engine is closed."
+          "proves": "A Dispose from the caller's log stream during a rebuild or a checkpoint, or from a callback while the rebuild opens the file again, returns although another thread's Dispose already waits for that call; both threads end and the engine is closed."
         },
         {
           "test": "LiteDB.Tests/Engine/RebuildBesideDispose_Tests.cs#A_second_dispose_waits_until_the_maintenance_gave_the_files_back",
@@ -554,6 +554,16 @@
           "test": "LiteDB.Tests/Engine/RebuildBesideDispose_Tests.cs#A_saved_commit_that_a_failed_rebuild_overtakes_is_reported_as_saved",
           "model": "exception",
           "proves": "A failed rebuild closes the engine under the automatic checkpoint of a saved commit and opens it again or cannot: the insert reports success, and a cold open has both rows."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildBesideDispose_Tests.cs#A_dispose_that_the_rebuild_can_need_does_not_wait_for_it",
+          "model": "exception",
+          "proves": "During a rebuild, a further Dispose returns at once when its thread holds the caller's log stream, and when its connection was closed before and the rebuild is another connection's."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.Handover.cs#A_call_that_slept_through_a_rebuild_that_could_not_reopen_says_why",
+          "model": "exception",
+          "proves": "A call that read the engine's state before a rebuild whose marker stays, and goes on after it, reports error 139 with that failure."
         },
         {
           "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_rebuild_that_waits_in_an_engine_which_a_failure_stops_reports_that_failure",

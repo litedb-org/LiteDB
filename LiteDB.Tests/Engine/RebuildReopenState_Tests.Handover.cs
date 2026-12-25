@@ -40,6 +40,57 @@ namespace LiteDB.Tests.Engine
             AssertCold(null, 1);
         }
 
+        /// <summary>The recovery marker stays, so nobody opens the engine again: the call says that, not only that it is closed.</summary>
+        [Theory]
+        [InlineData("insert")]
+        [InlineData("query")]
+        [InlineData("begin")]
+        [InlineData("handle")]
+        [InlineData("commit")]
+        [InlineData("checkpoint")]
+        [InlineData("pragma")]
+        public void A_call_that_slept_through_a_rebuild_that_could_not_reopen_says_why(string call)
+        {
+            using var engine = new LiteEngine(new EngineSettings { Filename = Filename });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var rows = db.GetCollection("rows");
+            rows.Insert(Row(1));
+            using var asleep = new ManualResetEventSlim();
+            using var wake = new ManualResetEventSlim();
+            Thread caller = null;
+            Exception error = null;
+            engine.AfterStateRead = () =>
+            {
+                if (Thread.CurrentThread != caller || asleep.IsSet) return;
+                asleep.Set();
+                wake.Wait(Limit);
+            };
+            caller = new Thread(() => error = Record.Exception(() =>
+            {
+                switch (call)
+                {
+                    case "insert": rows.Insert(Row(5)); break;
+                    case "query": rows.FindAll().ToList(); break;
+                    case "begin": db.BeginTrans(); break;
+                    case "handle": db.BeginTransaction(); break;
+                    case "commit": db.Commit(); break;
+                    case "checkpoint": db.Checkpoint(); break;
+                    case "pragma": db.UserVersion = 5; break;
+                }
+            })) { IsBackground = true };
+            caller.Start();
+            asleep.Wait(Limit).Should().BeTrue();
+            RebuildService.SimulateInstallFailure = phase =>
+            {
+                if (phase == "after-temp-install" || phase == "before-recovery-marker-delete") throw new IOException("injected " + phase);
+            };
+            Record.Exception(() => db.Rebuild()).Should().BeOfType<IOException>();
+            RebuildService.SimulateInstallFailure = null;
+            wake.Set();
+            caller.Join(Limit).Should().BeTrue();
+            error.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.REBUILD_INCOMPLETE);
+        }
+
         /// <summary>
         /// The caller's log stream disposes the connection while its own rebuild runs. The locks are gone then: an
         /// engine that stayed open would write beside the next owner of the file.

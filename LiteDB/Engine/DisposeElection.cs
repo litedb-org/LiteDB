@@ -18,6 +18,7 @@ namespace LiteDB.Engine
         /// Runs <paramref name="dispose"/> when this caller is elected and returns true once it
         /// completed; returns false when another caller completed it or this thread is running it. While another
         /// thread runs it, a caller for which <paramref name="leaves"/> is true returns false too: that disposal waits for it.
+        /// Such a caller does not learn of a failure of that disposal.
         /// </summary>
         internal bool Run(System.Action dispose, System.Func<bool> leaves = null)
         {
@@ -37,7 +38,7 @@ namespace LiteDB.Engine
             var thread = Thread.CurrentThread;
             using (UninterruptedLock.Enter(_gate))
             {
-                if (!_completed && _owner != null && _owner != thread && leaves?.Invoke() == true) return false;
+                if (_owner != null && leaves?.Invoke() == true) return false;
                 UninterruptedLock.WaitUntil(_gate, () => _completed || _owner == null || _owner == thread);
                 if (_completed || _owner == thread) return false;
                 _owner = thread;

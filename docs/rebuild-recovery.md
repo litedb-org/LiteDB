@@ -70,8 +70,8 @@ own exception, and the same `LiteDatabase` or `LiteEngine` goes on:
   original, with its old password and collation. Right after the last connection closed that open can still throw
   error 139: retry for a moment.
 - Anything else: the engine stays closed. The recovery marker is still there, the file at the path is missing,
-  empty or not the one this process holds its locks on, the device failed to sync the data file or the log when the
-  engine closed (unless the replacement is live, which has syncs of its own), or the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an
+  empty or not the one this process holds its locks on, in Direct mode the device failed to sync the data file or the
+  log when the engine closed (unless the replacement is live, which has syncs of its own), or the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an
   `AggregateException`) has the reason, and every later call throws an error that names both failures. Dispose
   the connections of this process; with a marker, follow the next section.
 
@@ -86,7 +86,7 @@ not be opened.
 
 If the engine closes with a failed checkpoint, for example because the disk is full, the log still has every
 commit. The rebuild goes on, and after its failure the database is opened with that log, as after any reopen.
-One-file Shared refuses the rebuild there, with an `AggregateException` that has the cause; no file has moved, and
+One-file Shared refuses the rebuild after a failed checkpoint or sync, with an `AggregateException` that has the cause; no file has moved, and
 the connection goes on.
 
 A rebuild that is refused before the engine closes changes nothing: an open transaction, conflicting options,

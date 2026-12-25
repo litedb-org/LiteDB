@@ -339,11 +339,11 @@ namespace LiteDB.Client.Direct
 
         /// <summary>
         /// For a further Dispose of the last facade, from another thread: it returns when the files are released, which
-        /// a Dispose inside the maintenance left to the end of that.
+        /// a Dispose inside the maintenance left to the end of that. Not in a callback of a stream, which that can need.
         /// </summary>
         internal void WaitForNestedClose()
         {
-            if (_closeAfterMaintenance && !this.MaintainedHere) using (UninterruptedLock.Enter(_lifecycle)) { }
+            if (_closeAfterMaintenance) using (UninterruptedLock.Enter(_lifecycle)) { }
         }
 
         /// <summary>Inside maintenance, which keeps every other thread's final release out.</summary>

@@ -84,14 +84,41 @@ namespace LiteDB.Tests.Engine
             var second = Start(() =>
             {
                 engine.Dispose();
-                try { using (new FileStream(Filename, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) free = goOn.IsSet; }
-                catch (IOException) { }
+                if (!goOn.IsSet) return;
+                WindowsFileRelease.Retry(() => new FileStream(Filename, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose());
+                free = true;
             });
             second.Join(300).Should().BeFalse();
             goOn.Set();
             call.Join(Limit).Should().BeTrue();
             second.Join(Limit).Should().BeTrue();
             free.Should().BeTrue();
+        }
+
+        /// <summary>The rebuild can need the stream whose lock the further Dispose holds, or be another connection's.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_dispose_that_the_rebuild_can_need_does_not_wait_for_it(bool closedBefore)
+        {
+            var log = new MemoryStream();
+            using var engine = new LiteEngine(new EngineSettings { Filename = Filename, LogStream = closedBefore ? null : log });
+            engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
+            var closed = engine;
+            if (closedBefore)
+            {
+                closed = new LiteEngine(new EngineSettings { Filename = Filename });
+                closed.Dispose();
+            }
+            bool? returned = null;
+            RebuildService.SimulateInstallFailure = phase =>
+            {
+                if (phase != "after-temp-install") return;
+                if (!closedBefore) engine.Dispose();
+                returned = Start(() => { lock (log) closed.Dispose(); }).Join(Limit);
+            };
+            Record.Exception(() => engine.Rebuild());
+            returned.Should().BeTrue();
         }
 
         /// <summary>

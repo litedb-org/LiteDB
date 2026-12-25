@@ -482,7 +482,7 @@ namespace LiteDB.Engine
             this.RefuseDisposeInsideHandleCall();
             // One disposer drains this facade: concurrent ones rolled back one idle handle twice.
             if (_disposeElection.Run(() => this.Dispose(true), this.LeavesDispose)) GC.SuppressFinalize(this);
-            else _host?.WaitForNestedClose();
+            else if (!_state.LeavesClose()) _host?.WaitForNestedClose();
         }
 
         private readonly DisposeElection _disposeElection = new DisposeElection();
