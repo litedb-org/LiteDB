@@ -90,6 +90,72 @@ namespace LiteDB.Tests.Engine
             DatabaseFileRights.IsReaderOnly("/etc/passwd").Should().Be(DatabaseUnixNative.Api.EffectiveUser() != 0);
         }
 
+        /// <summary>An account that may only read must not be the one that creates the coordination file: its file would lock the writers out.</summary>
+        [Fact]
+        public void A_reader_that_comes_first_creates_no_coordination_file()
+        {
+            if (OperatingSystem.IsWindows()) return;
+            DatabaseFileRights.ReaderOnly = true;
+            try
+            {
+                using var db = new LiteDatabase("Connection=shared;ReadOnly=true;Filename=" + Filename);
+                db.GetCollection("docs").Count().Should().Be(1);
+                File.Exists(Filename + "-shm").Should().BeFalse();
+            }
+            finally { DatabaseFileRights.ReaderOnly = false; }
+        }
+
+        /// <summary>Two accounts open the database for the first time: the file of one is closed to the other until it has its rights.</summary>
+        [Fact]
+        public void A_new_file_of_another_account_gets_time_for_its_rights()
+        {
+            if (OperatingSystem.IsWindows() || DatabaseUnixNative.Api.EffectiveUser() == 0) return; // root may open everything
+            var path = Filename + "-shm";
+            File.WriteAllBytes(path, Array.Empty<byte>());
+            File.SetUnixFileMode(path, UnixFileMode.None);
+            using var started = new System.Threading.ManualResetEventSlim();
+            var other = System.Threading.Tasks.Task.Run(() =>
+            {
+                started.Wait();
+                System.Threading.Thread.Sleep(50);
+                File.SetUnixFileMode(path, Octal("600"));
+            });
+            started.Set();
+            DatabaseFileRights.Create(path, Filename);
+            File.GetUnixFileMode(path).Should().Be(Octal("600"));
+            other.Wait();
+
+            // A file that stays closed, or an old one, does not hold anybody up for long.
+            File.SetUnixFileMode(path, UnixFileMode.None);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            DatabaseFileRights.Create(path, Filename);
+            clock.ElapsedMilliseconds.Should().BeLessThan(400);
+            File.SetUnixFileMode(path, Octal("600"));
+        }
+
+        /// <summary>The files of two-file Shared: a killed process leaves them, and then every account has to use them.</summary>
+        [Theory]
+        [InlineData("660")]
+        [InlineData("600")]
+        public void Files_of_two_file_shared_mode_get_the_rights_of_the_database(string mode)
+        {
+            if (OperatingSystem.IsWindows()) return;
+            File.SetUnixFileMode(Filename, Octal(mode));
+            File.SetUnixFileMode(_directory, Octal("770"));
+            SharedCoordinationFiles.Open(Filename, out var participation, out var page);
+            using (participation)
+            using (page)
+            using (var registry = SharedReaderSlots.Create(Filename + "-readers"))
+            {
+                SharedCoordinationFallback.Revoke(Filename);
+                var files = Directory.GetFiles(_directory, "test.db-shared-*").Concat(Directory.GetFiles(Filename + "-readers")).ToArray();
+                files.Should().HaveCount(5);
+                foreach (var file in files) File.GetUnixFileMode(file).Should().Be(Octal(mode), file);
+                File.GetUnixFileMode(Filename + "-readers").Should().Be(Octal("770"));
+            }
+        }
+
         [Fact]
         public void The_sort_file_gets_the_rights_of_the_database()
         {

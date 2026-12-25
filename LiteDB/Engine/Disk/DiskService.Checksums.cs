@@ -118,7 +118,7 @@ namespace LiteDB.Engine
             StampDataPage(buffer);
             stream.Position = 0;
             stream.Write(buffer.Array, 0, PAGE_SIZE);
-            stream.FlushToDisk();
+            SyncPublishedHeader(stream);
             SetLength(0, FileOrigin.Log);
             SyncLogBarrier(log);
             _recoveredHeader = null;
@@ -201,7 +201,7 @@ namespace LiteDB.Engine
             StampDataPage(header);
             stream.Position = 0;
             stream.Write(header.Array, 0, PAGE_SIZE);
-            stream.FlushToDisk();
+            SyncPublishedHeader(stream);
         }
 
         internal void DiscardWalTail(long end, bool invalidTail)

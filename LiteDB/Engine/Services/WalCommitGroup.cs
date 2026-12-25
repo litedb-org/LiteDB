@@ -19,6 +19,7 @@ namespace LiteDB.Engine
         private long _appended;
         private long _durable;
         private long _writerSynced;
+        private long _writerSyncedAlone;
         private bool _syncFailed;
         private int _appendedVersion;
         private int _readVersionLimit = int.MaxValue;
@@ -97,9 +98,14 @@ namespace LiteDB.Engine
         /// <summary>
         /// The log's writer synced the log, and its name, with everything appended so far. Only a stopped engine asks for that: while
         /// it runs, every commit completes through its own barrier, which also moves the readers' limit.
+        /// <paramref name="alone"/>: no sync of this group ran beside it, so none that fails later takes it back.
         /// Caller holds the WAL writer monitor.
         /// </summary>
-        internal void LogSynced() => Interlocked.Exchange(ref _writerSynced, _appended);
+        internal void LogSynced(bool alone)
+        {
+            Interlocked.Exchange(ref _writerSynced, _appended);
+            if (alone) Interlocked.Exchange(ref _writerSyncedAlone, _appended);
+        }
 
         /// <summary>
         /// For an exception filter: a sync of this group failed. The system reports lost writes once per open
@@ -118,7 +124,7 @@ namespace LiteDB.Engine
         /// </summary>
         private bool Saved(long ticket) => _state.Stopped
             ? !EngineState.ShowsDamage(_state.Failure) &&
-                (_durable >= ticket || (!_syncFailed && Interlocked.Read(ref _writerSynced) >= ticket))
+                (_durable >= ticket || Interlocked.Read(ref _writerSyncedAlone) >= ticket || (!_syncFailed && Interlocked.Read(ref _writerSynced) >= ticket))
             : _durable >= ticket;
 
         internal void EnsureDurable(long ticket)
@@ -126,6 +132,7 @@ namespace LiteDB.Engine
             Exception failure = null;
             var ownsFailure = false;
             var saved = false;
+            var syncing = false;
             using (UninterruptedLock.Enter(_sync))
             {
                 try
@@ -166,7 +173,9 @@ namespace LiteDB.Engine
 #endif
                     // Another appender can have stopped the engine since target capture.
                     _state.Validate();
+                    syncing = true;
                     var certain = _disk.FlushCommitGroup(handle, path);
+                    syncing = false;
 #if DEBUG || TESTING
                     _disk.TestCrashPoint("wal-after-durable-flush");
 #endif
@@ -177,6 +186,7 @@ namespace LiteDB.Engine
                         // damaged file, and another sync of the log that failed beside this one. The system reports lost
                         // writes once, so this sync may have succeeded without them.
                         if (!certain) _disk.RequireNoLogSyncFailure();
+                        _disk.GroupSyncEnded(synced: true);
                         if (EngineState.ShowsDamage(_state.Failure)) _state.ThrowIfStopped();
                         _durable = target;
                         var remove = 0;
@@ -196,7 +206,11 @@ namespace LiteDB.Engine
                     if (failure == null)
                     {
                         failure = AsWriteFailure(error);
-                        using (UninterruptedLock.Enter(_disk.WalWriterLock)) ownsFailure = BeginStop(failure);
+                        using (UninterruptedLock.Enter(_disk.WalWriterLock))
+                        {
+                            if (syncing) _disk.GroupSyncEnded(synced: false);
+                            ownsFailure = BeginStop(failure);
+                        }
                     }
                     saved = this.Saved(ticket);
                 }

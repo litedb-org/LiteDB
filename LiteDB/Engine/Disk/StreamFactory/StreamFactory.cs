@@ -58,7 +58,7 @@ namespace LiteDB.Engine
                 Stream stream = new ConcurrentStream(_stream, canWrite, true, _held);
                 if (validationOnly) stream = new ValidationReadStream(stream);
                 return _isLog ? EncryptedLogPreamble.Open(_password, stream) :
-                    new AesStream(_password, stream, allowRecovery: false);
+                    DiskService.OpenEncryptedData(_password, stream);
             }
         }
 
