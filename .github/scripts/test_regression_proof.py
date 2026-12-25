@@ -107,7 +107,8 @@ class LedgerTests(unittest.TestCase):
 
     def test_a_push_to_dev_that_changes_the_harness_starts_the_workflow(self):
         workflow = (Path(__file__).resolve().parents[1] / "workflows/regression-proof.yml").read_text(encoding="utf-8")
-        paths = re.search(r"\n  push:\n.*?    paths:\n((?:      - .*\n)+)", workflow, re.S).group(1)
+        # Only the list under push: a dot stays on its line, and every line up to paths belongs to that event.
+        paths = re.search(r"\n  push:\n(?:    .*\n)*?    paths:\n((?:      - .*\n)+)", workflow).group(1)
         watched = [common.glob_regex(pattern) for pattern in re.findall(r"'(.+)'", paths)]
         for path in proof.HARNESS:
             with self.subTest(path):
