@@ -74,7 +74,9 @@ that the grammar cannot express, such as an index on a function result), so use 
 index definitions, query composition, vector queries, the coordinator, the conversion of
 an expression to a string). A factory that builds `Source` from children must build
 `ExactSource` too. Text can also depend on the operator around it: `RangeText` holds
-`1 AND 2`, which is a range only inside `BETWEEN` and a logical `AND` on its own.
+`1 AND 2`, which is a range only inside `BETWEEN` and a logical `AND` on its own. LINQ
+builds operands without the parentheses that a parser would need; `OperatorPrecedence`
+tells the factory to write them into `ExactSource`.
 
 ## SQL aliases
 

@@ -37,8 +37,11 @@ namespace LiteDB.Engine
         /// </summary>
         internal static bool WasStoredFor(string indexSource, BsonExpression expression, bool unique)
         {
-            return indexSource == StoredText(expression) || indexSource == expression.Source ||
-                (!unique && BsonExpression.Create(indexSource).Source == expression.Source);
+            if (indexSource == StoredText(expression) || indexSource == expression.Source) return true;
+            if (unique) return false;
+            // An earlier version stored `$.a - -1` as `$.a--1`, which reads as `$.a` and a comment.
+            var stored = BsonExpression.Create(indexSource);
+            return stored.Source == expression.Source && stored.ExactSource == indexSource;
         }
 
         private static bool MatchesMemberPath(string indexSource, BsonExpression expression)

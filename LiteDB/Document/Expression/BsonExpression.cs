@@ -69,6 +69,12 @@ namespace LiteDB
         internal string RangeText { get; set; }
 
         /// <summary>
+        /// How weakly the outermost operator of this text binds: its position in the operator table. Zero if there is
+        /// none, or if parentheses are around it.
+        /// </summary>
+        internal int OperatorPrecedence { get; set; }
+
+        /// <summary>
         /// The conversion of the innermost input is all that Source hides, as in `Tags` or `MAP(Tags => @.Name)` as
         /// sequences. Such a sequence has the items that Source describes, and others only where the input is no array.
         /// </summary>

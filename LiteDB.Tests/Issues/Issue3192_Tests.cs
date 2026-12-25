@@ -18,7 +18,7 @@ namespace LiteDB.Tests.Issues
     /// same Source, which was the key of the delegate cache and the text of a stored index, so one decided the result of
     /// the other. Also covers #3199.
     /// </summary>
-    public class Issue3192_Tests
+    public partial class Issue3192_Tests
     {
         // {0} is the path in one of its two forms. {1} is a number of its own per case: the delegate cache is process-wide.
         public static IEnumerable<object[]> Shapes() => new[]
@@ -224,52 +224,6 @@ namespace LiteDB.Tests.Issues
             }
         }
 
-        [Theory]
-        [InlineData("COUNT(MAP($.Tags => @))", "COUNT(MAP($.Tags[*] => @))")]
-        [InlineData("COUNT(MAP($.Tags[*] => @))", "COUNT(MAP($.Tags => @))")]
-        public void A_computed_index_serves_only_the_expression_it_holds(string indexed, string other)
-        {
-            using var db = new LiteDatabase(":memory:");
-            var rows = db.GetCollection("rows");
-            rows.InsertBulk(Documents());
-            rows.EnsureIndex("counts", indexed);
-
-            foreach (var text in new[] { indexed, other })
-            {
-                for (var n = 0; n < 3; n++)
-                {
-                    var filter = $"{text} = {n}";
-                    var expected = Ids(x => (text.Contains("[*]") ? Explicit(x) : Implicit(x)).Count() == n);
-                    IndexOf(rows.Query().Where(filter)).Should().Be(text == indexed ? "counts" : "_id", filter);
-                    rows.Find(filter).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(expected, filter);
-                }
-
-                var either = $"{indexed} = 1 OR {other} = 0";
-                rows.Find(either).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(
-                    rows.FindAll().ToArray().Where(x => BsonExpression.Create(either).ExecuteScalar(x).AsBoolean).Select(x => x["_id"].AsInt32));
-                IndexOf(rows.Query().OrderBy(text)).Should().Be(text == indexed ? "counts" : "_id");
-                rows.Query().OrderBy(text).ToEnumerable()
-                    .Select(x => (text.Contains("[*]") ? Explicit(x) : Implicit(x)).Count()).Should().BeInAscendingOrder(text);
-            }
-        }
-
-        [Fact]
-        public void Either_form_beside_the_other_finds_its_rows_with_an_index_on_one()
-        {
-            using var db = new LiteDatabase(":memory:");
-            var rows = db.GetCollection("rows");
-            rows.InsertBulk(Documents());
-            rows.EnsureIndex("items", "COUNT(MAP($.Tags[*] => @))");
-            var expected = Ids(x => Implicit(x).Count() == 1 || Explicit(x).Count() == 5);
-
-            foreach (var filter in new[]
-            {
-                "COUNT(MAP($.Tags => @)) = 1 OR COUNT(MAP($.Tags[*] => @)) = 5",
-                "COUNT(MAP($.Tags[*] => @)) = 5 OR COUNT(MAP($.Tags => @)) = 1"
-            })
-                rows.Find(filter).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(expected, filter);
-        }
-
         [Fact]
         public void A_filter_rebuilt_by_the_optimizer_keeps_its_form()
         {
@@ -295,27 +249,6 @@ namespace LiteDB.Tests.Issues
                 foreach (var isImplicit in new[] { implicitFirst, !implicitFirst, implicitFirst })
                     rows.Count((isImplicit ? "$.Tags" : "$.Tags[*]") + " ANY = $._id").Should().Be(isImplicit ? 1 : 0);
             }
-        }
-
-        [Theory]
-        [InlineData("$.Items[@.Tags[*] ALL > 1].v", "$.Items[@.Tags ALL > 1].v", "1")]
-        [InlineData("MAP($.Items[*] => @.Tags[*] ALL > 1)", "MAP($.Items[*] => @.Tags ALL > 1)", "true")]
-        public void An_index_with_another_condition_inside_is_not_used(string indexed, string other, string value)
-        {
-            using var db = new LiteDatabase(":memory:");
-            var rows = db.GetCollection("rows");
-            foreach (var (id, tags) in new[] { (1, (BsonValue)0), (2, new BsonArray { 5 }) })
-                rows.Insert(new BsonDocument { ["_id"] = id, ["Items"] = new BsonArray { new BsonDocument { ["Tags"] = tags, ["v"] = 1 } } });
-            rows.EnsureIndex("items", indexed);
-
-            rows.Find($"{indexed} ANY = {value}").Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 2 });
-            rows.Find($"{other} ANY = {value}").Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 2 });
-            IndexOf(rows.Query().Where($"{indexed} ANY = {value}")).Should().Be("items");
-
-            // An index on the other condition holds its keys and serves it.
-            rows.EnsureIndex("other", other).Should().BeTrue();
-            IndexOf(rows.Query().Where($"{other} ANY = {value}")).Should().Be("other");
-            rows.Find($"{other} ANY = {value}").Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 2 });
         }
 
         [Fact]
@@ -351,75 +284,6 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
-        public void A_vector_search_reads_the_expression_it_was_given()
-        {
-            const string implicitText = "IIF($.Tags ALL > 1, $.v, [0, 1])";
-            const string explicitText = "IIF($.Tags[*] ALL > 1, $.v, [0, 1])";
-            foreach (var indexed in new[] { false, true })
-            {
-                using var db = new LiteDatabase(":memory:");
-                var rows = db.GetCollection("rows");
-                rows.Insert(new BsonDocument { ["_id"] = 1, ["Tags"] = 0, ["v"] = new BsonVector(new[] { 1f, 0f }) });
-                rows.Insert(new BsonDocument { ["_id"] = 2, ["Tags"] = 5, ["v"] = new BsonVector(new[] { 0.9f, 0.1f }) });
-                if (indexed)
-                {
-                    rows.EnsureIndex("implicit", implicitText, new VectorIndexOptions(2)).Should().BeTrue();
-                    rows.EnsureIndex("explicit", explicitText, new VectorIndexOptions(2)).Should().BeTrue();
-                    rows.EnsureIndex("implicit", implicitText, new VectorIndexOptions(2)).Should().BeFalse();
-                    foreach (var (text, name) in new[] { (implicitText, "implicit"), (explicitText, "explicit") })
-                    {
-                        var plan = rows.Query().TopKNear(BsonExpression.Create(text), new[] { 1f, 0f }, 1).GetPlan();
-                        plan["index"]["name"].AsString.Should().Be(name);
-                        plan.ContainsKey("orderBy").Should().BeFalse("the index gives the order");
-                    }
-                }
-
-                foreach (var (text, ids) in new[] { (implicitText, new[] { 2 }), (explicitText, new[] { 1, 2 }) })
-                {
-                    var near = rows.Query().WhereNear(BsonExpression.Create(text), new[] { 1f, 0f }, 0.5);
-                    if (indexed) IndexOf(near).Should().Be(text == implicitText ? "implicit" : "explicit");
-                    near.ToEnumerable().Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(ids, text);
-                    rows.Query().TopKNear(BsonExpression.Create(text), new[] { 1f, 0f }, 1).ToEnumerable()
-                        .Select(x => x["_id"].AsInt32).Should().Equal(ids[0]);
-                }
-                rows.Query().WhereNear(BsonExpression.Create(implicitText), new[] { 1f, 0f }, 0.5)
-                    .TopKNear(BsonExpression.Create(implicitText), new[] { 1f, 0f }, 1).ToEnumerable().Should().ContainSingle();
-                Action mixed = () => rows.Query().WhereNear(BsonExpression.Create(implicitText), new[] { 1f, 0f }, 0.5)
-                    .TopKNear(BsonExpression.Create(explicitText), new[] { 1f, 0f }, 1);
-                mixed.Should().Throw<InvalidOperationException>();
-            }
-        }
-
-        [Fact]
-        public void A_vector_index_of_an_earlier_version_keeps_its_metric()
-        {
-            const string text = "ARRAY(MAP($.v => @ * 2))";
-            using var db = new LiteDatabase(":memory:");
-            var rows = db.GetCollection("rows");
-            rows.InsertBulk(Enumerable.Range(1, 9).Select(i => new BsonDocument { ["_id"] = i, ["v"] = new BsonArray { i, 1 } }));
-            var options = new VectorIndexOptions(2, VectorDistanceMetric.Euclidean);
-            rows.EnsureIndex("old", BsonExpression.Create(BsonExpression.Create(text).Source), options).Should().BeTrue();
-            rows.EnsureIndex("old", text, options).Should().BeFalse();
-
-            // Cosine distance, which a query without an index measures, puts other rows first and all within the limit.
-            var near = rows.Query().WhereNear(BsonExpression.Create(text), new[] { 6f, 2f }, 2.1);
-            IndexOf(near).Should().Be("old");
-            near.ToEnumerable().Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 2, 3, 4 });
-            rows.Query().TopKNear(BsonExpression.Create(text), new[] { 6f, 2f }, 1).ToEnumerable().Single()["_id"].AsInt32.Should().Be(3);
-        }
-
-        [Fact]
-        public void The_plan_shows_the_form_that_was_written()
-        {
-            using var db = new LiteDatabase(":memory:");
-            var rows = db.GetCollection("rows");
-            rows.Insert(new BsonDocument { ["_id"] = 1 });
-
-            foreach (var text in new[] { "$.Tags ALL>1", "$.Tags[*] ALL>1" })
-                rows.Query().Where(text).GetPlan()["filters"].AsArray.Single().AsString.Should().Be(text);
-        }
-
-        [Fact]
         public void Every_clause_of_the_sql_text_keeps_the_form()
         {
             var query = new Query { Select = "{ x: COUNT(MAP($.S => @)) }", GroupBy = "COUNT(MAP($.G => @))", Having = "$.H ANY = 1" };
@@ -434,196 +298,32 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
-        public void Array_filters_still_use_the_index_on_the_items()
-        {
-            using var db = new LiteDatabase(":memory:");
-            var rows = db.GetCollection<Row>("rows");
-            rows.InsertBulk(Enumerable.Range(1, 50).Select(i => new Row { Id = i, Tags = new List<int> { i, i + 1 } }));
-            rows.EnsureIndex("tags", x => x.Tags);
-
-            IndexOf(rows.Query().Where("$.Tags ANY = 7")).Should().Be("tags");
-            IndexOf(rows.Query().Where("$.Tags[*] ANY = 7")).Should().Be("tags");
-            IndexOf(rows.Query().Where(x => x.Tags.Contains(7))).Should().Be("tags");
-            IndexOf(rows.Query().Where(x => x.Tags.Any(t => t == 7))).Should().Be("tags");
-            var linq = new BsonMapper().GetExpression<Row, bool>(x => x.Tags.AsEnumerable().Any(t => t == 7));
-            IndexOf(rows.Query().Where(linq)).Should().Be("tags");
-            IndexOf(rows.Query().Where(Query.And(linq, "_id > 0"))).Should().Be("tags");
-            rows.Count(x => x.Tags.Contains(7)).Should().Be(2);
-            rows.Count("$.Tags ANY = 7").Should().Be(2);
-            rows.Count("$.Tags[*] ANY = 7").Should().Be(2);
-        }
-
-        [Theory]
-        [InlineData("MAP($.Items => @.Name)")]
-        [InlineData("MAP($.Items[*] => @.Name)")]
-        public void An_index_on_items_serves_both_forms_and_survives_an_include(string indexed)
+        public void The_plan_shows_the_form_that_was_written()
         {
             using var db = new LiteDatabase(":memory:");
             var rows = db.GetCollection("rows");
-            rows.Insert(new BsonDocument { ["_id"] = 0, ["Items"] = new BsonDocument { ["Name"] = "none" } });
-            rows.InsertBulk(Enumerable.Range(1, 50).Select(i => new BsonDocument
-                { ["_id"] = i, ["Items"] = new BsonArray { new BsonDocument { ["Name"] = "n" + i } } }));
-            rows.EnsureIndex("names", indexed);
-            rows.Insert(new BsonDocument { ["_id"] = 100, ["Items"] = new BsonDocument { ["Name"] = "none" } });
+            rows.Insert(new BsonDocument { ["_id"] = 1 });
 
-            db.Execute("SELECT expression FROM $indexes WHERE name = 'names'").ToEnumerable().Single()["expression"].AsString
-                .Should().Be("MAP($.Items[*]=>@.Name)");
-            // The first keys and those of later writes come from the same text.
-            rows.Count("MAP($.Items[*] => @.Name) ANY = 'none'").Should().Be(0);
-            foreach (var form in new[] { "$.Items", "$.Items[*]" })
-            {
-                var filter = $"MAP({form} => @.Name) ANY = 'n7'";
-                IndexOf(rows.Query().Where(filter)).Should().Be("names", filter);
-                IndexOf(rows.Query().Include("$.Customer").Where(filter)).Should().Be("names", filter);
-                rows.Count(filter).Should().Be(1);
-            }
-        }
-
-        /// <summary>
-        /// An earlier version could compute the keys with one form and store the text of both. The cache is given the
-        /// function of the other form to write such an index.
-        /// </summary>
-        [Fact]
-        public void A_rebuild_repairs_keys_that_an_earlier_version_computed_with_the_other_form()
-        {
-            var (implicitText, explicitText) = Pair("({0} ALL > 1 AND _id < {1})");
-            var cache = (CompiledExpressionCache)typeof(BsonExpression)
-                .GetField("_compiledCache", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
-            var stored = BsonExpression.Create(implicitText).Source;
-            var function = BsonExpression.Create(implicitText);
-            cache.Add<BsonExpressionScalarDelegate>(stored, (source, root, current, collation, parameters) =>
-                function.ExecuteScalar(source, root, current, collation, parameters));
-            using var file = new TempFile();
-            using (var db = new LiteDatabase(file.Filename))
-            {
-                db.GetCollection("rows").InsertBulk(Documents());
-                db.GetCollection("rows").EnsureIndex("old", stored);
-            }
-
-            WithoutCache(() =>
-            {
-                using var db = new LiteDatabase(file.Filename);
-                var rows = db.GetCollection("rows");
-                int[] Find(string text) => rows.Find(text + " IN [true]").Select(x => x["_id"].AsInt32).ToArray();
-                var expected = Ids(x => Explicit(x).All(GreaterThanOne));
-
-                Find(explicitText).Should().NotBeEquivalentTo(expected, "the index holds the keys of the other form");
-                Find(implicitText).Should().BeEquivalentTo(Ids(x => Implicit(x).All(GreaterThanOne)), "it does not use that index");
-                db.Rebuild();
-                Find(explicitText).Should().BeEquivalentTo(expected);
-                IndexOf(rows.Query().Where(explicitText + " IN [true]")).Should().Be("old");
-
-                // Dropping it is how the implicit form gets its index back.
-                rows.DropIndex("old").Should().BeTrue();
-                rows.EnsureIndex("old", implicitText).Should().BeTrue();
-                IndexOf(rows.Query().Where(implicitText + " IN [true]")).Should().Be("old");
-                return true;
-            }).Should().BeTrue();
-        }
-
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void An_index_stored_by_an_earlier_version_stays_as_it_is(bool readOnly)
-        {
-            // Earlier versions stored the shared Source, which parses to the [*] form.
-            const string stored = "($.Tags[*] ALL>1)";
-            using var file = new TempFile();
-            using (var db = new LiteDatabase(file.Filename))
-            {
-                db.GetCollection("rows").InsertBulk(Documents());
-                db.GetCollection("rows").EnsureIndex("old", stored);
-            }
-
-            using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, ReadOnly = readOnly }))
-            {
-                var rows = db.GetCollection("rows");
-                rows.EnsureIndex("old", "($.Tags ALL > 1)").Should().BeFalse("applications ensure their indexes at every start");
-                rows.EnsureIndex("($.Tags ALL > 1)").Should().BeFalse();
-                rows.EnsureIndex("old", stored).Should().BeFalse();
-                Action other = () => rows.EnsureIndex("old", "($.Tags ALL > 2)");
-                other.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_ALREADY_EXIST);
-
-                db.Execute("SELECT expression FROM $indexes WHERE name = 'old'").ToEnumerable().Single()["expression"].AsString.Should().Be(stored);
-                AssertKeys(rows, "old", stored, x => Explicit(x).All(GreaterThanOne));
-                rows.Find("($.Tags ALL > 1) IN [true]").Select(x => x["_id"].AsInt32)
-                    .Should().BeEquivalentTo(Ids(x => Implicit(x).All(GreaterThanOne)));
-            }
+            foreach (var text in new[] { "$.Tags ALL>1", "$.Tags[*] ALL>1" })
+                rows.Query().Where(text).GetPlan()["filters"].AsArray.Single().AsString.Should().Be(text);
         }
 
         [Fact]
-        public void Ensuring_the_other_form_reports_only_a_guarantee_that_holds()
-        {
-            const string implicitText = "COUNT(MAP($.Tags => @))";
-            const string explicitText = "COUNT(MAP($.Tags[*] => @))";
-            foreach (var isUnique in new[] { false, true })
-            {
-                using var db = new LiteDatabase(":memory:");
-                var rows = db.GetCollection("rows");
-                rows.EnsureIndex(implicitText, isUnique).Should().BeTrue();
-                rows.EnsureIndex(implicitText, isUnique).Should().BeFalse();
-
-                // An application that ensures both forms goes on, as it did when they were one.
-                rows.EnsureIndex(explicitText).Should().BeFalse();
-                rows.EnsureIndex("COUNTMAPTags", explicitText).Should().BeFalse();
-                foreach (var unique in new Action[]
-                {
-                    () => rows.EnsureIndex(explicitText, true),
-                    () => rows.EnsureIndex("COUNTMAPTags", explicitText, true)
-                })
-                    unique.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_ALREADY_EXIST);
-                Action same = () => rows.EnsureIndex(implicitText, true);
-                if (isUnique) same.Should().NotThrow();
-                else same.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_ALREADY_EXIST);
-            }
-        }
-
-        [Fact]
-        public void Subtracting_a_negative_number_keeps_it_in_the_stored_text()
+        public void Every_part_of_the_plan_shows_the_form_that_was_written()
         {
             using var db = new LiteDatabase(":memory:");
             var rows = db.GetCollection("rows");
-            rows.InsertBulk(Enumerable.Range(1, 3).Select(i => new BsonDocument { ["_id"] = i, ["a"] = i }));
-            rows.EnsureIndex("next", "$.a - -1").Should().BeTrue();
-            rows.Insert(new BsonDocument { ["_id"] = 4, ["a"] = 4 });
+            rows.Insert(new BsonDocument { ["_id"] = 1 });
 
-            foreach (var (value, id) in new[] { (3, 2), (5, 4) })
-            {
-                IndexOf(rows.Query().Where($"$.a - -1 = {value}")).Should().Be("next");
-                rows.Find($"$.a - -1 = {value}").Single()["_id"].AsInt32.Should().Be(id);
-                rows.Find(Query.And($"$.a - -1 = {value}", "_id > 0")).Single()["_id"].AsInt32.Should().Be(id);
-            }
-        }
+            var plans = string.Join("|",
+                rows.Query().Include("$.I[@.x ALL = 1]").Where("$.W ANY = 1").OrderBy("COUNT(MAP($.O => @))")
+                    .Select("{ x: COUNT(MAP($.S => @)) }").GetPlan().ToString(),
+                rows.Query().Include("$.W[@.x ALL = 1]").Where("$.W ANY = 1").GetPlan().ToString(),
+                db.Execute("EXPLAIN SELECT { x: COUNT(MAP(* => @.S ANY = 1)) } FROM rows GROUP BY COUNT(MAP($.G => @)) " +
+                    "HAVING COUNT(MAP(* => @.H ANY = 1)) > 0 ORDER BY COUNT(MAP(* => @.O ANY = 1))").ToEnumerable().Single().ToString());
 
-        [Fact]
-        public void An_index_on_the_value_or_its_items_is_preferred_to_one_on_items_only()
-        {
-            using var db = new LiteDatabase(":memory:");
-            var rows = db.GetCollection("rows");
-            rows.InsertBulk(Documents());
-            rows.EnsureIndex("aitems", "$.Tags[*]");
-            rows.EnsureIndex("values", "ITEMS($.Tags)");
-
-            IndexOf(rows.Query().Where("$.Tags ANY = 5")).Should().Be("values");
-            rows.Find("$.Tags ANY = 5").Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(Ids(x => Implicit(x).Any(v => v == 5)));
-            IndexOf(rows.Query().Where("$.Tags[*] ANY = 5")).Should().Be("aitems");
-        }
-
-        [Fact]
-        public void The_condition_inside_a_mapped_sequence_decides_its_stored_text()
-        {
-            using var db = new LiteDatabase(":memory:");
-            var rows = db.GetCollection("rows");
-            rows.Insert(new BsonDocument { ["_id"] = 1, ["a"] = new BsonArray { new BsonDocument() } });
-            rows.EnsureIndex("nested", "MAP($.a => COUNT(MAP(@.b => @)))");
-            rows.EnsureIndex("grouped", "(MAP($.a => @.N))");
-
-            var stored = db.Execute("SELECT name, expression FROM $indexes").ToEnumerable()
-                .ToDictionary(x => x["name"].AsString, x => x["expression"].AsString);
-            stored["nested"].Should().Be("MAP($.a=>COUNT(MAP(@.b=>@)))");
-            stored["grouped"].Should().Be("(MAP($.a[*]=>@.N))");
-            IndexOf(rows.Query().Where("MAP($.a => COUNT(MAP(@.b => @))) ANY = 1")).Should().Be("nested");
-            rows.Count("MAP($.a => COUNT(MAP(@.b => @))) ANY = 1").Should().Be(1);
+            foreach (var part in new[] { "includeBefore", "includeAfter", "groupBy", "having", "orderBy", "filters" }) plans.Should().Contain(part);
+            plans.Should().NotContain("[*]");
         }
 
         internal static IEnumerable<BsonDocument> Documents() => new[]

@@ -59,7 +59,7 @@ namespace LiteDB.Tests.Expressions
             var copied = new[]
             {
                 "ConvertsOnlyInput", "Expression", "Fields", "GroupKeyAliases", "IsANY", "IsImmutable", "IsScalar",
-                "IsVolatile", "Left", "Parameters", "RangeText", "RequiresExactSort", "Right", "Source", "Type",
+                "IsVolatile", "Left", "OperatorPrecedence", "Parameters", "RangeText", "RequiresExactSort", "Right", "Source", "Type",
                 "UseSource", "_exactSource", "_funcEnumerable", "_funcScalar", "_operandText"
             };
             var parseOnly = new[] { "SelectAliases", "SelectContext", "_selectAliasCompiled" };

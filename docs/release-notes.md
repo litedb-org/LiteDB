@@ -363,3 +363,21 @@ names of up to 244 characters keep their existing identity, and Windows naming i
 unchanged. Earlier prereleases without the `.Turn` mutex could open names of 245
 to 249 characters; running them together with this version on such a path is
 unsupported.
+
+## Filters on `Tags` and `Tags[*]` no longer change each other (#3192, #3199)
+
+`$.Tags ALL > 1` tests a value that is no array itself; `$.Tags[*] ALL > 1` tests only array
+items. Both had one text, `BsonExpression.Source`, and the first of the two to run decided the
+result of both for the rest of the process. Now each keeps its own meaning. `Source` is unchanged.
+
+- An existing index on a computed value of the first form, such as `COUNT(MAP($.Tags => @))` or
+  LINQ `x => x.Items.Sum(i => i.Price)`, is no longer used, because its keys may belong to either
+  form. Queries scan instead. Drop the index and create it again to use it. Indexes on fields and
+  on array items are not affected.
+- If such an index is unique, writes and `Rebuild` can fail with a duplicate key until it is dropped.
+- Ensuring a unique index on both forms under one name, or without a name, now fails for the
+  second form when the first one was indexed first. Give the two indexes different names.
+- The conversion of an expression to a string, `ToSQL`, `EXPLAIN` and the `expression` column of
+  `$indexes` show the form that was written: `$.Tags ALL>1`, not `$.Tags[*] ALL>1`.
+- An earlier 6.0.0 prerelease reports `INDEX_ALREADY_EXIST` when it ensures an index that this
+  version created on a computed value of the first form.

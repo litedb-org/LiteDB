@@ -34,9 +34,9 @@ namespace LiteDB.Engine
             }
 
             var candidates = _snapshot.CollectionPage.GetVectorIndexes().ToArray();
-            foreach (var (candidate, metadata) in
-                candidates.Where(x => VectorExpressionIdentity.HasSameSource(x.Index.Expression, expression)).Concat(
-                candidates.Where(x => VectorExpressionIdentity.MatchesEarlierText(x.Index.Expression, expression))))
+            var sameForm = candidates.Where(x => VectorExpressionIdentity.HasSameSource(x.Index.Expression, expression)).ToArray();
+            foreach (var (candidate, metadata) in sameForm.Concat(
+                candidates.Where(x => VectorExpressionIdentity.IsOtherForm(x.Index.BsonExpr, expression))))
             {
                 if (metadata.Dimensions != target.Length)
                 {
@@ -55,12 +55,14 @@ namespace LiteDB.Engine
 
                 // ANN top-k is only valid when no remaining operation can discard or reorder candidates.
                 // All other shapes use a complete document scan, including unbounded vector queries.
-                int? limit = !candidate.VectorRepairDeferred && _query.Limit > 0 && _query.Limit < int.MaxValue && _query.Offset == 0 &&
+                var holdsField = sameForm.Any(x => x.Index == candidate);
+                int? limit = holdsField && !candidate.VectorRepairDeferred && _query.Limit > 0 && _query.Limit < int.MaxValue && _query.Offset == 0 &&
                     _query.GroupBy == null && _query.Includes.Count == 0 &&
                     (_terms.Count == 0 || (_terms.Count == 1 && _terms[0] == consumedTerm)) &&
                     (_query.OrderBy.Count == 0 || _vectorOrderConsumed) ? _query.Limit : (int?)null;
 
-                index = new VectorIndexQuery(candidate.Name, _snapshot, candidate, metadata, target, maxDistance, limit, _collation);
+                index = new VectorIndexQuery(candidate.Name, _snapshot, candidate, metadata, target, maxDistance, limit, _collation,
+                    holdsField ? null : BsonExpression.Create(expression));
                 _vectorOrderConsumed &= limit.HasValue;
 
                 return true;

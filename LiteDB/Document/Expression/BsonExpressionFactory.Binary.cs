@@ -26,6 +26,10 @@ namespace LiteDB
             if (!isLeftEnum && !left.IsScalar) throw new LiteException(0, $"Left expression `{left.Source}` returns more than one result. Try use ANY or ALL before operant.");
             if (right.IsScalar == false) throw new LiteException(0, $"Right expression `{right.Source}` must return a single value");
 
+            var precedence = Precedence[operation];
+            left = GroupInExactText(left, left.OperatorPrecedence > precedence);
+            right = GroupInExactText(right, right.OperatorPrecedence >= precedence);
+
             BsonExpression result;
 
             // when operation is AND/OR, use AndAlso|OrElse
@@ -66,20 +70,28 @@ namespace LiteDB
                     SetExactText(result, src, left, right);
             }
 
+            result.OperatorPrecedence = precedence;
+            return result;
+        }
+
+        // LINQ writes `x.Tags.Contains(1) == x.Flag` without parentheses: `$.Tags ANY=1=$.Flag`. The parser reads that
+        // as `$.Tags ANY=(1=$.Flag)`, so the exact text needs them. The parser itself never builds such an operand.
+        private static BsonExpression GroupInExactText(BsonExpression operand, bool bindsWeaker)
+        {
+            if (!bindsWeaker) return operand;
+            var result = Copy(operand);
+            result.ExactSource = "(" + operand.ExactSource + ")";
             return result;
         }
 
         private static void SetExactText(BsonExpression result, string operation, BsonExpression left, BsonExpression right)
         {
-            var range = result.Type == BsonExpressionType.Between ? right.RangeText : null;
-            result.ExactSource = BsonExpressionFormatter.ExactBinary(operation, left.OperandText, range ?? right.ExactSource);
+            var rightText = (result.Type == BsonExpressionType.Between ? right.RangeText : null) ?? right.ExactSource;
+            result.ExactSource = BsonExpressionFormatter.ExactBinary(operation, left.OperandText, rightText);
 
             // An operator that binds stronger than BETWEEN takes the range as its operand: `x ANY BETWEEN 1 AND 2 = y`.
-            if (left.RangeText != null || (right.RangeText != null && range == null))
-            {
-                result.RangeText = BsonExpressionFormatter.ExactBinary(operation,
-                    left.RangeText ?? left.OperandText, range ?? right.RangeText ?? right.ExactSource);
-            }
+            if (left.RangeText != null)
+                result.RangeText = BsonExpressionFormatter.ExactBinary(operation, left.RangeText, rightText);
         }
     }
 }

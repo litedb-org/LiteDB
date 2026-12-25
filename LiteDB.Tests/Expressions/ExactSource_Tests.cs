@@ -55,6 +55,72 @@ namespace LiteDB.Tests.Expressions
         }
 
         [Fact]
+        public void A_condition_that_linq_compares_keeps_its_parentheses()
+        {
+            var mapper = new BsonMapper();
+            foreach (var (condition, exact, source) in new (System.Linq.Expressions.Expression<Func<LinqRow, bool>>, string, string)[]
+            {
+                (x => x.T.Contains(x.A) == x.L.Contains(x.A), "(($.T ANY=$.A)=($.L ANY=$.A))", "($.T[*] ANY=$.A=$.L[*] ANY=$.A)"),
+                (x => x.T.Contains(x.A) == x.B, "(($.T ANY=$.A)=$.B)", "($.T[*] ANY=$.A=$.B)"),
+                (x => x.B == !x.T.Contains(1), "($.B=(($.T ANY=@p0)=false))", "($.B=($.T[*] ANY=@p0)=false)")
+            })
+            {
+                var expression = mapper.GetExpression(condition);
+                expression.ExactSource.Should().Be(exact);
+                expression.Source.Should().Be(source, "the public text does not change");
+                BsonExpression.Create(exact, expression.Parameters).ExactSource.Should().Be(exact);
+            }
+
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection<LinqRow>("rows");
+            rows.Insert(new LinqRow { Id = 1, A = 5, B = false, T = new[] { 1 }, L = new[] { 1 } });
+            rows.Insert(new LinqRow { Id = 2, A = 1, B = true, T = new[] { 1 }, L = new[] { 1 } });
+            rows.Insert(new LinqRow { Id = 3, A = 1, B = true, T = new[] { 1 }, L = new[] { 2 } });
+            var both = mapper.GetExpression<LinqRow, bool>(x => x.T.Contains(x.A) == x.L.Contains(x.A));
+            rows.Find(Query.And(both, "_id > 0")).Select(x => x.Id).Should().BeEquivalentTo(new[] { 1, 2 });
+            rows.EnsureIndex("both", x => x.T.Contains(x.A) == x.L.Contains(x.A)).Should().BeTrue();
+            var sorted = rows.Query().OrderBy(both).ToArray();
+            sorted[0].Id.Should().Be(3);
+
+            // The text without parentheses is another filter, whichever of the two runs first.
+            rows.Count("$.T ANY = $.A = $.B").Should().Be(0);
+            rows.Count(x => x.T.Contains(x.A) == x.B).Should().Be(3);
+            rows.Count("$.T ANY = $.A = $.B").Should().Be(0);
+        }
+
+        [Fact]
+        public void A_member_of_a_filtered_item_keeps_the_form()
+        {
+            var mapper = new BsonMapper();
+            mapper.GetExpression<LinqRow, string>(x => x.Rows.First(r => r.Name == "a").Name).ExactSource
+                .Should().Be("FIRST(FILTER($.Rows=>(@.Name=@p0))).Name");
+            mapper.GetExpression<LinqRow, int>(x => x.Rows.First(r => r.Name == "a").T[0]).ExactSource
+                .Should().Be("FIRST(FILTER($.Rows=>(@.Name=@p0))).T[0]");
+        }
+
+        public class LinqRow
+        {
+            public int Id { get; set; }
+            public int A { get; set; }
+            public bool B { get; set; }
+            public string Name { get; set; }
+            public int[] T { get; set; }
+            public int[] L { get; set; }
+            public LinqRow[] Rows { get; set; }
+        }
+
+        [Theory]
+        [InlineData("1 BETWEEN 1 AND COUNT(MAP($.Tags => 770{0}))", "1 BETWEEN 1 AND COUNT(MAP($.Tags[*] => 770{0}))")]
+        [InlineData("1 BETWEEN 1 AND COUNT(FILTER([770{0}] => @ ANY = 770{0}))", "1 BETWEEN 1 AND COUNT(FILTER([770{0}] => @[*] ANY = 770{0}))")]
+        public void The_end_of_a_range_keeps_its_form(string converted, string items)
+        {
+            foreach (var convertedFirst in new[] { true, false })
+                foreach (var isConverted in new[] { convertedFirst, !convertedFirst })
+                    BsonExpression.Create(string.Format(isConverted ? converted : items, convertedFirst ? 1 : 2))
+                        .ExecuteScalar(new BsonDocument()).AsBoolean.Should().Be(isConverted);
+        }
+
+        [Fact]
         public void A_converted_operand_says_what_it_does()
         {
             var missing = new BsonDocument();

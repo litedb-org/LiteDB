@@ -34,8 +34,12 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   conversion elsewhere, such as `COUNT(MAP(Tags => @))`, no longer uses it. Drop the index
   and create it again. `Rebuild` gives it the keys of its text, the `[*]` form; on a unique
   index those can collide, and then writes and `Rebuild` fail until the index is dropped.
-  Vector indexes with the old text are still used, because a query without its index
-  measures cosine distance.
+- `EnsureIndex` accepts an existing index on the other form, unless the call asks for a
+  unique one and the index has a new, exact text: that index guarantees nothing about the
+  other form. An index with the text of the `[*]` form is accepted even then, because it may
+  come from an earlier version. To have both guarantees, name both indexes yourself.
+- A vector index on the other form gives a query only its metric, never its entries: the
+  query measures every document. A query without any index would measure cosine distance.
 - Set `Index.SingleKeyPerDocument` only after matching a scalar IR expression
   or a canonically escaped scalar root-field path to the stored definition.
   Raw member names may resemble multikey or computed expressions; use the
