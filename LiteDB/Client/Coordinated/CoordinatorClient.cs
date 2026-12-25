@@ -100,8 +100,8 @@ namespace LiteDB.Client.Coordinated
         /// </summary>
         private void GiveUp(Session session)
         {
-            session.Dispose();
             this.IsLost = true;
+            session.Dispose();
         }
 
         /// <summary>
@@ -223,6 +223,7 @@ namespace LiteDB.Client.Coordinated
 
         private Session GetSession(TimeSpan? connectTimeout)
         {
+            if (this.IsLost) throw new CoordinatorLostException(null);
             var session = this.ThreadSession();
             if (session != null && !session.Broken) return session;
             // A new session would run a nested call outside the operation it belongs to.

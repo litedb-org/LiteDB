@@ -243,16 +243,8 @@ namespace LiteDB.Client.Coordinated
         {
             var stream = this.GetLeaseStream();
             BsonDocument grant;
-            try
-            {
-                Write(stream, new BsonDocument { ["op"] = "snapshot", ["have"] = _current?.Version ?? -1 });
-                grant = Result(Read(stream)).AsDocument;
-            }
-            catch (Exception ex) when (IsPipeFailure(ex))
-            {
-                this.DropLeaseStream();
-                throw new CoordinatorLostException(ex);
-            }
+            try { grant = this.ExchangeLease(stream, new BsonDocument { ["op"] = "snapshot", ["have"] = _current?.Version ?? -1 }); }
+            catch (Exception ex) when (IsPipeFailure(ex)) { throw new CoordinatorLostException(ex); }
             if (grant.ContainsKey("same"))
             {
                 _current.LastUse = DateTime.UtcNow;
@@ -288,10 +280,10 @@ namespace LiteDB.Client.Coordinated
                 // expired grant ends the session) a checkpoint may already have missed the lease.
                 try
                 {
-                    Write(stream, new BsonDocument { ["op"] = opened ? "opened" : "abort" });
-                    if (opened) confirmed = Result(Read(stream)).AsDocument.ContainsKey("held");
+                    var answer = this.ExchangeLease(stream, new BsonDocument { ["op"] = opened ? "opened" : "abort" }, reply: opened);
+                    if (opened) confirmed = answer.ContainsKey("held");
                 }
-                catch (Exception ex) when (IsPipeFailure(ex)) { this.DropLeaseStream(); }
+                catch (Exception ex) when (IsPipeFailure(ex)) { }
                 if (!confirmed)
                 {
                     engine?.Dispose();
@@ -301,6 +293,24 @@ namespace LiteDB.Client.Coordinated
             if (!confirmed) return null;
             // Without a matching page the fast path and refresh never apply to it.
             return this.Install(new Snapshot(engine, lease, version, published ? status : default), ref GrantOpens);
+        }
+
+        /// <summary>
+        /// Without a complete exchange, also of an interrupted thread, the connection is closed: the next
+        /// reader must not read this answer, and the coordinator must not wait for this reader.
+        /// </summary>
+        private BsonDocument ExchangeLease(Stream stream, BsonDocument request, bool reply = true)
+        {
+            var completed = false;
+            BsonDocument answer = null;
+            try
+            {
+                Write(stream, request);
+                if (reply) answer = Read(stream);
+                completed = true;
+            }
+            finally { if (!completed) this.DropLeaseStream(); }
+            return reply ? Result(answer).AsDocument : null;
         }
 
         private LiteEngine OpenSnapshotEngine()

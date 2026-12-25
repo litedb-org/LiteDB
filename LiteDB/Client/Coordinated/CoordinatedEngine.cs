@@ -170,8 +170,8 @@ namespace LiteDB.Engine
                 catch (CoordinatorLostException)
                 {
                     this.Lost(client);
-                    // A Commit can have been stored before the coordinator exited.
-                    if (_transaction.Value != 0 && !commits)
+                    // A Commit can have been stored before the coordinator exited, but never one of a document source.
+                    if (_transaction.Value != 0 && (!commits || _streaming.Value != 0))
                     {
                         throw this.TransactionAborted();
                     }
@@ -190,9 +190,15 @@ namespace LiteDB.Engine
         /// </summary>
         private LiteException TransactionAborted()
         {
-            if (_streaming.Value == 0) _transaction.Value = 0;
             Reachability.Sometimes("refusal:coordinator-transaction-aborted");
-            return _aborted.Value = new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
+            var error = new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
+            if (_streaming.Value == 0)
+            {
+                _transaction.Value = 0;
+                return error;
+            }
+            // One error for all calls of the source: whichever of them it passes on tells the caller.
+            return _aborted.Value ??= error;
         }
 
         private int Stream(string op, string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId,
@@ -251,9 +257,9 @@ namespace LiteDB.Engine
         {
             var ended = true;
             try { return this.Execute(local, c => c.Call(new BsonDocument { ["op"] = op }).AsBoolean, false, commits: op == "commit"); }
-            catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE || _streaming.Value != 0)
+            catch (Exception ex) when (_streaming.Value != 0 || (ex as LiteException)?.ErrorCode == LiteException.TRANSACTION_IN_USE)
             {
-                // A document source can hide the error; see TransactionAborted.
+                // A document source can hide any error; see TransactionAborted.
                 ended = false;
                 throw;
             }

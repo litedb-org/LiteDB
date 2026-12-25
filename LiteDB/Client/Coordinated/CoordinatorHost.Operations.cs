@@ -89,6 +89,9 @@ namespace LiteDB.Client.Coordinated
                     while (message.ContainsKey("op"))
                     {
                         var reply = this.DispatchNested(stream, message);
+#if DEBUG || TESTING
+                        BeforeReply?.Invoke(message["op"].AsString);
+#endif
                         if (reply != null) Write(stream, FrameReply(reply));
                         message = Read(stream);
                     }

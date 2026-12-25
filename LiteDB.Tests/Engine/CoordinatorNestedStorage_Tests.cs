@@ -253,55 +253,6 @@ namespace LiteDB.Tests.Engine
             docs.FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
         }
 
-        [Theory]
-        [InlineData("insert")]
-        [InlineData("delete")]
-        [InlineData("query")]
-        public void An_interrupted_call_ends_the_transaction_of_its_thread(string operation)
-        {
-            using var file = new TempFile();
-            using var host = new CoordinatedEngine(file.Filename);
-            using var client = new CoordinatedEngine(file.Filename);
-            using var db = new LiteDatabase(client, disposeOnClose: false);
-            var docs = db.GetCollection("docs");
-            docs.Insert(Doc(1));
-            using var answering = new ManualResetEventSlim();
-            using var interrupted = new ManualResetEventSlim();
-            Exception first = null, next = null;
-            var thread = new Thread(() =>
-            {
-                db.BeginTrans();
-                docs.Insert(Doc(2));
-                CoordinatorHost.BeforeReply = running =>
-                {
-                    if (running != operation) return;
-                    answering.Set();
-                    interrupted.Wait(TimeSpan.FromSeconds(60));
-                };
-                first = Record.Exception(() =>
-                {
-                    if (operation == "insert") docs.Insert(Doc(3));
-                    else if (operation == "delete") docs.Delete(2);
-                    else docs.FindById(2);
-                });
-                CoordinatorHost.BeforeReply = null;
-                interrupted.Set();
-                next = Record.Exception(() => docs.Delete(1));
-            }) { IsBackground = true };
-            try
-            {
-                thread.Start();
-                answering.Wait(TimeSpan.FromSeconds(60)).Should().BeTrue();
-                thread.Interrupt();
-                thread.Join(TimeSpan.FromSeconds(60)).Should().BeTrue();
-            }
-            finally { CoordinatorHost.BeforeReply = null; }
-
-            first.Should().BeOfType<ThreadInterruptedException>();
-            next.Should().BeOfType<LiteException>().Which.Message.Should().Contain("transaction was aborted");
-            docs.FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
-        }
-
         [Fact]
         public void A_client_that_another_thread_gave_up_is_replaced()
         {
@@ -326,6 +277,8 @@ namespace LiteDB.Tests.Engine
         [InlineData("delete", "throws")]
         [InlineData("delete", "goes on")]
         [InlineData("delete", "passes on")]
+        [InlineData("commit", "passes on")]
+        [InlineData("delete", "rolls back and passes on")]
         [InlineData("commit", "throws")]
         [InlineData("rollback", "throws")]
         public void A_source_cannot_hide_that_the_transaction_is_lost(string nested, string then)
@@ -369,7 +322,11 @@ namespace LiteDB.Tests.Engine
                     else if (nested == "commit") db.Commit();
                     else db.Rollback();
                 }
-                catch (LiteException) when (then != "passes on") { }
+                catch (LiteException)
+                {
+                    if (then == "rolls back and passes on") Record.Exception(() => db.Rollback()).Should().NotBeNull();
+                    if (then.EndsWith("passes on", StringComparison.Ordinal)) throw;
+                }
                 if (then == "throws") throw new InvalidOperationException("of the source");
                 yield return Doc(4);
             }

@@ -159,7 +159,12 @@ The earlier negative control remains: removing the lease file makes
     that error, the next call of the caller reports it again.
   - Reads are retried after re-election.
 - **`Thread.Interrupt` during a call:** the outcome of that call is unknown, and the client gives up its
-  connection. Open explicit transactions of all its threads fail with *"transaction was aborted"*.
+  connection for all its threads, as if the coordinator had exited. Their open explicit transactions
+  fail with *"transaction was aborted"*, and a write that is running fails with *"outcome is unknown"*.
+  Interrupting a read that only waits for a snapshot does not have this effect.
+- **Calls inside an uploaded stream:** `FileStorage.Upload` reports that the file was not stored if the
+  coordinator exits during a call that the content stream makes. If the stream hid the error of its
+  call, the explicit transaction has ended, and a later call is stored by itself.
 - **Client is killed:** its sessions close, and the coordinator rolls back their transactions.
   Its lease files are released by the OS.
 - **Coordinator hangs without dying** (a deadlocked or suspended process): nothing detects this.
