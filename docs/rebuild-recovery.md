@@ -53,11 +53,12 @@ A failed sync fails the rebuild like a failed rename. When the syncs go on faili
 original pair back and reports `original-restored`, but it keeps the marker: without a sync nothing proves that a
 power loss cannot undo the renames. In Direct and two-file Shared mode the database then stays guarded until you
 [recover it](#recovering-a-guarded-database). In one-file Shared mode, dispose the connection: the next writable
-one-file open restores the original pair, also when the failed rebuild had reported `replacement-published`.
+one-file open restores the original pair, also when the failed rebuild had reported `replacement-published`; the old
+password and collation apply then. A sync waits up to 5 s for a free file descriptor before it counts as failed.
 If only the last sync fails, after the marker is gone, `Rebuild` throws as well, but the replacement is live
 (`replacement-published`) and the requested password and collation apply.
 
-On storage that cannot sync a directory at all, Direct and two-file Shared still rebuild, without this guarantee.
+On storage that cannot sync a directory at all, which the first sync shows, Direct and two-file Shared still rebuild, without this guarantee.
 One-file Shared, the default Shared mode, refuses the rebuild there and changes nothing: use a Direct connection for
 it. Windows has no such sync: there NTFS decides when a rename is on the disk, so a power loss right after `Rebuild`
 can still bring back the old files.

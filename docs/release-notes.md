@@ -461,8 +461,15 @@ encrypted. `:memory:` and `:temp:` behave the same way; there 5.0.18 to 5.0.21 f
 database, and earlier versions ignored the options.
 
 SQL `REBUILD` throws `ArgumentException` for an unknown option, such as a misspelled `password`, and for a value of
-the wrong type, and 203 for text after the options. 5.x ignored all of them. In an encrypted file such a statement
-even removed the encryption, because 5.x took a missing password for none. A `null` value keeps what the database has.
+the wrong type, and 203 for text between the options and the end of the statement. 5.x ignored all of them.
+
+`Rebuild` keeps the password of an encrypted database unless the options name another one or say
+`RemovePassword = true` (`REBUILD {removePassword: true}`). 5.x removed the encryption whenever it got options without
+a password, also for `REBUILD {collation: 'en-US'}`; 5.0.19 to 5.0.21 then threw 216 as well. Check files that such a
+rebuild ran on. A `null` value keeps what the database has.
+
+On Unix a rebuild now syncs the directory after every rename. A failed sync fails the rebuild, and when the syncs go
+on failing the database can stay guarded (139): see [rebuild recovery](rebuild-recovery.md).
 
 A sort file or a temporary log that a crash left behind no longer fails large sorts or the next rebuild when the
 password has changed. A refused creation (`InitialSize` with a password) leaves no file that asks for a password. One

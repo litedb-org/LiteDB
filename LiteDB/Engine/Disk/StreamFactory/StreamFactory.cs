@@ -25,6 +25,16 @@ namespace LiteDB.Engine
         private readonly HeldWrites _held;
         private int _disposed;
 
+        // How many open engines sort in a caller's stream. Nothing else protects it from being emptied under one.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Stream, SortUsers> _sortUsers =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<Stream, SortUsers>();
+        private readonly SortUsers _users;
+
+        private sealed class SortUsers
+        {
+            public int Count;
+        }
+
         public StreamFactory(Stream stream, string password, bool ownsStream = false, bool isLog = false, bool scratch = false)
         {
             _stream = stream ?? throw new ArgumentNullException(nameof(stream));
@@ -32,6 +42,11 @@ namespace LiteDB.Engine
             _ownsStream = ownsStream;
             _isLog = isLog;
             _scratch = scratch;
+            if (scratch)
+            {
+                _users = _sortUsers.GetOrCreateValue(stream);
+                Interlocked.Increment(ref _users.Count);
+            }
             _held = stream is MemoryStream ? null : new HeldWrites(isLog ? FileOrigin.Log : FileOrigin.Data);
         }
 
@@ -77,7 +92,8 @@ namespace LiteDB.Engine
         /// </summary>
         private bool TryStartOver(out Exception cause)
         {
-            cause = null;
+            cause = Volatile.Read(ref _users.Count) == 1 ? null : new IOException("Another open engine has the same TempStream.");
+            if (cause != null) return false;
             try
             {
                 using (var old = new ConcurrentStream(_stream, true, true, _held)) old.SetLength(0);
@@ -184,6 +200,7 @@ namespace LiteDB.Engine
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (_users != null) Interlocked.Decrement(ref _users.Count);
 
             if (_ownsStream) _stream.Dispose();
         }

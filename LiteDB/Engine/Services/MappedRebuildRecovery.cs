@@ -48,11 +48,11 @@ namespace LiteDB.Engine
                 Stage("marker-file-synced");
             }
             // A failed sync here finds every database file where it was: do not leave an intact database guarded.
-            try { RebuildRecovery.Sync(settings.Filename, mapped: true); }
+            try { RebuildRecovery.Sync(settings.Filename, required: true); }
             catch { RebuildRecovery.Discard(pending); throw; }
             File.Move(pending, markerName);
             Stage("marker-published");
-            try { RebuildRecovery.Sync(settings.Filename, mapped: true); }
+            try { RebuildRecovery.Sync(settings.Filename, required: true); }
             catch { RebuildRecovery.Discard(markerName); throw; }
             Stage("marker-durable");
         }
@@ -95,7 +95,7 @@ namespace LiteDB.Engine
                     if (fields == null) return false; // unknown/partial marker stays guarded
                     Restore(fields);
                     Stage("recovery-verified");
-                    RebuildRecovery.Complete(settings.Filename, mapped: true);
+                    RebuildRecovery.Complete(settings.Filename, required: true);
                     Stage("recovery-complete");
                     return true;
                 }

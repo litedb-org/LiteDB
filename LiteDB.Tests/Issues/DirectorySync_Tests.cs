@@ -31,6 +31,13 @@ namespace LiteDB.Tests.Issues
             finally { NativeFileSync.SimulateInterrupt = null; }
             calls.Should().BeGreaterThanOrEqualTo(2, "the directory is opened and then synced");
 
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                // procfs opens its directories and has no fsync: the answer of the sync itself is reported.
+                Action unsupported = () => NativeFileSync.SyncDirectory("/proc");
+                unsupported.Should().Throw<FileSyncException>().Which.IsUnsupported.Should().BeTrue();
+            }
+
             Action missing = () => NativeFileSync.SyncDirectory(Path.Combine(directory, "litedb-missing-" + Guid.NewGuid().ToString("N")));
             missing.Should().Throw<FileSyncException>().Which.IsUnsupported.Should().BeFalse("ENOENT is a failure, not storage that cannot sync");
         }

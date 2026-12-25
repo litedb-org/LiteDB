@@ -90,7 +90,7 @@ namespace LiteDB.Tests.Engine
             var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
             engine.Dispose();
             Action rebuild = () => engine.Rebuild(new RebuildOptions { Password = "x" });
-            rebuild.Should().Throw<Exception>().Which.Should().NotBeOfType<NotSupportedException>();
+            rebuild.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
         }
 
         [Fact]

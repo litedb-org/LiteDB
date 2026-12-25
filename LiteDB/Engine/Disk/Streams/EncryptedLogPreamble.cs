@@ -22,8 +22,8 @@ namespace LiteDB.Engine
                 ex.ErrorCode == LiteException.NOT_ENCRYPTED || ex.ErrorCode == LiteException.INVALID_DATABASE)
             {
                 throw new LiteException(ex.ErrorCode, ex,
-                    "The log file '{0}' cannot be opened: {1} If the password opens the data file, the first page of the log is " +
-                    "damaged or the log belongs to another database. It can hold committed changes, so keep both files.", name, ex.Message);
+                    "The log '{0}' cannot be opened: {1} If the password opens the data file, the first page of the log is " +
+                    "damaged or the log belongs to another database. It can hold committed changes, so keep both.", name, ex.Message);
             }
         }
 

@@ -14,7 +14,7 @@ namespace LiteDB.Engine
     internal static class RebuildRecovery
     {
         private const int MarkerDeleteTimeoutSeconds = 5;
-        private static readonly TimeSpan DescriptorTimeout = TimeSpan.FromSeconds(5);
+        internal static TimeSpan DescriptorTimeout = TimeSpan.FromSeconds(5);
 
         internal static string GetMarkerFilename(string filename) => FileHelper.GetSuffixFile(filename, "-rebuild", false);
 
@@ -76,17 +76,20 @@ namespace LiteDB.Engine
             return true;
         }
 
-        internal static void Begin(EngineSettings settings, string backup, string backupLog, string candidate)
+        /// <summary>
+        /// Publish the marker. Returns whether every later sync has to succeed (see <see cref="Sync"/>).
+        /// </summary>
+        internal static bool Begin(EngineSettings settings, string backup, string backupLog, string candidate)
         {
             if (settings.SharedOneFile)
             {
                 MappedRebuildRecovery.Begin(settings, backup, backupLog, candidate);
-                return;
+                return true;
             }
-            Begin(settings.Filename, backup, backupLog, candidate);
+            return Begin(settings.Filename, backup, backupLog, candidate);
         }
 
-        private static void Begin(string filename, string backup, string backupLog, string candidate)
+        private static bool Begin(string filename, string backup, string backupLog, string candidate)
         {
 #if DEBUG || TESTING
             Reachability.FaultPoint("before-recovery-marker");
@@ -111,7 +114,7 @@ namespace LiteDB.Engine
             }
 
             // The marker must survive a power loss that keeps any of the renames it guards.
-            try { Sync(filename, mapped: false); }
+            try { return Sync(filename, required: false); }
             catch
             {
                 // Nothing has moved: do not lock an intact database. A marker that stays keeps it blocked.
@@ -130,10 +133,11 @@ namespace LiteDB.Engine
         /// <summary>
         /// Make the last rename of a rebuild durable before the next one, so that a power loss keeps them in order.
         /// Storage that cannot sync a directory has no power-loss guarantee to keep (#2242): Direct and two-file
-        /// Shared go on there, as they do when they sync the log's directory.
+        /// Shared go on there, as they do when they sync the log's directory. Only the first sync of a rebuild may
+        /// find that out and returns false; one that fails after it is <paramref name="required"/>, whatever it says.
         /// Windows has no such sync (see <see cref="NativeFileSync.SyncDirectory"/>).
         /// </summary>
-        internal static void Sync(string filename, bool mapped)
+        internal static bool Sync(string filename, bool required)
         {
             var directory = Path.GetDirectoryName(Path.GetFullPath(filename));
             var elapsed = System.Diagnostics.Stopwatch.StartNew();
@@ -142,9 +146,9 @@ namespace LiteDB.Engine
                 try
                 {
                     NativeFileSync.SyncDirectory(directory);
-                    return;
+                    return true;
                 }
-                catch (FileSyncException error) when (!mapped && error.IsUnsupported) { return; }
+                catch (FileSyncException error) when (!required && error.IsUnsupported) { return false; }
                 // The process or the system has no free descriptor for the directory. Renames need none, so without
                 // this wait a rebuild that rolled back completely would stay guarded after a short shortage.
                 catch (FileSyncException error) when (error.IsOutOfDescriptors && elapsed.Elapsed < DescriptorTimeout) { }
@@ -152,19 +156,19 @@ namespace LiteDB.Engine
             }
         }
 
-        internal static void Complete(string filename, bool mapped = false)
+        internal static void Complete(string filename, bool required)
         {
 #if DEBUG || TESTING
             Reachability.FaultPoint("before-recovery-marker-delete");
             RebuildService.SimulateInstallFailure?.Invoke("before-recovery-marker-delete");
 #endif
             // Every rename is durable before the marker goes: a power loss leaves a complete database or a guarded one.
-            Sync(filename, mapped);
+            Sync(filename, required);
             // Closing the new marker invites virus scanners and sync clients to open it, and on
             // Windows their handle fails the delete. Wait that out like the source rename does;
             // a marker that stays locked still fails here and keeps the database guarded.
             FileHelper.Exec(MarkerDeleteTimeoutSeconds, () => File.Delete(GetMarkerFilename(filename)));
-            try { Sync(filename, mapped); }
+            try { Sync(filename, required); }
             catch (Exception error)
             {
                 // The complete replacement names were synced before deletion.

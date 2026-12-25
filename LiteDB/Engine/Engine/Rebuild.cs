@@ -72,6 +72,7 @@ namespace LiteDB.Engine
                 {
                     _settings.Password = password;
                     _settings.Collation = collation;
+                    this.EmptyCallerLog();
                 }
                 throw;
             }
@@ -79,6 +80,7 @@ namespace LiteDB.Engine
             // SharedEngine retains this same settings instance for subsequent opens.
             _settings.Password = password;
             _settings.Collation = collation;
+            this.EmptyCallerLog();
 
             // re-open engine
             try { this.OpenExistingFile(); }
@@ -184,6 +186,18 @@ namespace LiteDB.Engine
                 });
             }
             finally { _settings.ExistingFileOnly = false; }
+        }
+
+        /// <summary>
+        /// A log file is moved away with the original data file. A caller's log stream stays, and the replacement has
+        /// its commits already: with another password it would refuse to open. A stream that cannot be emptied is
+        /// left for that open to judge.
+        /// </summary>
+        private void EmptyCallerLog()
+        {
+            if (_settings.LogStream == null) return;
+            try { _settings.LogStream.SetLength(0); }
+            catch (Exception error) when (error is NotSupportedException || error is IOException) { }
         }
 
         // Callers match on codes such as REBUILD_INCOMPLETE.

@@ -20,6 +20,8 @@ namespace LiteDB.Tests.Engine
     {
         private const int EIO = 5;
         private const int EINVAL = 22;
+        private const int EROFS = 30;
+        private const int ENFILE = 23;
         private const int EMFILE = 24;
 
         private readonly string _directory = Path.Combine(DatabaseDirectory(), "litedb-rebuild-power-" + Guid.NewGuid().ToString("N"));
@@ -204,6 +206,48 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
+        [InlineData(2)]
+        [InlineData(5)]
+        [InlineData(6)]
+        public void After_one_sync_worked_no_later_one_may_be_unsupported(int failing)
+        {
+            this.Seed("old");
+            var installing = false;
+            var syncs = 0;
+            RebuildService.SimulateInstallFailure = stage => installing |= stage == "before-recovery-marker";
+            NativeFileSync.SimulateDirectoryErrno = _ => installing && ++syncs == failing ? EROFS : 0;
+            Action rebuild = () => new RebuildService(Settings("old")).Rebuild(new RebuildOptions { Password = "new" });
+            rebuild.Should().Throw<FileSyncException>().Which.Errno.Should().Be(EROFS);
+            RebuildService.SimulateInstallFailure = null;
+            NativeFileSync.SimulateDirectoryErrno = null;
+            Rows(_live, failing == 6 ? "new" : "old").Should().Equal(1, 2);
+        }
+
+        [Fact]
+        public void A_lasting_shortage_of_file_descriptors_fails_the_rebuild()
+        {
+            this.Seed("old");
+            var installing = false;
+            var timeout = RebuildRecovery.DescriptorTimeout;
+            RebuildRecovery.DescriptorTimeout = TimeSpan.FromMilliseconds(200);
+            try
+            {
+                RebuildService.SimulateInstallFailure = stage => installing |= stage == "before-recovery-marker";
+                NativeFileSync.SimulateDirectoryErrno = _ => installing ? ENFILE : 0;
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                Action rebuild = () => new RebuildService(Settings("old")).Rebuild(new RebuildOptions { Password = "new" });
+                rebuild.Should().Throw<FileSyncException>().Which.Errno.Should().Be(ENFILE);
+                elapsed.ElapsedMilliseconds.Should().BeGreaterThanOrEqualTo(190, "it waits for a descriptor first");
+            }
+            finally { RebuildRecovery.DescriptorTimeout = timeout; }
+            timeout.Should().Be(TimeSpan.FromSeconds(5));
+            RebuildService.SimulateInstallFailure = null;
+            NativeFileSync.SimulateDirectoryErrno = null;
+            File.Exists(_marker).Should().BeFalse("nothing had moved");
+            Rows(_live, "old").Should().Equal(1, 2);
+        }
+
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
         public void A_short_shortage_of_file_descriptors_is_waited_out(bool rollback)
@@ -260,9 +304,11 @@ namespace LiteDB.Tests.Engine
         }
 
         [OneFileTheory]
-        [InlineData(1)] // the pending record
-        [InlineData(2)] // the published guard
-        public void One_file_shared_goes_on_when_a_sync_fails_before_anything_moved(int failing)
+        [InlineData(1, EIO)] // the pending record
+        [InlineData(2, EIO)] // the published guard
+        [InlineData(1, EINVAL)] // one-file Shared needs the sync
+        [InlineData(2, EINVAL)]
+        public void One_file_shared_goes_on_when_a_sync_fails_before_anything_moved(int failing, int errno)
         {
             this.Seed("old");
             var installing = false;
@@ -270,7 +316,7 @@ namespace LiteDB.Tests.Engine
             using (var db = new LiteDatabase(new ConnectionString { Filename = _live, Password = "old", Connection = ConnectionType.Shared, SharedOneFile = true }))
             {
                 MappedRebuildRecovery.MappedRebuildStage = stage => installing |= stage == "before-recovery-marker";
-                NativeFileSync.SimulateDirectoryErrno = _ => installing && ++syncs == failing ? EIO : 0;
+                NativeFileSync.SimulateDirectoryErrno = _ => installing && ++syncs == failing ? errno : 0;
                 Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new" });
                 rebuild.Should().Throw<FileSyncException>();
                 MappedRebuildRecovery.MappedRebuildStage = null;

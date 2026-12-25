@@ -30,8 +30,9 @@ namespace LiteDB.Engine
 #endif
 
         /// <summary>
-        /// <paramref name="reopenWriter"/>: after a failed open the next call tries again. Only for a sort file. The
-        /// writers of the database files keep a failed open, which stops the engine.
+        /// <paramref name="reopenWriter"/>: after a failed open the next call tries again. Only for a sort file, and
+        /// only useful after a refusal: an I/O error of the open stops the engine anyway. The writers of the
+        /// database files keep a failed open.
         /// </summary>
         public StreamPool(IStreamFactory factory, bool appendOnly, bool reopenWriter = false)
         {

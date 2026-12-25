@@ -113,6 +113,7 @@ namespace LiteDB.Tests.Engine
                     var failure = sort.Should().Throw<LiteException>().Which;
                     failure.ErrorCode.Should().Be(LiteException.INVALID_PASSWORD);
                     failure.Message.Should().Contain(scratch).And.Contain("open");
+                    sort.Should().Throw<LiteException>("the second try opens it again");
                     TempFile.ReadAllBytesShared(scratch).Should().Equal(bytes);
                 }
                 db.GetCollection("big").Count().Should().Be(SortedRows);
@@ -128,13 +129,16 @@ namespace LiteDB.Tests.Engine
             File.WriteAllBytes(scratch, new byte[20000]);
             using (var db = Open(_live, "new"))
             {
-                var scanner = new FileStream(scratch, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var scanner = new FileStream(scratch, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 System.Threading.Timer release = null;
                 // Called right before the sort opens its file.
-                using (OracleSelfTestHooks.CountSortSpills(() => release ??= new System.Threading.Timer(
-                    _ => scanner.Dispose(), null, 200, System.Threading.Timeout.Infinite))) VerifySort(db);
-                release.Should().NotBeNull("the sort must have used its file");
-                release.Dispose();
+                try
+                {
+                    using (OracleSelfTestHooks.CountSortSpills(() => release ??= new System.Threading.Timer(
+                        _ => scanner.Dispose(), null, 50, System.Threading.Timeout.Infinite))) VerifySort(db);
+                    release.Should().NotBeNull("the sort must have used its file");
+                }
+                finally { release?.Dispose(); }
             }
         }
 
@@ -158,24 +162,83 @@ namespace LiteDB.Tests.Engine
             using var pool = new StreamPool(new FileStreamFactory(FileHelper.GetTempFile(_live), "new", false, false, scratch: true), false, reopenWriter: true);
             using var opening = new System.Threading.ManualResetEventSlim();
             using var go = new System.Threading.ManualResetEventSlim();
-            pool.BeforeOpen = () => { opening.Set(); go.Wait(); };
+            pool.BeforeOpen = () => { opening.Set(); go.Wait(30_000); };
             Stream first = null;
             Exception interrupted = null;
-            var opener = new System.Threading.Thread(() => first = pool.Writer.Value);
-            var waiter = new System.Threading.Thread(() => interrupted = Record.Exception(() => pool.Writer.Value));
+            var opener = new System.Threading.Thread(() => first = pool.Writer.Value) { IsBackground = true };
+            var waiter = new System.Threading.Thread(() => interrupted = Record.Exception(() => pool.Writer.Value)) { IsBackground = true };
             opener.Start();
-            opening.Wait();
+            opening.Wait(30_000).Should().BeTrue();
             waiter.Start();
             waiter.Interrupt();
-            waiter.Join();
+            waiter.Join(20_000).Should().BeTrue();
             go.Set();
-            opener.Join();
+            opener.Join(30_000).Should().BeTrue();
 
             interrupted.Should().BeOfType<System.Threading.ThreadInterruptedException>();
             first.Should().NotBeNull();
             pool.Writer.Value.Should().BeSameAs(first);
             pool.Dispose();
             first.CanWrite.Should().BeFalse("the pool closes the writer it opened");
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Only_a_sort_file_is_opened_again_after_a_failure(bool reopen)
+        {
+            var calls = 0;
+            using var pool = new StreamPool(new FileStreamFactory(FileHelper.GetTempFile(_live), null, false, false), false, reopen);
+            pool.BeforeOpen = () => { if (++calls <= 2) throw new IOException("open " + calls); };
+            for (var i = 0; i < 2; i++) Record.Exception(() => pool.Writer.Value).Should().BeOfType<IOException>();
+            var third = Record.Exception(() => pool.Writer.Value);
+            if (reopen) third.Should().BeNull();
+            else third.Should().BeOfType<IOException>();
+            calls.Should().Be(reopen ? 3 : 1);
+        }
+
+        [Fact]
+        public void A_sort_stream_that_another_engine_uses_is_not_emptied()
+        {
+            using var scratch = new MemoryStream();
+            var other = Path.Combine(_directory, "other.db");
+            using var second = new LiteEngine(new EngineSettings { Filename = other, Password = "second", TempStream = scratch });
+            using var db2 = new LiteDatabase(second, disposeOnClose: false);
+            Fill(db2);
+            Action sort = () => VerifySort(db2);
+            using (var first = new LiteEngine(new EngineSettings { Filename = _live, Password = "first", TempStream = scratch }))
+            using (var db1 = new LiteDatabase(first, disposeOnClose: false))
+            {
+                Fill(db1);
+                using var rows = db1.GetCollection("big").Query().OrderBy("value").ToEnumerable().GetEnumerator();
+                rows.MoveNext().Should().BeTrue();
+                sort.Should().Throw<LiteException>().WithMessage("*Another open engine*").Which.ErrorCode.Should().Be(LiteException.INVALID_PASSWORD);
+                var read = 1;
+                while (rows.MoveNext()) read++;
+                read.Should().Be(SortedRows);
+            }
+            VerifySort(db2); // the other engine is closed
+        }
+
+        [Theory]
+        [InlineData(null, "new")]
+        [InlineData("old", "new")]
+        [InlineData("old", null)]
+        public void A_callers_log_stream_works_after_the_password_changed(string before, string after)
+        {
+            using var log = new MemoryStream();
+            using (var engine = new LiteEngine(new EngineSettings { Filename = _live, Password = before, LogStream = log }))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                log.Length.Should().BeGreaterThan(0);
+                db.Rebuild(new RebuildOptions { Password = after, RemovePassword = after == null });
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
+                db.GetCollection("rows").Count().Should().Be(2);
+                db.Checkpoint();
+            }
+            using (var db = Open(_live, after)) db.GetCollection("rows").Count().Should().Be(2);
         }
 
         [Theory]
