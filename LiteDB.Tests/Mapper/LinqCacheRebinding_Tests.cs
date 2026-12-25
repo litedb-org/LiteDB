@@ -110,7 +110,8 @@ namespace LiteDB.Tests.Mapper
             var warm = mapper.GetExpression(query);
             var cold = new BsonMapper().GetExpression(query);
             var expected = cold.Invoking(x => x.ExecuteScalar(new BsonDocument())).Should().Throw<LiteException>().Which;
-            warm.Invoking(x => x.ExecuteScalar(new BsonDocument())).Should().Throw<LiteException>().WithMessage(expected.Message);
+            warm.Invoking(x => x.ExecuteScalar(new BsonDocument())).Should().Throw<LiteException>().WithMessage(expected.Message)
+                .Which.ErrorCode.Should().Be(expected.ErrorCode);
         }
 
         [Fact]
