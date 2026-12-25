@@ -97,9 +97,10 @@ namespace LiteDB.Engine
         IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
 
         /// <summary>
-        /// The current snapshots, then the retained ones. The $snapshots and $transactions queries enumerate
-        /// running transactions, so only a new collection ends an enumeration of the current snapshots with
-        /// an exception: a replaced or retained snapshot does not, and the end of the transaction just ends it.
+        /// The current snapshots, then the retained ones. Other threads, such as those of a $snapshots or
+        /// $transactions query, use <see cref="TransactionService.CopySnapshots"/>. Only a new collection ends an
+        /// enumeration of the current snapshots with an exception: a replaced or retained snapshot does not,
+        /// and the end of the transaction just ends it.
         /// </summary>
         internal struct Enumerator : IEnumerator<Snapshot>
         {

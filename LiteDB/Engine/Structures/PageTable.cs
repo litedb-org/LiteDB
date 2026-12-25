@@ -16,8 +16,8 @@ namespace LiteDB.Engine
     /// most recently removed slot first), so that the log stays comparable byte by byte with older versions.
     /// Clear keeps the capacity.
     /// <para>As with a Dictionary on .NET Core, only an addition ends a running enumeration with an
-    /// exception. A removed page is skipped and Clear ends it, because diagnostic queries enumerate the
-    /// pages of running transactions. A slot can only be used again by an addition.</para>
+    /// exception. A removed page is skipped and Clear ends it. A slot can only be used again by an addition.
+    /// Diagnostic queries on another thread copy the values instead (<see cref="ValueCollection.CopyTo"/>).</para>
     /// </remarks>
     internal sealed class PageTable<T> : IReadOnlyDictionary<uint, T>
     {

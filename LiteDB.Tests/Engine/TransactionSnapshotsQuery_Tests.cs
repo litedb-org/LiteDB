@@ -50,8 +50,8 @@ namespace LiteDB.Tests.Engine
                 engine.Update("c0", new[] { Doc(1, 9) }).Should().Be(1);
                 while (snapshots.Read()) rows.Add(Row(snapshots));
             }
-            // The $snapshots cursor is itself open, so the transaction keeps the read snapshot either way.
-            rows.Should().Equal("c0:Read", "c1:Read", "$snapshots:Read", "c0:Read");
+            // The query lists the snapshots there were when it began.
+            rows.Should().Equal("c0:Read", "c1:Read", "$snapshots:Read");
 
             cursor.Dispose();
             engine.Commit().Should().BeTrue();
