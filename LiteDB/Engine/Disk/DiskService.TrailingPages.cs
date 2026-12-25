@@ -33,7 +33,9 @@ namespace LiteDB.Engine
             var stream = pool.Writer.Value;
             this.CrashPoint("startup-before-tail-trim");
             stream.SetLength(length);
-            stream.FlushToDisk();
+            // A log that cannot sync at all is still usable (#2242).
+            if (pool == _logPool) this.SyncLogBarrier(stream);
+            else stream.FlushToDisk();
             this.CrashPoint("startup-after-tail-trim");
             trailingLength = 0;
         }

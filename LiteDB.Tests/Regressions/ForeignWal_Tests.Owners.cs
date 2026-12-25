@@ -72,7 +72,8 @@ namespace LiteDB.Tests.Regressions
             var grown = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "plain.db");
             var header = new BufferSlice(grown, 0, PAGE_SIZE);
             header.Write(header.ReadUInt32(HeaderPage.P_LAST_PAGE_ID) + 1, HeaderPage.P_LAST_PAGE_ID);
-            files.Install(grown.Concat(new byte[PAGE_SIZE]).ToArray(), records.Last());
+            // The last images are the modern log of the index migration, after the conversion.
+            files.Install(grown.Concat(new byte[PAGE_SIZE]).ToArray(), records.Last(x => HeaderJournal.Read(new MemoryStream(x))?.Legacy == true));
             files.RefusesTwice("direct");
         }
 

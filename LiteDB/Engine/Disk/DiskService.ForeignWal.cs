@@ -49,7 +49,7 @@ namespace LiteDB.Engine
             }
             // The conversion of this data file is complete. It began with an empty log, so commits beside
             // its records are those of another file.
-            if (published ? !journal.IsConversionOf(page, log.Length) : journal.IsOfAnotherFile(primary)) throw this.UnreadableForeignLog();
+            if (published ? !journal.IsConversionOf(page, log.Length) : journal.IsOfAnotherFile(primary, log)) throw this.UnreadableForeignLog();
             return false;
         }
 

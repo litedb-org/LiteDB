@@ -95,19 +95,6 @@ namespace LiteDB.Engine
             (IntentOnly || (ConfirmsLegacyBackup && (Prepared || Position + Size == length))) &&
             new BufferSlice(Header, 0, PAGE_SIZE).ReadInt64(HeaderPage.P_CREATION_TIME) == header.ReadInt64(HeaderPage.P_CREATION_TIME);
 
-        /// <summary>
-        /// Whether these legacy records would replace the 5.x header of another file. An interrupted write of the
-        /// header keeps the fields that are compared here, because the conversion does not change them.
-        /// </summary>
-        internal bool IsOfAnotherFile(byte[] primary)
-        {
-            var page = new BufferSlice(primary, 0, PAGE_SIZE);
-            var own = new BufferSlice(Header, 0, PAGE_SIZE);
-            if (page.ReadString(HeaderPage.P_HEADER_INFO, HeaderPage.HEADER_INFO.Length) != HeaderPage.HEADER_INFO) return false;
-            return page.ReadInt64(HeaderPage.P_CREATION_TIME) != own.ReadInt64(HeaderPage.P_CREATION_TIME) ||
-                (ConfirmsLegacyBackup && page.ReadUInt32(HeaderPage.P_LAST_PAGE_ID) != own.ReadUInt32(HeaderPage.P_LAST_PAGE_ID));
-        }
-
         internal static HeaderJournal Read(Stream stream)
         {
             return ReadComplete(stream) ?? ReadPrepared(stream) ?? ReadIntent(stream);
