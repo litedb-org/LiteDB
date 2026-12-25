@@ -63,7 +63,8 @@ class ReproMatrixTests(unittest.TestCase):
                           "Issue_3135_WarmAbandonedReader", "Issue_3135_OffThreadCursorRemoval",
                           "Issue_3124_ConvertedWalClearedMarker", "Issue_3213_SharedLostRelease",
                           "Issue_2981_DeepDocument",
-                          "CallerErrorStopsEngine", "FileStorageLosesFile"},
+                          "CallerErrorStopsEngine", "FileStorageLosesFile",
+                          "CoordinatorSourceErrors"},
                          {repro["name"] for repro in active})
         for tier in ("pr", "full"):
             with self.subTest(tier=tier):

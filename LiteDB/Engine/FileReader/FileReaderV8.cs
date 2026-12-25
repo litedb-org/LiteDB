@@ -127,10 +127,10 @@ namespace LiteDB.Engine
                 var buffer = result.Value.Buffer;
 
                 _pragmas[Pragmas.USER_VERSION] = buffer.ReadInt32(EnginePragmas.P_USER_VERSION);
-                _pragmas[Pragmas.CHECKPOINT] = buffer.ReadInt32(EnginePragmas.P_CHECKPOINT);
-                _pragmas[Pragmas.TIMEOUT] = buffer.ReadInt32(EnginePragmas.P_TIMEOUT);
+                _pragmas[Pragmas.CHECKPOINT] = EnginePragmas.StoredCheckpoint(buffer);
+                _pragmas[Pragmas.TIMEOUT] = EnginePragmas.StoredTimeout(buffer);
                 _pragmas[Pragmas.UTC_DATE] = buffer.ReadBool(EnginePragmas.P_UTC_DATE);
-                _pragmas[Pragmas.LIMIT_SIZE] = buffer.ReadInt64(EnginePragmas.P_LIMIT_SIZE);
+                _pragmas[Pragmas.LIMIT_SIZE] = EnginePragmas.StoredLimitSize(buffer);
             }
             else
             {

@@ -106,16 +106,17 @@ namespace LiteDB
         /// <summary>
         /// Open/Create new file storage and returns linked Stream to write operations.
         /// An existing file keeps its content and metadata until the stream is flushed or disposed, which replaces both
-        /// together. If that fails, the file stays as it was. Content is stored apart from the file and moved then, so a
-        /// large file needs temporary space of about twice its size. The data file keeps that space for later writes.
+        /// together. If that fails, the file stays as it was. The last writer that opens a file wins, an earlier one gets an error.
+        /// Replacing a large file this way copies the new content once more at the end: it needs up to about five times that
+        /// size for a while, and locks the files meanwhile. Upload outside a transaction needs less.
         /// Disposing the stream stores what was written so far, also after an error of the caller: use Upload for a source that can fail.
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata = null)
         {
-            return this.OpenWrite(id, filename, metadata, true);
+            return this.OpenWrite(id, filename, metadata, false);
         }
 
-        private LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata, bool preserveExisting)
+        private LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata, bool exclusive)
         {
             if (id == null) throw new ArgumentNullException(nameof(id));
 
@@ -154,7 +155,7 @@ namespace LiteDB
                 file.Metadata = metadata ?? file.Metadata;
             }
 
-            return file.OpenWrite(preserveExisting);
+            return file.OpenWrite(exclusive);
         }
 
         /// <summary>
@@ -176,7 +177,7 @@ namespace LiteDB
             LiteFileStream<TFileId> writer = null;
             try
             {
-                writer = this.OpenWrite(id, filename, metadata, !ownsTransaction);
+                writer = this.OpenWrite(id, filename, metadata, ownsTransaction);
                 // Whole chunks per write keep the stored chunk layout independent of how the source delivers.
                 var buffer = new byte[LiteFileStream<TFileId>.MAX_CHUNK_SIZE];
                 int buffered;

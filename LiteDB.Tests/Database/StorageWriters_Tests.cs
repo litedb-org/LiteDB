@@ -64,14 +64,89 @@ namespace LiteDB.Tests.Database
             var first = Writer(db, "first.bin", Bytes(2 * Chunk, 1));
             var second = Writer(db, "second.bin", Bytes(2 * Chunk + 5, 2));
             db.FileStorage.Exists("file").Should().BeFalse();
-            first.Write(Bytes(Chunk, 1), 0, Chunk);
-
-            Action dispose = () => first.Dispose();
-            dispose.Should().Throw<LiteException>().WithMessage("*was not replaced*");
+            Action write = () => first.Write(Bytes(Chunk, 1), 0, Chunk);
+            write.Should().Throw<LiteException>().WithMessage("*was not replaced*");
+            first.Dispose();
             db.FileStorage.Exists("file").Should().BeFalse();
             second.Dispose();
             Verify(db, "second.bin").Should().Equal(Bytes(2 * Chunk + 5, 2));
             StagedChunks(db).Should().Be(0);
+        }
+
+        [Theory]
+        [InlineData(0, "stored")]
+        [InlineData(10, "stored")]
+        [InlineData(Chunk + 1, "stored")]
+        [InlineData(10, "opened")]
+        [InlineData(10, "deleted")]
+        [InlineData(Chunk + 1, "deleted")]
+        public void An_earlier_writer_never_stores_over_a_later_change(int length, string change)
+        {
+            using var db = new LiteDatabase(":memory:");
+            Upload(db, "old.bin", Bytes(5, 1));
+            var first = Writer(db, "first.bin", Bytes(length, 2));
+            LiteFileStream<string> second = null;
+            if (change == "deleted") db.FileStorage.Delete("file").Should().BeTrue();
+            else second = Writer(db, "second.bin", Bytes(7, 3));
+            if (change == "stored") second.Dispose();
+
+            Action dispose = () => first.Dispose();
+            dispose.Should().Throw<LiteException>().WithMessage("*was not replaced*");
+            second?.Dispose();
+            if (change == "deleted") db.FileStorage.Exists("file").Should().BeFalse();
+            else Verify(db, "second.bin").Should().Equal(Bytes(7, 3));
+            StagedChunks(db).Should().Be(0);
+        }
+
+        [Fact]
+        public void A_long_id_can_be_replaced()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var id = new string('x', 1000);
+            db.FileStorage.Upload(id, "old.bin", new MemoryStream(Bytes(Chunk + 1, 1)));
+            using (var writer = db.FileStorage.OpenWrite(id, "new.bin")) writer.Write(Bytes(2 * Chunk, 2), 0, 2 * Chunk);
+            db.FileStorage.FindById(id).Length.Should().Be(2 * Chunk);
+        }
+
+        [Fact]
+        public void A_new_file_needs_little_more_space_than_its_content()
+        {
+            using var file = new TempFile();
+            using var db = new LiteDatabase(file.Filename);
+            const int length = 40 * Chunk;
+            db.Pragma("LIMIT_SIZE", length * 12L / 10);
+            var part = Bytes(Chunk, 1);
+            using (var writer = db.FileStorage.OpenWrite("file", "new.bin"))
+            {
+                for (var i = 0; i < 40; i++) writer.Write(part, 0, Chunk);
+            }
+            db.FileStorage.FindById("file").Length.Should().Be(length);
+        }
+
+        [Fact]
+        public void A_record_that_the_engine_refuses_leaves_the_file_info_as_it_was()
+        {
+            using var db = new LiteDatabase(":memory:");
+            Upload(db, "old.bin", Bytes(Chunk + 1, 1));
+            var info = db.FileStorage.FindById("file");
+            var writer = info.OpenWrite();
+            writer.Write(Bytes(3 * Chunk, 2), 0, 3 * Chunk);
+            info.Metadata["a\0b"] = 1;
+            Action dispose = () => writer.Dispose();
+            dispose.Should().Throw<LiteException>();
+            (info.Length, info.Chunks).Should().Be((Chunk + 1L, 2));
+        }
+
+        [Fact]
+        public void A_reader_refuses_writes_and_ignores_a_flush()
+        {
+            using var db = new LiteDatabase(":memory:");
+            Upload(db, "a.bin", Bytes(10, 1));
+            using var reader = db.FileStorage.OpenRead("file");
+            Action write = () => reader.Write(new byte[1], 0, 1);
+            write.Should().Throw<NotSupportedException>();
+            reader.Flush();
+            reader.ReadByte().Should().Be(Bytes(1, 1)[0]);
         }
 
         [Fact]

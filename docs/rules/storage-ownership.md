@@ -70,8 +70,9 @@ Read [explicit transactions](../explicit-transactions.md),
   include locks already held by the caller, not only the helper's local order.
   A replacement stages its chunks under negative indexes and publishes them with
   the file record in one transaction: whatever fails before that keeps the old file.
-  Chunks carry the identity of their writer, and a writer checks that the record is
-  still its own before it extends a file: several can have the same file open.
+  An open writer has a marker in the chunks collection. Every write checks the marker
+  in its own transaction, and every other writer and a deletion remove it: several
+  can have the same file open.
 - Code of the caller that runs inside an engine operation (document sources, read
   transforms, external `$file` data) goes through `EngineState.CallerFailures`. Its
   errors roll the operation back and must not stop the engine, not even an

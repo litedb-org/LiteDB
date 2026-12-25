@@ -49,12 +49,14 @@ namespace LiteDB
             try
             {
                 if (flush) this.Publish();
+                else if (_exclusive) this.AppendBuffer();
                 else
                 {
-                    foreach (var data in this.TakeBuffer())
+                    this.InTransaction(() =>
                     {
-                        this.InsertChunk(_staged ? this.StagedId(_chunkCount) : this.ChunkId(_chunkCount), data);
-                    }
+                        if (!this.IsOwner()) throw this.NotReplaced();
+                        this.AppendBuffer();
+                    });
                 }
             }
             catch (Exception ex)
@@ -64,6 +66,11 @@ namespace LiteDB
             }
 
             _buffer = new MemoryStream();
+        }
+
+        private void AppendBuffer()
+        {
+            foreach (var data in this.TakeBuffer()) this.InsertChunk(this.NewChunkId(_chunkCount), data);
         }
 
         private IEnumerable<byte[]> TakeBuffer()

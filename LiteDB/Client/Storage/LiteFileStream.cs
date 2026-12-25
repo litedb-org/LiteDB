@@ -28,7 +28,7 @@ namespace LiteDB
         private long _length;
 
         internal LiteFileStream(ILiteDatabase db, ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, ILiteCollection<BsonDocument> records,
-            LiteFileInfo<TFileId> file, BsonValue fileId, FileAccess mode, bool preserveExisting = true)
+            LiteFileInfo<TFileId> file, BsonValue fileId, FileAccess mode, bool exclusive = false)
         {
             _db = db;
             _files = files;
@@ -55,11 +55,8 @@ namespace LiteDB
             else if(mode == FileAccess.Write)
             {
                 _buffer = new MemoryStream(MAX_CHUNK_SIZE);
-                _staged = preserveExisting;
-
-                // The last writer to open the file wins: what an earlier one staged is removed here.
-                this.DeleteStagedChunks();
-                if (!_staged) this.DeleteLiveChunks();
+                _exclusive = exclusive;
+                this.Open();
             }
         }
 

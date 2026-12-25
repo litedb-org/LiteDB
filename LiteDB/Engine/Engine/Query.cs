@@ -30,8 +30,9 @@ namespace LiteDB.Engine
 
                 source = sys.Input(options);
 
-                // an external file is not part of this database
-                if (sys is SysFile) source = _state.CallerFailures.Track(source);
+                // An external file is not part of this database. A nested query reports a caller's error itself,
+                // which ends the record of it; a storage failure in there has stopped the engine.
+                if (sys is SysFile || sys is SysQuery) source = _state.CallerFailures.Track(source);
                 collection = sys.Name;
             }
 

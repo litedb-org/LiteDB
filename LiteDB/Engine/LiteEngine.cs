@@ -366,6 +366,9 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>Whether a transaction or a write operation of this thread is in progress.</summary>
+        internal bool HasThreadTransaction => _monitor.GetTransaction(false, false, out _) != null;
+
         internal int ReadVersion => _walIndex.CurrentReadVersion;
 
         public void Dispose()

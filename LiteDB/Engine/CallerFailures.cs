@@ -8,22 +8,30 @@ namespace LiteDB.Engine
     /// Failures of code and files that belong to the caller and run inside an engine operation: a document
     /// source, a read transform, an external $file. They end the operation, but say nothing about the
     /// database, also when they are an I/O or data file error (<see cref="EngineState.Handle"/>).
-    /// Recorded by identity and per engine: the same exception can be a storage failure of another engine.
+    /// Recorded by identity, per engine and thread: the same exception can be a storage failure of another
+    /// engine, or be thrown in operations of several threads at once.
     /// </summary>
     internal sealed class CallerFailures
     {
         private readonly EngineState _state;
-        private readonly ConditionalWeakTable<Exception, object> _failures = new ConditionalWeakTable<Exception, object>();
+        private readonly ConditionalWeakTable<Exception, HashSet<int>> _failures = new ConditionalWeakTable<Exception, HashSet<int>>();
 
         internal CallerFailures(EngineState state) => _state = state;
 
-        internal bool Contains(Exception ex) => _failures.TryGetValue(ex, out _);
+        internal bool Contains(Exception ex) => this.Find(ex, take: false);
 
         /// <summary>
         /// Whether the caller failed with this error, ending the record: the operation that asks reports the
         /// error, and when the caller's code throws the same object again, this engine's storage can do so too.
         /// </summary>
-        internal bool Take(Exception ex) => _failures.Remove(ex);
+        internal bool Take(Exception ex) => this.Find(ex, take: true);
+
+        private bool Find(Exception ex, bool take)
+        {
+            if (!_failures.TryGetValue(ex, out var threads)) return false;
+            var thread = Environment.CurrentManagedThreadId;
+            lock (threads) return take ? threads.Remove(thread) : threads.Contains(thread);
+        }
 
         /// <summary>
         /// Record a failure that came out of caller code. Not once the engine stopped: caller code can use this
@@ -31,7 +39,9 @@ namespace LiteDB.Engine
         /// </summary>
         internal void Record(Exception ex)
         {
-            if (!_state.Stopped) _failures.GetValue(ex, _ => this);
+            if (_state.Stopped) return;
+            var threads = _failures.GetValue(ex, _ => new HashSet<int>());
+            lock (threads) threads.Add(Environment.CurrentManagedThreadId);
         }
 
         /// <summary>
@@ -66,10 +76,14 @@ namespace LiteDB.Engine
             }
             finally
             {
-                // An operation that failed by itself ends the source early. Its own error decides what happens
-                // to the engine, so an error of that Dispose must not replace it.
-                try { this.Run(() => { enumerator.Dispose(); return true; }); }
-                catch (Exception) when (!completed) { }
+                if (completed) this.Run(() => { enumerator.Dispose(); return true; });
+                else
+                {
+                    // An operation that failed by itself ends the source early. Its own error decides what happens
+                    // to the engine, so an error of that Dispose must not replace it, and is not recorded.
+                    try { enumerator.Dispose(); }
+                    catch (Exception) { }
+                }
             }
         }
 

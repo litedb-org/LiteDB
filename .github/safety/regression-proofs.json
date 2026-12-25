@@ -575,6 +575,17 @@
         "LiteDB.Tests/Database/StorageReplacement_Tests.cs#A_storage_failure_at_any_write_leaves_the_old_or_the_new_file",
         "LiteDB.Tests/Database/StorageReplacement_Tests.cs#A_file_keeps_an_id_that_a_collection_would_generate"
       ]
+    },
+    {
+      "repro": "CoordinatorSourceErrors",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/CoordinatorNestedCalls_Tests.cs#A_client_that_disconnects_during_a_write_does_not_stop_the_coordinator",
+        "LiteDB.Tests/Engine/CoordinatorNestedCalls_Tests.cs#File_storage_works_on_a_client"
+      ]
     }
   ]
 }

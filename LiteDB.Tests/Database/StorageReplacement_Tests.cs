@@ -142,7 +142,7 @@ namespace LiteDB.Tests.Database
             using (var db = new LiteDatabase(file.Filename))
             {
                 Verify(db, "old.bin", old, noLeftovers: false);
-                db.GetCollection("_chunks").Count().Should().Be(3 + 3, "the abandoned content is still there");
+                db.GetCollection("_chunks").Count().Should().Be(3 + 3 + 1, "the abandoned content and the marker of its writer are still there");
                 Store(db.FileStorage, "new.bin", Bytes(10, 3));
                 Verify(db, "new.bin", Bytes(10, 3));
 
@@ -275,7 +275,7 @@ namespace LiteDB.Tests.Database
             {
                 writer.Write(content, 0, Chunk + 10);
                 writer.Flush();
-                Verify(db, "new.bin", content.Take(Chunk + 10).ToArray());
+                Verify(db, "new.bin", content.Take(Chunk + 10).ToArray(), noLeftovers: false);
                 writer.Write(content, Chunk + 10, 2 * Chunk - 10);
                 Verify(db, "new.bin", content.Take(Chunk + 10).ToArray(), noLeftovers: false);
             }

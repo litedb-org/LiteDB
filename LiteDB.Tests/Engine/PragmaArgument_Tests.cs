@@ -32,6 +32,7 @@ namespace LiteDB.Tests.Engine
             yield return new object[] { "TIMEOUT", int.MaxValue };
             yield return new object[] { "CHECKPOINT", "-5" };
             yield return new object[] { "LIMIT_SIZE", "1" };
+            yield return new object[] { "LIMIT_SIZE", "30000" };
             yield return new object[] { "LIMIT_SIZE", true };
             foreach (var name in new[] { "USER_VERSION", "TIMEOUT", "LIMIT_SIZE", "CHECKPOINT", "UTC_DATE" }) yield return new object[] { name, null };
         }
@@ -106,20 +107,44 @@ namespace LiteDB.Tests.Engine
             reopened.Pragma(name).RawValue.Should().Be(expected);
         }
 
-        [Fact]
-        public void A_stored_timeout_that_the_locks_refuse_is_shortened()
+        [Theory]
+        [InlineData(EnginePragmas.P_TIMEOUT, int.MaxValue, "TIMEOUT", int.MaxValue / 1000)]
+        [InlineData(EnginePragmas.P_TIMEOUT, 0, "TIMEOUT", 1)]
+        [InlineData(EnginePragmas.P_TIMEOUT, -5, "TIMEOUT", 1)]
+        [InlineData(EnginePragmas.P_CHECKPOINT, -5, "CHECKPOINT", 0)]
+        [InlineData(EnginePragmas.P_LIMIT_SIZE, 1, "LIMIT_SIZE", 32768)]
+        public void A_refused_value_that_an_earlier_version_stored_is_read_as_the_nearest_valid_one(int position, int stored, string name, int expected)
         {
             using var file = new TempFile();
             using (var db = new LiteDatabase(file.Filename)) db.GetCollection("col").Insert(new BsonDocument());
             var bytes = File.ReadAllBytes(file.Filename);
             var header = new BufferSlice(bytes, 0, Constants.PAGE_SIZE);
-            header.Write(int.MaxValue, EnginePragmas.P_TIMEOUT);
+            if (name == "LIMIT_SIZE") header.Write((long)stored, position);
+            else header.Write(stored, position);
             PageChecksum.Write(header);
             File.WriteAllBytes(file.Filename, bytes);
 
-            using var reopened = new LiteDatabase(file.Filename);
-            reopened.Pragma("TIMEOUT").AsInt32.Should().Be(int.MaxValue / 1000);
-            reopened.GetCollection("col").Insert(new BsonDocument());
+            using (var db = new LiteDatabase(file.Filename))
+            {
+                db.Pragma(name).AsInt64.Should().Be(expected);
+                if (name != "LIMIT_SIZE") db.GetCollection("col").Insert(new BsonDocument());
+                db.Rebuild();
+                db.Pragma(name).AsInt64.Should().Be(expected);
+                db.GetCollection("col").Count().Should().Be(name == "LIMIT_SIZE" ? 1 : 2);
+            }
+        }
+
+        [Theory]
+        [InlineData(262143)]
+        [InlineData(262144)]
+        [InlineData(int.MaxValue)]
+        public void A_large_checkpoint_size_keeps_the_log(int pages)
+        {
+            using var log = new MemoryStream();
+            using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), LogStream = log });
+            engine.Pragma("CHECKPOINT", pages);
+            for (var i = 0; i < 5; i++) engine.Insert("col", new[] { new BsonDocument() }, BsonAutoId.Int32);
+            log.Length.Should().BeGreaterThan(5 * Constants.PAGE_SIZE);
         }
     }
 }

@@ -193,7 +193,14 @@ namespace LiteDB.Tests.Engine
             object System.Collections.IEnumerator.Current => this.Current;
             public bool MoveNext() => ++this.At("move")._next < 13;
             public void Reset() => throw new NotSupportedException();
-            public void Dispose() => this.At("dispose");
+            
+            internal int Disposed;
+
+            public void Dispose()
+            {
+                Disposed++;
+                this.At("dispose");
+            }
         }
 
         [Theory]
@@ -207,7 +214,8 @@ namespace LiteDB.Tests.Engine
             var docs = pair.Client.GetCollection("docs");
             // The message cannot be sent as UTF-8.
             var error = new IOException("\ud800");
-            Action insert = () => docs.Insert(new Source(failAt, error));
+            // The engine itself: a collection disposes the source inside an iterator of its own.
+            Action insert = () => pair.ClientEngine.Insert("docs", new Source(failAt, error), BsonAutoId.Int32);
 
             insert.Should().Throw<IOException>().Which.Should().BeSameAs(error);
             docs.Insert(Doc(1));
@@ -302,6 +310,115 @@ namespace LiteDB.Tests.Engine
             insert.Should().Throw<LiteException>().WithMessage("*was not stored*");
             docs.Insert(Doc(1));
             Ids(pair.Host, "docs").Should().Equal(1);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_source_cannot_write_after_its_operation_failed(bool lost)
+        {
+            using var pair = new Pair();
+            var docs = pair.Client.GetCollection("docs");
+            docs.Insert(Doc(1));
+            Exception late = null;
+            IEnumerable<BsonDocument> source()
+            {
+                try
+                {
+                    yield return Doc(2);
+                    if (lost) pair.HostEngine.CrashCoordinator();
+                    yield return Doc(1);
+                    yield return Doc(3);
+                }
+                finally
+                {
+                    late = Record.Exception(() => pair.Client.GetCollection("log").Insert(Doc(7)));
+                }
+            }
+            var time = System.Diagnostics.Stopwatch.StartNew();
+            Action insert = () => pair.ClientEngine.Insert("docs", source(), BsonAutoId.Int32);
+            insert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(lost ? 0 : LiteException.INDEX_DUPLICATE_KEY);
+            time.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(4), "nothing waits for a coordinator that is gone");
+            late.Should().BeOfType<LiteException>();
+            pair.Client.CollectionExists("log").Should().BeFalse();
+            docs.Insert(Doc(4));
+            Ids(pair.Client, "docs").Should().Equal(1, 4);
+        }
+
+        [Fact]
+        public void The_next_write_works_after_a_source_failed_beside_a_lost_coordinator()
+        {
+            using var pair = new Pair();
+            var docs = pair.Client.GetCollection("docs");
+            docs.Insert(Doc(1));
+            var error = new IOException("mine");
+            IEnumerable<BsonDocument> source()
+            {
+                yield return Doc(2);
+                pair.HostEngine.CrashCoordinator();
+                throw error;
+            }
+            Action insert = () => docs.Insert(source());
+            insert.Should().Throw<IOException>().Which.Should().BeSameAs(error);
+            docs.Insert(Doc(3));
+            Ids(pair.Client, "docs").Should().Equal(1, 3);
+        }
+
+        [Fact]
+        public void A_nested_call_that_cannot_be_sent_does_not_end_the_operation()
+        {
+            using var pair = new Pair();
+            IEnumerable<BsonDocument> source()
+            {
+                yield return Doc(1);
+                Record.Exception(() => pair.ClientEngine.Insert("\ud800", new[] { Doc(1) }, BsonAutoId.Int32)).Should().NotBeNull();
+                yield return Doc(2);
+            }
+            pair.Client.GetCollection("docs").Insert(source()).Should().Be(2);
+            Ids(pair.Host, "docs").Should().Equal(1, 2);
+        }
+
+        [Fact]
+        public void A_file_is_not_replaced_outside_its_lost_transaction()
+        {
+            using var pair = new Pair();
+            pair.Client.FileStorage.Upload("file", "old.bin", new MemoryStream(new byte[] { 1 }));
+            pair.Client.BeginTrans().Should().BeTrue();
+            var writer = pair.Client.FileStorage.OpenWrite("file", "new.bin");
+            writer.Write(new byte[10], 0, 10);
+            pair.HostEngine.CrashCoordinator();
+            Action dispose = () => writer.Dispose();
+            dispose.Should().Throw<LiteException>();
+            pair.Client.FileStorage.FindById("file").Length.Should().Be(1);
+        }
+
+        [Fact]
+        public void A_source_sees_its_own_deletion_and_later_reads_use_the_snapshot_again()
+        {
+            using var pair = new Pair();
+            var docs = pair.Client.GetCollection("docs");
+            docs.Insert(new[] { Doc(1), Doc(2) });
+            IEnumerable<BsonDocument> source()
+            {
+                docs.Delete(1).Should().BeTrue();
+                Ids(pair.Client, "docs").Should().Equal(2);
+                yield return Doc(3);
+            }
+            docs.Insert(source());
+            var ipc = pair.ClientEngine.IpcReads;
+            Ids(pair.Client, "docs").Should().Equal(2, 3);
+            pair.ClientEngine.IpcReads.Should().Be(ipc);
+        }
+
+        [Fact]
+        public void A_refused_operation_disposes_its_source_and_reports_its_own_error()
+        {
+            using var pair = new Pair();
+            pair.ClientEngine.Insert("docs", new[] { Doc(11) }, BsonAutoId.Int32);
+            var source = new Source("dispose", new IOException("dispose"));
+            Action insert = () => pair.ClientEngine.Insert("docs", source, BsonAutoId.Int32);
+            insert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+            source.Disposed.Should().Be(1);
         }
     }
 }

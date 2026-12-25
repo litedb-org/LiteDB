@@ -28,6 +28,9 @@ namespace LiteDB.Client.Coordinated
         private Stream _lease;
         private int _disposed;
 
+        /// <summary>The connection failed in a call that reported another error.</summary>
+        internal volatile bool IsLost;
+
         // Only tests read these counts. A 32-bit process does not align a long, which can make counting slow.
         internal int DirectReads;
         internal int IpcReads;
@@ -78,9 +81,13 @@ namespace LiteDB.Client.Coordinated
             }
         }
 
-        /// <summary>Send documents one at a time; see <c>CoordinatorHost.Pull</c>.</summary>
-        internal int Stream(BsonDocument header, IEnumerable<BsonDocument> documents)
+        /// <summary>
+        /// Send documents one at a time; see <c>CoordinatorHost.Pull</c>. <paramref name="ended"/> runs when the
+        /// operation is over and its source is still to be disposed.
+        /// </summary>
+        internal int Stream(BsonDocument header, IEnumerable<BsonDocument> documents, Action ended)
         {
+            var opening = Frame(header);
             var session = this.GetSession(null);
             var stream = session.Stream;
             var answered = false;
@@ -89,7 +96,7 @@ namespace LiteDB.Client.Coordinated
             session.Streaming++;
             try
             {
-                Write(stream, header);
+                Write(stream, opening);
                 BsonDocument previous = null;
                 while (true)
                 {
@@ -129,7 +136,7 @@ namespace LiteDB.Client.Coordinated
                             answered = true;
                         }
                         // The coordinator is gone, or a nested call found that out: it rolls back as well.
-                        catch (Exception lost) when (IsPipeFailure(lost)) { }
+                        catch (Exception lost) when (IsPipeFailure(lost)) { this.IsLost = true; }
                         throw;
                     }
                     if (frame == null)
@@ -152,9 +159,13 @@ namespace LiteDB.Client.Coordinated
                 // The coordinator still waits for the source: the next call must not answer it.
                 if (!answered) session.Dispose();
                 if (--session.Streaming == 0) session.HasNestedWrites = false;
-                // The operation failed; its own error is the one to report.
-                try { source?.Dispose(); }
-                catch (Exception) { }
+                if (source != null)
+                {
+                    ended();
+                    // The operation failed; its own error is the one to report.
+                    try { source.Dispose(); }
+                    catch (Exception) { }
+                }
             }
         }
 

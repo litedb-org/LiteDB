@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
@@ -8,14 +7,20 @@ namespace LiteDB
     public partial class LiteFileStream<TFileId> : Stream
     {
         private const string CHUNK_RANGE = "_id BETWEEN { f: @0, n: @1 } AND { f: @0, n: @2 }";
+        private const int MARKER = int.MinValue;
 
-        // A replacement writes its chunks under negative indexes, which no reader covers, until the whole
-        // content has arrived. Then one transaction replaces the old chunks and the file record together.
-        // What an ended process leaves behind there is removed by the next writer of the file, or with the file.
-        // False only for an upload in its own transaction, which is as good.
-        private readonly bool _staged;
+        // Readers use the chunks from zero up to the count in the file record. A writer of a stored file puts
+        // its chunks under negative indexes until the whole content has arrived. Then one transaction
+        // replaces the old chunks and the record together. Without a record, and behind the chunks that this
+        // stream has published, a chunk goes to its final place at once.
+        // What an ended process leaves behind is removed by the next writer of the file, or with the file.
+        private bool _replaces;
 
-        // Part of the staged IDs: two writers of one file must not take each other's chunks for their own.
+        // Upload in its own transaction, which locks the files and is rolled back as a whole.
+        private readonly bool _exclusive;
+
+        // Stored in a marker beside the chunks while the stream is open. Every other writer and a deletion
+        // remove the marker: without it, the chunks of this file may no longer be ours.
         private readonly BsonValue _writer = Guid.NewGuid();
 
         private int _chunkCount;
@@ -28,89 +33,45 @@ namespace LiteDB
 
         private BsonValue ChunkId(int number) => new BsonDocument { ["f"] = _fileId, ["n"] = number };
 
-        // One above the bottom: the range that finds them starts at an ID without a writer.
-        private BsonValue StagedId(int number) =>
-            new BsonDocument { ["f"] = _fileId, ["n"] = int.MinValue + 1 + number, ["w"] = _writer };
+        private BsonValue NewChunkId(int number) => this.ChunkId(_replaces ? MARKER + 1 + number : number);
 
-        private void DeleteLiveChunks() => _chunks.DeleteMany(CHUNK_RANGE, _fileId, 0, int.MaxValue);
+        private void DeleteChunks(int first, int last) => _chunks.DeleteMany(CHUNK_RANGE, _fileId, first, last);
 
-        private void DeleteStagedChunks() => _chunks.DeleteMany(CHUNK_RANGE, _fileId, int.MinValue, -1);
-
-        private void DeleteOwnStagedChunks() =>
-            _chunks.DeleteMany(CHUNK_RANGE + " AND _id.w = @3", _fileId, int.MinValue, -1, _writer);
+        private bool IsOwner() => _exclusive || _chunks.FindById(this.ChunkId(MARKER))?["w"] == _writer;
 
         /// <summary>
-        /// Remove every chunk this writer staged and leave the previous file as it was.
+        /// Take the file over from earlier writers. The last one to open it wins.
         /// </summary>
-        internal void Discard()
+        private void Open()
         {
-            this.Abort();
-            this.DeleteOwnStagedChunks();
+            if (_exclusive)
+            {
+                this.DeleteChunks(MARKER, int.MaxValue);
+                return;
+            }
+
+            this.InTransaction(() =>
+            {
+                _replaces = _records.Exists("_id = @0", _fileId);
+                // Chunks without a record belong to an upload that never ended.
+                this.DeleteChunks(MARKER, _replaces ? -1 : int.MaxValue);
+                _chunks.Insert(new BsonDocument { ["_id"] = this.ChunkId(MARKER), ["w"] = _writer });
+            });
         }
 
         /// <summary>
-        /// A failed write ends this writer: its content is incomplete, so nothing may publish it later.
+        /// Run storage operations as one: in a transaction of its own, or in that of the caller.
         /// </summary>
-        private void Fail(Exception error)
+        private void InTransaction(Action work)
         {
-            _failed = true;
-            if (!_staged) return;
-            // The next writer removes the chunks as well, so do not wait for a lock a second time.
-            if (error is LiteException lex && lex.ErrorCode == LiteException.LOCK_TIMEOUT) return;
-            try { this.DeleteOwnStagedChunks(); }
-            catch (Exception) { }
-        }
-
-        /// <summary>
-        /// Make everything written so far the content of the stored file, or change nothing.
-        /// </summary>
-        private void Publish()
-        {
-            var length = _file.Length;
-            var chunks = _file.Chunks;
-            var uploadDate = _file.UploadDate;
-            var published = false;
-            try
-            {
-                if (_staged) published = this.PublishInTransaction();
-                else
-                {
-                    var record = this.Replace();
-                    published = true;
-                    _records.Upsert(_fileId, record);
-                }
-            }
-            catch
-            {
-                published = false;
-                throw;
-            }
-            finally
-            {
-                if (!published)
-                {
-                    _file.Length = length;
-                    _file.Chunks = chunks;
-                    _file.UploadDate = uploadDate;
-                }
-            }
-
-            if (!published) return;
-            _publishedChunks = _chunkCount;
-            _length = _streamPosition;
-        }
-
-        private bool PublishInTransaction()
-        {
-            bool owned;
+            var owned = false;
             try
             {
                 owned = _db.BeginTrans();
             }
-            catch (LiteException ex) when (ex.ErrorCode == 0)
+            catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_OPEN_CURSORS)
             {
-                // The caller's transaction has an open query, which BeginTrans refuses to join. A write joins it.
-                return this.PublishInWrite();
+                // The caller's transaction has an open query. Every operation joins that transaction.
             }
 
             try
@@ -118,17 +79,10 @@ namespace LiteDB
                 // Files before chunks, like every other storage operation. An empty update only takes the lock.
                 _files.Update(Enumerable.Empty<LiteFileInfo<TFileId>>());
 
-                var record = this.Replace();
-                if (record != null)
-                {
-                    _records.Upsert(_fileId, record);
-                    if (!_disposed) _published = _files.FindById(_fileId);
-                }
+                work();
 
                 if (owned && !_db.Commit())
                     throw new LiteException(0, "File '{0}' was not stored: its transaction was ended while it was written.", _fileId);
-
-                return record != null;
             }
             catch
             {
@@ -143,46 +97,91 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// Publish inside the write of the file record: the engine asks for the record after it entered the
-        /// transaction and locked the files.
+        /// Remove everything this writer has not published and leave the previous file as it was.
         /// </summary>
-        private bool PublishInWrite()
+        internal void Discard()
         {
-            BsonDocument record = null;
-            var started = false;
-            IEnumerable<BsonDocument> run()
+            this.Abort();
+            this.InTransaction(() =>
             {
-                if (started) throw new LiteException(0, "The record of file '{0}' was asked for twice in one write.", _fileId);
-                started = true;
-                record = this.Replace();
-                if (record != null) yield return record;
-            }
-            _records.Upsert(run());
-            if (record != null && !_disposed) _published = _files.FindById(_fileId);
-            return record != null;
+                if (!this.IsOwner()) return;
+                this.DeleteChunks(MARKER, -1);
+                if (!_replaces) this.DeleteChunks(_publishedChunks, int.MaxValue);
+            });
         }
 
         /// <summary>
-        /// Put the new chunks in place of the old ones and return the record to store with them, inside a
-        /// transaction that holds the lock of the files. Everything that can be refused without an engine write
-        /// is refused before the first one, which leaves a transaction of the caller usable. Null when another
-        /// writer has replaced what this stream stored, and nothing was written here since.
+        /// A failed write ends this writer: its content is incomplete, so nothing may publish it later.
         /// </summary>
-        private BsonDocument Replace()
+        private void Fail(Exception error)
         {
-            var current = _files.FindById(_fileId);
+            _failed = true;
+            if (_exclusive) return;
+            // The next writer removes the chunks as well, so do not wait for a lock a second time.
+            if (error is LiteException lex && lex.ErrorCode == LiteException.LOCK_TIMEOUT) return;
+            try { this.Discard(); }
+            catch (Exception) { }
+        }
 
-            if (_published != null && !IsSameContent(current, _published))
+        /// <summary>
+        /// Make everything written so far the content of the stored file, or change nothing.
+        /// </summary>
+        private void Publish()
+        {
+            var length = _file.Length;
+            var chunks = _file.Chunks;
+            var uploadDate = _file.UploadDate;
+            var stored = false;
+            try
             {
-                if (_chunkCount == _publishedChunks && _buffer.Length == 0) return null;
-                throw this.NotReplaced();
+                if (_exclusive) stored = this.Replace();
+                else this.InTransaction(() => stored = this.Replace());
+            }
+            catch
+            {
+                stored = false;
+                throw;
+            }
+            finally
+            {
+                if (!stored)
+                {
+                    _file.Length = length;
+                    _file.Chunks = chunks;
+                    _file.UploadDate = uploadDate;
+                }
             }
 
-            if (_staged)
+            if (!stored) return;
+            _replaces = false;
+            _publishedChunks = _chunkCount;
+            _length = _streamPosition;
+        }
+
+        /// <summary>
+        /// Put the new content and its record in place of the old ones, inside a transaction that holds the lock
+        /// of the files. Everything that can be refused without an engine write is refused before the first one,
+        /// which leaves a transaction of the caller usable. False when another writer has replaced what this
+        /// stream stored, and nothing was written here since.
+        /// </summary>
+        private bool Replace()
+        {
+            var current = _files.FindById(_fileId);
+            var owner = this.IsOwner();
+
+            if (!owner || (_published != null && !IsSameContent(current, _published)))
             {
+                if (_published == null || _chunkCount > _publishedChunks || _buffer.Length > 0) throw this.NotReplaced();
+                if (owner && _disposed) _chunks.Delete(this.ChunkId(MARKER));
+                return false;
+            }
+
+            if (!_exclusive)
+            {
+                // A rollback of the caller can have removed some.
                 for (var number = _publishedChunks; number < _chunkCount; number++)
                 {
-                    if (!_chunks.Exists("_id = @0", this.StagedId(number))) throw this.NotReplaced();
+                    if (!_chunks.Exists("_id = @0", this.NewChunkId(number))) throw this.NotReplaced();
                 }
             }
 
@@ -194,14 +193,14 @@ namespace LiteDB
             var record = _db.Mapper.ToDocument(_file);
             record["_id"] = _fileId;
 
-            if (_staged)
+            if (_replaces)
             {
                 // Also repairs missing or orphaned chunks: the old record may describe an interrupted upload.
-                if (_published == null) this.DeleteLiveChunks();
+                this.DeleteChunks(0, int.MaxValue);
 
-                for (var number = _publishedChunks; number < _chunkCount; number++)
+                for (var number = 0; number < _chunkCount; number++)
                 {
-                    var stagedId = this.StagedId(number);
+                    var stagedId = this.NewChunkId(number);
                     var chunk = _chunks.FindById(stagedId) ?? throw this.NotReplaced();
                     _chunks.Delete(stagedId);
                     chunk["_id"] = this.ChunkId(number);
@@ -211,7 +210,12 @@ namespace LiteDB
 
             foreach (var data in this.TakeBuffer()) this.InsertChunk(this.ChunkId(_chunkCount), data);
 
-            return record;
+            _records.Upsert(_fileId, record);
+
+            if (!_disposed) _published = _files.FindById(_fileId);
+            else if (!_exclusive) _chunks.Delete(this.ChunkId(MARKER));
+
+            return true;
         }
 
         private LiteException NotReplaced() => new LiteException(LiteException.INVALID_FORMAT,

@@ -32,14 +32,13 @@ namespace LiteDB.Engine
 
                 foreach (var id in _state.CallerFailures.Track(ids))
                 {
+                    // The source can have ended the transaction, and with it the snapshot.
+                    transaction.Safepoint();
+
                     var pkNode = indexer.Find(pk, id, false, LiteDB.Query.Ascending);
 
                     // if pk not found, continue
-                    if (pkNode == null)
-                    {
-                        transaction.Safepoint();
-                        continue;
-                    }
+                    if (pkNode == null) continue;
 
                     _state.Validate();
 
@@ -53,8 +52,6 @@ namespace LiteDB.Engine
 
                     // delete all nodes (start in pk node)
                     indexer.DeleteAll(pkNode.Position);
-
-                    transaction.Safepoint();
 
                     count++;
                 }

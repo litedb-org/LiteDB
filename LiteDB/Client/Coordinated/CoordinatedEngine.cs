@@ -160,7 +160,11 @@ namespace LiteDB.Engine
                 }
                 if (_streaming.Value != 0 && _streaming.Value != generation) throw SourceOperationAborted();
                 if (host != null) return host.Run(local);
-                try { return remote(client); }
+                try
+                {
+                    try { return remote(client); }
+                    finally { if (client.IsLost) this.Lost(client); }
+                }
                 catch (CoordinatorLostException)
                 {
                     this.Lost(client);
@@ -187,19 +191,19 @@ namespace LiteDB.Engine
             {
                 var outer = _streaming.Value;
                 lock (_roleLock) _streaming.Value = _client == client ? _generation : -1;
-                try { return client.Stream(header, docs); }
+                try { return client.Stream(header, docs, ended: () => _streaming.Value = -1); }
                 finally { _streaming.Value = outer; }
             }, retrySafe: false);
         }
 
         /// <summary>
-        /// A document source used the database after the coordinator that was reading it exited. The new
-        /// coordinator would store that call by itself, although its operation was rolled back.
+        /// A document source used the database after its operation ended, because the coordinator exited or the
+        /// operation failed. The call would be stored by itself, although the operation was rolled back.
         /// </summary>
         private static LiteException SourceOperationAborted()
         {
             Reachability.Sometimes("refusal:coordinator-transaction-aborted");
-            return new LiteException(0, "The coordinator exited; the operation that reads this document source was aborted.");
+            return new LiteException(0, "The operation that reads this document source was aborted, so the source can no longer use the database.");
         }
 
         #endregion

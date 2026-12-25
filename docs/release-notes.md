@@ -8,31 +8,48 @@ beside a transaction that has added pages each stopped the engine until it was r
 Now only the operation fails and is rolled back. A failure of the database's own files
 still stops the engine.
 
-An operation whose document source ends the operation's transaction (it calls `Commit` or
-`Rollback`, or swallows the error of another write) now fails with an error. Before, it
-reported success for documents that were rolled back, or stopped the engine.
+The same goes for such an error inside `$query(...)`.
+
+An operation whose document source ends the operation's transaction (it calls `Rollback`,
+or swallows the error of another write) now fails with an error. Before, it reported
+success for documents that were rolled back, or stopped the engine. `Commit` is refused
+while a write operation of the same transaction runs: a source could store half of it.
+`BeginTrans` beside an open query of the same transaction reports error code 143.
 
 A pragma value is checked as it is stored: `CHECKPOINT = '-5'`, `TIMEOUT = 0.4`,
 `TIMEOUT = '0'` and `TIMEOUT = false` were accepted and are now refused. The longest
-`TIMEOUT` is 2147483 seconds. Every write failed with a longer one, so a file that has one
-stored now uses the longest.
+`TIMEOUT` is 2147483 seconds. Every write failed with a longer one. A file that has a
+refused value stored opens and rebuilds with the nearest valid one. A `CHECKPOINT` of
+262144 pages and more no longer checkpoints after every commit.
+
+A query that runs inside the document source of a write in shared mode now sees what that
+write has stored, also when its result is larger than 64 KB.
 
 ## FileStorage replaces a file as a whole
 
 `OpenWrite` keeps the content and metadata of an existing file until the stream is flushed
 or disposed, and then replaces both together. If the new metadata is refused, the process
 ends or a write fails, the old file stays. After a failed write the stream stores nothing
-any more: open a new one. If the last flush or the new content was changed meanwhile by
-another writer, a deletion or a rollback, `Flush` and `Dispose` throw instead of storing a
-mixed file. The last writer that opens a file wins.
+any more: open a new one.
 
-The new content is written next to the file and moved at the end, also for a new file. So
-`OpenWrite` needs temporary space of about twice the size of the content, and the data file
-keeps that space for later writes until a rebuild. `Upload` outside a transaction does not
-need it. Disposing the stream stores what was written so far, also when the code between
-failed. Use `Upload` for a source that can fail: it stores all of it or nothing. When an
-older version of LiteDB deletes a file, content that an interrupted writer left there stays
-until this version writes or deletes a file with the same id.
+The last writer that opens a file wins. If another writer has opened or replaced the file
+since, or it was deleted, or a rollback removed the new content, `Write`, `Flush` and
+`Dispose` throw instead of storing it. They do nothing when the stream was flushed before
+and nothing was written since.
+
+For an existing file, the new content is written next to the old one and copied into place
+at the end. While that runs, the data file and the log together can need about five times
+the size of the new content; about twice its size can stay in the data file for later
+writes until a rebuild. This counts for `LIMIT_SIZE` as well. The copy also locks the files
+and chunks collections, so other file writes wait for it. For large files prefer `Upload`
+outside a transaction, which replaces a file without the second copy. A new file is written
+once, as before.
+
+Disposing the stream stores what was written so far, also when the code between failed. Use
+`Upload` for a source that can fail: it stores all of it or nothing. While a stream is open,
+the chunks collection has a small document that marks its writer. It, and content that an
+interrupted writer left, are removed by the next write or deletion of the file, but not by
+an older version of LiteDB.
 
 Inside a transaction of the caller, a replacement that the database refuses rolls that
 transaction back, as every other refused write does.
