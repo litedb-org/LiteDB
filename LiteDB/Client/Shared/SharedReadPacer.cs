@@ -40,6 +40,8 @@ namespace LiteDB.Client.Shared
     {
         private readonly IBsonDataReader _reader;
         private readonly Action<long> _record;
+        // Not atomic: that can be slow in a 32-bit process, once per document. There, a Dispose on another thread
+        // during a Read could see half of a change. The pacer limits the effect of any value to 50 ms.
         private long _ticks;
         private int _disposed;
 
@@ -57,7 +59,7 @@ namespace LiteDB.Client.Shared
         {
             var start = Stopwatch.GetTimestamp();
             try { return _reader.Read(); }
-            finally { Interlocked.Add(ref _ticks, Stopwatch.GetTimestamp() - start); }
+            finally { _ticks += Stopwatch.GetTimestamp() - start; }
         }
 
         public void Dispose()
@@ -65,7 +67,7 @@ namespace LiteDB.Client.Shared
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             var start = Stopwatch.GetTimestamp();
             try { _reader.Dispose(); }
-            finally { _record(Interlocked.Read(ref _ticks) + Stopwatch.GetTimestamp() - start); }
+            finally { _record(_ticks + Stopwatch.GetTimestamp() - start); }
         }
     }
 }

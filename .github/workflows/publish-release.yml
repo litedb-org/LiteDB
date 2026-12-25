@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag, or SHA to release from
+        description: Branch, tag, or SHA to release from. It has to contain .github/actions/pinned-fixtures (since PR 3228)
         default: master
         required: true
       publish_nuget:
@@ -38,6 +38,9 @@ jobs:
 
       - name: Restore .NET tools
         run: dotnet tool restore
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Compute semantic version
         id: gitversion
