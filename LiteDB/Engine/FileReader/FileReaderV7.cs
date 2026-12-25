@@ -376,11 +376,9 @@ namespace LiteDB.Engine
                 expression = ExpressionV7.Translate(source);
 
                 // a hostile file could make these run for minutes or fill the memory
-                if (ExpressionV7.IsForeign(expression))
-                {
-                    error = "v4 does not have its function, or cannot index the result";
-                    return false;
-                }
+                error = ExpressionGuardV7.FindReasonAgainst(expression);
+
+                if (error != null) return false;
 
                 var created = BsonExpression.Create(expression);
 

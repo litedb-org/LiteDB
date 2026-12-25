@@ -17,8 +17,7 @@ namespace LiteDB.Engine
         // another index led to the document
         public bool IsFound;
 
-        // the entry certainly does not lead to its document, and that is this one if it is known
-        public bool IsLinkWrong;
+        // the document of the entry, if its link is wrong and another entry leads to it
         public LateDocumentV7 Match;
 
         // the reason is the same for all entries that lead to the data page

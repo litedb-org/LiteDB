@@ -52,6 +52,12 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// The document of an _id index entry was found at another place than the entry names
+        /// </summary>
+        public void AddFound(string collection, IndexNodeV7 node, DataBlockV7 block, string reason) =>
+            this.Add(collection, node.Position.PageID, PageType.Index, $"The document of {LossV7.Describe(node, true)} was read at {block.Position} (number {block.Place.Index + 1} of the page), because it was not found at {node.DataBlock}: {reason}");
+
+        /// <summary>
         /// Fewer documents were read than v4 counted
         /// </summary>
         public void AddCount(string collection, long expected, long copied)

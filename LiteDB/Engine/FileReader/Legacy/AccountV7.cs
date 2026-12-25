@@ -39,6 +39,39 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// A document with extend pages was returned. Report it if another one has the same pages.
+        /// </summary>
+        public void AddChain(string collection, DataBlockV7 block, BsonValue id)
+        {
+            if (this.Chains.TryGetValue(block.ExtendPageID, out var other))
+            {
+                _report.Add(collection, block.Position.PageID, PageType.Data, $"The documents at {other} and {block.Position} (_id {ReportV7.Shorten(id)}) have the same extend page {block.ExtendPageID}, so one of them has the content of the other");
+                this.SharedChains.Add(block.ExtendPageID);
+            }
+            else
+            {
+                this.Chains[block.ExtendPageID] = block.Position;
+            }
+        }
+
+        /// <summary>
+        /// Read a document, unless it is known that it is not the wanted one or that its extend pages belong to another one
+        /// </summary>
+        public ContentV7 ReadContent(CollectionStateV7 state, DataBlockV7 block, BsonValue wanted)
+        {
+            var known = _contents.GetKnown(block, wanted);
+
+            if (known != null) return known;
+
+            if (block.IsExtended && state.Chains.Contains(block.ExtendPageID))
+            {
+                return new ContentV7 { Error = PageV7.Damaged($"its extend page {block.ExtendPageID} belongs to the document at {this.Chains[block.ExtendPageID]}"), IsTaken = true };
+            }
+
+            return _contents.Read(block, wanted);
+        }
+
+        /// <summary>
         /// Documents that only their own index entry confirms. That is a doubt only if the file has gaps.
         /// </summary>
         public void AddUnproven(string collection, int count, string first)

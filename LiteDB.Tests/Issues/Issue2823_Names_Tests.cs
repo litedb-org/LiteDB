@@ -283,11 +283,22 @@ namespace LiteDB.Tests.Issues
         [InlineData("LPAD($.a, 999*999*2, '0')", true)]
         [InlineData("RPAD($.a, INT32('2000000'), '0')", true)]
         [InlineData("RPAD($.a, $.n, '0')", true)]
+        [InlineData("RPAD($.a, 0010, '-')", false)]
+        [InlineData("RPAD($.a, 99999999999, '-')", true)]
+        [InlineData("FORMAT($.a, 'yyyy-MM-dd')", false)]
+        [InlineData("format($.a, 'D8')", false)]
+        [InlineData("LENGTH(FORMAT($.n,'D900000000'))", true)]
+        [InlineData("FORMAT($.a, '}{0,900')", true)]
+        [InlineData("FORMAT($.a, 'D9' + '00000')", true)]
+        [InlineData("FIRST(MAP(ITEMS($.a) => @ + @))", true)]
+        [InlineData("COUNT($.a[@.b[0].c[*] > 5 AND (@.d[@ > 1]) = 1])", false)]
+        [InlineData("COUNT($.a[COUNT($.a[COUNT($.a[@>0])>0])>0])", true)]
+        [InlineData("$.a[*].[\"x-y\"] IN (1, 2)", false)]
         [InlineData("LPAD([$.a, {b:($.c)}][0], 999, '0')", false)]
         [InlineData("\"\\u\"000\"+STRING(MATCH($.a,\"x\",\"y\"))", true)]
-        public void Only_real_calls_of_foreign_functions_are_refused(string expression, bool isForeign)
+        public void Only_expressions_that_could_run_too_long_are_refused(string expression, bool isRefused)
         {
-            ExpressionV7.IsForeign(expression).Should().Be(isForeign);
+            (ExpressionGuardV7.FindReasonAgainst(expression) != null).Should().Be(isRefused);
         }
 
         [Fact]

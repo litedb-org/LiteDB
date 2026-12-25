@@ -329,7 +329,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("x=1", null, null, "cannot be indexed")]
         [InlineData("é=$.data", "index", "$.data", "Index `é` of collection `rows` has the name `index`")]
         [InlineData("x=IS_MATCH($.from, 'a')", null, null, "v4 does not have its function")]
-        [InlineData("x=LPAD($.from, 1900000000, 'b')", null, null, "v4 does not have its function")]
+        [InlineData("x=LPAD($.from, 1900000000, 'b')", null, null, "the length in LPAD is not a plain number")]
         public void Index_definitions(string definition, string name, string expression, string error)
         {
             var builder = new V7Builder { SecondIndex = definition };

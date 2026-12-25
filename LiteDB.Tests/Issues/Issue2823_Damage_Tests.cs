@@ -175,6 +175,92 @@ namespace LiteDB.Tests.Issues
                 .And.ContainSingle(x => x.StartsWith($"The document at {rows[4].Address} was read last") && x.EndsWith("(_id 5) leads to it"));
         }
 
+        [Theory]
+        [InlineData(new[] { 4, 5, 7, 8 }, "5>7 7>5", 4, 5, new[] { "5 doc5", "7 doc7", "8 doc8", "5 doc4" })]
+        [InlineData(new[] { 5, 7, 8, 9 }, "5>7 7>5", 9, 5, new[] { "5 doc5", "7 doc7", "8 doc8", "5 doc9" })]
+        public void Damaged_id_does_not_hide_exchanged_links(int[] ids, string links, int damaged, int id, string[] expected)
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", ids.Select(x => Document(x, "doc" + x)).ToArray());
+            builder.Build();
+
+            foreach (var link in links.Split(' ').Select(x => x.Split('>').Select(int.Parse).ToArray()))
+            {
+                builder.Relink(rows[Array.IndexOf(ids, link[0])], rows[Array.IndexOf(ids, link[1])]);
+            }
+
+            SetId(builder, rows[Array.IndexOf(ids, damaged)], (uint)id);
+
+            var (docs, _) = Read(builder);
+
+            docs["rows"].OrderBy(x => x[0] == '5' && x != "5 doc5").ThenBy(x => x).Should().Equal(expected);
+            docs["rows"].First(x => x[0] == '5').Should().Be("5 doc5");
+        }
+
+        [Fact]
+        public void Copies_that_only_entries_of_other_documents_lead_to_all_arrive_in_the_order_of_the_index()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Document(1, "a"), Document(2, "b"), Document(3, "c"), Document(3, "d"), Document(3, "e"), Document(4, "f"));
+            builder.Build();
+            builder.Relink(rows[0], rows[2]);
+            builder.Relink(rows[1], rows[3]);
+            foreach (var row in new[] { rows[2], rows[3] }) builder.Set(row.NodePage, row.LinkOffset + 4, (ushort)99);
+
+            var (docs, errors) = Read(builder);
+
+            docs["rows"].Should().BeEquivalentTo("1 a", "2 b", "3 c", "3 d", "3 e", "4 f");
+            docs["rows"].Where(x => x == "3 c" || x == "3 d").Should().Equal("3 c", "3 d");
+            errors.Should().HaveCount(4).And.OnlyContain(x => x.Contains(" was read at "));
+        }
+
+        [Fact]
+        public void Entry_that_leads_to_a_page_of_another_type_gets_its_document()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Document(1, "a"), Document(2, "b"), Document(3, "c"));
+            builder.Build().Relink(rows[0], rows[1]);
+            builder.Set(rows[1].NodePage, rows[1].LinkOffset, rows[1].NodePage);
+
+            var (docs, errors) = Read(builder);
+
+            docs["rows"].Should().BeEquivalentTo("1 a", "2 b", "3 c");
+            errors.Should().HaveCount(2).And.OnlyContain(x => x.Contains(" was read at "));
+        }
+
+        [Fact]
+        public void Truncated_file_reports_the_documents_behind_its_end()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Document(1, "a", 3900), Document(2, "b", 3900), Document(3, "c", 3900));
+            builder.Build();
+
+            // the header names five more pages, and the document of entry 2 was on one of them
+            var last = (uint)builder.ToArray().Length / 4096 - 1;
+            builder.Set(0, 25 + 27 + 1 + 2 + 4, last + 5);
+            builder.Set(rows[1].NodePage, rows[1].LinkOffset, last + 3);
+            Array.Clear(builder[rows[1].Page], 0, 4096);
+
+            var (docs, errors) = Read(builder);
+
+            docs["rows"].Should().Equal("1 a", "3 c");
+            errors.Should().Contain(x => x.StartsWith("The file is truncated")).And.Contain(x => x.Contains("past the end of the file") && x.Contains("(_id 2)"));
+        }
+
+        [Fact]
+        public void File_chunk_with_a_damaged_id_is_only_reported_as_lost()
+        {
+            var builder = new V7Builder();
+            var chunks = builder.Add("_chunks", Document(@"f\00000", "a"), Document(@"f\00001", "b"));
+            builder.Build();
+            builder[chunks[1].Page][chunks[1].BlockOffset + 8 + 4 + 5 + 4 + 1] = (byte)'x';
+
+            var (docs, errors) = Read(builder);
+
+            docs["_chunks"].Should().ContainSingle();
+            errors.Should().HaveCount(2).And.NotContain(x => x.Contains("was read with")).And.Contain(x => x.Contains("is not the id of a file chunk"));
+        }
+
         [Fact]
         public void Two_copies_that_their_entries_miss_are_both_reported_as_read()
         {
