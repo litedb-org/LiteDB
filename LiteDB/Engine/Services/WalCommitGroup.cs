@@ -166,7 +166,7 @@ namespace LiteDB.Engine
 #endif
                     // Another appender can have stopped the engine since target capture.
                     _state.Validate();
-                    _disk.FlushCommitGroup(handle, path);
+                    var certain = _disk.FlushCommitGroup(handle, path);
 #if DEBUG || TESTING
                     _disk.TestCrashPoint("wal-after-durable-flush");
 #endif
@@ -174,9 +174,9 @@ namespace LiteDB.Engine
                     {
                         // The frames are on the device, also when a Dispose closed the engine during the sync (it
                         // waits for this commit, WaitForSync), or a failure stopped it. Only two failures count: a
-                        // damaged file, and another sync of the log that failed. The system reports lost
+                        // damaged file, and another sync of the log that failed beside this one. The system reports lost
                         // writes once, so this sync may have succeeded without them.
-                        _disk.RequireNoLogSyncFailure();
+                        if (!certain) _disk.RequireNoLogSyncFailure();
                         if (EngineState.ShowsDamage(_state.Failure)) _state.ThrowIfStopped();
                         _durable = target;
                         var remove = 0;

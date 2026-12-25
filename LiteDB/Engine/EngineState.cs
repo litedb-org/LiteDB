@@ -18,6 +18,7 @@ namespace LiteDB.Engine
         public volatile bool Disposed = false;
         private Exception _exception;
         private WriteFailure _writeFailure;
+        private Exception _closeCheckpointFailure;
 
         // Close ownership: the managed thread id of the close that runs teardown (0 while open), whether
         // that teardown finished, and whether a close returned without waiting for it (the teardown then
@@ -72,7 +73,19 @@ namespace LiteDB.Engine
         /// the commit, or when the log goes with the stopped engine.
         /// </summary>
         internal bool CommitInDoubt(Exception failure, bool changed) => ShowsDamage(failure) ||
-            (changed && this.Disk != null && (this.Disk.UnsyncedCommitsInDoubt || (this.Disk.LogIsVolatile && (this.Stopped || this.WriteFailure != null))));
+            (changed && this.Disk != null && (this.Disk.UnsyncedCommitsInDoubt || (this.Disk.LogIsVolatile &&
+                (this.Stopped || this.WriteFailure != null || this.CloseCheckpointFailure != null))));
+
+        /// <summary>For a commit in doubt: throw what put it there.</summary>
+        internal void ThrowCommitInDoubt()
+        {
+            this.Disk.RequireNoWriteFailure();
+            this.Disk.RequireNoLogSyncFailure();
+            throw ClosedEngineFailure(this.CloseCheckpointFailure);
+        }
+
+        /// <summary>What ended the last checkpoint of a Dispose, or null. Nothing comes after it, so it stops nothing.</summary>
+        internal Exception CloseCheckpointFailure { get => Volatile.Read(ref _closeCheckpointFailure); set => Volatile.Write(ref _closeCheckpointFailure, value); }
 
         /// <summary>
         /// The failure, or the one that a stopped engine throws for it, is no failed operation but wrong content

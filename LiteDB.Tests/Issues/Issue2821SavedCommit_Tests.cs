@@ -124,7 +124,8 @@ namespace LiteDB.Tests.Issues
                         transaction.State.Should().Be(LiteTransactionState.Committed);
                     }
                     hits.Should().BeGreaterThan(0, "the checkpoint reached the sync that fails");
-                    events.Messages.Should().NotBeEmpty();
+                    events.Messages.Should().NotBeEmpty().And.OnlyContain(message => message.StartsWith("Device sync of"),
+                        "the event tells the cause, not what a stopped engine advises");
                 }
 
                 if (connection == ConnectionType.Shared)
