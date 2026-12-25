@@ -210,6 +210,33 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+#if NET8_0_OR_GREATER
+        // D-23: Shared one-file requires native admission. On unqualified storage an explicit
+        // one-file open refuses before creating the file; the legacy protocol still opens there.
+        [OneFileFact]
+        public void Explicit_one_file_on_unqualified_storage_refuses_without_creating_the_file()
+        {
+            var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
+            using (AdmissionTestHooks.UnsupportedVolume(canonical))
+            {
+                Action open = () => { using var engine = new SharedEngine(new EngineSettings { Filename = Filename, SharedOneFile = true }); };
+                var refusal = open.Should().Throw<IOException>().Which;
+                refusal.Message.Should().Contain("qualified local filesystem").And.NotContain("another process");
+                refusal.Message.Should().Contain("Shared One File=true").And.Contain("legacy Shared coordination");
+                File.Exists(Filename).Should().BeFalse("a refused create must not leave an empty database file");
+                using (var legacy = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared }))
+                {
+                    legacy.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                    AdmissionOff(legacy).Should().Be(NativeAdmission.UnqualifiedStorage);
+                }
+            }
+            // The file now has legacy coordination; switching it to one-file is an offline step.
+            using var legacyAgain = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared });
+            Admission(legacyAgain).Should().Be("on");
+            legacyAgain.GetCollection("docs").Count().Should().Be(1);
+        }
+#endif
+
         private static string Admission(LiteDatabase db) => db.GetCollection("$database").FindAll().Single()["nativeAdmission"].AsString;
 
         private static string AdmissionOff(LiteDatabase db)

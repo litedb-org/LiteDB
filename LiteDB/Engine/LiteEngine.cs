@@ -252,7 +252,7 @@ namespace LiteDB.Engine
                 _sortDisk = new SortDisk(_settings.CreateTempFactory(), CONTAINER_SORT_SIZE, _header.Pragmas);
 
                 // initialize transaction monitor as last service
-                _monitor = new TransactionMonitor(_header, _locker, _disk, _walIndex, _settings.TransactionPageLimit);
+                _monitor = new TransactionMonitor(_header, _locker, _disk, _walIndex, _settings.TransactionPageLimit, _settings.TransactionOwner);
 
                 this.MigrateIndexOrdering();
                 _disk.TrimTrailingPages();
@@ -285,23 +285,39 @@ namespace LiteDB.Engine
         /// <summary>The opened header marks the data file invalid (a rebuild is due).</summary>
         internal bool InvalidDatafileState { get; private set; }
 
-        internal List<Exception> Close(bool checkpoint = true, bool final = false)
+        internal bool HasActiveTransaction => _monitor != null && _monitor.HasActiveTransaction(_monitor.Owner);
+
+        // repairOptOut: an ordinary close that ends a Shared mapped writer tenure. A publication
+        // fence set only by this core's opted-out commits is repaired before the close checkpoint
+        // (Q1). Abandoned, failed and unvalidated closes never pass it.
+        internal List<Exception> Close(bool checkpoint = true, bool final = false, bool repairOptOut = false)
         {
             // A close already running on another thread (the close after a failure) may still delete
             // the WAL by its path: return only once it finished, so a later opener cannot lose a commit.
-            return _state.RunClose(() => this.CloseOwned(checkpoint, final), waitForRunning: true);
+            return _state.RunClose(() => this.CloseOwned(checkpoint, final, repairOptOut), waitForRunning: true);
         }
 
-        private List<Exception> CloseOwned(bool checkpoint, bool final)
+        private List<Exception> CloseOwned(bool checkpoint, bool final, bool repairOptOut)
         {
             var tc = new TryCatch();
 
             // stop running all transactions
             tc.Catch(() => _monitor?.Dispose());
 
+            // No transaction runs any more: sync the opted-out commits and publish them, so the
+            // close checkpoint and the next opener find an ordinary, repaired fence (Q1).
+            var repairFailed = false;
+            if (repairOptOut && !_settings.ReadOnly && !_state.Stopped && _state.WriteFailure == null && _header != null)
+            {
+                var before = tc.Exceptions.Count;
+                tc.Catch(() => _walIndex?.RepairOptedOutPublication());
+                // A failed sync is never retried by the checkpoint: the fence stays for recovery.
+                repairFailed = tc.Exceptions.Count != before;
+            }
+
             // After a failure (its stop in progress, or recorded) nothing may be written, and no sync
             // retried on the handle that failed.
-            if (checkpoint && !_settings.ReadOnly && !_state.Stopped && _state.WriteFailure == null &&
+            if (checkpoint && !repairFailed && !_settings.ReadOnly && !_state.Stopped && _state.WriteFailure == null &&
                 _header != null && this.CheckpointPages > 0 && (final || this.CloseCheckpointDue()))
             {
                 // Backfill safe pages; reclaim only when all readers have drained.
@@ -427,6 +443,9 @@ namespace LiteDB.Engine
                 throw;
             }
         }
+
+        internal bool StorageUncertain => _state.Stopped || _state.WriteFailure != null;
+        internal void SyncSharedRecovery() => _disk.SyncSharedRecovery();
 
         internal int ReadVersion => _walIndex.CurrentReadVersion;
 

@@ -112,11 +112,21 @@ namespace LiteDB.Engine
             if (_disk.GetFileLength(FileOrigin.Log) == 0) return 0;
             // No checkpoint writes or syncs through handles a recorded failure stopped.
             _disk.RequireNoWriteFailure();
-
             // Acquire transaction exclusion before the index lock. Snapshot disposal
             // needs the index lock, so waiting for transactions while holding it deadlocks.
             var readerWait = rationed ? _backoff.ClaimWaitingAttempt() : READER_WAIT_MILLISECONDS;
             var wait = readerWait != 0;
+            if (_signals is IOptOutRepairSignals repairable)
+            {
+                // A non-waiting attempt changes nothing while any reader lease is visible: without a
+                // wait it can only reclaim, and a lease refuses that. Skip it before the repair, whose
+                // WAL sync would buy nothing (AS2-PERF-01). The fence stays intact; a waiting attempt,
+                // the end of the tenure and the next non-waiting attempt without a lease repair it.
+                if (!wait && _disk.OptedOutFence && repairable.OptedOutLeaseVisible) return 0;
+                // A fence set only by this writer's opted-out commits is repaired first: the checkpoint
+                // syncs the WAL before backfill anyway, and a fenced scan would refuse it (Q1).
+                this.RepairOptedOutPublication();
+            }
             var exclusive = _locker.TryEnterExclusive(out var mustExit, waitForReaders: wait, milliseconds: wait ? readerWait : NO_WAIT_MILLISECONDS);
             // Partial work under readers costs a WAL scan and several syncs.
             // A commit only pays for it on the same back-off as the waiting attempt.

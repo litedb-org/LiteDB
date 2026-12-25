@@ -227,7 +227,7 @@ namespace LiteDB.Tests.Engine
 
         private static void WaitForReaders(SharedEngine engine)
         {
-            var owners = (Dictionary<int, int>)typeof(SharedEngine)
+            var owners = (Dictionary<Thread, int>)typeof(SharedEngine)
                 .GetField("_localReaders", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
             SpinWait.SpinUntil(() => { lock (owners) return owners.Count == 0; }, TimeSpan.FromSeconds(5))
                 .Should().BeTrue("deferred cleanup must release the reader registration");

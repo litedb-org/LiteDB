@@ -24,13 +24,13 @@ namespace LiteDB.Engine
 
         private readonly int _transactionPageLimit;
         private int _disposed;
-        private object _owner = new object();
+        private object _owner = new TransactionOwnerToken();
         internal object Owner => _owner;
         internal void ValidateOwner() => this.ThrowIfDisposed();
         internal TransactionMonitor CreateOwner()
         {
             var view = (TransactionMonitor)this.MemberwiseClone();
-            view._owner = new object();
+            view._owner = new TransactionOwnerToken();
             view._explicitAborted = new ThreadLocal<bool>();
             return view;
         }
@@ -74,7 +74,7 @@ namespace LiteDB.Engine
         }
 
 #if TESTING
-        internal Action BeforeTransactionRegistration { get; set; }
+        internal Action BeforeTransactionRegistration;
         internal Action<TransactionService> BeforeOwnerTransactionCleanup { get; set; }
 #endif
 #if DEBUG || TESTING
@@ -86,7 +86,14 @@ namespace LiteDB.Engine
         public int TransactionPageLimit => _transactionPageLimit;
         public TransactionService[] GetTransactionsSnapshot() => _transactions.Snapshot().ToArray();
 
-        public TransactionMonitor(HeaderPage header, LockService locker, DiskService disk, WalIndexService walIndex, int transactionPageLimit)
+        internal bool HasActiveTransaction(object owner)
+        {
+            return _transactions.Snapshot().Any(transaction =>
+                ReferenceEquals(transaction.FacadeOwner, owner) &&
+                transaction.State == TransactionState.Active);
+        }
+
+        public TransactionMonitor(HeaderPage header, LockService locker, DiskService disk, WalIndexService walIndex, int transactionPageLimit, object owner = null)
         {
             if (transactionPageLimit <= 0) throw new ArgumentOutOfRangeException(nameof(transactionPageLimit));
 
@@ -95,6 +102,7 @@ namespace LiteDB.Engine
             _disk = disk;
             _walIndex = walIndex;
             _transactionPageLimit = transactionPageLimit;
+            if (owner != null) _owner = owner;
         }
 
         public TransactionService GetTransaction(bool create, bool queryOnly, out bool isNew)
@@ -107,7 +115,11 @@ namespace LiteDB.Engine
                 isNew = true;
 
 #if TESTING
-                BeforeTransactionRegistration?.Invoke();
+                if (BeforeTransactionRegistration != null)
+                {
+                    Reachability.FaultPoint("BeforeTransactionRegistration");
+                    BeforeTransactionRegistration();
+                }
 #endif
                 this.ThrowIfDisposed();
 

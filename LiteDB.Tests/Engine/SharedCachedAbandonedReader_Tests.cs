@@ -187,16 +187,17 @@ namespace LiteDB.Tests.Engine
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static object CachedSnapshot(SharedEngine engine)
         {
-            lock (Field(typeof(SharedEngine), "_snapshotGate").GetValue(engine))
-                return Field(typeof(SharedEngine), "_cachedSnapshot").GetValue(engine);
+            var cache = ReadCache(engine);
+            lock (cache.Gate) return cache.Snapshot;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static WeakReference CachedPageCache(SharedEngine engine)
         {
-            lock (Field(typeof(SharedEngine), "_snapshotGate").GetValue(engine))
+            var cache = ReadCache(engine);
+            lock (cache.Gate)
             {
-                var snapshot = Field(typeof(SharedEngine), "_cachedSnapshot").GetValue(engine);
+                var snapshot = cache.Snapshot;
                 var cached = (LiteEngine)snapshot.GetType().GetProperty("Engine", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(snapshot);
                 return new WeakReference(((DiskService)Field(typeof(LiteEngine), "_disk").GetValue(cached)).Cache);
             }
@@ -231,9 +232,13 @@ namespace LiteDB.Tests.Engine
 
         private static int ReaderCount(SharedEngine engine)
         {
-            var readers = (Dictionary<int, int>)Field(typeof(SharedEngine), "_localReaders").GetValue(engine);
+            var readers = (Dictionary<Thread, int>)Field(typeof(SharedEngine), "_localReaders").GetValue(engine);
             lock (readers) return readers.Values.Sum();
         }
+
+        // The cached snapshot, its gate and its idle timer live in the connection's read cache.
+        private static SharedSnapshotCache ReadCache(SharedEngine engine) =>
+            (SharedSnapshotCache)Field(typeof(SharedEngine), "_readCache").GetValue(engine);
     }
 }
 #endif
