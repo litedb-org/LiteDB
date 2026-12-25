@@ -96,7 +96,7 @@ namespace LiteDB
                 for (; 0 == result && i < stop; i++)
                 {
                     result = Math.Sign(StringComparer.OrdinalIgnoreCase.Compare(thisKeys[i], otherKeys[i]));
-                    if (result == 0) result = this[thisKeys[i]].CompareTo(otherDoc[otherKeys[i]], collation);
+                    if (result == 0) result = this[thisKeys[i]].CompareNestedTo(otherDoc[otherKeys[i]], collation);
                 }
 
                 // are different
