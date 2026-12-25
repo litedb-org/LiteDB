@@ -27,9 +27,11 @@ identity of the database it belongs to, so a WAL or journal paired with another
 database's data file, pages copied between databases, or an old data file
 restored next to a newer WAL can pass every checksum and recover into a state
 that was never committed. What v6 does detect is a WAL of another generation: it is
-never replayed, and the open is refused while it holds commits that the data file does
-not have ([below](#logs-of-another-generation)). A WAL of the same generation, as when two
-copies of one file both went on, is not detected. Such a mix comes from changing the files outside
+not replayed, and the open is refused while it holds commits that the data file does
+not have ([below](#logs-of-another-generation)). Two cases are not detected: a WAL of the
+same generation, as when two copies of one file both went on (with two- or one-sync
+checkpoints also a WAL of the generation before), and a data file whose header is damaged,
+which the footer at the end of the WAL repairs before the WAL is replayed. Such a mix comes from changing the files outside
 LiteDB (an operator or an attacker). Binding the data file, WAL and header journal to one
 database identity needs a format change and is planned for v7
 ([3154](https://github.com/litedb-org/LiteDB/issues/3154)).
@@ -157,12 +159,18 @@ is only a copy.
 **Damage.** A damaged log is refused when an intact committed page in it differs, with
 one exception. After a checkpoint, a power loss can undo the truncation of the log and
 still keep some sectors of the next, unacknowledged commit, which then tear an obsolete
-log. Such a log ends with a footer (also a half damaged one) or holds frames of the data
-file's generation. Each torn frame can hide the newest version of one page, so as many
-pages may differ as frames are torn, and `$database` reports the cut log. More
-differences are refused. What this can still delete: a log with such a footer or frames,
-put beside a wrong data file, whose commits changed no more pages than it has torn
-frames; and a log without one intact confirmation, which is garbage to this check.
+log. Such a log contains the footer of its checkpoint (also a half damaged one, or one in
+the middle of a longer file) or frames of the data file's generation. Each torn or
+overwritten frame can hide the newest version of one page, so as many pages may differ as
+frames are torn or overwritten, and a page may also match an intact version whose
+confirmation was torn. `$database` reports the cut log. More differences are refused.
+What this can still delete beside a wrong data file:
+
+- a log with such a footer or frames whose commits changed no more pages than it has torn
+  or overwritten frames;
+- a log in which damage hit the only confirmations of the commits that are missing, while
+  the pages of all other commits match;
+- a log without one intact confirmation, which is garbage to this check.
 
 The check reads one frame when the log is the file's own. Otherwise it reads the whole
 log and the pages it names, through the streams that the open already has.
@@ -195,8 +203,8 @@ and syncs a fresh generation salt in the data header before truncating the WAL.
 The recovery record binds a CRC of the preceding WAL. If that redo changes after
 data overwrites start, reopening fails before repair or truncation, preserving
 both sources instead of exposing a partial checkpoint as healthy data. A valid
-header with a newer salt proves publication completed and allows obsolete WAL
-to be ignored. Stale frames left behind by a crash during truncation cannot match that salt.
+header with a newer salt proves publication completed: the obsolete WAL is
+compared with the data file and then cut ([above](#logs-of-another-generation)). Stale frames left behind by a crash during truncation cannot match that salt.
 Torn headers bootstrap recovery from that verified record. Conversion retains
 legacy redo and an independently verified preparation so torn ciphertext or a
 torn confirmation cannot publish a partial backup. Read-only recovery preserves
@@ -207,7 +215,9 @@ With `DurableCommits=false`, power loss may lose recent commits, but a partially
 present transaction is not recovered. Storage must still honor successful syncs
 for the usual durable-commit and checkpoint guarantees. Log storage that rejects
 sync as unsupported (#2242) converts and checkpoints in write order without the
-log sync: a killed process still recovers, power loss is not covered. A failed
+log sync: a killed process still recovers, power loss is not covered. After a
+power loss, an old part of such a log can survive beside a data file that moved on, and the
+open is then refused as a log of another generation. A failed
 sync still stops before data is overwritten. On Unix the file sync is issued natively
 (`fsync`, or `F_FULLFSYNC` on macOS), because `FileStream.Flush(true)` in released .NET
 runtimes reports success for every failed `fsync`.

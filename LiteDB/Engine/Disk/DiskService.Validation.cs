@@ -135,7 +135,15 @@ namespace LiteDB.Engine
                 // The trailer survives a cleared marker, even cut short. Legacy replay alone would
                 // refuse its slot only when its random salt and CRC fail legacy page checks, and
                 // would discard an incomplete one.
-                if ((wholeFrame && WalChecksum.IsFrame(frame, 0)) || WalChecksum.HasFirstFrameTrailer(frame))
+                var converted = (wholeFrame && WalChecksum.IsFrame(frame, 0)) || WalChecksum.HasFirstFrameTrailer(frame);
+                // The first frames can be lost or blank.
+                for (var i = 1L; !converted && (i + 1) * WalChecksum.FrameSize <= length; i++)
+                {
+                    log.Position = i * WalChecksum.FrameSize;
+                    log.ReadRequired(frame, 0, frame.Length);
+                    converted = WalChecksum.IsFrame(frame, i * PAGE_SIZE);
+                }
+                if (converted)
                     throw new LiteException(LiteException.INVALID_DATABASE, "Cannot open this database: its log file holds " +
                         "WAL frames of a converted database while its data file still has the legacy (v5) header, so the " +
                         "conversion's header never reached the device, or the data file was restored without its log. " +

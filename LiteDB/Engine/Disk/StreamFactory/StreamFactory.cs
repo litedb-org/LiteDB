@@ -102,7 +102,7 @@ namespace LiteDB.Engine
                 if (_isLog && length == PAGE_SIZE && _stream.CanRead && _stream.CanSeek)
                 {
                     var position = _stream.Position;
-                    try { return HeaderJournal.HasEncryptedPreamble(_stream) ? 0 : length; }
+                    try { return HeaderJournal.HoldsPlainPage(_stream) ? length : 0; }
                     finally { _stream.Position = position; }
                 }
 

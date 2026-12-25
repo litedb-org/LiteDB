@@ -101,11 +101,20 @@ namespace LiteDB.Tests.Regressions
         private sealed class RecordingStream : MemoryStream
         {
             internal Action Changed;
+            /// <summary>Whether the next write fails, after a part of it.</summary>
+            internal Func<bool> Failing;
             internal RecordingStream() { }
             internal RecordingStream(byte[] content) { this.Write(content, 0, content.Length); this.Position = 0; }
-            public override void Write(byte[] buffer, int offset, int count) { base.Write(buffer, offset, count); Changed?.Invoke(); }
+            public override void Write(byte[] buffer, int offset, int count) { this.Fail(buffer, offset, count); base.Write(buffer, offset, count); Changed?.Invoke(); }
+            private void Fail(byte[] buffer, int offset, int count)
+            {
+                if (Failing?.Invoke() != true) return;
+                base.Write(buffer, offset, count / 2 / 16 * 16);
+                throw new IOException("No space left on device");
+            }
             public override void SetLength(long value)
             {
+                if (Failing != null && value != this.Length && Failing()) throw new IOException("No space left on device");
                 var changed = value != this.Length;
                 base.SetLength(value);
                 if (changed) Changed?.Invoke();
@@ -154,6 +163,9 @@ namespace LiteDB.Tests.Regressions
                 for (var i = 0; i < 2; i++)
                 {
                     this.Open(connection).Should().BeAssignableTo<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
+                    // An empty data file is refused by a read-only open anyway. INVALID_DATABASE alone has many other reasons.
+                    this.Open(connection).Message.Should().Match(x => x.StartsWith("Cannot open this database") ||
+                        connection == "read-only" && x.EndsWith("is empty and cannot be initialized in read-only mode."));
                     this.AssertUnchanged();
                 }
             }

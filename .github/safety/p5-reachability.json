@@ -477,7 +477,8 @@
         "LiteDB.Tests/Regressions/ForeignWal_Tests.cs#Log_of_another_database_is_kept_and_refused"
       ],
       "whyFuzzMisses": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
-      "workload": "foreign wal"
+      "workload": "foreign wal",
+      "addedAfterBaseline": "#2785 added this marker after baseline e507faad4; it was never measured there and is not counted in the baseline totals."
     },
     {
       "marker": "refusal:index-migration-duplicate-key",
@@ -563,7 +564,8 @@
         "LiteDB.Tests/Regressions/ForeignWal_Tests.cs#Log_without_its_data_file_is_kept_and_no_database_is_created"
       ],
       "whyFuzzMisses": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
-      "workload": "orphaned wal"
+      "workload": "orphaned wal",
+      "addedAfterBaseline": "#2785 added this marker after baseline e507faad4; it was never measured there and is not counted in the baseline totals."
     },
     {
       "marker": "refusal:rebuild-incomplete-marker",

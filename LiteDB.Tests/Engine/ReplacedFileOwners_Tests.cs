@@ -82,7 +82,7 @@ namespace LiteDB.Tests.Engine
                 FluentActions.Invoking(() => this.Open(second)).Should().Throw<IOException>().WithMessage(Refused);
             }
             // Direct checkpoints its own log when it closes; the last Shared connection leaves the log behind.
-            if (first != Direct) this.MoveLeftoverLog(() => this.Open(second).GetCollection("docs").Count());
+            if (first != Direct) this.MoveLeftoverLog(() => { using var refused = this.Open(second); Count(refused, 1, 100); });
             using var db = this.Open(second);
             Count(db, 1, 100).Should().Be(100);
             Put(db, 9000, 30);
@@ -103,7 +103,7 @@ namespace LiteDB.Tests.Engine
                 FluentActions.Invoking(() => this.Open(second)).Should().Throw<IOException>().WithMessage(Refused);
                 File.Exists(this.Database).Should().BeFalse();
             }
-            if (first != Direct) this.MoveLeftoverLog(() => this.Open(second).GetCollection("docs").Count());
+            if (first != Direct) this.MoveLeftoverLog(() => { using var refused = this.Open(second); Count(refused, 1, 100); });
             using var db = this.Open(second);
             Put(db, 9000, 30);
             Count(db, 9000, 30).Should().Be(30);

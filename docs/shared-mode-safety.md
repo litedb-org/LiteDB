@@ -143,7 +143,7 @@ the file for every Shared operation and so went on with the new one.
 | Connection that was open | What happens |
 | --- | --- |
 | Shared, default (one-file) | Nothing more is written to the old file, and no write is confirmed there. The next commit, checkpoint or rebuild throws `IOException` ("The database file … was replaced, moved or deleted while a Shared connection had it open"); an open transaction is discarded. All further calls throw until every connection of the process to the file is closed. Reads can return the old data for up to the `shared linger` interval (1 second by default, 0.1 seconds without linger), and an open result can be read to its end |
-| Shared with `Shared One File=false` | Goes on with the file now at the path, as 5.0.21 did, together with the other such connections of the process. An open explicit transaction fails |
+| Shared with `Shared One File=false` | Goes on with the file now at the path, as 5.0.21 did, together with the other such connections of the process. While the `-log` file of the old database still holds commits, its calls are refused (see below). An open explicit transaction fails |
 | Direct | Keeps the old file until it is closed, as 5.0.21 did |
 
 The same process cannot open the new file while a connection still has the old one:
@@ -155,11 +155,13 @@ touch the `-log` file at the path: it may belong to the new database.
 One-file Shared does not follow the new file, because the coordination file
 (`<database>-shm`) and other processes can still belong to the old one.
 
-A `-log` file of the old database that stays behind is not applied to another v6
-database. Next to a file of LiteDB 5.x it makes the open fail, and neither file
-changes. Only one case is not noticed: a backup of the same database, taken since its
-log was last emptied, matches the log, and the commits in the log are applied to it.
-Delete the old `-log` with the old database.
+A `-log` file of the old database that stays behind is not applied to another
+database. If it holds commits that the file at the path does not have, or if there is no
+file at the path, every open is refused with `INVALID_DATABASE` and neither file changes
+([logs of another generation](page-and-wal-checksums.md#logs-of-another-generation)). Move
+the old `-log` away together with the old database, and keep it as long as you may need its
+commits. Only one case is not noticed: a backup of the same database, taken since its log
+was last emptied, matches the log, and the commits in the log are applied to it.
 
 What the check does not cover: a file whose content is overwritten in place is still
 the same file, a replacement in the moment between the check and the write counts as

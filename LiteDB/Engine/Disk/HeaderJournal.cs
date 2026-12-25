@@ -175,13 +175,18 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Whether the log ends with a checkpoint's footer of which one half is damaged: the descriptor
-        /// or the copy of the header still identifies itself.
+        /// The position of a checkpoint's footer, also of one that is half damaged or that a longer log of the next
+        /// generation left in the middle, or null. The descriptor or the copy of the header identifies it.
         /// </summary>
-        internal static bool EndsWithDamagedFooter(Stream stream)
+        internal static long? FindFooter(Stream stream)
         {
-            var position = stream.Length - Size;
-            if (position < 0) return false;
+            for (var position = stream.Length / PAGE_SIZE * PAGE_SIZE - Size; position >= 0; position -= PAGE_SIZE)
+                if (IsFooter(stream, position)) return position;
+            return null;
+        }
+
+        private static bool IsFooter(Stream stream, long position)
+        {
             var bytes = new byte[Size];
             stream.Position = position;
             stream.ReadRequired(bytes, 0, bytes.Length);

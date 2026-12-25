@@ -172,11 +172,11 @@ namespace LiteDB.Engine
         /// is page ID 0x314C4157 with NextFreePosition 0, which no legacy page has (an empty page
         /// starts at PAGE_HEADER_SIZE), so it identifies a converted WAL whose first page was damaged.
         /// </summary>
-        internal static bool HasFirstFrameTrailer(byte[] frame)
-        {
-            var metadata = new BufferSlice(frame, PAGE_SIZE, MetadataSize);
-            return metadata.ReadUInt32(0) == Magic && metadata.ReadInt64(24) == 0;
-        }
+        internal static bool HasFirstFrameTrailer(byte[] frame) => IsTrailer(new BufferSlice(frame, PAGE_SIZE, MetadataSize), 0);
+
+        /// <summary>Whether these bytes start the trailer of a frame written at this logical position.</summary>
+        internal static bool IsTrailer(BufferSlice metadata, long position) =>
+            metadata.ReadUInt32(0) == Magic && metadata.ReadInt64(24) == position;
 
         private static ulong Contribution(uint pageCrc, BufferSlice metadata, long position)
         {

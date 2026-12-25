@@ -16,7 +16,7 @@ namespace LiteDB.Tests.Regressions
         public static IEnumerable<object[]> Cuts()
         {
             foreach (var length in new[] { 0, 1, 64, 5000, PAGE_SIZE })
-            foreach (var connection in new[] { "direct", "shared", "shared-one-file", "read-only" })
+            foreach (var connection in Connections)
                 yield return new object[] { length, connection };
         }
 

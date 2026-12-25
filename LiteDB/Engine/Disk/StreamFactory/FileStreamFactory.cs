@@ -25,6 +25,8 @@ namespace LiteDB.Engine
         private readonly string _database;
         private readonly Action<string> _setHiddenAttribute;
         private readonly SharedFileHandles _handles;
+        // An encrypted log without frames keeps its first page, so its length is asked for often.
+        private volatile bool _emptyLogSeen;
 #if DEBUG || TESTING
         internal Action BeforeReadLength;
         internal Action BeforeValidationOpen;
@@ -210,11 +212,17 @@ namespace LiteDB.Engine
             }
 
             // A plain log of one page is not an empty encrypted one: opening it tells.
-            if (_isLog && length == PAGE_SIZE)
+            if (_isLog && length == PAGE_SIZE && !_emptyLogSeen)
             {
-                using (var stream = new FileStream(_filename, System.IO.FileMode.Open, FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan))
-                    return HeaderJournal.HasEncryptedPreamble(stream) ? 0 : length;
+                try
+                {
+                    using (var stream = new FileStream(_filename, System.IO.FileMode.Open, FileAccess.Read,
+                        FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan))
+                        if (HeaderJournal.HoldsPlainPage(stream)) return length;
+                }
+                // Another process removed the empty log.
+                catch (FileNotFoundException) { return 0; }
+                _emptyLogSeen = true;
             }
 
             // Encrypted files reserve the first physical page for their salt.

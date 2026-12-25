@@ -14,12 +14,20 @@ namespace LiteDB.Engine
         private bool _logGenerationChecked;
 
         /// <summary>
-        /// The one place that decides what happens to such a log (D-44): the open fails and the user picks
-        /// the files. The caller has not written anything and holds the only stream of the log.
+        /// What happens to such a log (D-44): the open fails and the user picks the files. Every refusal comes
+        /// from here, before the open has written anything; the caller still holds a reader of the log.
         /// </summary>
-        private LiteException KeepLog(string reason, string advice) => new LiteException(LiteException.INVALID_DATABASE,
-            "Cannot open this database: {0} Opening it would delete the log file '{1}'. The log was not changed. {2}",
-            reason, _logFactory.Name, advice);
+        private LiteException KeepLog(string reason, string advice = null)
+        {
+            // Streams of the caller have no file name.
+            var name = _logFactory.Name;
+            var stream = name.StartsWith(":");
+            return new LiteException(LiteException.INVALID_DATABASE,
+                "Cannot open this database: {0} {1} would delete {2}. The log was not changed. {3}", reason,
+                _readOnly ? "Opening it for writing" : "Opening it", stream ? "the content of the log stream" : "the log file '" + name + "'",
+                advice ?? (stream ? "Keep both streams, and open the log with the data that belongs to it. If you do not need " +
+                    "these transactions, keep a copy of the log and open the data with an empty log stream." : PUT_BACK));
+        }
 
         private const string PUT_BACK =
             "Keep both files. If the data file was deleted, replaced or restored without its log, put back the one that " +
@@ -59,12 +67,15 @@ namespace LiteDB.Engine
             if (content != ForeignWal.Content.MissingCommits) return content;
             Reachability.Sometimes("refusal:foreign-wal");
             if (pageID != 0 && ForeignWal.IsDamaged(data, pageID))
-                throw this.KeepLog($"page {pageID} of its data file is damaged, and the log holds another version of that " +
-                    "page that can be the good one.",
-                    "Keep both files. A copy of the data file alone, in another place, opens without the log and can be rebuilt.");
+                throw this.KeepLog($"page {pageID} is damaged, blank or missing in its data file, and its log holds a " +
+                    "committed version of that page. The data file is damaged or cut off, or the log is from another database " +
+                    "or another copy of this one.",
+                    "Keep a copy of both. If the data file was replaced or restored without its log, put back the one that " +
+                    "belongs to this log. A copy of the data file alone, in another place, opens without the log and can be " +
+                    "rebuilt, but that loses what was on the page.");
             throw this.KeepLog("its log holds committed transactions that are not in this data file " +
                 $"(page {pageID} differs), and it does not continue this data file. The log is most likely from another " +
-                "database, or from another (older or newer) copy of this one.", PUT_BACK);
+                "database, or from another (older or newer) copy of this one.");
         }
 
         /// <summary>
@@ -79,7 +90,8 @@ namespace LiteDB.Engine
             {
                 if (!ForeignWal.HoldsCommits(log.RawStream)) return;
                 Reachability.Sometimes("refusal:orphaned-wal");
-                throw this.KeepLog("its data file is missing, empty or cut off, but its log holds committed transactions.", PUT_BACK);
+                throw this.KeepLog("its data file is missing, empty or cut off, but its log " + (ForeignWal.IsEncrypted(log.RawStream) ?
+                    "is encrypted and can hold committed transactions." : "holds committed transactions."));
             }
             finally { _logPool.Return(log); }
         }
@@ -92,7 +104,7 @@ namespace LiteDB.Engine
         {
             Reachability.Sometimes("refusal:foreign-wal");
             return this.KeepLog("its log does not belong to this data file. It holds the transactions of a LiteDB 5.x " +
-                "database, or it is encrypted and this data file is not.", PUT_BACK);
+                "database, or it is encrypted and this data file is not.");
         }
     }
 }

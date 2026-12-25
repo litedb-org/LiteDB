@@ -188,7 +188,7 @@ namespace LiteDB.Tests.Regressions
             using var files = new Pair(null);
             files.Install(final, image.Wal);
             files.RefusesTwice("direct");
-            files.Open("direct").Message.Should().Contain($"page {page} of its data file is damaged").And.NotContain("another database");
+            files.Open("direct").Message.Should().Contain($"page {page} is damaged, blank or missing in its data file").And.Contain("can be rebuilt");
         }
 
         [Fact]

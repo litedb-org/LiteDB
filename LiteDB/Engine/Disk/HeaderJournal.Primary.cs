@@ -53,13 +53,16 @@ namespace LiteDB.Engine
             RefusePrimary();
         }
 
-        /// <summary>Whether a raw file of at least one page starts with an encryption preamble.</summary>
-        internal static bool HasEncryptedPreamble(Stream raw)
+        /// <summary>
+        /// Whether the first page of a raw log is a page of a plain log: neither an encryption preamble
+        /// nor blank, as an interrupted write of the preamble can leave it.
+        /// </summary>
+        internal static bool HoldsPlainPage(Stream raw)
         {
             var page = new byte[PAGE_SIZE];
             raw.Position = 0;
             raw.ReadRequired(page, 0, page.Length);
-            return HasEncryptedPreamble(page);
+            return !HasEncryptedPreamble(page) && !new BufferSlice(page, 0, PAGE_SIZE).All(0);
         }
 
         internal static bool HasEncryptedPreamble(byte[] header)

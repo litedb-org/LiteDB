@@ -17,10 +17,14 @@ namespace LiteDB.Tests.Regressions
     {
         private const int Documents = 60;
 
+        // An explicit one-file request is refused on .NET Framework and on platforms without mapped Shared.
+        private static string[] Connections => LiteDB.Client.Shared.SharedProtocolDefaults.OneFile
+            ? new[] { "direct", "shared", "shared-one-file", "read-only" } : new[] { "direct", "shared", "read-only" };
+
         public static IEnumerable<object[]> Opens()
         {
             foreach (var password in new[] { null, "wal-secret" })
-            foreach (var connection in new[] { "direct", "shared", "shared-one-file", "read-only" })
+            foreach (var connection in Connections)
                 yield return new object[] { password, connection };
         }
 
