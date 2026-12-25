@@ -19,9 +19,9 @@ namespace LiteDB.Tests
 
         public override IEnumerable<object[]> GetData(MethodInfo testMethod)
         {
-            yield return _arguments.Append(false).ToArray();
+            yield return _arguments.Concat(new object[] { false }).ToArray();
 #if NET8_0_OR_GREATER
-            if (OneFileTestPlatform.Reason == null) yield return _arguments.Append(true).ToArray();
+            if (OneFileTestPlatform.Reason == null) yield return _arguments.Concat(new object[] { true }).ToArray();
 #endif
         }
     }
