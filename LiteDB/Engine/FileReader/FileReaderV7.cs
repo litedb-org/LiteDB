@@ -226,7 +226,7 @@ namespace LiteDB.Engine
         private void RenameCollections()
         {
             // a name can be lost in the header and still be on its page: no other collection may take it
-            var names = NamesV7.GetCollections(_names, _collections.Values.Select(x => x.CollectionName).Where(x => x != null));
+            var names = NamesV7.GetCollections(_names, _collections.ToDictionary(x => x.Key, x => x.Value.CollectionName ?? ""));
 
             foreach (var name in _names) _sources.Add(names[name], name);
 

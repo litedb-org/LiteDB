@@ -146,6 +146,9 @@ namespace LiteDB.Tests.Issues
         [InlineData("$.l[*]. name", "$.l[*]")]
         [InlineData("$.l[*].a .b", "$.l[*].a")]
         [InlineData("$. a", "$")]
+        [InlineData("$...a", "$")]
+        [InlineData("$.l[*].[0]", "$.l[*]")]
+        [InlineData("$.a[@.b = 1.5].c", "$.a[@.b = 1.5].c")]
         [InlineData("@ .a", "@")]
         [InlineData("$.l[0] .a", "$.l[0]")]
         [InlineData("$.d. a", "$.d")]
@@ -163,6 +166,10 @@ namespace LiteDB.Tests.Issues
         public void Expressions_without_a_current_form_are_not_changed_silently()
         {
             Action translate = () => ExpressionV7.Translate("$.a.$");
+            translate.Should().Throw<LiteException>();
+
+            // v4 ends the filter at the dot, the current parser does not
+            translate = () => ExpressionV7.Translate("$.l[@. a = 1]");
             translate.Should().Throw<LiteException>();
 
             // the second minus must not become a comment
@@ -220,6 +227,10 @@ namespace LiteDB.Tests.Issues
             collections["A_B"].Should().Be("A_B");
             collections["_chunks"].Should().Be("_chunks");
             collections["-Chunks"].Should().Be("_Chunks_2");
+
+            // the page of a collection can have the name that its damaged header entry lost
+            NamesV7.GetCollections(new[] { "a-b" }, new Dictionary<string, string> { ["a-b"] = "a_b" })["a-b"].Should().Be("a_b");
+            NamesV7.GetCollections(new[] { "a-b", "a_c" }, new Dictionary<string, string> { ["a-b"] = "a-b", ["a_c"] = "a_b" })["a-b"].Should().Be("a_b_2");
 
             var names = Enumerable.Range(0, 300).Select(x => new string('-', x) + new string('n', 40)).Concat(new[] { "", "-", "1", "_1", "id" }).ToList();
             var indexes = NamesV7.GetIndexes(names);

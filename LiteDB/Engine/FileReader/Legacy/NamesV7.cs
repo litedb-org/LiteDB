@@ -18,20 +18,27 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// New name of each collection. A v4 name can have dashes, which become underscores, and a digit in front,
-        /// which gets an underscore before it. No new name is one of the reserved ones.
+        /// which gets an underscore before it.
         /// </summary>
-        public static Dictionary<string, string> GetCollections(IEnumerable<string> collections, IEnumerable<string> reserved = null)
+        /// <param name="collections">Names of all collections</param>
+        /// <param name="pageNames">Name on the page of each collection: no other collection gets it as its new name</param>
+        public static Dictionary<string, string> GetCollections(IEnumerable<string> collections, Dictionary<string, string> pageNames = null)
         {
             var names = collections.ToList();
             var valid = names.Where(x => x.IsWord() && !x.StartsWith("$")).ToList();
-            var used = new HashSet<string>(valid.Concat(_reserved).Concat(reserved ?? new string[0]), StringComparer.OrdinalIgnoreCase);
+            var used = new HashSet<string>(valid.Concat(_reserved), StringComparer.OrdinalIgnoreCase);
             var result = valid.ToDictionary(x => x, x => x);
 
             foreach (var name in names.Where(x => !result.ContainsKey(x)).ToList())
             {
                 var word = new string(name.Select(x => x != '$' && Tokenizer.IsWordChar(x, false) ? x : '_').ToArray());
 
-                result[name] = MakeUnique(word.IsWord() ? word : "_" + word, int.MaxValue, used);
+                var others = new HashSet<string>(used, StringComparer.OrdinalIgnoreCase);
+
+                if (pageNames != null) others.UnionWith(pageNames.Where(x => x.Key != name).Select(x => x.Value));
+
+                result[name] = MakeUnique(word.IsWord() ? word : "_" + word, int.MaxValue, others);
+                used.Add(result[name]);
             }
 
             return result;

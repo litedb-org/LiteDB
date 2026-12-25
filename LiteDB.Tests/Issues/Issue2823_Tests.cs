@@ -248,6 +248,22 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Two_damaged_links_lose_no_document()
+        {
+            using var file = new V4File("collisions.db");
+
+            // behind the key follows the document: its page and its index
+            var bytes = file.Source.ToArray();
+            int Link(string id) => FindAll(file.Source, id).First(x => file.Source[x / 4096 * 4096 + 4] == 3) + id.Length + 4;
+            Array.Copy(file.Source, Link("azAZ09"), bytes, Link("azaz09"), 2);
+            Array.Copy(file.Source, Link("single"), bytes, Link("azAZ09"), 2);
+            file.Write(bytes);
+
+            using var db = file.Open(collation: "en-US/None");
+            db.GetCollection("rows").FindAll().Select(x => x["n"].AsInt32).Should().BeEquivalentTo(new[] { 1, 2, 3, 4, 5 });
+        }
+
+        [Fact]
         public void Rebuild_of_a_v5_file_still_refuses_a_collation_that_makes_ids_equal()
         {
             using var file = new TempFile();

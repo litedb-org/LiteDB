@@ -23,6 +23,9 @@ namespace LiteDB.Engine
             public BlockSetV7 LostAddresses = new BlockSetV7();
             public List<LossV7> Losses = new List<LossV7>();
             public long Count;
+
+            // entries of the _id index by the data page they lead to, for the damaged pages only
+            public Dictionary<uint, List<IndexNodeV7>> Entries = new Dictionary<uint, List<IndexNodeV7>>();
         }
 
         private readonly PageReaderV7 _reader;
@@ -242,20 +245,34 @@ namespace LiteDB.Engine
 
             _searches[page.PageID] = count + 1;
 
-            // A block with its own entry is not lost: a damaged key can be equal to the _id of another document.
-            // Only if two blocks have the same index, one of them can still be the document of this entry.
-            bool HasOwnEntry(DataBlockV7 block) => _indexes.IsReferenced(block.Position) && page.FindBlocks(block.Position.Index).Count == 1;
-
-            foreach (var block in page.Blocks.Where(x => _accounted.Contains(x.Place) == false && HasOwnEntry(x) == false))
+            foreach (var block in page.Blocks.Where(x => _accounted.Contains(x.Place) == false))
             {
                 var content = _contents.GetKnown(block) ?? this.ReadContent(state, block, key);
 
                 _contents.Remember(block, content);
 
-                if (ContentReaderV7.IsSameKey(key, content.Id)) return block;
+                if (ContentReaderV7.IsSameKey(key, content.Id) && this.HasOwnEntry(state, page, block, key) == false) return block;
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Another entry has the same key and leads to this block. Then the key of the entry that searches is damaged,
+        /// and equal to the _id of another document only by chance.
+        /// </summary>
+        private bool HasOwnEntry(State state, PageV7 page, DataBlockV7 block, BsonValue key)
+        {
+            // two blocks with the same index: the entry can mean the other one
+            if (_indexes.IsReferenced(block.Position) == false || page.FindBlocks(block.Position.Index).Count > 1) return false;
+
+            if (state.Entries.TryGetValue(page.PageID, out var entries) == false)
+            {
+                entries = this.ReadNodes(_indexes.GetPrimaryPages(state.Collection)).Where(x => x.DataBlock.PageID == page.PageID).ToList();
+                state.Entries[page.PageID] = entries;
+            }
+
+            return entries.Any(x => x.DataBlock.Equals(block.Position) && ContentReaderV7.IsSameKey(key, x.ReadKey()));
         }
 
         private BsonDocument ReturnConfirmed(State state, IndexNodeV7 node, DataBlockV7 block, ContentV7 content)

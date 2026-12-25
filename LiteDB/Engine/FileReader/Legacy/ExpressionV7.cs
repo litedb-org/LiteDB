@@ -22,10 +22,10 @@ namespace LiteDB.Engine
             @"(?<close>\])(\.(?<field>" + FIELD + @"))*|" +
             @"(?<close>[\)\}])|" +
             @"(?<minus>-)(?=-)|" +
-            // what ends an expression in v4: a comparison, a value behind a value, or a dot with whitespace beside it
-            @"(?<end>[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<=[\$@\w\]])\.(?=\s))", RegexOptions.ExplicitCapture);
+            // what ends an expression in v4: a comparison, a value behind a value, or a dot without a field name
+            @"(?<end>[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<dot>(?<=[\$@\w\]])\.(?![\$\-\w])))", RegexOptions.ExplicitCapture);
 
-        /// <exception cref="LiteException">The expression has a field that the current syntax cannot name</exception>
+        /// <exception cref="LiteException">The current syntax cannot express a part of it</exception>
         public static string Translate(string expression)
         {
             var result = new StringBuilder();
@@ -56,6 +56,8 @@ namespace LiteDB.Engine
 
             // two of them start a comment in the current version
             if (token.Groups["minus"].Success) return "- ";
+
+            if (token.Groups["dot"].Success) throw new LiteException(0, "A dot without a field name is not supported in an expression.");
 
             if (token.Groups["open"].Success) brackets.Push(token.Index + 1);
 
