@@ -56,7 +56,7 @@ classes below apply there. Other platforms are in the last row.
 | Linux | 9p (QEMU, WSL2 `/mnt/c`), virtiofs (Docker Desktop, Kata, libvirt), vboxsf | Virtual | Guest locks are not visible to the host or to other guests |
 | Linux | WSL1 drvfs and lxfs | Virtual | Recognised by mount type |
 | Linux | anything else without a block device, or a sandbox that denies `fstatfs` | Unknown | |
-| Windows | NTFS, ReFS, FAT, FAT32, exFAT on a removable, fixed or RAM drive | Local | Both the drive type and the file system name must be local. The name is the one the file system reports about itself: a user-mode driver that reports `NTFS` or `FAT32` (a Dokan mirror, some cloud drives) is taken at its word. FAT file IDs can change on rename; a rebuild re-registers the file by its new ID |
+| Windows | NTFS, ReFS, FAT, FAT32, exFAT on a removable, fixed or RAM drive | Local | Both the drive type and the file system name must be local. The name is the one the file system reports about itself: a user-mode driver that reports `NTFS` or `FAT32` (a Dokan mirror, some cloud drives) is taken at its word. FAT file IDs can change on rename; a rebuild re-registers the file by its new ID. For a RAM disk that is not registered with the mount manager (ImDisk) Windows gives no path name. LiteDB then uses the full path you opened, and does not see that a junction or `subst` drive leads to the same file: it refuses the second spelling as an alias |
 | Windows | UNC paths (`\\server\share`), mapped network drives, Cluster Shared Volumes (`CSVFS`) | Network | Windows share modes still refuse a second writing open on SMB, but not a reader, and not a writer that does not use them |
 | Windows | WinFsp FUSE drives (file system name `FUSE-…`) | Virtual | |
 | Windows | any other file system, also on a local drive letter (Dokan, cloud and `rclone` drives, CD-ROM), or an unknown drive type | Unknown | |
@@ -184,6 +184,10 @@ Samba without `strict sync`, a FUSE file system that ignores fsync).
 ## Evidence
 
 - Classification: [StorageClassification_Tests](../LiteDB.Tests/Engine/StorageClassification_Tests.cs).
+- RAM disks without path names: [WindowsRamDisk_Tests](../LiteDB.Tests/Engine/WindowsRamDisk_Tests.cs)
+  through a test hook. A real ImDisk drive was tried by hand on a hosted runner.
+- Read-only disk images (APFS, HFS+, exFAT, FAT32) on macOS:
+  [MacReadOnlyVolume_Tests](../LiteDB.Tests/Engine/MacReadOnlyVolume_Tests.cs).
 - Refusal and opt-in: [DirectHostSafety_Tests](../LiteDB.Tests/Engine/DirectHostSafety_Tests.cs),
   [UnsafeSharedStorage_Tests](../LiteDB.Tests/Engine/UnsafeSharedStorage_Tests.cs).
 - Real mounts across processes (CI `storage-matrix` job, each session listed in

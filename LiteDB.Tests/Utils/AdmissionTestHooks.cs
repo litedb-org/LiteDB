@@ -7,7 +7,7 @@ namespace LiteDB.Tests
 {
     /// <summary>
     /// Forces the storage class of paths, an unsupported platform, or ignored locks for native admission
-    /// (DatabaseFileIdentity.ForcedVolume / UnsupportedPlatform / IgnoredLocks). The hooks are process-wide
+    /// (DatabaseFileIdentity.ForcedVolume / UnsupportedPlatform / IgnoredLocks / NoFinalPath). The hooks are process-wide
     /// statics: tests in parallel classes register their own paths here instead of replacing
     /// another test's delegate. LITEDB_TEST_STORAGE_CLASS still forces every other path.
     /// </summary>
@@ -18,6 +18,7 @@ namespace LiteDB.Tests
         private static readonly ConcurrentDictionary<string, int> Platforms = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
         private static readonly ConcurrentDictionary<string, int> Ignored = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
         private static readonly ConcurrentDictionary<string, int> Directories = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        private static readonly ConcurrentDictionary<string, int> Pathless = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
         private static readonly ConcurrentDictionary<string, StorageVolume> DirectoryClasses = new ConcurrentDictionary<string, StorageVolume>(StringComparer.Ordinal);
 
         static AdmissionTestHooks()
@@ -28,6 +29,7 @@ namespace LiteDB.Tests
             DatabaseFileIdentity.UnsupportedPlatform = path => Platforms.ContainsKey(path) ||
                 Platforms.Keys.Any(database => SameDirectory(database, path));
             DatabaseFileIdentity.IgnoredLocks = path => Ignored.ContainsKey(path);
+            DatabaseFileIdentity.NoFinalPath = path => Pathless.Keys.Any(directory => path.StartsWith(directory, StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>Volume classification is asked with the canonical path (or the database path of a missing file).
@@ -60,6 +62,9 @@ namespace LiteDB.Tests
 
         /// <summary>The trial lock of the enforcement probe succeeds, as on a lock-forwarding FUSE mount.</summary>
         internal static IDisposable IgnoredLocks(string canonicalPath) => Register(Ignored, canonicalPath);
+
+        /// <summary>Windows reports no path name for files in <paramref name="directory"/>, as on an ImDisk volume.</summary>
+        internal static IDisposable NoFinalPath(string directory) => Register(Pathless, directory);
 
         /// <summary>Platform qualification is asked with the full path. A real platform without the ABI has it for
         /// every file, so the hook covers every file in the database's directory too: its rebuild candidate,

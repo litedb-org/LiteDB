@@ -132,20 +132,9 @@ namespace LiteDB.Client.Shared
                 using var handle = CreateFileW(WindowsPath(filename), 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
                 if (!handle.IsInvalid)
                 {
-                    // Most paths fit in MAX_PATH. Preserve long-path support by retrying
-                    // with the required capacity rather than allocating 64 KiB per probe.
-                    var path = new StringBuilder(260);
-                    var size = GetFinalPathNameByHandleW(handle, path, path.Capacity, 0);
-                    if (size >= path.Capacity)
-                    {
-                        path.EnsureCapacity(checked((int)size + 1));
-                        size = GetFinalPathNameByHandleW(handle, path, path.Capacity, 0);
-                    }
-                    if (size == 0 || size >= path.Capacity) throw DatabaseFileLock.Error("Canonical database path");
-                    var value = path.ToString();
-                    return value.StartsWith(@"\\?\UNC\", StringComparison.Ordinal)
-                        ? @"\\" + value.Substring(8) : value.StartsWith(@"\\?\", StringComparison.Ordinal)
-                        ? value.Substring(4) : value;
+                    // No name from Windows: the full path stands for it. The file identity still keys the native
+                    // lock, so a second spelling (a junction into the drive) is refused as an alias.
+                    return FinalPath(handle, filename) ?? filename;
                 }
                 var error = Marshal.GetLastWin32Error();
                 if (error == 5) throw new UnauthorizedAccessException("Database path access denied: " + filename);
@@ -161,6 +150,32 @@ namespace LiteDB.Client.Shared
             if (string.IsNullOrEmpty(parent) || parent == filename || !Directory.Exists(parent))
                 throw new DirectoryNotFoundException("Database directory does not exist: " + filename);
             return System.IO.Path.Combine(CanonicalPath(parent), System.IO.Path.GetFileName(filename));
+        }
+
+        /// <summary>
+        /// Windows: the path of an open file or directory, without the \\?\ prefix. Null on a volume that has no such
+        /// name (ERROR_INVALID_FUNCTION): RAM disk drivers such as ImDisk do not register with the mount manager.
+        /// </summary>
+        internal static string FinalPath(SafeFileHandle handle, string filename)
+        {
+#if DEBUG || TESTING
+            if (NoFinalPath?.Invoke(filename) == true) return null;
+#endif
+            // Most paths fit in MAX_PATH. Preserve long-path support by retrying
+            // with the required capacity rather than allocating 64 KiB per probe.
+            var path = new StringBuilder(260);
+            var size = GetFinalPathNameByHandleW(handle, path, path.Capacity, 0);
+            if (size >= path.Capacity)
+            {
+                path.EnsureCapacity(checked((int)size + 1));
+                size = GetFinalPathNameByHandleW(handle, path, path.Capacity, 0);
+            }
+            if (size == 0 && Marshal.GetLastWin32Error() == 1) return null;
+            if (size == 0 || size >= path.Capacity) throw DatabaseFileLock.Error("Canonical database path");
+            var value = path.ToString();
+            return value.StartsWith(@"\\?\UNC\", StringComparison.Ordinal)
+                ? @"\\" + value.Substring(8) : value.StartsWith(@"\\?\", StringComparison.Ordinal)
+                ? value.Substring(4) : value;
         }
 
         /// <summary>
@@ -214,6 +229,8 @@ namespace LiteDB.Client.Shared
         /// <summary>Test hook: true makes the trial lock of the enforcement probe succeed for that canonical path,
         /// as on a lock-forwarding FUSE mount.</summary>
         internal static Func<string, bool> IgnoredLocks;
+        /// <summary>Test hook: true makes Windows report no path name for that path, as an ImDisk volume does.</summary>
+        internal static Func<string, bool> NoFinalPath;
 
         private static Func<string, StorageVolume> ForcedFromEnvironment()
         {
