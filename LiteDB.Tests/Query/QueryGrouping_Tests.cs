@@ -98,7 +98,8 @@ namespace LiteDB.Tests.QueryTest
                 BsonExpression[] Operands() => some.Select(x => x.Create()).ToArray();
                 Check(rows, () => Query.And(Operands()), x => some.All(c => c.Model(x)), "And, case " + i);
                 Check(rows, () => Query.Or(Operands()), x => some.Any(c => c.Model(x)), "Or, case " + i);
-                Check(rows, () => Query.And(Query.Or(Operands()), some[0].Create()), x => some[0].Model(x), "nested, case " + i);
+                Check(rows, () => Query.And(Query.Or(Operands().Skip(1).ToArray()), some[0].Create()),
+                    x => some.Skip(1).Any(c => c.Model(x)) && some[0].Model(x), "nested, case " + i);
             }
         }
 
@@ -139,6 +140,17 @@ namespace LiteDB.Tests.QueryTest
 
             query.Where.Add("c = 3");
             query.ToSQL("c").Should().Contain("WHERE ($.a=1 OR $.b=2) AND $.c=3");
+
+            var right = new Query();
+            right.Where.Add("$.Tags ALL > 1");
+            right.Where.Add("c = 3 OR b = 1");
+            right.ToSQL("c").Should().Contain("WHERE $.Tags ALL>1 AND ($.c=3 OR $.b=1)");
+
+            var vector = new Query { VectorField = "$.v", VectorTarget = new[] { 1f }, VectorMaxDistance = 1 };
+            vector.Where.Add("a = 1 OR b = 2");
+            vector.ToSQL("c").Should().Contain("WHERE ($.a=1 OR $.b=2) AND VECTOR_SIM(");
+            vector.Where.Add("c = 3");
+            vector.ToSQL("c").Should().Contain("WHERE (($.a=1 OR $.b=2) AND $.c=3) AND VECTOR_SIM(");
         }
     }
 }
