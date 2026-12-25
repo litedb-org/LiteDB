@@ -33,21 +33,11 @@ namespace LiteDB
         /// <summary>
         /// Flush to disk through engine wrappers. At the file boundary, <see cref="NativeFileSync"/>
         /// syncs the descriptor so that Unix sync failures are reported (FileStream.Flush(true) loses them).
-        /// A failure is marked (<see cref="WriteFailure.IsSync"/>): it is never only a refused write.
+        /// A failed sync is marked (<see cref="WriteFailure.IsSync"/>): it is never only a refused write.
         /// </summary>
         public static void FlushToDisk(this Stream stream)
         {
-            try { FlushThroughWrappers(stream); }
-            catch (Exception ex) when (WriteFailure.MarkSync(ex)) { throw; }
-        }
-
-        private static void FlushThroughWrappers(Stream stream)
-        {
-            if (stream is FileStream fstream)
-            {
-                NativeFileSync.FlushToDisk(fstream);
-            }
-            else if (stream is AesStream encrypted)
+            if (stream is AesStream encrypted)
             {
                 encrypted.FlushToDisk();
             }
@@ -59,16 +49,25 @@ namespace LiteDB
             {
                 wal.FlushToDisk();
             }
-#if DEBUG || TESTING
-            else if (stream is IDurableStream durable)
-            {
-                durable.FlushToDisk();
-            }
-#endif
             else
             {
-                stream.Flush();
+                SyncStorage(stream);
             }
+        }
+
+        private static void SyncStorage(Stream stream)
+        {
+            // Writes that the stream still buffers can be refused, by a full disk for example.
+            if (stream is FileStream) stream.Flush();
+            try
+            {
+                if (stream is FileStream file) NativeFileSync.FlushToDisk(file);
+#if DEBUG || TESTING
+                else if (stream is IDurableStream durable) durable.FlushToDisk();
+#endif
+                else stream.Flush();
+            }
+            catch (Exception ex) when (WriteFailure.MarkSync(ex)) { throw; }
         }
     }
 }

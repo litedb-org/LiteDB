@@ -75,9 +75,6 @@ namespace LiteDB.Engine
             return (error.HResult & 0xFFFF) == (Path.DirectorySeparatorChar == '\\' ? 19 : 30);
         }
 
-        /// <summary>The failed write was the log file's.</summary>
-        internal static bool IsInLog(Exception error) => (error.Data[FileDataKey] as string) == "log";
-
         /// <summary>
         /// The failure names the file whose write or sync failed (<see cref="InFile"/>): it is a write-side
         /// failure, recorded before the stop it causes. A failed read names none.

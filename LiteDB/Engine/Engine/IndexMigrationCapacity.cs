@@ -20,8 +20,8 @@ namespace LiteDB.Engine
                 throw new ArgumentException("IndexMigrationLimitSize must be at least the stored LIMIT_SIZE and database size.");
         }
 
-        /// <summary>The rebuilt indexes may need more pages than the ones they replace.</summary>
-        internal bool MayGrow => _additionalPages != 0;
+        /// <summary>The database after the migration has at most this size.</summary>
+        internal long MaximumLength => checked((_currentPages + _additionalPages) * PAGE_SIZE);
 
         internal void AddOrdinaryIndex(long maximumNodeBytes, int retainedPages)
         {

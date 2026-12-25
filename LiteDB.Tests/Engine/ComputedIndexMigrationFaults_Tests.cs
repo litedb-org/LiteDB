@@ -50,6 +50,14 @@ namespace LiteDB.Tests.Engine
                         catch (LiteException ex) when (ex.ErrorCode == LiteException.CHECKSUM_MISMATCH) { }
                     }
                 }
+                if (pageType == "VectorIndex")
+                {
+                    var bytes = (byte[])original.Clone();
+                    bytes[page * Constants.PAGE_SIZE + 5000] ^= 1;
+                    using var data = ChecksumTestFiles.Copy(bytes);
+                    using var db = new LiteDatabase(new LiteEngine(Settings(data, null, null)));
+                    db.GetCollection("rows").FindAll().Count().Should().Be(400);
+                }
                 reachable[0].Should().Be(reachable[1], "page {0} must hide no more than at the current revision", page);
             }
         }
