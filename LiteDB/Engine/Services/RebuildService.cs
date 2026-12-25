@@ -92,7 +92,7 @@ namespace LiteDB.Engine
             var compactStorage = options.CompactStorage ?? _settings.CompactStorage;
 
             using (var reader = _fileVersion == 7 ?
-                new FileReaderV7(_settings) :
+                new FileReaderV7(_settings, options.Errors) :
                 (IFileReader)new FileReaderV8(_settings, options.Errors))
             {
                 // open file reader and ready to import to new temp engine instance

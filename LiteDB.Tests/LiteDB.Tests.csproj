@@ -40,6 +40,10 @@
     <EmbeddedResource Include="Resources\IndexMigrationLegacyKeys_5_0_21.zip" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\tools\ReleaseCompatibility\Corpus.cs" Link="Utils\Corpus.cs" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'">
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.Net.Http" />

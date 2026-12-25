@@ -105,6 +105,9 @@ namespace LiteDB
 
         public byte[] ReadBytes(int count)
         {
+            // check before allocating: the length can come from a damaged page
+            if (count < 0 || count > _length - _pos) throw LiteException.InvalidFormat("length");
+
             var buffer = new byte[count];
 
             System.Buffer.BlockCopy(_buffer, _pos, buffer, 0, count);
