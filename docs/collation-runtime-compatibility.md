@@ -44,7 +44,7 @@ equality and need no document read. Unique checks and the page budget use the
 document keys, so collisions exposed by regeneration reject before promotion.
 
 All index changes and the completed ordering revision (header byte 165, currently
-1) commit in one transaction. Documents, user version, collation, encryption and
+2) commit in one transaction. Documents, user version, collation, encryption and
 other pragmas are retained. Revision zero means migration is still required,
 including after interrupted promotion or an unconfirmed migration transaction.
 Old WAL headers cannot lower the file version. Normal transaction WAL replay
@@ -57,6 +57,31 @@ temporary disk/WAL space and can make the first writable open expensive. It does
 not create a whole-database backup. Subsequent opens use the revision and comparer
 stamp instead of repeating migration. Keep a backup before upgrading production
 files, and rehearse large migrations and unique constraints on representative copies.
+
+### Files of revision 1 (6.0 prereleases)
+
+Revision 1 marks files written by 6.0 prereleases. Their indexes already follow the
+current comparer, but `FIRST`, `LAST` and `MATCH` returned a CLR null there when they
+had no value. `DISTINCT`, `UNION` and `EXCEPT` told it apart from a BSON null, so an
+index such as `COUNT(DISTINCT(MAP($.L[*] => FIRST(@.T[*]))))` can hold keys the engine
+no longer computes, and `DeleteMany` could reach a document through such a key
+([#3191](https://github.com/litedb-org/LiteDB/issues/3191)). The first writable open
+therefore regenerates every computed and multikey index, and every computed vector
+index, from the documents. It uses the preflight, the single transaction and the
+recovery described above; the file version does not change.
+
+- Without such an index only the header revision is written, and a read-only open
+  works without a writable open first.
+- With one, a read-only open is refused until a writable open migrated the file, or
+  scans with `legacy index scan=true`.
+- A refusal (a unique key collision, an invalid key or `LIMIT_SIZE`) changes neither
+  file. After a collision, read the documents with `readonly=true;legacy index
+  scan=true`, or correct them or drop the index with the prerelease that wrote the file.
+- A vector index with damaged metadata is left alone, as on every other open.
+- Prereleases that only know revision 1 refuse the file once it is migrated.
+
+Raise the revision again when a change alters stored keys of files a published
+version wrote. Changes that ship in the same prerelease share one raise.
 
 ### Databases with a finite size limit
 

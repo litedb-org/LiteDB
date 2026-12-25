@@ -111,6 +111,11 @@ file; insufficient budgets leave legacy files unchanged. Computed-index pages ar
 `index migration limit size` connection option raises the budget atomically with
 a successful migration and allows retrying previously interrupted v11 migrations.
 
+Files from earlier 6.0 prereleases rebuild their computed, multikey and computed vector
+indexes once, on the first writable open, because `FIRST`, `LAST` and `MATCH` now give null
+instead of failing when they have no value (#3191). Files without such an index only get a
+new revision in the header. Earlier prereleases refuse the file afterwards.
+
 ## Legacy WAL conversion (5.x files)
 
 Conversion first drains a legacy WAL completely. While another shared connection may still

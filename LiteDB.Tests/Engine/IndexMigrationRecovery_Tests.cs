@@ -78,7 +78,7 @@ namespace LiteDB.Tests.Engine
                 rows.Count("$.values ANY = -2").Should().Be(0);
                 db.Checkpoint();
             }
-            data.ToArray()[EnginePragmas.P_INDEX_ORDER_VERSION].Should().Be(1);
+            data.ToArray()[EnginePragmas.P_INDEX_ORDER_VERSION].Should().Be(EnginePragmas.INDEX_ORDER_VERSION);
         }
 
         private sealed class FailingMigrationLog : MemoryStream

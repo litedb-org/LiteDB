@@ -17,6 +17,18 @@ namespace LiteDB.Engine
                 return;
             }
 
+            // Revision 1 files are ordered by the current comparer. Only keys that an expression
+            // computes can differ, so nothing else is read, validated or rewritten for them.
+            var computedOnly = _header.Pragmas.IndexOrderVersion >= EnginePragmas.INDEX_ORDERED_VERSION;
+            var hasComputed = !computedOnly || this.HasComputedIndexes();
+            if (!hasComputed && _settings.ReadOnly)
+            {
+                _header.Pragmas.AcceptIndexOrdering();
+                this.ValidateLegacyCollation();
+                return;
+            }
+
+            var collections = hasComputed ? _header.GetCollections() : Enumerable.Empty<KeyValuePair<string, uint>>();
             if (_settings.ReadOnlyStorage && !_settings.ReadOnly) throw new ReadOnlyOpenRequiredException();
             if (_settings.ReadOnly)
             {
@@ -37,17 +49,20 @@ namespace LiteDB.Engine
 
             // Traverse links, never seek using the new comparer in an old skip list.
             // Inspect all structures and unique keys before any persistent mutation.
-            this.ValidateLegacyCollation(migrating: true);
-            var capacity = new IndexMigrationCapacity(_header, _settings.IndexMigrationLimitSize);
+            this.ValidateLegacyCollation(migrating: !computedOnly);
+            // Without a rebuild nothing grows, so a limit left over from an earlier migration is ignored.
+            var limitSize = hasComputed ? _settings.IndexMigrationLimitSize : null;
+            var capacity = new IndexMigrationCapacity(_header, limitSize);
             var validation = _monitor.GetTransaction(true, true, out _);
             try
             {
-                foreach (var collection in _header.GetCollections())
+                foreach (var collection in collections)
                 {
                     var snapshot = validation.CreateSnapshot(LockMode.Read, collection.Key, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
                     foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
                     {
+                        if (computedOnly && !IsRebuildable(snapshot, index)) continue;
                         if (index.IndexType != 0)
                         {
                             this.ValidateVectorMigration(snapshot, indexer, index, capacity);
@@ -89,7 +104,7 @@ namespace LiteDB.Engine
                             }
                         }
                     }
-                    this.FindStaleMemberPathDocuments(snapshot, indexer, capacity);
+                    if (!computedOnly) this.FindStaleMemberPathDocuments(snapshot, indexer, capacity);
                 }
                 capacity.Validate(validation.CreateSnapshot(LockMode.Read, "$migration_capacity", false), _header);
             }
@@ -117,20 +132,14 @@ namespace LiteDB.Engine
             try
             {
                 var transaction = _monitor.GetTransaction(true, false, out _);
-                transaction.Pages.IndexMigrationLimitSize = _settings.IndexMigrationLimitSize;
-                foreach (var collection in _header.GetCollections())
+                transaction.Pages.IndexMigrationLimitSize = limitSize;
+                foreach (var collection in collections)
                 {
                     var snapshot = transaction.CreateSnapshot(LockMode.Write, collection.Key, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
-                    this.RepairStaleMemberPathDocuments(snapshot, indexer,
-                        this.FindStaleMemberPathDocuments(snapshot, indexer, null));
-                    foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
-                    {
-                        if (index.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(index.BsonExpr))
-                            this.ReorderIndex(snapshot, indexer, index);
-                    }
+                    if (!computedOnly) this.ReorderMemberPathIndexes(snapshot, indexer);
                     var indexes = snapshot.CollectionPage.GetCollectionIndexes()
-                        .Where(x => !IndexExpressionIdentity.IsMemberPath(x.BsonExpr))
+                        .Where(x => computedOnly ? IsRebuildable(snapshot, x) : !IndexExpressionIdentity.IsMemberPath(x.BsonExpr))
                         .Select(x => new
                         {
                             x.Name, x.Expression, x.Unique,
@@ -154,8 +163,8 @@ namespace LiteDB.Engine
                 }
                 transaction.Pages.Commit += header =>
                 {
-                    if (_settings.IndexMigrationLimitSize.HasValue)
-                        header.Pragmas.Set(Pragmas.LIMIT_SIZE, _settings.IndexMigrationLimitSize.Value, true);
+                    if (limitSize.HasValue)
+                        header.Pragmas.Set(Pragmas.LIMIT_SIZE, limitSize.Value, true);
                     header.Pragmas.CompleteIndexMigration();
                 };
                 this.Commit();
@@ -166,6 +175,39 @@ namespace LiteDB.Engine
                 // Fatal I/O closes the engine; the next open restores committed WAL.
                 if (_state.Handle(ex) && !_state.Disposed) this.Rollback();
                 throw;
+            }
+        }
+
+        private bool HasComputedIndexes()
+        {
+            var transaction = _monitor.GetTransaction(true, true, out _);
+            try
+            {
+                return _header.GetCollections().Any(collection =>
+                {
+                    var snapshot = transaction.CreateSnapshot(LockMode.Read, collection.Key, false);
+                    return snapshot.CollectionPage.GetCollectionIndexes().Any(x => IsRebuildable(snapshot, x));
+                });
+            }
+            finally { _monitor.ReleaseTransaction(transaction); }
+        }
+
+        /// <summary>
+        /// True when an ordered file stores keys of this index that its expression computed. A vector
+        /// index with damaged metadata stays as it is: only writes to its collection are refused.
+        /// </summary>
+        private static bool IsRebuildable(Snapshot snapshot, CollectionIndex index) =>
+            !IndexExpressionIdentity.IsMemberPath(index.BsonExpr) &&
+            (index.IndexType == 0 || snapshot.CollectionPage.GetVectorIndexMetadata(index.Name) != null);
+
+        private void ReorderMemberPathIndexes(Snapshot snapshot, IndexService indexer)
+        {
+            this.RepairStaleMemberPathDocuments(snapshot, indexer,
+                this.FindStaleMemberPathDocuments(snapshot, indexer, null));
+            foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
+            {
+                if (index.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(index.BsonExpr))
+                    this.ReorderIndex(snapshot, indexer, index);
             }
         }
 
@@ -188,7 +230,7 @@ namespace LiteDB.Engine
                 var dataBlock = primary.DataBlock;
                 using (var reader = new BufferReader(data.Read(dataBlock)))
                 {
-                    var document = reader.ReadDocument().GetValue();
+                    var document = data.ReadDocument(reader, null, false, dataBlock).GetValue();
                     var last = indexer.GetNodeList(position).Last();
                     foreach (var key in index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation))
                         last = indexer.AddNode(index, key, dataBlock, last);
@@ -213,7 +255,7 @@ namespace LiteDB.Engine
             foreach (var node in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
                 using (var reader = new BufferReader(data.Read(node.DataBlock)))
-                    index.BsonExpr.ExecuteScalar(reader.ReadDocument().GetValue(), _header.Pragmas.Collation);
+                    index.BsonExpr.ExecuteScalar(data.ReadDocument(reader, null, false, node.DataBlock).GetValue(), _header.Pragmas.Collation);
                 capacity.AddVectorDocument(metadata.Dimensions);
                 snapshot.Safepoint();
             }
@@ -229,7 +271,7 @@ namespace LiteDB.Engine
                 var position = node.Position;
                 using (var reader = new BufferReader(data.Read(node.DataBlock)))
                 {
-                    var document = reader.ReadDocument().GetValue();
+                    var document = data.ReadDocument(reader, null, false, node.DataBlock).GetValue();
                     foreach (var key in index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation))
                     {
                         if (key.IsMinValue || key.IsMaxValue ||

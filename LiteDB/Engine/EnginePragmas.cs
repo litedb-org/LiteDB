@@ -28,7 +28,10 @@ namespace LiteDB.Engine
         public const int P_CHECKPOINT = 97; // 97-100 (4 bytes)
         public const int P_LIMIT_SIZE = 101; // 101-108 (8 bytes)
         public const int P_INDEX_ORDER_VERSION = 165; // 165 (1 byte)
-        internal const byte INDEX_ORDER_VERSION = 1;
+        // Raise this when stored keys no longer match what the engine computes. Revision 1 introduced the
+        // current key order; revision 2 changed keys of some index expressions (#3191).
+        internal const byte INDEX_ORDER_VERSION = 2;
+        internal const byte INDEX_ORDERED_VERSION = 1;
 
         /// <summary>
         /// Internal user version control to detect database changes
@@ -72,6 +75,9 @@ namespace LiteDB.Engine
         /// migration: its skip lists follow the old comparer and must not be seeked.
         /// </summary>
         internal bool IndexesOrdered => IndexOrderVersion == INDEX_ORDER_VERSION;
+
+        /// <summary>Treat the indexes as current for this open only; nothing is written.</summary>
+        internal void AcceptIndexOrdering() => IndexOrderVersion = INDEX_ORDER_VERSION;
 
         internal void CompleteIndexMigration()
         {
