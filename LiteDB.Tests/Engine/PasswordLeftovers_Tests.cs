@@ -205,9 +205,10 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
-        [InlineData(null)]
-        [InlineData("new")]
-        public void A_callers_log_stream_that_cannot_be_written_refuses_a_rebuild(string after)
+        [InlineData(null, false)]
+        [InlineData("new", false)]
+        [InlineData(null, true)]
+        public void A_callers_log_stream_that_cannot_be_written_refuses_a_rebuild(string after, bool empty)
         {
             byte[] data, log;
             using (var stream = new MemoryStream())
@@ -215,6 +216,7 @@ namespace LiteDB.Tests.Engine
             {
                 db.CheckpointSize = 0;
                 db.GetCollection("rows").Insert(Rows(1, 5));
+                if (empty) db.Checkpoint();
                 data = TempFile.ReadAllBytesShared(_live);
                 log = stream.ToArray();
             }
@@ -228,6 +230,20 @@ namespace LiteDB.Tests.Engine
             }
             File.ReadAllBytes(_live).Should().Equal(data);
             Directory.GetFiles(_directory, "*-backup*").Should().BeEmpty();
+        }
+
+        [Fact]
+        public void A_v4_file_is_not_upgraded_while_a_file_is_at_the_log_name_of_a_caller()
+        {
+            File.WriteAllBytes(_live, File.ReadAllBytes("../../../Resources/v4.db"));
+            var before = File.ReadAllBytes(_live);
+            File.WriteAllBytes(FileHelper.GetLogFile(_live), new byte[0]);
+            using var log = new MemoryStream();
+            Action open = () => new LiteEngine(new EngineSettings { Filename = _live, LogStream = log, Upgrade = true }).Dispose();
+            open.Should().Throw<InvalidOperationException>().WithMessage("*upgrade*");
+            File.ReadAllBytes(_live).Should().Equal(before);
+            File.Delete(FileHelper.GetLogFile(_live));
+            open.Should().NotThrow();
         }
 
         [Fact]

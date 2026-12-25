@@ -2166,6 +2166,11 @@
           "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#A_rename_refused_for_a_moment_does_not_break_the_rebuild_or_its_undo",
           "model": "exception",
           "proves": "Each rename of the installation and of the undo is refused three times with a sharing violation, one rename at a time: the rebuild succeeds or restores the original pair, no marker or replacement stays, the same LiteDatabase reads and writes, and a cold open shows every row. Windows_files_held_by_another_program does it with real handles on Windows."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#A_marker_held_for_a_moment_does_not_guard_a_complete_database",
+          "model": "exception",
+          "proves": "The deletion of the recovery marker is refused three times, after an installation and after an undo that used up its own time: the marker goes, and the same LiteDatabase and a cold open show every row."
         }
       ]
     },
@@ -3020,7 +3025,7 @@
     },
     {
       "protocol": "caller streams at a password change",
-      "transition": "A rebuild that changes the password empties a caller's LogStream without commits, and the TempStream, before it builds the replacement. No hook interrupts it: neither holds anything that a crash could lose."
+      "transition": "A rebuild that changes the password empties a caller's LogStream without commits, and the TempStream, before it builds the replacement. No hook interrupts it: neither holds a commit. A power loss that undoes the emptying leaves pages of the old password, and the next open refuses the stream until it is emptied; the flush before the replacement is built prevents that on a FileStream."
     }
   ],
   "inheritedObserverDescriptions": {

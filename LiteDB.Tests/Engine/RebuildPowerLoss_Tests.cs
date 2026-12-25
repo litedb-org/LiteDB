@@ -323,6 +323,99 @@ namespace LiteDB.Tests.Engine
             else using (db) db.GetCollection("rows").Count().Should().Be(1);
         }
 
+        [Theory]
+        [InlineData("before-recovery-marker-flush")] // the marker is incomplete
+        [InlineData("before-recovery-marker-delete")]
+        [InlineData("sync")]
+        public void The_copy_of_a_callers_log_stays_with_a_marker_that_stays(string failing)
+        {
+            var copy = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_live), "-backup", false);
+            var settings = Settings(null);
+            using var log = new MemoryStream();
+            settings.LogStream = log;
+            var db = new LiteDatabase(new LiteEngine(settings));
+            db.CheckpointSize = 0;
+            db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            db.Checkpoint();
+            db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
+            var moved = false;
+            RebuildService.SimulateInstallFailure = stage =>
+            {
+                moved |= stage == "after-source-backup";
+                if (stage == failing) throw new IOException(stage);
+            };
+            NativeFileSync.SimulateDirectoryErrno = _ => failing == "sync" && moved ? EIO : 0;
+            var failure = Record.Exception(() => db.Rebuild());
+            RebuildService.SimulateInstallFailure = null;
+            NativeFileSync.SimulateDirectoryErrno = null;
+
+            failure.Should().NotBeNull();
+            File.Exists(_marker).Should().BeTrue();
+            Record.Exception(() => db.Dispose());
+            File.Move(copy, FileHelper.GetLogFile(_live));
+            File.Delete(_marker);
+            Rows(_live, null).Should().Equal(1, 2);
+        }
+
+        [Fact]
+        public void A_marker_that_cannot_be_discarded_does_not_hide_the_first_error()
+        {
+            var blocked = Path.Combine(_directory, "blocked");
+            Directory.CreateDirectory(blocked);
+            RebuildRecovery.Discard(blocked);
+            RebuildRecovery.Retract(blocked);
+            Directory.Exists(blocked).Should().BeTrue();
+        }
+
+        [Fact]
+        public void A_log_stream_that_cannot_be_synced_refuses_the_password_change()
+        {
+            var name = Path.Combine(_directory, "caller.log");
+            var settings = Settings("old");
+            using var log = new FileStream(name, FileMode.CreateNew, FileAccess.ReadWrite);
+            settings.LogStream = log;
+            using var db = new LiteDatabase(new LiteEngine(settings));
+            db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            db.Checkpoint();
+            // Checkpoint keeps the first page of an encrypted log, so the change has something to empty.
+            log.Length.Should().BeGreaterThan(0);
+            NativeFileSync.SimulateErrno = path => Path.GetFileName(path) == "caller.log" && log.Length == 0 ? EIO : 0;
+            Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new" });
+            rebuild.Should().Throw<IOException>().WithMessage("*LogStream*").WithInnerException<FileSyncException>();
+            NativeFileSync.SimulateErrno = null;
+            Directory.GetFiles(_directory, "*-*").Should().BeEmpty();
+            db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
+            db.GetCollection("rows").Count().Should().Be(2);
+        }
+
+        [OneFileFact]
+        public void One_file_recovery_keeps_the_marker_when_it_cannot_sync()
+        {
+            this.Seed("old");
+            LiteDatabase Shared() => new LiteDatabase(new ConnectionString { Filename = _live, Password = "old", Connection = ConnectionType.Shared, SharedOneFile = true });
+            using (var db = Shared())
+            {
+                // The installation is undone completely, and only the marker stays.
+                RebuildService.SimulateInstallFailure = stage => { if (stage == "before-recovery-marker-delete") throw new IOException(stage); };
+                Record.Exception(() => db.Rebuild()).Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateOriginal);
+                RebuildService.SimulateInstallFailure = null;
+            }
+            LiteDatabase.ReleaseIdle(_live);
+            File.Exists(_marker).Should().BeTrue();
+
+            var recovering = false;
+            MappedRebuildRecovery.MappedRebuildStage = stage => recovering |= stage == "recovery-verified";
+            NativeFileSync.SimulateDirectoryErrno = _ => recovering ? EINVAL : 0;
+            Action open = () => { using var db = Shared(); db.GetCollection("rows").Count(); };
+            open.Should().Throw<FileSyncException>();
+            MappedRebuildRecovery.MappedRebuildStage = null;
+            NativeFileSync.SimulateDirectoryErrno = null;
+            File.Exists(_marker).Should().BeTrue("nothing proves that the original pair is on the disk");
+            LiteDatabase.ReleaseIdle(_live);
+            using (var db = Shared()) db.GetCollection("rows").Count().Should().Be(2);
+            File.Exists(_marker).Should().BeFalse();
+        }
+
         [Fact]
         public void The_copy_of_a_callers_log_is_synced_before_anything_moves()
         {
@@ -441,7 +534,13 @@ namespace LiteDB.Tests.Engine
             using (var db = new LiteDatabase(new ConnectionString { Filename = _live, Password = "old", Connection = ConnectionType.Shared, SharedOneFile = true }))
             {
                 MappedRebuildRecovery.MappedRebuildStage = stage => installing |= stage == "before-recovery-marker";
-                NativeFileSync.SimulateDirectoryErrno = _ => installing && ++syncs == failing ? errno : 0;
+                var retracted = false;
+                NativeFileSync.SimulateDirectoryErrno = _ =>
+                {
+                    if (installing && ++syncs == failing) return errno;
+                    retracted |= syncs == failing + 1 && !File.Exists(_marker);
+                    return 0;
+                };
                 Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new" });
                 rebuild.Should().Throw<FileSyncException>();
                 MappedRebuildRecovery.MappedRebuildStage = null;
@@ -449,6 +548,7 @@ namespace LiteDB.Tests.Engine
 
                 File.Exists(_marker).Should().BeFalse();
                 File.Exists(_marker + ".pending").Should().BeFalse();
+                if (failing == 2) retracted.Should().BeTrue("a power loss must not bring the guard back");
                 db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 3 });
                 db.GetCollection("rows").Count().Should().Be(3);
             }

@@ -8,7 +8,7 @@ using static LiteDB.Constants;
 namespace LiteDB.Engine
 {
     /// <summary>
-    /// What a rebuild changes. A database in a stream or in memory is not rebuilt: there another password or
+    /// What a rebuild changes. A database in a stream, ":memory:" or ":temp:" is not rebuilt: there another password or
     /// collation, or any <see cref="CompactStorage"/> value, throws <see cref="NotSupportedException"/>.
     /// </summary>
     public class RebuildOptions

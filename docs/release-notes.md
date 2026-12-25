@@ -475,9 +475,10 @@ on failing the database can stay guarded (139): see [rebuild recovery](rebuild-r
 With a caller's `LogStream` that still holds commits when the engine closes, a rebuild that changes the password throws
 `InvalidOperationException` and changes nothing: call `Checkpoint()` first. In Shared mode that is
 the normal case. Any other rebuild saves them to `data-log-backup.db`. **Behavior change:** with a `LogStream` and a file at the
-usual log name, `Rebuild` throws `InvalidOperationException`. If the stream is on that file, a rebuild would move
-it away on Unix, and later commits would be missing at the next open. 5.0.21 closed the stream and failed every such rebuild
-after it had installed the new file. See
+usual log name, `Rebuild` throws `InvalidOperationException`. In 5.0.21 such a rebuild succeeded when the close
+had emptied the log (the default), but on Unix later commits went to `data-log-backup.db` and were missing after a crash.
+With commits left in the log it threw `ObjectDisposedException` after it had installed the new file. An open that upgrades a v4 file
+or repairs one with `AutoRebuild` rebuilds too and is refused the same way. See
 [a caller's log stream](rebuild-recovery.md#a-callers-log-stream).
 
 A temporary log that a crash left behind no longer fails the next rebuild when the password has changed. A refused creation (`InitialSize` with a password) leaves no file that asks for a password. One

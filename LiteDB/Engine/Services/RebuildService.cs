@@ -43,7 +43,7 @@ namespace LiteDB.Engine
         // A program that inspects a new file (virus scanner, sync client, backup) blocks its rename on Windows when it
         // does not share deletion. The installation gives up after a while; the undo has nothing to fall back on.
         private const int MoveTimeoutSeconds = 5;
-        private const int UndoTimeoutSeconds = 30;
+        internal static int UndoTimeoutSeconds = 30; // tests shorten it
 
 #if DEBUG || TESTING
         internal static Action<string> SimulateInstallFailure;
@@ -100,7 +100,8 @@ namespace LiteDB.Engine
             try { return this.Install(backupFilename, backupLogFilename, tempFilename, callerLog); }
             catch (Exception error) when (callerLog != null && (error.Data[LiveStateDataKey] as string ?? LiveStateOriginal) == LiveStateOriginal)
             {
-                RebuildRecovery.Discard(callerLog);
+                // A marker that stayed names this copy and keeps the engine closed: the stream is not checkpointed any more.
+                if (!RebuildRecovery.CanBeGuarded(_settings.Filename)) RebuildRecovery.Discard(callerLog);
                 throw;
             }
         }
@@ -115,8 +116,8 @@ namespace LiteDB.Engine
             var log = FileHelper.GetLogFile(_settings.Filename);
             if (_settings.LogStream == null || !FileHelper.ExistsOrThrow(log)) return;
             throw new InvalidOperationException($"Rebuild needs the name '{log}', but a file is there although this database " +
-                "has a LogStream, and nothing was changed. If the stream is on that file, open the database without a LogStream " +
-                "to rebuild it. Otherwise move the file away.");
+                "has a LogStream, and no file was changed. If the stream is on that file, open the database without a LogStream " +
+                "to rebuild or upgrade it. Otherwise move the file away.");
         }
 
         /// <summary>

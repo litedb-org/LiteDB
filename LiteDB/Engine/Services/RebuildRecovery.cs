@@ -119,7 +119,7 @@ namespace LiteDB.Engine
             catch
             {
                 // Nothing has moved: do not lock an intact database. A marker that stays keeps it blocked.
-                Discard(GetMarkerFilename(filename));
+                Retract(GetMarkerFilename(filename));
                 throw;
             }
         }
@@ -129,6 +129,24 @@ namespace LiteDB.Engine
         {
             try { File.Delete(marker); }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
+        }
+
+        /// <summary>
+        /// <see cref="Discard"/> after the failed sync of the marker, which the disk can have all the same. Without a
+        /// sync of the deletion, a power loss could bring it back beside files that have changed since.
+        /// </summary>
+        internal static void Retract(string marker)
+        {
+            Discard(marker);
+            try { NativeFileSync.SyncDirectory(Path.GetDirectoryName(Path.GetFullPath(marker))); }
+            catch (FileSyncException) { }
+        }
+
+        /// <summary>Whether a marker is there, or nobody can tell.</summary>
+        internal static bool CanBeGuarded(string filename)
+        {
+            try { return FileHelper.ExistsOrThrow(GetMarkerFilename(filename)); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { return true; }
         }
 
         /// <summary>
@@ -168,7 +186,14 @@ namespace LiteDB.Engine
             // Closing the new marker invites virus scanners and sync clients to open it, and on
             // Windows their handle fails the delete. Wait that out like the source rename does;
             // a marker that stays locked still fails here and keeps the database guarded.
-            FileHelper.Exec(timeoutSeconds, () => File.Delete(GetMarkerFilename(filename)));
+            FileHelper.Exec(timeoutSeconds, () =>
+            {
+                var marker = GetMarkerFilename(filename);
+#if DEBUG || TESTING
+                RebuildService.SimulateMoveFailure?.Invoke(marker, null);
+#endif
+                File.Delete(marker);
+            });
             try { Sync(filename, required); }
             catch (Exception error)
             {

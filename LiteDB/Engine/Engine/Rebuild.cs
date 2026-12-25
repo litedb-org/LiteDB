@@ -271,7 +271,7 @@ namespace LiteDB.Engine
             if (change == null) return 0;
 
             throw new NotSupportedException(
-                $"Rebuild cannot change the {change} of a database in a stream or in memory, and nothing was changed. " +
+                $"Rebuild cannot change the {change} of a database in a stream, ':memory:' or ':temp:', and nothing was changed. " +
                 "Copy the documents into a new database that is created with the settings you want.");
         }
 

@@ -91,8 +91,9 @@ Deleting a file does not erase its blocks from the disk.
 A database with a `Filename` and a `LogStream` is not rebuilt while a file is at the usual log name (`data-log.db`):
 `Rebuild` throws `InvalidOperationException` and changes nothing. It has to move a log file away, and if the stream is
 on that file, later commits would go to the moved file and be missing at the next open. LiteDB cannot tell for every
-stream. Open such a database without a `LogStream`, or move a file away that does not belong to it. A `LogStream` that
-cannot be written makes the database read-only while the stream has commits: `Rebuild` then throws `IOException`.
+stream. Open such a database without a `LogStream`, or move a file away that does not belong to it. An open
+with `Upgrade` or `AutoRebuild` that has to rebuild the file is refused in the same way. A `LogStream` that cannot be
+written makes the database read-only: `Rebuild` then throws `IOException`.
 
 ## Databases without a file
 

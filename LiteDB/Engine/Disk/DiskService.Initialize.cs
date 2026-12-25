@@ -8,8 +8,8 @@ namespace LiteDB.Engine
     internal partial class DiskService
     {
         /// <summary>
-        /// Refuse the size of a new database before its file is opened: opening an encrypted file writes its
-        /// first page, which stayed behind and refused every other password.
+        /// Refuse the size of a new database before anything is written: the first page of an encrypted file
+        /// stayed behind and refused every other password. An empty file can stay.
         /// </summary>
         private static void ValidateInitialSize(EngineSettings settings)
         {

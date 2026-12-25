@@ -31,6 +31,7 @@ namespace LiteDB.Tests.Engine
         {
             RebuildService.SimulateInstallFailure = null;
             RebuildService.SimulateMoveFailure = null;
+            RebuildService.UndoTimeoutSeconds = 30;
             DatabaseFileIdentity.ChangedIdentity = null;
             WindowsFileRelease.DeleteDirectory(_directory);
         }
@@ -68,6 +69,34 @@ namespace LiteDB.Tests.Engine
                 RebuildService.SimulateMoveFailure = null;
                 refused.Should().Be(3);
                 (error?.Data[RebuildService.LiveStateDataKey] as string).Should().Be(outcome, "" + error);
+                AssertUsable(db);
+            }
+            AssertCold();
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_marker_held_for_a_moment_does_not_guard_a_complete_database(bool undo)
+        {
+            using (var db = new LiteDatabase(Filename))
+            {
+                Seed(db);
+                var refused = 0;
+                RebuildService.UndoTimeoutSeconds.Should().Be(30);
+                RebuildService.UndoTimeoutSeconds = 0; // the undo has used its time up: the marker still gets some
+                RebuildService.SimulateInstallFailure = phase => { if (undo && phase == "after-temp-install") throw new IOException("injected"); };
+                RebuildService.SimulateMoveFailure = (from, _) =>
+                {
+                    if (from != RebuildRecovery.GetMarkerFilename(Path.Combine(Path.GetDirectoryName(from), "data.db")) || refused == 3) return;
+                    refused++;
+                    throw new IOException("in use", SharingViolation);
+                };
+                var error = Record.Exception(() => db.Rebuild());
+                RebuildService.SimulateInstallFailure = null;
+                RebuildService.SimulateMoveFailure = null;
+                refused.Should().Be(3);
+                (error?.Data[RebuildService.LiveStateDataKey] as string).Should().Be(undo ? RebuildService.LiveStateOriginal : null, "" + error);
                 AssertUsable(db);
             }
             AssertCold();
