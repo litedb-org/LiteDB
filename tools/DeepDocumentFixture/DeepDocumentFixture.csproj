@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LiteDbVersion Condition="'$(LiteDbVersion)' == ''">5.0.21</LiteDbVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="LiteDB" Version="$(LiteDbVersion)" />
+  </ItemGroup>
+</Project>

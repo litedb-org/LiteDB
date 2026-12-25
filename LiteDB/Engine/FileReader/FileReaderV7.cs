@@ -159,7 +159,7 @@ namespace LiteDB.Engine
                         if (data.Length == 0) continue;
 
                         // BSON format still same from all version
-                        var doc = BsonSerializer.Deserialize(data);
+                        var doc = BsonSerializer.DeserializeStored(data);
 
                         // change _id PK in _chunks collection
                         if (collection == "_chunks")

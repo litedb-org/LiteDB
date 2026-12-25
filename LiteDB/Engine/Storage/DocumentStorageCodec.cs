@@ -56,6 +56,7 @@ namespace LiteDB.Engine
         internal static Result<BsonDocument> Read(BufferReader reader, HashSet<string> fields = null,
             Func<SchemaCatalog> catalog = null, bool utcDate = false, string collection = null, PageAddress address = default)
         {
+            reader.AllowDeeperNesting = true;
             var discriminator = reader.ReadInt32();
             if (discriminator >= 5) return reader.ReadDocument(fields, storedLength: discriminator);
             CompactDocumentReader decoder = null;

@@ -539,6 +539,18 @@
       ]
     },
     {
+      "repro": "Issue_2981_DeepDocument",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue2981_Tests.cs#Refused_document_changes_nothing_and_the_engine_goes_on",
+        "LiteDB.Tests/Issues/Issue2981_Tests.cs#Deepest_supported_document_can_be_read_back",
+        "LiteDB.Tests/Regressions/LegacyDeepDocument_Tests.cs#File_opens_with_every_document_whole"
+      ]
+    },
+    {
       "repro": "Issue_3193_OversizedVector",
       "knownBad": {
         "kind": "package",

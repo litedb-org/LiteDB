@@ -133,19 +133,27 @@ namespace LiteDB
             // if types are different, returns sort type order
             if (other.Type != BsonType.Array) return base.CompareTo(other, collation);
 
-            var otherArray = other.AsArray;
+            var lowStack = NestingGuard.Enter();
+            try
+            {
+                var otherArray = other.AsArray;
 
-            var result = 0;
-            var i = 0;
-            var stop = Math.Min(this.Count, otherArray.Count);
+                var result = 0;
+                var i = 0;
+                var stop = Math.Min(this.Count, otherArray.Count);
 
-            // compare each element
-            for (; 0 == result && i < stop; i++)
-                result = this[i].CompareTo(otherArray[i], collation);
+                // compare each element
+                for (; 0 == result && i < stop; i++)
+                    result = this[i].CompareTo(otherArray[i], collation);
 
-            if (result != 0) return result;
-            if (i == this.Count) return i == otherArray.Count ? 0 : -1;
-            return 1;
+                if (result != 0) return result;
+                if (i == this.Count) return i == otherArray.Count ? 0 : -1;
+                return 1;
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         private int _length;
@@ -154,22 +162,30 @@ namespace LiteDB
         {
             if (recalc == false && _length > 0) return _length;
 
-            var length = 5;
-            var array = this.RawValue;
-            
-            for (var i = 0; i < array.Count; i++)
+            var lowStack = NestingGuard.Enter();
+            try
             {
-                var index = i;
-                var digits = 1;
-                while (index >= 10)
+                var length = 5;
+                var array = this.RawValue;
+            
+                for (var i = 0; i < array.Count; i++)
                 {
-                    index /= 10;
-                    digits++;
+                    var index = i;
+                    var digits = 1;
+                    while (index >= 10)
+                    {
+                        index /= 10;
+                        digits++;
+                    }
+                    length += this.GetBytesCountElement(string.Empty, array[i]) + digits;
                 }
-                length += this.GetBytesCountElement(string.Empty, array[i]) + digits;
-            }
 
-            return _length = length;
+                return _length = length;
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
     }
 }

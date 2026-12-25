@@ -38,6 +38,14 @@ and mixed-type equality/order/hash laws. Legacy ID compatibility must cover look
 LINQ, delete, update/upsert, and index paths, including raw `BsonDocument` APIs.
 One successful `FindById` does not establish compatibility.
 
+A stored document may nest at most `BufferReader.MAX_BSON_NESTING_DEPTH` documents and
+arrays, itself included. `DocumentWriteCheck` refuses more before `Insert`, `Update` or
+`Upsert` changes anything; add other rules about unstorable values there, and throw an
+ordinary `LiteException`, never `ENSURE`, which stops the engine. Released versions had no
+limit, so readers of stored documents set `AllowDeeperNesting`, decode without recursion,
+and rebuild copies such documents unchecked. New recursion over documents or arrays needs
+`NestingGuard`, because a stack overflow ends the process.
+
 Preserve byte order and buffer ownership in span/pooling changes. Exercise
 contiguous and segmented reads/writes, short buffers, alignment, and supported
 architectures. Read [compatibility](compatibility.md) before changing serialized

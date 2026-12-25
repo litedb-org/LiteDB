@@ -1,9 +1,13 @@
 {
-  "revision": "d2d34f3de6373953644b037248533530bbebb87b",
+  "revision": "306b4d3ed325e247104dfccf0724ec39e47acc1b",
   "files": {
     "DamagedDocument_5_0_21.zip": {
       "path": "compatibility/fixtures/DamagedDocument_5_0_21.zip",
       "sha256": "939cbf90a733d4b9b8ab268aa579d61e3a68463500a3f45d7f5c36303b60a999"
+    },
+    "DeepDocuments.zip": {
+      "path": "compatibility/fixtures/DeepDocuments.zip",
+      "sha256": "e52df6ce10dadef834c43a28b85603b0fda15f8c33b50c906f7d22a4d10b2f96"
     },
     "DropIndex_5_0_21.zip": {
       "path": "compatibility/fixtures/DropIndex_5_0_21.zip",

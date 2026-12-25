@@ -86,6 +86,13 @@ namespace LiteDB
         internal string MappingAction { get; set; }
         internal string[] MappingPath { get; set; }
         internal string MappingSource { get; set; }
+        internal string MappingMessage { get; set; }
+
+        /// <inheritdoc/>
+        public override string Message => MappingMessage ?? base.Message;
+
+        // Refused by NestingGuard: handlers on the way up must not need more stack.
+        internal bool StackExhausted { get; private set; }
 
         // Some detected metadata damage must refuse the operation while preserving
         // the original file for an explicit rebuild or index recreation.
@@ -329,6 +336,11 @@ namespace LiteDB
         internal static LiteException VectorTooLong(int length)
         {
             return new LiteException(INVALID_DATA_TYPE, "Vector has {0} values, but a stored vector can have at most {1}.", length, ushort.MaxValue);
+        }
+
+        internal static LiteException DocumentNestingStack()
+        {
+            return new LiteException(DOCUMENT_MAX_DEPTH, "Documents and arrays are nested too deeply for the stack of this thread. Check for circular references, or run the operation on a thread with a larger stack.") { StackExhausted = true };
         }
 
         internal static LiteException InvalidCtor(Type type, Exception inner)

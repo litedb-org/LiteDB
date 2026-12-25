@@ -26,17 +26,37 @@ namespace LiteDB
             var cause = extends ? nested.InnerException : error;
             var source = extends ? nested.MappingSource : stored?.Type.ToString();
 
-            // a LiteException explains itself (depth limit, type not assignable); anything else is an unmappable member
-            var hint = action == SerializeAction && !(cause is LiteException) ? UnsupportedMemberHint : "";
-            var message = "Error " + action + " '" + FormatPath(path) + "'" + (source == null ? "" : " from " + source) + ": " +
-                AsSentence(cause.Message) + hint;
-
-            return new LiteException((cause as LiteException)?.ErrorCode ?? LiteException.MAPPING_ERROR, cause, message)
+            return new LiteException((cause as LiteException)?.ErrorCode ?? LiteException.MAPPING_ERROR, cause, DescribeFailure(action, path, source, cause))
             {
                 MappingAction = action,
                 MappingPath = path,
                 MappingSource = source
             };
+        }
+
+        private static string DescribeFailure(string action, string[] path, string source, Exception cause)
+        {
+            // a LiteException explains itself (depth limit, type not assignable); anything else is an unmappable member
+            var hint = action == SerializeAction && !(cause is LiteException) ? UnsupportedMemberHint : "";
+
+            return "Error " + action + " '" + FormatPath(path) + "'" + (source == null ? "" : " from " + source) + ": " +
+                AsSentence(cause.Message) + hint;
+        }
+
+        /// <summary>
+        /// Exception filter: add the member to a failure that already carries a path, and let it pass. Catching and
+        /// throwing it again in every entity holds stack until the last one, which ended the process below about
+        /// 150 nested entities. A refusal for lack of stack passes as it is.
+        /// </summary>
+        private static bool ExtendMemberFailure(Type entity, MemberMapper member, Exception error)
+        {
+            if (!(error is LiteException lite)) return false;
+            if (lite.StackExhausted) return true;
+            if (lite.MappingPath == null || lite.MappingAction != DeserializeAction) return false;
+
+            lite.MappingPath = new[] { entity.Name + "." + member.MemberName }.Concat(lite.MappingPath).ToArray();
+            lite.MappingMessage = DescribeFailure(DeserializeAction, lite.MappingPath, lite.MappingSource, lite.InnerException);
+            return true;
         }
 
         /// <summary>
