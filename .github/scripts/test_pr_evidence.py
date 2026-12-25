@@ -46,6 +46,7 @@ class BadgeTests(unittest.TestCase):
         self.assertTrue(evidence.harness_changed([".github/scripts/pr_evidence.py"]))
         self.assertTrue(evidence.harness_changed([".github/scripts/repro_scaffold.py"]))
         self.assertTrue(evidence.harness_changed(["LiteDB.ReproRunner/LiteDB.ReproRunner.Cli/Program.cs"]))
+        self.assertTrue(evidence.harness_changed([".github/actions/pinned-fixtures/action.yml"]))
         self.assertFalse(evidence.harness_changed(["LiteDB.ReproRunner/Repros/Issue_1/Program.cs",
                                                    ".github/safety/regression-proofs.json", "LiteDB/Engine/X.cs"]))
 

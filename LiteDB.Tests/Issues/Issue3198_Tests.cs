@@ -11,10 +11,13 @@ namespace LiteDB.Tests.Issues
     /// The optimizer drops constant operands of AND and OR and builds a new predicate from the others. An operand
     /// was compiled again under its own text, so the original function found the new one in the delegate cache and the
     /// two called each other until the process ended with a stack overflow.
-    /// On the broken engine these tests end the test host instead of failing one by one.
+    /// On the broken engine most of these tests end the test host instead of failing one by one.
+    /// A rebuilt filter could also get the text, and with it the cached function, of a different filter.
     /// </summary>
     public class Issue3198_Tests
     {
+        private const string Bare = "LENGTH(b) = 2 OR c = 1";
+
         [Fact]
         public void The_reported_filter_returns_its_rows()
         {
@@ -141,20 +144,24 @@ namespace LiteDB.Tests.Issues
         // Without its constant, "(y OR z OR false)" is "y OR z". Below AND it needs the parentheses: "x AND y OR z"
         // is another filter, and whichever ran first decided what both returned.
         [Theory]
-        [InlineData(true, false, "(LENGTH(b) = 2 OR c = 1 OR false)", 9301)]
-        [InlineData(false, false, "(LENGTH(b) = 2 OR c = 1 OR false)", 9302)]
-        [InlineData(true, false, "((LENGTH(b) = 2 OR c = 1 OR false) = true)", 9303)]
-        [InlineData(false, true, "(LENGTH(b) = 2 OR c = 1 OR false)", 9304)]
-        [InlineData(true, true, "((LENGTH(b) = 2 OR c = 1 OR false) = true)", 9305)]
+        [InlineData(true, false, Bare, "({0} OR false)", 9301)]
+        [InlineData(false, false, Bare, "({0} OR false)", 9302)]
+        [InlineData(true, false, Bare, "(({0} OR false) = true)", 9303)]
+        [InlineData(false, true, Bare, "({0} OR false)", 9304)]
+        [InlineData(true, true, Bare, "(({0} OR false) = true)", 9305)]
+        [InlineData(true, false, Bare, "true = ({0} OR false)", 9306)]
+        // Starts and ends with a parenthesis, but not with a pair.
+        [InlineData(true, false, "(LENGTH(b) = 2 OR a = 9307) OR (c = 1 OR a = 9307)", "({0} OR false)", 9307)]
         // A control: this operand keeps its parentheses without help.
-        [InlineData(false, false, "(false OR LENGTH(b) = 2 OR c = 1 OR 1 = 0)", 9306)]
-        public void A_rebuilt_filter_does_not_take_the_text_of_another(bool rebuiltFirst, bool groupLeft, string group, int unique)
+        [InlineData(false, false, Bare, "(false OR {0} OR 1 = 0)", 9308)]
+        public void A_rebuilt_filter_does_not_take_the_text_of_another(bool rebuiltFirst, bool groupLeft, string or, string format, int unique)
         {
             using var db = CreateRows();
             var rows = db.GetCollection("rows");
+            var group = string.Format(format, or);
             var head = $"(LENGTH(b) < {unique} AND a < 2)";
             var rebuilt = (groupLeft ? $"({group} AND {head})" : $"({head} AND {group})") + $" OR LENGTH(b) = {unique}";
-            var flat = groupLeft ? $"(LENGTH(b) = 2 OR c = 1 AND {head})" : $"({head} AND LENGTH(b) = 2 OR c = 1)";
+            var flat = groupLeft ? $"({or} AND {head})" : $"({head} AND {or})";
             var onlyRebuilt = Rows().Count(x => x.A < 2 && (x.B.Length == 2 || x.C == 1));
             var onlyFlat = groupLeft
                 ? Rows().Count(x => x.B.Length == 2 || (x.C == 1 && x.A < 2))
