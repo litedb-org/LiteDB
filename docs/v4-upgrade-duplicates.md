@@ -10,6 +10,10 @@ A LiteDB v4 datafile can hold keys that a v5 file cannot hold twice:
 `Upgrade=true` upgrades such a file. No document disappears silently: it is imported, or it is in `_rebuild_errors`.
 The original file stays byte for byte as `<name>-backup.db` (with a number if that name is taken).
 
+One case is not detected, and also exists in databases of this version: an `_id` that is a document or array with a date in the
+last hours of the year 9999, upgraded in a time zone east of UTC. All copies are then imported, and `FindById` does not find
+them. Upgrade such a file in UTC.
+
 To keep keys that differ only in case, upgrade with a case-sensitive collation, for example `Collation=en-US/None`.
 
 ## Which copy is kept

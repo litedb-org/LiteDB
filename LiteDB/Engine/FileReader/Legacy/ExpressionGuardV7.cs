@@ -102,9 +102,25 @@ namespace LiteDB.Engine
             return false;
         }
 
-        // .["first-name"] and [0] are steps of a path
-        private static bool IsComparison(List<Token> tokens, int position) => _comparisons.Contains(tokens[position].Type) ||
-            tokens[position].Type == TokenType.CloseBracket || (tokens[position].Type == TokenType.OpenBracket && GetBracket(tokens, position) == Bracket.Other);
+        // .["first-name"] and [0] are steps of a path, and a parenthesis without a function groups comparisons
+        private static bool IsComparison(List<Token> tokens, int position)
+        {
+            switch (tokens[position].Type)
+            {
+                case TokenType.CloseBracket:
+                case TokenType.CloseParenthesis:
+                    return true;
+
+                case TokenType.OpenBracket:
+                    return GetBracket(tokens, position) == Bracket.Other;
+
+                case TokenType.OpenParenthesis:
+                    return tokens[position - 1].Type != TokenType.Word || IsCall(tokens, position, "AND") || IsCall(tokens, position, "OR");
+
+                default:
+                    return _comparisons.Contains(tokens[position].Type);
+            }
+        }
 
         /// <summary>
         /// Count the levels of loops inside loops: each one multiplies the time by the length of its array. Count the

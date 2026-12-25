@@ -47,9 +47,16 @@ namespace LiteDB.Engine
         /// Documents that only entries of other documents lead to. Their page must certainly belong to the collection,
         /// or an entry of the collection must miss them.
         /// </summary>
-        public IEnumerable<DataBlockV7> GetMisled(CollectionStateV7 state) => state.Misled
-            .Where(x => x.Loss == null && this.IsMisled(state, x.Block, state.IsMissing(x.Id)))
-            .Select(x => x.Block);
+        public IEnumerable<DataBlockV7> GetMisled(CollectionStateV7 state)
+        {
+            // many entries can lead to the same large document
+            var places = new BlockSetV7();
+
+            return state.Misled
+                .Where(x => x.Loss == null && this.IsMisled(state, x.Block, state.IsMissing(x.Id)))
+                .Select(x => x.Block)
+                .Where(x => places.Add(x.Place));
+        }
 
         private bool IsMisled(CollectionStateV7 state, DataBlockV7 block, bool isMissing)
         {

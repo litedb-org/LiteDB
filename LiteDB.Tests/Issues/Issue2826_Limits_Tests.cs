@@ -388,6 +388,29 @@ namespace LiteDB.Tests.Issues
             stream.Count.Should().BeLessThan(20 * stream.Length);
         }
 
+        [Fact]
+        public void Many_entries_of_one_large_document_that_is_no_chunk_read_it_a_few_times()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("_chunks", Enumerable.Range(0, 400).Select(i => new V7Builder.Entry
+            {
+                Key = $"f\\{i:00000}",
+                Document = BsonSerializer.Serialize(new BsonDocument { ["_id"] = i == 0 ? "abc" : $"f\\{i:00000}", ["data"] = new byte[i == 0 ? 4_000_000 : 20] })
+            }).ToArray());
+            builder.Build();
+            foreach (var row in rows.Skip(1)) builder.Relink(row, rows[0]);
+
+            var stream = new CountingStream(builder.ToArray());
+
+            using (var reader = new FileReaderV7(new EngineSettings { DataStream = stream }, new List<FileReaderError>()))
+            {
+                reader.Open();
+                reader.GetDocuments("_chunks").Count().Should().BeLessThan(400);
+            }
+
+            stream.Count.Should().BeLessThan(20 * stream.Length);
+        }
+
         private sealed class CountingStream : MemoryStream
         {
             public long Count;

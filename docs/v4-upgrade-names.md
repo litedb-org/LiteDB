@@ -38,13 +38,15 @@ Valid names never change. The same file always gives the same names. Change the 
   out, and the report names the reason, if its expression has
   - more than 300 symbols;
   - loops nested more than two levels deep: a filter, `[*]` and `ITEMS` in a filter are loops;
-  - a filter that uses the root (`$`) and does more than compare (`$.a[COUNT($.b[*]) > 0]`; `$.a[@.x > $.max]` is kept);
+  - a filter that uses the root (`$`) together with a function, a loop, a document or array, or a calculation other than a
+    subtraction (`$.a[COUNT($.b[*]) > 0]`; `$.a[@.x > $.max]` is kept);
   - documents or arrays (`{...}`, `[...]`, `ARRAY(...)`) nested more than two levels deep;
   - the function `JSON`, a separator in `JOIN` that is not a plain text of up to 100 characters, a length in `LPAD` or
     `RPAD` that is not a plain number below 1000, or a format in `FORMAT` that is not a plain text or starts with a letter
     and a number above 999 (`D9999`).
 
-  Create such an index again if you need it.
+  Create such an index again if you need it. These limits cover the known cases. Another expression that v4 could hardly run
+  itself, such as a comparison of each element with a very large document of the root, can still take minutes or gigabytes.
 - **Words:** in a filter, v4 ignores the rest behind `AND`, `OR`, `IN`, `LIKE`, `BETWEEN`, `ANY` or `ALL`, which are operators
   now. An index with such a word in brackets is left out and reported.
 - **Not reported:**

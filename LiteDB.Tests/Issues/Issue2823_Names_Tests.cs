@@ -349,6 +349,8 @@ namespace LiteDB.Tests.Issues
         [InlineData("$.a[*].[\"x-y\"] IN (1, 2)", true)]
         [InlineData("COUNT($.a[COUNT($.b[*])>0])", true)]
         [InlineData("$.a[@.[\"x-y\"] = $.[\"the-max\"] AND @.t[0] = $.t[-1]].n", false)]
+        [InlineData("$.a[(@.x = 1 OR @.y = 2) AND (@.z > $.max)].n", false)]
+        [InlineData("$.a[(@.x = 1) AND LENGTH(@.y) = $.max].n", true)]
         [InlineData("$.a[@.x = $.b[*]].n", true)]
         [InlineData("$.a[@.x = [$.b]].n", true)]
         [InlineData("LPAD([$.a, {b:($.c)}][0], 999, '0')", false)]
