@@ -47,15 +47,29 @@ namespace LiteDB.Tests
         /// Run where the runtime reports a low stack, 128 KB on 64-bit. Asking for a thread of that size is not enough:
         /// glibc may hand out the larger stack of a thread that ended before.
         /// </summary>
-        public static void RunWithLowStack(Action action) => RunWithStack(1024, () => Descend(action));
+        public static void RunWithLowStack(Action action) => RunAboveLowStack(0, action);
 
-        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
-        private static void Descend(Action action)
+        /// <summary>Run with this much stack left before the runtime reports a low one.</summary>
+        public static void RunAboveLowStack(int kilobytes, Action action) => RunWithStack(1024, () =>
         {
-            // few large frames: each one costs time in the text of a stack trace
-            Span<byte> frame = stackalloc byte[8 * 1024];
+            var frames = 0;
+            Descend(int.MaxValue, () => { }, ref frames);
+            Descend(frames - kilobytes / FrameKilobytes, action, ref frames);
+        });
+
+        private const int FrameKilobytes = 8;
+
+        // Few large frames: each one costs time in the text of a stack trace.
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
+        private static void Descend(int limit, Action action, ref int frames)
+        {
+            Span<byte> frame = stackalloc byte[FrameKilobytes * 1024];
             frame[0] = 0;
-            if (NestingGuard.HasStack()) Descend(action);
+            if (limit > 0 && NestingGuard.HasStack())
+            {
+                if (limit > int.MaxValue / 2) frames++;
+                Descend(limit - 1, action, ref frames);
+            }
             else action();
         }
 
