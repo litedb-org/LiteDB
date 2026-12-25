@@ -174,6 +174,39 @@ namespace LiteDB.Tests.Issues
             rows.Insert(new BsonDocument()).AsInt32.Should().Be(2);
         }
 
+        // The file record is written after the content. Its metadata was refused only then, with the old content gone.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Refused_file_metadata_keeps_the_stored_file(bool replace)
+        {
+            using var db = new LiteDatabase(new MemoryStream());
+            var content = Enumerable.Range(0, 600_000).Select(x => (byte)x).ToArray();
+            if (replace) db.FileStorage.Upload("file", "old.bin", new MemoryStream(content));
+            var metadata = NestedDocuments.Create(1, Limit);
+
+            foreach (var write in new Action[]
+            {
+                () => db.FileStorage.OpenWrite("file", "new.bin", metadata),
+                () => db.FileStorage.Upload("file", "new.bin", new MemoryStream(new byte[10]), metadata),
+                () => { var file = db.FileStorage.FindById("file") ?? throw LiteException.DocumentNestingLimit(Limit); file.Metadata = metadata; file.OpenWrite(); }
+            })
+            {
+                write.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+            }
+
+            db.GetCollection("_chunks").Count().Should().Be(replace ? 3 : 0);
+            if (replace)
+            {
+                var read = new MemoryStream();
+                db.FileStorage.Download("file", read).Filename.Should().Be("old.bin");
+                read.ToArray().Should().Equal(content);
+            }
+
+            using (var stream = db.FileStorage.OpenWrite("file", "new.bin", NestedDocuments.Create(1, Limit - 1))) stream.WriteByte(7);
+            NestedDocuments.Depth(db.FileStorage.FindById("file").Metadata).Should().Be(Limit - 1);
+        }
+
         // Inside a transaction the refusal acts like the one for any other invalid document.
         [Theory]
         [InlineData("direct")]

@@ -6,6 +6,9 @@ namespace LiteDB.Engine
 {
     internal partial class BufferReader
     {
+        /// <summary>Containers between two looks at the free stack, which costs more than reading a small container.</summary>
+        private const int STACK_CHECK_INTERVAL = 16;
+
         /// <summary>
         /// Read a BsonDocument from reader
         /// </summary>
@@ -94,7 +97,12 @@ namespace LiteDB.Engine
 
         private bool IsDeeperNesting(int containerDepth)
         {
-            if (containerDepth <= MAX_BSON_NESTING_DEPTH) return false;
+            if (containerDepth <= MAX_BSON_NESTING_DEPTH)
+            {
+                // a thread with a small stack stops recursing earlier
+                return this.AllowDeeperNesting && containerDepth % STACK_CHECK_INTERVAL == 0 && !NestingGuard.HasStack();
+            }
+
             ENSURE(this.AllowDeeperNesting, "BSON nesting depth exceeds the supported limit");
             return true;
         }

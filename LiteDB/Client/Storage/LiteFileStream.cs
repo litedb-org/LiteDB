@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IO;
 using System.Linq;
+using LiteDB.Engine;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -41,6 +42,9 @@ namespace LiteDB
             }
             else if(mode == FileAccess.Write)
             {
+                // The file record holds the metadata and is written last. Refuse it before the old content is deleted.
+                DocumentWriteCheck.Validate(new BsonDocument { ["metadata"] = _file.Metadata });
+
                 _buffer = new MemoryStream(MAX_CHUNK_SIZE);
                 _staged = preserveExisting && _chunks.Exists(CHUNK_RANGE, _fileId, 0, int.MaxValue);
 

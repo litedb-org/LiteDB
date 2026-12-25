@@ -182,22 +182,18 @@ namespace LiteDB
         {
             if (recalc == false && _length > 0) return _length;
 
-            var lowStack = NestingGuard.Enter();
-            try
-            {
-                var length = 5;
+            if (!NestingGuard.HasStack()) return CountDeepContainer(this);
 
-                foreach(var element in this.RawValue)
-                {
-                    length += this.GetBytesCountElement(element.Key, element.Value);
-                }
+            var length = 5;
 
-                return _length = length;
-            }
-            finally
+            foreach(var element in this.RawValue)
             {
-                if (lowStack) NestingGuard.Exit();
+                length += this.GetBytesCountElement(element.Key, element.Value);
             }
+
+            return _length = length;
         }
+
+        internal override void SetBytesCount(int length) => _length = length;
     }
 }

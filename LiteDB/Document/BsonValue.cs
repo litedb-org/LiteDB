@@ -715,6 +715,11 @@ namespace LiteDB
         /// </summary>
         protected int GetBytesCountElement(string key, BsonValue value)
         {
+            return GetElementOverhead(key, value) + value.GetBytesCount(true);
+        }
+
+        private static int GetElementOverhead(string key, BsonValue value)
+        {
             // check if data type is variant
             var variant = value.Type == BsonType.String || value.Type == BsonType.Binary || value.Type == BsonType.Guid;
 
@@ -722,8 +727,43 @@ namespace LiteDB
                 1 + // element type
                 StringEncoding.UTF8.GetByteCount(key) + // CString
                 1 + // CString \0
-                value.GetBytesCount(true) +
                 (variant ? 5 : 0); // bytes.Length + 0x??
+        }
+
+        /// <summary>Cache the size of a document or array, which <see cref="GetBytesCount"/> returns when not recalculating.</summary>
+        internal virtual void SetBytesCount(int length) { }
+
+        /// <summary>Size of a document or array and of every container in it, counted without recursion.</summary>
+        internal static int CountDeepContainer(BsonValue container)
+        {
+            var walk = new ContainerWalk(container);
+            var parents = new Stack<int>();
+            var length = 5;
+
+            while (true)
+            {
+                if (walk.Next(out var key, out var value))
+                {
+                    length += GetElementOverhead(key ?? string.Empty, value) + (key == null ? BsonArray.CountDigits(walk.ArrayIndex) : 0);
+
+                    if (value.IsArray || value.IsDocument)
+                    {
+                        walk.Enter(value);
+                        parents.Push(length);
+                        length = 5;
+                    }
+                    else
+                    {
+                        length += value.GetBytesCount(true);
+                    }
+                }
+                else
+                {
+                    walk.Container.SetBytesCount(length);
+                    if (!walk.Leave()) return length;
+                    length += parents.Pop();
+                }
+            }
         }
 
         #endregion

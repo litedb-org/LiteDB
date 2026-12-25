@@ -120,7 +120,7 @@ namespace LiteDB
             // test if has a custom type implementation
             if (_customDeserializer.TryGetValue(type, out Func<BsonValue, object> custom))
             {
-                return custom(value);
+                return value.IsArray || value.IsDocument ? CallGuarded(custom, value) : custom(value);
             }
 
             var typeInfo = type.GetTypeInfo();
@@ -181,6 +181,20 @@ namespace LiteDB
             // in last case, return value as-is - can cause "cast error"
             // it's used for "public object MyInt { get; set; }"
             return value.RawValue;
+        }
+
+        // A registered callback may call the mapper for the values of its container.
+        private static TResult CallGuarded<T, TResult>(Func<T, TResult> callback, T value)
+        {
+            var lowStack = NestingGuard.Enter();
+            try
+            {
+                return callback(value);
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         private object DeserializeContainer(Type type, BsonValue value, BsonValue input)

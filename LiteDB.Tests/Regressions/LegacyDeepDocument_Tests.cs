@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -11,7 +12,8 @@ namespace LiteDB.Tests.Regressions
     /// <summary>
     /// Released engines stored documents of any nesting depth. Such a file could not be opened any more, not even with
     /// AutoRebuild (#2981). DeepDocuments.zip was written by LiteDB 5.0.21 and 4.1.4, see tools/DeepDocumentFixture:
-    /// 20 rows, of which four hold 302 or 2002 containers, with a member-path and a computed index.
+    /// 20 rows, of which four hold 302 or 2002 containers, with a member-path and a computed index. Two more entries
+    /// hold what their tests name.
     /// </summary>
     [Trait("Category", "RegressionSince5021")]
     public class LegacyDeepDocument_Tests
@@ -21,9 +23,13 @@ namespace LiteDB.Tests.Regressions
             { "v5.db", false }, { "v5.db", true }, { "v5-encrypted.db", false }, { "v5-encrypted.db", true }, { "v4.db", false }
         };
 
+        // 192 KB is less than one stack frame per container of the deepest row.
+        public static IEnumerable<object[]> FilesAndStacks() =>
+            from file in Files from stack in new[] { 192, 1024 } select new[] { file[0], file[1], stack };
+
         [Theory]
-        [MemberData(nameof(Files))]
-        public void File_opens_with_every_document_whole(string entry, bool shared) => NestedDocuments.RunWithStack(1024, () =>
+        [MemberData(nameof(FilesAndStacks))]
+        public void File_opens_with_every_document_whole(string entry, bool shared, int stack) => NestedDocuments.RunWithStack(stack, () =>
         {
             using var file = Extract(entry);
             using (var db = Open(file, entry, shared))
@@ -43,6 +49,36 @@ namespace LiteDB.Tests.Regressions
                 db.CollectionExists("_rebuild_errors").Should().BeFalse();
             }
         });
+
+        // 5.0.21 kept the index key of the old number type; the migration repairs it from the deep document.
+        [Fact]
+        public void Stale_index_key_of_a_deep_document_is_repaired()
+        {
+            using var file = Extract("v5-stale-key.db");
+            for (var open = 0; open < 2; open++)
+            {
+                using var db = Open(file, "v5-stale-key.db", false);
+                var rows = db.GetCollection("rows");
+                var row = rows.Find(Query.EQ("price", 19.99m)).Single();
+                row["price"].Type.Should().Be(BsonType.Decimal);
+                NestedDocuments.Depth(row).Should().Be(302);
+            }
+        }
+
+        // Prereleases before the read limit combined vector indexes with documents of any depth.
+        [Fact]
+        public void Computed_vector_index_over_a_deep_document_opens()
+        {
+            using var file = Extract("v6-prerelease-vector.db");
+            for (var open = 0; open < 2; open++)
+            {
+                using var db = Open(file, "v6-prerelease-vector.db", false);
+                var rows = db.GetCollection("rows");
+                rows.Count().Should().Be(2);
+                NestedDocuments.Depth(rows.FindById(2)).Should().Be(302);
+                db.Execute("SELECT name FROM $indexes WHERE collection = 'rows' AND name = 'vec'").ToList().Should().ContainSingle();
+            }
+        }
 
         [Fact]
         public void Read_only_scan_leaves_the_file_unchanged()

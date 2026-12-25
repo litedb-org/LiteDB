@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FluentAssertions;
+using LiteDB.Client.Coordinated;
 using LiteDB.Engine;
 using Xunit;
 
@@ -92,6 +93,15 @@ namespace LiteDB.Tests.Engine
             }
 
             docs.Count().Should().Be(2);
+        }
+
+        [Fact]
+        public void Reply_that_cannot_be_encoded_becomes_an_error_reply()
+        {
+            var frame = CoordinatorHost.FrameReply(CoordinatorProtocol.Ok(NestedDocuments.Create(1, 200_000)));
+            var reply = CoordinatorProtocol.Read(new MemoryStream(frame));
+            reply["ok"].AsBoolean.Should().BeFalse();
+            reply["code"].AsInt32.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
         }
 
         [Fact]

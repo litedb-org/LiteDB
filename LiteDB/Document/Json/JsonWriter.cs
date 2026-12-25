@@ -150,6 +150,8 @@ namespace LiteDB
 
         private void WriteObject(BsonDocument obj)
         {
+            if (this.TryWriteDeepContainer(obj)) return;
+
             var lowStack = NestingGuard.Enter();
             try
             {
@@ -173,8 +175,46 @@ namespace LiteDB
             }
         }
 
+        /// <summary>
+        /// Write a document or array without recursion where the stack runs low. Pretty output grows with the square of
+        /// the depth, so it ends at the stack limit instead.
+        /// </summary>
+        private bool TryWriteDeepContainer(BsonValue container)
+        {
+            if (this.Pretty || NestingGuard.HasStack()) return false;
+
+            var walk = new ContainerWalk(container);
+            _writer.Write(container.IsArray ? '[' : '{');
+
+            while (true)
+            {
+                if (walk.Next(out var key, out var value))
+                {
+                    if (key != null) this.WriteKey(key);
+
+                    if (value != null && (value.IsArray || value.IsDocument))
+                    {
+                        _writer.Write(value.IsArray ? '[' : '{');
+                        walk.Enter(value);
+                        continue;
+                    }
+
+                    this.WriteValue(value ?? BsonValue.Null);
+                }
+                else
+                {
+                    _writer.Write(walk.Container.IsArray ? ']' : '}');
+                    if (!walk.Leave()) return true;
+                }
+
+                if (!walk.IsLast) _writer.Write(',');
+            }
+        }
+
         private void WriteArray(BsonArray arr)
         {
+            if (this.TryWriteDeepContainer(arr)) return;
+
             var lowStack = NestingGuard.Enter();
             try
             {
@@ -297,13 +337,17 @@ namespace LiteDB
             _writer.Write("\"}");
         }
 
-        private void WriteKeyValue(string key, BsonValue value, bool comma)
+        private void WriteKey(string key)
         {
-            this.WriteIndent();
-
             _writer.Write('\"');
             _writer.Write(key);
             _writer.Write("\":");
+        }
+
+        private void WriteKeyValue(string key, BsonValue value, bool comma)
+        {
+            this.WriteIndent();
+            this.WriteKey(key);
 
             // do not do this tests if is not pretty format - to better performance
             if (this.Pretty)

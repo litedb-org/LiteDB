@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
     <LiteDbVersion Condition="'$(LiteDbVersion)' == ''">5.0.21</LiteDbVersion>
+    <DefineConstants Condition="$(LiteDbVersion.StartsWith('6.'))">$(DefineConstants);VECTOR_INDEX</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="LiteDB" Version="$(LiteDbVersion)" />
