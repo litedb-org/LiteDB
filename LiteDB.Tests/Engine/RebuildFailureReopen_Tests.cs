@@ -82,12 +82,12 @@ namespace LiteDB.Tests.Engine
                 Seed(db, wal: true);
                 var collation = db.Collation.ToString();
                 Fail("after-temp-install");
-                Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new", Collation = new Collation("en-US/IgnoreCase") });
+                Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new", Collation = new Collation("en-GB/IgnoreCase") });
                 rebuild.Should().Throw<IOException>().WithMessage("injected after-temp-install")
                     .Which.Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateOriginal);
                 RebuildService.SimulateInstallFailure = null;
 
-                db.Collation.ToString().Should().Be(collation).And.NotBe("en-US/IgnoreCase");
+                db.Collation.ToString().Should().Be(collation).And.NotBe("en-GB/IgnoreCase");
                 AssertRows(db, 2);
                 db.GetCollection("rows").Insert(Row(3));
             }
@@ -103,12 +103,12 @@ namespace LiteDB.Tests.Engine
             {
                 Seed(db, wal: true);
                 Fail("after-temp-install", "before-source-rollback");
-                Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new", Collation = new Collation("en-US/IgnoreCase") });
+                Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new", Collation = new Collation("en-GB/IgnoreCase") });
                 rebuild.Should().Throw<IOException>().WithMessage("injected after-temp-install")
                     .Which.Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateReplacement);
                 RebuildService.SimulateInstallFailure = null;
 
-                db.Collation.ToString().Should().Be("en-US/IgnoreCase");
+                db.Collation.ToString().Should().Be("en-GB/IgnoreCase");
                 AssertRows(db, 2);
                 db.GetCollection("rows").Insert(Row(3));
 

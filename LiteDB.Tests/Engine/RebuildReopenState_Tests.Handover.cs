@@ -63,7 +63,7 @@ namespace LiteDB.Tests.Engine
         /// <summary>The second rebuild passed its first checks and waits for the files while the first one ends the engine.</summary>
         [Theory]
         [InlineData(null)]
-        [InlineData("en-US/IgnoreCase")]
+        [InlineData("en-GB/IgnoreCase")]
         public void A_waiting_rebuild_says_why_the_first_one_ended_the_engine(string collation)
         {
             using var db = Open(Direct);
