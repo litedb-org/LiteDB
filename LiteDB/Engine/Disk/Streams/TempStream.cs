@@ -130,9 +130,11 @@ namespace LiteDB.Engine
 
         private FileStream OpenTemporary()
         {
-            _filename = Path.Combine(Path.GetTempPath(), "litedb_" + Guid.NewGuid() + ".db");
-            DatabaseFileRights.CreatePrivate(_filename); // the temp folder is open to every account
-            return Open(_filename, FileMode.OpenOrCreate);
+            var filename = Path.Combine(Path.GetTempPath(), "litedb_" + Guid.NewGuid() + ".db");
+            DatabaseFileRights.CreatePrivate(filename); // the temp folder is open to every account
+            var file = Open(filename, FileMode.OpenOrCreate);
+            _filename = filename; // only now: a later try must not take it for the caller's
+            return file;
         }
 
         protected override void Dispose(bool disposing)

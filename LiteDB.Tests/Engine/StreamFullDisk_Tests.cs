@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -189,11 +190,13 @@ namespace LiteDB.Tests.Engine
 
         /// <summary>A copy can leave out every block of zeros, also the empty half of a page with data.</summary>
         [Theory]
-        [InlineData(0)]
-        [InlineData(65536)]
-        public void A_commit_into_a_copy_with_holes_needs_its_space_first(int buffer)
+        [InlineData(0, 4096)]
+        [InlineData(65536, 4096)]
+        [InlineData(0, 1024)]
+        [InlineData(65536, 1024)]
+        public void A_commit_into_a_copy_with_holes_needs_its_space_first(int buffer, int block)
         {
-            using var full = new LimitedStream(Create(null));
+            using var full = new LimitedStream(Create(null), block);
             using (var db = Open(full, null)) // leaves pages with a header and nothing else
             {
                 db.GetCollection("dropped").Insert(Enumerable.Range(1, 60).Select(Row));
@@ -204,7 +207,7 @@ namespace LiteDB.Tests.Engine
             copy.Used.Should().BeLessThan(full.Used - 20 * Step);
 
             var refused = 0;
-            for (var space = copy.Used; space < copy.Used + 12 * Step; space += Step)
+            for (var space = copy.Used; space < copy.Used + 20 * Step; space += block)
             {
                 using var storage = new LimitedStream(copy) { Space = space };
                 using var stream = Buffered(storage, buffer);
@@ -347,7 +350,7 @@ namespace LiteDB.Tests.Engine
 
         /// <summary>
         /// Past its limit in memory the stream moves to a file. That must happen before the first page is
-        /// overwritten. A folder that is missing refuses the file like a full disk does.
+        /// overwritten. A folder that is missing refuses the file, as a disk without room for one more does.
         /// </summary>
         [Fact]
         public void A_temporary_stream_that_cannot_move_to_disk_keeps_every_earlier_commit()
@@ -453,16 +456,45 @@ namespace LiteDB.Tests.Engine
 
         /// <summary>Every write to /dev/full fails like on a full disk. A held byte would fail again in Dispose.</summary>
         [Theory]
-        [InlineData(false, 1)]
-        [InlineData(true, 1)]
-        [InlineData(false, 65536)]
-        [InlineData(true, 65536)]
-        public void A_creation_refused_by_a_full_disk_leaves_nothing_in_a_file_stream(bool encrypted, int buffer)
+        [InlineData(1)]
+        [InlineData(65536)]
+        public void A_refused_reservation_leaves_nothing_in_a_file_stream(int buffer)
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return;
             var stream = new FileStream("/dev/full", FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, buffer);
-            Record.Exception(() => Open(stream, encrypted ? Password : null)).Should().BeAssignableTo<IOException>();
+            using (var caller = new ConcurrentStream(stream, true, true, new HeldWrites(FileOrigin.Data)))
+                Record.Exception(() => caller.Reserve(new long[] { 0 })).Should().BeAssignableTo<IOException>();
             Record.Exception(() => stream.Dispose()).Should().BeNull();
+        }
+
+        [Fact]
+        public void A_temporary_stream_that_could_not_be_copied_to_disk_can_try_again()
+        {
+            using var file = new TempFile();
+            using var stream = new TempStream(file.Filename, PAGE_SIZE);
+            typeof(TempStream).GetField("_stream", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(stream, new RefusedCopy());
+            stream.Write(new byte[] { 1, 2, 3 }, 0, 3);
+            Record.Exception(() => stream.Position = 2 * PAGE_SIZE).Should().BeAssignableTo<IOException>();
+            File.Exists(file.Filename).Should().BeFalse();
+            stream.Position.Should().Be(3);
+            stream.Position = 2 * PAGE_SIZE;
+            stream.InDisk.Should().BeTrue();
+            stream.Position = 0;
+            var bytes = new byte[4];
+            stream.Read(bytes, 0, 4).Should().Be(3);
+            bytes.Should().Equal(1, 2, 3, 0);
+        }
+
+        private sealed class RefusedCopy : MemoryStream
+        {
+            private bool _refused;
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (_refused) return base.Read(buffer, offset, count);
+                _refused = true;
+                throw new IOException("No space left on device");
+            }
         }
 
         /// <summary>A new length alone, or its last byte, leaves a hole that takes no space yet.</summary>
@@ -604,16 +636,18 @@ namespace LiteDB.Tests.Engine
         {
             private readonly MemoryStream _bytes = new MemoryStream();
             private readonly HashSet<long> _blocks = new HashSet<long>();
+            private readonly int _block;
             internal long Space = long.MaxValue;
             internal bool Late;
 
-            internal LimitedStream(byte[] bytes)
+            internal LimitedStream(byte[] bytes, int block = Step)
             {
+                _block = block;
                 this.Write(bytes, 0, bytes.Length);
                 _bytes.Position = 0;
             }
 
-            internal LimitedStream(LimitedStream other) : this(other.ToArray())
+            internal LimitedStream(LimitedStream other) : this(other.ToArray(), other._block)
             {
                 _blocks.IntersectWith(other._blocks);
             }
@@ -621,10 +655,10 @@ namespace LiteDB.Tests.Engine
             internal void LeaveOutZeros()
             {
                 var bytes = this.ToArray();
-                _blocks.RemoveWhere(x => bytes.Skip((int)x * Step).Take(Step).All(value => value == 0));
+                _blocks.RemoveWhere(x => bytes.Skip((int)x * _block).Take(_block).All(value => value == 0));
             }
 
-            internal long Used => (long)_blocks.Count * Step;
+            internal long Used => (long)_blocks.Count * _block;
             internal byte[] ToArray() => _bytes.ToArray();
             public override bool CanRead => true;
             public override bool CanSeek => true;
@@ -643,20 +677,20 @@ namespace LiteDB.Tests.Engine
             public override void SetLength(long value)
             {
                 _bytes.SetLength(value);
-                _blocks.RemoveWhere(x => x * Step >= value);
+                _blocks.RemoveWhere(x => x * _block >= value);
             }
 
             public override void Write(byte[] buffer, int offset, int count)
             {
                 while (count > 0)
                 {
-                    var block = _bytes.Position / Step;
+                    var block = _bytes.Position / _block;
                     if (!_blocks.Contains(block))
                     {
-                        if (!Late && this.Used + Step > Space) throw new IOException("No space left on device");
+                        if (!Late && this.Used + _block > Space) throw new IOException("No space left on device");
                         _blocks.Add(block);
                     }
-                    var part = (int)Math.Min(count, (block + 1) * Step - _bytes.Position);
+                    var part = (int)Math.Min(count, (block + 1) * _block - _bytes.Position);
                     _bytes.Write(buffer, offset, part);
                     offset += part;
                     count -= part;

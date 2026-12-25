@@ -758,10 +758,10 @@ may not be in it yet: they are lost, and `Dispose` does not report it. A crash o
 device error during the copy is still not repairable. Supply a log stream to keep both.
 A full disk can still stop the copy where changed blocks need new space: on btrfs, ZFS
 and APFS clones, and with file system compression. A commit that makes the stream longer, or uses empty
-pages of `InitialSize`, now syncs it once more. A refused creation leaves the
-stream as empty as it was, if it can be shortened (`SetLength`). A stream that itself buffers (`BufferedStream`, a `FileStream` with more
-than 8 KB on .NET Framework) can keep refused bytes: discard it after a refused
-creation, and delete the file.
+pages of `InitialSize`, now syncs it once more. A creation that a full
+disk refused leaves the stream as empty as it was, if it can be shortened (`SetLength`)
+and holds no bytes back. A `FileStream` or `BufferedStream` can keep refused bytes in its
+buffer: discard it after a refused creation, and delete the file.
 
 A caller's data or log stream that cannot be written (`LiteDatabase(Stream)` or
 `EngineSettings` streams, e.g. a `FileStream` opened with `FileAccess.Read`) opens as

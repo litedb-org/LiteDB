@@ -108,7 +108,6 @@ namespace LiteDB.Engine
                     var before = caller?.Length ?? 0; // more than 0 when an encrypted creation was interrupted
                     try
                     {
-                        if (caller != null) ConcurrentStream.ReserveCreation(caller, settings.Password == null ? 1 : 2);
                         if (_dataFactory.Exists()) ResumeEncryptedCreation(_dataPool.Writer.Value);
                         this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
                             settings.CompactStorage == CompactStorageMode.Auto);

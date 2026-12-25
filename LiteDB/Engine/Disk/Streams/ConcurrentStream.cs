@@ -20,6 +20,9 @@ namespace LiteDB.Engine
         private readonly bool _leaveOpen;
         private readonly HeldWrites _held;
 
+        // No usual file system takes space in smaller parts.
+        private const int SMALLEST_BLOCK = 1024;
+
         // Pages that Reserve has looked at. Only the writer's wrapper has them.
         private BitArray _reserved;
 
@@ -100,6 +103,8 @@ namespace LiteDB.Engine
         {
             using (UninterruptedLock.Enter(_stream))
             {
+                // Even asking for the length costs a commit time.
+                if (_reserved != null && Array.TrueForAll(positions, this.IsReserved)) return;
                 this.BeforeWrite();
                 var current = _stream.Length;
                 var length = current;
@@ -155,36 +160,23 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Find a full disk before the first bytes of a new database go through the buffer of a file stream, which
-        /// would keep the refused ones. Other streams write first and are cut back (see <see cref="DiskService"/>).
-        /// </summary>
-        internal static void ReserveCreation(Stream caller, int pages)
-        {
-            if (caller.GetType() != typeof(FileStream)) return;
-            var before = caller.Length;
-            using (var file = new ConcurrentStream(caller, true, true, null)) file.Reserve(new[] { (pages - 1L) * PAGE_SIZE });
-            if (caller.Length > before) caller.SetLength(before);
-        }
-
-        /// <summary>
         /// Write the zeros of a page again: a file that was copied with holes takes space for them only now.
         /// Returns whether it was a whole page, which may never have been written.
         /// </summary>
         private bool FillEmptyBlocks(long position, byte[] page)
         {
-            const int block = 1024; // no usual file system has smaller ones
             _stream.Position = position;
             _stream.ReadRequired(page, 0, PAGE_SIZE);
             var start = 0;
-            for (var end = 0; end <= PAGE_SIZE; end += block)
+            for (var end = 0; end <= PAGE_SIZE; end += SMALLEST_BLOCK)
             {
-                if (end < PAGE_SIZE && IsEmpty(page, end, block)) continue;
+                if (end < PAGE_SIZE && IsEmpty(page, end, SMALLEST_BLOCK)) continue;
                 if (end > start)
                 {
                     this.WriteZeros(position + start, position + end, true);
                 }
                 if (start == 0 && end == PAGE_SIZE) return true;
-                start = end + block;
+                start = end + SMALLEST_BLOCK;
             }
             return false;
         }
@@ -204,7 +196,8 @@ namespace LiteDB.Engine
         /// </summary>
         private void WriteZeros(long position, long end, bool inside)
         {
-            const int block = 4096;
+            // Other streams must not repeat a refused write at all, and their Flush can be expensive.
+            inside &= _stream is BufferedStream || _stream is FileStream;
             var zeros = new byte[(int)Math.Min(end - position, 128 * PAGE_SIZE)];
 #if NET6_0_OR_GREATER
             // Past the buffer of the stream, which would keep refused bytes and fail again at its next use or Dispose.
@@ -221,7 +214,7 @@ namespace LiteDB.Engine
                     continue;
                 }
 #endif
-                if (inside) count = (int)Math.Min(count, block - position % block);
+                if (inside) count = (int)Math.Min(count, SMALLEST_BLOCK - position % SMALLEST_BLOCK);
                 _stream.Position = position;
                 _stream.Write(zeros, 0, count);
                 if (inside) _stream.Flush();
