@@ -10,7 +10,7 @@ namespace LiteDB.Engine
     /// Implement a Index service - Add/Remove index nodes on SkipList
     /// Based on: http://igoro.com/archive/skip-lists-are-fascinating/
     /// </summary>
-    internal class IndexService
+    internal partial class IndexService
     {
         private readonly Snapshot _snapshot;
         private readonly Collation _collation;
@@ -27,42 +27,6 @@ namespace LiteDB.Engine
         internal uint MaxItemsCount => _maxItemsCount;
         internal ulong MaxTraversalItemsCount => (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
         public void Safepoint() => _snapshot.Safepoint();
-
-        /// <summary>
-        /// Set for a scan of a write snapshot over an index that can hold several nodes of one document. The consumer
-        /// may delete or re-key the returned document before the scan continues, which removes all its nodes here.
-        /// </summary>
-        internal bool StepOverDocument { get; set; }
-
-        /// <summary>
-        /// Address where a scan continues after it returned this node. Must be read before the node is returned: with
-        /// <see cref="StepOverDocument"/> it never belongs to the returned document, so changing that document keeps it valid.
-        /// Empty when the next key is past the end of the scan: IN seeks every value, so looking further is quadratic.
-        /// </summary>
-        internal PageAddress GetFollowing(IndexNode node, int order, Func<BsonValue, bool> isPastEnd = null)
-        {
-            var next = node.GetNextPrev(0, order);
-
-            if (!this.StepOverDocument) return next;
-
-            var counter = 0ul;
-
-            while (!next.IsEmpty)
-            {
-                ENSURE(counter++ < this.MaxTraversalItemsCount, "Detected loop in GetFollowing({0})", node.Position);
-
-                var other = this.GetNode(next);
-
-                if (isPastEnd != null && isPastEnd(other.Key)) return PageAddress.Empty;
-
-                // head/tail have no document
-                if (other.DataBlock != node.DataBlock) break;
-
-                next = other.GetNextPrev(0, order);
-            }
-
-            return next;
-        }
 
         /// <summary>
         /// Create a new index and returns head page address (skip list)
