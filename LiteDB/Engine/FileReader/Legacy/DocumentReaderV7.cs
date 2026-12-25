@@ -249,7 +249,8 @@ namespace LiteDB.Engine
             }
 
             var blocks = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(node.DataBlock.Index);
-            var found = blocks?.Count == 1 && state.Returned.Contains(blocks[0].Place) == false ? _contents.FindLostStart(blocks[0], key) : null;
+            var isFree = key is object && blocks?.Count == 1 && state.Returned.Contains(blocks[0].Place) == false && state.ExtraIds.Contains(key) == false && state.Recovery.CountEntries(key) == 1;
+            var found = isFree ? _contents.FindLostStart(blocks[0], key) : null;
 
             if (found != null && _account.AddStart(found))
             {

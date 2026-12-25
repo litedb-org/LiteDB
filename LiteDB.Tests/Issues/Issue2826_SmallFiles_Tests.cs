@@ -24,6 +24,7 @@ namespace LiteDB.Tests.Issues
 
         [Theory]
         [InlineData(1, 2000)]
+        [InlineData(43007418, 1)]
         public void No_document_changes_its_place_or_content_without_a_report(int firstSeed, int count)
         {
             var lostDocuments = 0;
