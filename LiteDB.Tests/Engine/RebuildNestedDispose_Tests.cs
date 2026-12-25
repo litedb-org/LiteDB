@@ -191,7 +191,7 @@ namespace LiteDB.Tests.Engine
         }
 
         /// <summary>A holder of the locks is no file that is free again in a moment: the rebuild refuses at once.</summary>
-        [LiteDB.Internals.UnixTheory]
+        [UnixTheory]
         [InlineData(false)]
         [OneFileData(true)]
         public void A_rebuild_beside_another_holder_of_the_locks_installs_nothing(bool oneFile)

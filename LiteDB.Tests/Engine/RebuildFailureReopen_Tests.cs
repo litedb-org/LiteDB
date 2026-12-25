@@ -8,6 +8,7 @@ using FluentAssertions;
 using LiteDB.Client.Direct;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Tests.Utils;
 using Xunit;
 
 namespace LiteDB.Tests.Engine

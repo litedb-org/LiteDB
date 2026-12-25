@@ -6,6 +6,7 @@ using System.Threading;
 using FluentAssertions;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Tests.Utils;
 using Xunit;
 
 namespace LiteDB.Tests.Engine
@@ -211,6 +212,7 @@ namespace LiteDB.Tests.Engine
             AssertCold();
         }
 
+#if NET8_0_OR_GREATER
         /// <summary>One-file Shared repairs an incomplete rebuild at the next open; its renames and deletions wait as well.</summary>
         [OneFileFact]
         public void The_recovery_of_an_incomplete_one_file_rebuild_waits_for_held_files()
@@ -242,6 +244,7 @@ namespace LiteDB.Tests.Engine
             tries.Should().HaveCount(12);
             AssertCold();
         }
+#endif
 
         private static void Seed(LiteDatabase db)
         {

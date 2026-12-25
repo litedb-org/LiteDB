@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FluentAssertions;
+using LiteDB.Tests.Utils;
 using Xunit;
 
 namespace LiteDB.Tests.Engine
@@ -28,7 +29,7 @@ namespace LiteDB.Tests.Engine
         }
 
         // The rewritten header has the same bytes. Only the file's time tells the test that it was written.
-        [LiteDB.Internals.UnixTheory]
+        [UnixTheory]
         [InlineData(0, null)]
         [InlineData(1, null)]
         [InlineData(2, null)]
