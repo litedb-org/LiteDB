@@ -12,10 +12,19 @@ namespace LiteDB.Engine
     /// </summary>
     internal static class ExpressionGuardV7
     {
-        private const int MAX_LENGTH = 1000;
         private const int MAX_DEPTH = 2;
 
+        // all widths of an expression together: LPAD, RPAD and the precision in FORMAT
+        private const int MAX_WIDTH = 1000;
+
+        // all separators of an expression together
         private const int MAX_SEPARATOR = 100;
+
+        // higher than all limits
+        private const int NOT_CONSTANT = 1000000;
+
+        // each path can lead to a value as large as the document
+        private const int MAX_PATHS = 10;
 
         // the functions of 4.1.4 without JSON, whose parser has no limit for nested values
         private static readonly HashSet<string> _functions = new HashSet<string>((
@@ -23,6 +32,11 @@ namespace LiteDB.Engine
             "GUID DATETIME MAXVALUE IS_MINVALUE IS_NULL IS_INT32 IS_INT64 IS_DOUBLE IS_DECIMAL IS_NUMBER IS_STRING IS_DOCUMENT " +
             "IS_ARRAY IS_BINARY IS_OBJECTID IS_GUID IS_BOOLEAN IS_DATETIME IS_MAXVALUE INT LONG DATE IS_INT IS_LONG IS_BOOL IS_DATE " +
             "YEAR MONTH DAY HOUR MINUTE SECOND DATEADD DATEDIFF KEYS IIF LENGTH LOWER UPPER SUBSTRING LPAD RPAD FORMAT").Split(' '), StringComparer.OrdinalIgnoreCase);
+
+        // functions that keep all values of a list in memory
+        private static readonly HashSet<string> _collectors = new HashSet<string>(new[] { "JOIN", "ARRAY" }, StringComparer.OrdinalIgnoreCase);
+
+        private static readonly HashSet<string> _constants = new HashSet<string>(new[] { "true", "false", "null" }, StringComparer.OrdinalIgnoreCase);
 
         private static readonly HashSet<string> _operators = new HashSet<string>("AND OR IN LIKE BETWEEN ANY ALL".Split(' '), StringComparer.OrdinalIgnoreCase);
 
@@ -38,7 +52,7 @@ namespace LiteDB.Engine
 
             while (tokenizer.LookAhead().Type != TokenType.EOF) tokens.Add(tokenizer.ReadToken());
 
-            var reason = FindReasonAgainstFilters(tokens);
+            var reason = FindReasonAgainstBrackets(tokens);
 
             if (reason != null) return reason;
 
@@ -52,6 +66,11 @@ namespace LiteDB.Engine
                 }
             }
 
+            if (Enumerable.Range(0, tokens.Count).Count(x => IsPathStart(tokens, x)) > MAX_PATHS) return $"it reads more than {MAX_PATHS} values of the document";
+
+            var separators = 0;
+            var width = 0;
+
             for (var i = 0; i < tokens.Count - 1; i++)
             {
                 if (tokens[i].Type != TokenType.Word || tokens[i + 1].Type != TokenType.OpenParenthesis) continue;
@@ -61,19 +80,20 @@ namespace LiteDB.Engine
                 if (name == "JSON") return "its function JSON has no limit for nested values";
                 if (_functions.Contains(name) == false) return "v4 does not have its function " + ReportV7.Shorten(name);
 
-                if ((name == "LPAD" || name == "RPAD") && IsSmallNumber(GetSecondArgument(tokens, i + 2)) == false)
-                {
-                    return $"the length in {name} is not a plain number below {MAX_LENGTH}";
-                }
+                // this makes a value of each byte
+                if (name == "ITEMS" && tokens.Any(x => x.Type == TokenType.Word && _collectors.Contains(x.Value))) return "ITEMS together with JOIN or ARRAY can fill the memory";
 
-                if (name == "JOIN" && IsPlainText(GetSecondArgument(tokens, i + 2)) == false)
+                if (name == "LPAD" || name == "RPAD")
                 {
-                    return $"the separator in JOIN is not a plain text of up to {MAX_SEPARATOR} characters";
+                    if ((width += GetNumber(GetSecondArgument(tokens, i + 2))) >= MAX_WIDTH) return $"the length in {name} is not a plain number, or all lengths together are not below {MAX_WIDTH}";
                 }
-
-                if (name == "FORMAT" && IsPlainFormat(GetSecondArgument(tokens, i + 2)) == false)
+                else if (name == "FORMAT")
                 {
-                    return "the format in FORMAT is not a plain text, or has a number of more than three digits";
+                    if ((width += GetPrecision(GetSecondArgument(tokens, i + 2))) >= MAX_WIDTH) return $"the format in FORMAT is not a plain text, or all lengths together are not below {MAX_WIDTH}";
+                }
+                else if (name == "JOIN")
+                {
+                    if ((separators += GetSeparator(GetSecondArgument(tokens, i + 2))) > MAX_SEPARATOR) return $"the separator in JOIN is not a plain text, or all separators together have more than {MAX_SEPARATOR} characters";
                 }
             }
 
@@ -81,9 +101,9 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Check the filters of arrays, as in `$.items[@.price > 5]`. Each one runs for each item of its array.
+        /// Check the filters of arrays, as in `$.items[@.price > 5]`, and what follows the brackets. Both run for each item of an array.
         /// </summary>
-        private static string FindReasonAgainstFilters(List<Token> tokens)
+        private static string FindReasonAgainstBrackets(List<Token> tokens)
         {
             // positions behind the open brackets of filters, or -1 for other brackets
             var brackets = new Stack<int>();
@@ -145,15 +165,40 @@ namespace LiteDB.Engine
         private static bool IsFunction(List<Token> tokens, int position) =>
             position < tokens.Count - 1 && tokens[position + 1].Type == TokenType.OpenParenthesis && _functions.Contains(tokens[position].Value);
 
-        // the separator can be left out
-        private static bool IsPlainText(List<Token> argument) => argument.Count == 0 ||
-            (argument.Count == 1 && argument[0].Type == TokenType.String && argument[0].Value.Length <= MAX_SEPARATOR);
+        // a word that is no function, no operator, no constant and no field of another value is a field of the document
+        private static bool IsPathStart(List<Token> tokens, int position)
+        {
+            var token = tokens[position];
 
-        private static bool IsSmallNumber(List<Token> argument) => argument.Count == 1 && argument[0].Type == TokenType.Int &&
-            int.TryParse(argument[0].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var length) && length < MAX_LENGTH;
+            if (token.Type == TokenType.Dollar || token.Type == TokenType.At) return true;
+            if (token.Type != TokenType.Word || _constants.Contains(token.Value) || _operators.Contains(token.Value)) return false;
+
+            var next = position + 1 < tokens.Count ? tokens[position + 1].Type : TokenType.EOF;
+
+            return next != TokenType.OpenParenthesis && next != TokenType.Colon && (position == 0 || tokens[position - 1].Type != TokenType.Period);
+        }
+
+        // The following return the highest number if the argument is not a constant. The sums stay below the limit of an int,
+        // because the first one over its own limit ends the check.
+
+        // the separator can be left out
+        private static int GetSeparator(List<Token> argument) =>
+            argument.Count == 0 ? 0 :
+            argument.Count == 1 && argument[0].Type == TokenType.String ? argument[0].Value.Length : NOT_CONSTANT;
+
+        private static int GetNumber(List<Token> argument) => argument.Count == 1 && argument[0].Type == TokenType.Int ? ParseLimited(argument[0].Value) : NOT_CONSTANT;
 
         // only the precision of a standard format makes a text that is longer than the format
-        private static bool IsPlainFormat(List<Token> argument) => argument.Count == 1 && argument[0].Type == TokenType.String &&
-            Regex.IsMatch(argument[0].Value, @"[{}]|^\s*[A-Za-z]\s*0*[1-9]\d{3}") == false;
+        private static int GetPrecision(List<Token> argument)
+        {
+            if (argument.Count != 1 || argument[0].Type != TokenType.String || argument[0].Value.IndexOfAny(new[] { '{', '}' }) >= 0) return NOT_CONSTANT;
+
+            var match = Regex.Match(argument[0].Value, @"^\s*[A-Za-z]\s*([0-9]+)");
+
+            return match.Success ? ParseLimited(match.Groups[1].Value) : 0;
+        }
+
+        private static int ParseLimited(string digits) =>
+            int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? Math.Min(number, NOT_CONSTANT) : NOT_CONSTANT;
     }
 }

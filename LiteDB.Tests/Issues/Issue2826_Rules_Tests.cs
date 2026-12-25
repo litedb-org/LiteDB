@@ -268,6 +268,8 @@ namespace LiteDB.Tests.Issues
             b.Build();
             b.Set(rows[0].Extend, V7Image.NextPage, rows[1].Extend + 1);
             b.Set(rows[1].Extend + 1, V7Image.PrevPage, 2u);
+            // the right page of document 1 is lost
+            Array.Clear(b[rows[0].Extend + 1], 0, V7Image.PageSize);
             var r = Issue2826_Fixture.UpgradeAny(b.ToArray());
             // two pages lead to the second page of document 2, and nothing tells which one is right
             r["rows"].Should().OnlyContain(x => Own(x)).And.HaveCount(1);
@@ -284,6 +286,7 @@ namespace LiteDB.Tests.Issues
             var rows = b.Add("rows", Filled(1, 3));
             b.Build();
             b.Set(rows[0].Extend, V7Image.NextPage, rows[1].Extend + 1);
+            Array.Clear(b[rows[0].Extend + 1], 0, V7Image.PageSize);
             if (damage == "next nowhere") b.Set(rows[1].Extend, V7Image.NextPage, Nowhere);
             else b[rows[1].Extend][4] = (byte)(damage == "type 1" ? 1 : 9);
             Issue2826_Fixture.UpgradeAny(b.ToArray())["rows"].Should().OnlyContain(x => Own(x)).And.HaveCount(damage == "next nowhere" ? 1 : 2);

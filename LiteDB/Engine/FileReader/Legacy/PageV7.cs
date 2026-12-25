@@ -78,7 +78,7 @@ namespace LiteDB.Engine
         public string Damage { get; private set; }
 
         /// <summary>
-        /// The page that the header names exists, so the content can belong there
+        /// The page that the header names exists and has the same type, so the content can belong there
         /// </summary>
         public bool IsAmbiguous { get; }
 
@@ -112,7 +112,7 @@ namespace LiteDB.Engine
         /// </summary>
         public byte[] Data { get; private set; }
 
-        public PageV7(uint pageID, byte[] buffer, PageRepairV7 repair = null, bool isAmbiguous = false)
+        public PageV7(uint pageID, byte[] buffer, PageRepairV7 repair = null, bool isAmbiguous = false, Func<uint, bool> isExtendStart = null)
         {
             this.IsAmbiguous = isAmbiguous;
 
@@ -149,7 +149,8 @@ namespace LiteDB.Engine
                 // only memory is read here, so any failure is caused by the content of the page
                 this.Damage = ex is LiteException ? ex.Message : "a number in it is out of range";
 
-                if (this.PageType == TYPE_DATA) this.ReadLastBlocks(buffer);
+                if (repair != null && repair.Items >= 0) this.Damage = repair.Message;
+                if (this.PageType == TYPE_DATA && isExtendStart != null) this.ReadLastBlocks(buffer, isExtendStart);
             }
         }
 
@@ -306,9 +307,9 @@ namespace LiteDB.Engine
         /// <summary>
         /// Damage of a data page hides the blocks behind it only if nothing tells where they start
         /// </summary>
-        private void ReadLastBlocks(byte[] buffer)
+        private void ReadLastBlocks(byte[] buffer, Func<uint, bool> isExtendStart)
         {
-            var positions = PageRepairV7.FindLastBlocks(buffer);
+            var positions = PageRepairV7.FindLastBlocks(buffer, isExtendStart);
 
             if (positions.Count == 0) return;
 
@@ -377,6 +378,23 @@ namespace LiteDB.Engine
         public AddressV7 DataBlock { get; set; }
         public AddressV7[] Prev { get; set; }
         public AddressV7[] Next { get; set; }
+
+        /// <summary>
+        /// The first and the last entry of an index have no document. If their address is damaged, their key and a missing link
+        /// still tell.
+        /// </summary>
+        public bool HasDocument
+        {
+            get
+            {
+                if (this.DataBlock.IsEmpty) return false;
+                if (this.DataBlock.PageID > 1 && this.Prev[0].IsEmpty == false && this.Next[0].IsEmpty == false) return true;
+
+                var key = this.ReadKey();
+
+                return key is null || (key.IsMinValue == false && key.IsMaxValue == false);
+            }
+        }
 
         /// <summary>
         /// Decode the key. Returns null if its bytes are damaged.

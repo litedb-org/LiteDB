@@ -62,7 +62,7 @@ namespace LiteDB.Tests.Issues
 
         [Theory]
         [MemberData(nameof(ExtendDamages))]
-        public void Broken_extend_link_loses_only_its_document(string damage, bool encrypted)
+        public void Broken_extend_link_loses_at_most_its_document(string damage, bool encrypted)
         {
             var image = new V7Image(encrypted);
             var blocks = image.Documents(Rows);
@@ -95,9 +95,12 @@ namespace LiteDB.Tests.Issues
 
             var result = Issue2826_Fixture.Upgrade(image);
 
-            result.Lost.Should().Equal(Rows + "/" + Large);
             result.Errors.Should().Contain(x => x.Contains($"(_id {Large})"));
             result.Errors.Length.Should().BeLessThan(5);
+
+            // the page behind a damaged link names the page before it
+            if (damage.StartsWith("block") || damage == "page is zeroed") result.Lost.Should().Equal(Rows + "/" + Large);
+            else result.Lost.Should().BeEmpty();
         }
 
         [Theory]
@@ -109,7 +112,7 @@ namespace LiteDB.Tests.Issues
             var page = image.Documents(Rows)[Large].Extend;
             image.Set(page, V7Image.NextPage, page);
 
-            Issue2826_Fixture.Upgrade(image, ConnectionType.Shared).Lost.Should().Equal(Rows + "/" + Large);
+            Issue2826_Fixture.Upgrade(image, ConnectionType.Shared).Lost.Should().BeEmpty();
         }
 
         [Fact]
@@ -159,8 +162,8 @@ namespace LiteDB.Tests.Issues
             // on dev the first of these documents alone allocates gigabytes
             (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(200_000_000);
 #endif
-            result.Lost.Should().HaveCount(4 * 29);
-            result.Errors.Should().HaveCount(4 * 29 + 4, "each document and the count of each collection");
+            result.Lost.Should().BeEmpty();
+            result.Errors.Should().HaveCount(4 * 29, "each document has a wrong link");
         }
 
         public static IEnumerable<object[]> IndexDamages() => Variants(

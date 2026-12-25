@@ -10,21 +10,19 @@ namespace LiteDB.Engine
     /// </summary>
     internal sealed class PageReaderV7 : IDisposable
     {
-        // v4 sets the last byte of the header while it overwrites pages in place
-        private const int RECOVERY_FLAG_POSITION = PageV7.PAGE_SIZE - 1;
-
         private readonly Stream _stream;
         private readonly AesEncryption _aes;
         private readonly long _filePages;
 
         // original content of pages that an interrupted v4 write may have left half written: pageID => stream page
-        private readonly Dictionary<uint, long> _journal = new Dictionary<uint, long>();
+        private readonly Dictionary<uint, long> _journal;
 
         private readonly HashSet<uint> _misnamed = new HashSet<uint>();
 
         // what was found out about pages that do not follow the rules of v4
         private readonly Dictionary<uint, PageRepairV7> _repairs = new Dictionary<uint, PageRepairV7>();
         private readonly HashSet<uint> _checked = new HashSet<uint>();
+        private readonly Dictionary<uint, bool> _isExtendStart = new Dictionary<uint, bool>();
         private readonly PagePlacesV7 _places;
 
         private PageV7 _last;
@@ -101,7 +99,13 @@ namespace LiteDB.Engine
 
             try
             {
-                this.LoadJournal();
+                var journal = new JournalV7(this.Header, _filePages, this.ReadBuffer);
+
+                this.IsInterrupted = journal.IsInterrupted;
+                this.JournalDamage = journal.Damage;
+                _journal = journal.Pages;
+
+                if (_journal.TryGetValue(0, out var header)) this.Header = ReadHeader(this.ReadBuffer(header));
             }
             catch
             {
@@ -120,7 +124,12 @@ namespace LiteDB.Engine
         /// <summary>
         /// A v4 write did not finish, and the original pages follow the last page
         /// </summary>
-        public bool IsInterrupted { get; private set; }
+        public bool IsInterrupted { get; }
+
+        /// <summary>
+        /// What is wrong with the copies of these original pages, or null
+        /// </summary>
+        public string JournalDamage { get; }
 
         /// <summary>
         /// Number of pages that belong to the database and exist in the file
@@ -154,7 +163,8 @@ namespace LiteDB.Engine
         /// </summary>
         public byte[] ReadContent(uint pageID)
         {
-            var inJournal = _journal.TryGetValue(pageID, out var position);
+            var position = (long)pageID;
+            var inJournal = _journal != null && _journal.TryGetValue(pageID, out position);
 
             if (inJournal == false) position = pageID;
             if (position >= _filePages) return null;
@@ -185,20 +195,35 @@ namespace LiteDB.Engine
 
             if (isNew)
             {
-                var found = PageRepairV7.Find(buffer, this.MaxPages);
+                var found = PageRepairV7.Find(buffer, this.MaxPages) ?? PageRepairV7.FindStart(buffer, pageID, this.IsExtendStart);
 
                 if (found != null) _repairs[pageID] = found;
             }
 
-            if (_repairs.TryGetValue(pageID, out var repair) == false) return new PageV7(pageID, buffer, null, isAmbiguous);
+            if (_repairs.TryGetValue(pageID, out var repair) == false) return new PageV7(pageID, buffer, null, isAmbiguous, this.IsExtendStart);
 
             repair.Apply(buffer);
 
-            var page = new PageV7(pageID, buffer, repair, isAmbiguous);
+            var page = new PageV7(pageID, buffer, repair, isAmbiguous, this.IsExtendStart);
 
             if (isNew && pageID < this.ExpectedPages && repair.Items < 0) this.OnRepaired?.Invoke(page, $"Page {pageID} was repaired: {repair.Message}");
 
             return page;
+        }
+
+        /// <summary>
+        /// A document can start at this page. Reads only the page header, because this is asked while another page is created.
+        /// </summary>
+        private bool IsExtendStart(uint pageID)
+        {
+            if (pageID < 2 || pageID >= this.UsedPages) return false;
+            if (_isExtendStart.TryGetValue(pageID, out var result)) return result;
+
+            var buffer = this.ReadContent(pageID);
+
+            result = buffer[4] == PageV7.TYPE_EXTEND && BitConverter.ToUInt32(buffer, 0) == pageID && BitConverter.ToUInt32(buffer, 5) == uint.MaxValue;
+
+            return _isExtendStart[pageID] = result;
         }
 
         /// <summary>
@@ -231,41 +256,6 @@ namespace LiteDB.Engine
             buffer[4] = PageV7.TYPE_HEADER;
 
             return new PageV7(0, buffer);
-        }
-
-        /// <summary>
-        /// v4 copies the original pages behind the last page before it overwrites them, and restores them on the
-        /// next open if the header has the recovery flag. Read those copies instead of the unfinished pages.
-        /// Without the flag v4 ignores the copies: the write was finished, or did not get to the header.
-        /// </summary>
-        private void LoadJournal()
-        {
-            if (this.ReadBuffer(0)[RECOVERY_FLAG_POSITION] == 0) return;
-
-            this.IsInterrupted = true;
-
-            for (var position = this.ExpectedPages; position < _filePages; position++)
-            {
-                var buffer = this.ReadBuffer(position);
-                var pageID = BitConverter.ToUInt32(buffer, 0);
-
-                if (pageID == 0)
-                {
-                    // only a real header can replace the header
-                    if (buffer[4] != PageV7.TYPE_HEADER || FileReaderV7.IsVersion(buffer) == false) continue;
-
-                    _journal[pageID] = position;
-                }
-                else if (pageID < position)
-                {
-                    _journal[pageID] = position;
-                }
-            }
-
-            if (_journal.TryGetValue(0, out var header))
-            {
-                this.Header = ReadHeader(this.ReadBuffer(header));
-            }
         }
 
         private byte[] ReadBuffer(long position)

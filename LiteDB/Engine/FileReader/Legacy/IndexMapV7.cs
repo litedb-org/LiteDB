@@ -31,7 +31,7 @@ namespace LiteDB.Engine
             public HashSet<uint> Unconfirmed = new HashSet<uint>();
 
             // the same on level 0: page of the entry and page of the link => number of links
-            public Dictionary<(uint From, uint To), int> Foreign = new Dictionary<(uint, uint), int>();
+            public Dictionary<(uint From, uint To), int> ForeignLinks = new Dictionary<(uint, uint), int>();
 
             // broken links on level 0: page and message
             public List<KeyValuePair<uint, string>> Problems = new List<KeyValuePair<uint, string>>();
@@ -40,7 +40,7 @@ namespace LiteDB.Engine
             public Index Owner;
 
             // a page that was written to a wrong place: its content belongs to another index
-            public bool IsForeign;
+            public bool IsMisplaced;
         }
 
         private readonly PageReaderV7 _reader;
@@ -181,7 +181,7 @@ namespace LiteDB.Engine
         /// </summary>
         private void ReportForeign(Index index)
         {
-            foreach (var foreign in index.Groups.SelectMany(x => x.Foreign).Where(x => x.Value > 1))
+            foreach (var foreign in index.Groups.SelectMany(x => x.ForeignLinks).Where(x => x.Value > 1))
             {
                 if (_groups.TryGetValue(foreign.Key.To, out var group) == false || group.Owner == null || group.Owner.Collection == index.Collection) continue;
 
@@ -217,7 +217,7 @@ namespace LiteDB.Engine
             tail?.Claims.Add(index);
 
             // the first node has nothing before it, the last node has nothing behind it
-            index.Intact = head != null && head == tail && head.IsForeign == false &&
+            index.Intact = head != null && head == tail && head.IsMisplaced == false &&
                 this.FindNode(info.Head)?.Prev[0].IsEmpty == true &&
                 this.FindNode(info.Tail)?.Next[0].IsEmpty == true;
 
@@ -251,7 +251,7 @@ namespace LiteDB.Engine
                 {
                     var group = this.GetGroup(pageID);
 
-                    if (group != null && group.IsForeign == false && group.Owner == null && group.Claims.Count == 1) Assign(group, index);
+                    if (group != null && group.IsMisplaced == false && group.Owner == null && group.Claims.Count == 1) Assign(group, index);
                 }
             }
 
@@ -268,7 +268,7 @@ namespace LiteDB.Engine
                     {
                         var group = this.GetGroup(pageID);
 
-                        if (group != null && group.IsForeign == false && group.Owner == null && group.Claims.All(x => x == index)) Assign(group, index);
+                        if (group != null && group.IsMisplaced == false && group.Owner == null && group.Claims.All(x => x == index)) Assign(group, index);
                     }
                 }
             }
@@ -319,7 +319,7 @@ namespace LiteDB.Engine
                     AddProblem(group, page.PageID, $"Index page {page.PageID} is damaged behind entry {page.Nodes.Count} of {page.ItemCount}: {page.Damage}");
                 }
 
-                if (page.IsMisnamed && this.IsForeign(page)) group.IsForeign = true;
+                if (page.IsMisnamed && this.IsForeign(page)) group.IsMisplaced = true;
 
                 foreach (var node in page.Nodes)
                 {
@@ -384,8 +384,8 @@ namespace LiteDB.Engine
 
                 if (level == 0)
                 {
-                    group.Foreign.TryGetValue((node.Position.PageID, link.PageID), out var count);
-                    group.Foreign[(node.Position.PageID, link.PageID)] = count + 1;
+                    group.ForeignLinks.TryGetValue((node.Position.PageID, link.PageID), out var count);
+                    group.ForeignLinks[(node.Position.PageID, link.PageID)] = count + 1;
                 }
             }
 

@@ -275,13 +275,14 @@ namespace LiteDB.Tests.Issues
         {
             // v4 has local time in the index, so an hour that repeats is ambiguous
             var date = new DateTime(2020, 10, 25, 1, 30, 0, DateTimeKind.Utc);
-            var ids = new BsonValue[] { 0.1m, 2.5m, date, date.AddDays(400) };
+            var ids = new BsonValue[] { 0.1m, 2.5m, date, date.AddDays(400), date.AddDays(800) };
             var entries = new[]
             {
                 new V7Builder.Entry { Key = 0.1 },
                 new V7Builder.Entry { Key = 2.5 },
                 new V7Builder.Entry { Key = date, DateTicks = date.AddMinutes(60).Ticks },
-                new V7Builder.Entry { Key = date, DateTicks = date.AddDays(400).AddMinutes(-30).Ticks }
+                new V7Builder.Entry { Key = date, DateTicks = date.AddDays(400).AddMinutes(-30).Ticks },
+                new V7Builder.Entry { Key = date, DateTicks = date.AddDays(800).AddMinutes(120).Ticks }
             };
             for (var i = 0; i < ids.Length; i++) entries[i].Document = BsonSerializer.Serialize(new BsonDocument { ["_id"] = ids[i] });
             var builder = new V7Builder();

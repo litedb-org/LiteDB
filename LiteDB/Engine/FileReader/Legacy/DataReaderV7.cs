@@ -49,6 +49,9 @@ namespace LiteDB.Engine
 
         // extend page => the page before it, or 0 if several pages name it
         private Dictionary<uint, uint> _previous;
+
+        // extend page => the page that names it as the page before it, or 0 if there are several
+        private Dictionary<uint, uint> _followers;
         private bool _allBlocksRead;
 
         public DataReaderV7(PageReaderV7 reader)
@@ -84,7 +87,13 @@ namespace LiteDB.Engine
                 result.Length = block.Data.Length < 4 ? 0 : BitConverter.ToInt32(block.Data, 0);
             }
 
-            if (result.Data == null) return result;
+            if (result.Data == null)
+            {
+                // v4 cannot delete a damaged document, so the user has no way to make the file smaller
+                if (result.Warnings.Count > 0) throw PageV7.Damaged($"it has {result.Length} bytes, which is over the limit of this version, and {string.Join(", ", result.Warnings)}");
+
+                return result;
+            }
 
             if (result.Data.Length < 5) throw PageV7.Damaged($"it has only {result.Data.Length} bytes");
             if (result.Length > result.Data.Length) throw PageV7.Damaged($"it has {result.Data.Length} of {result.Length} bytes");
@@ -204,12 +213,36 @@ namespace LiteDB.Engine
                     }
 
                     if (count != PageV7.EXTEND_DATA_SIZE) throw PageV7.Damaged($"extend page {pageID} is not full, but {result.Length - read} bytes are missing");
-                    if (page.NextPageID == uint.MaxValue) throw PageV7.Damaged($"the chain of extend pages ends at page {pageID}, but {result.Length - read} bytes are missing");
+
+                    var next = this.GetNext(page, result);
+
+                    if (next == uint.MaxValue) throw PageV7.Damaged($"the chain of extend pages ends at page {pageID}, but {result.Length - read} bytes are missing");
 
                     previous = pageID;
-                    pageID = page.NextPageID;
+                    pageID = next;
                 }
             }
+        }
+
+        /// <summary>
+        /// Get the page behind an extend page. If its link is damaged, the only page that names this one as the page before it,
+        /// and that no other page or data block leads to, is the right one.
+        /// </summary>
+        private uint GetNext(PageV7 page, DocumentBytesV7 result)
+        {
+            var next = page.NextPageID == uint.MaxValue ? null : _reader.ReadPage(page.NextPageID, PageV7.TYPE_EXTEND, out _);
+
+            if ((next != null && next.PrevPageID == page.PageID) || page.IsMisnamed) return page.NextPageID;
+
+            this.LoadStarts();
+
+            if (_followers.TryGetValue(page.PageID, out var follower) == false || follower == 0) return page.NextPageID;
+            if (_starts.Contains(follower) || _previous.ContainsKey(follower)) return page.NextPageID;
+
+            result.IsDoubtful = true;
+            result.Warnings.Add($"its extend page {page.PageID} has a wrong link to page {page.NextPageID} instead of {follower}");
+
+            return follower;
         }
 
         /// <summary>
@@ -299,6 +332,8 @@ namespace LiteDB.Engine
         /// </summary>
         private bool CanPrecede(PageV7 page)
         {
+            // these pages are never extend pages
+            if (page.PageID < 2) return false;
             if (page.IsMisnamed || page.Damage != null) return true;
             if (page.PageType != PageV7.TYPE_EXTEND) return page.PageType < PageV7.TYPE_COLLECTION || page.PageType > PageV7.TYPE_EXTEND;
 
@@ -330,6 +365,7 @@ namespace LiteDB.Engine
             _starts = new HashSet<uint>();
             _shared = new HashSet<uint>();
             _previous = new Dictionary<uint, uint>();
+            _followers = new Dictionary<uint, uint>();
             _allBlocksRead = _reader.FilePages >= _reader.ExpectedPages;
 
             // page 1 is reserved for the file locks of v4
@@ -342,6 +378,11 @@ namespace LiteDB.Engine
                 if (page.PageType == PageV7.TYPE_EXTEND && page.NextPageID != uint.MaxValue)
                 {
                     _previous[page.NextPageID] = _previous.ContainsKey(page.NextPageID) ? 0 : pageID;
+                }
+
+                if (page.PageType == PageV7.TYPE_EXTEND && page.PrevPageID != uint.MaxValue && page.IsMisnamed == false)
+                {
+                    _followers[page.PrevPageID] = _followers.ContainsKey(page.PrevPageID) ? 0 : pageID;
                 }
 
                 foreach (var other in page.Blocks.Where(x => x.IsExtended))

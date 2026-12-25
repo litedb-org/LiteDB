@@ -14,7 +14,7 @@ namespace LiteDB.Engine
 
         private readonly PageReaderV7 _reader;
 
-        // pages that name another place => the only place where such a page is
+        // pages that name another place => the place where such a page is, or SEVERAL
         private Dictionary<uint, long> _places;
 
         // place => the page there is the one that its header names

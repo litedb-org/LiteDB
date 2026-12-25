@@ -104,7 +104,7 @@ namespace LiteDB.Engine
             {
                 foreach (var node in _reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _).Nodes)
                 {
-                    if (node.DataBlock.IsEmpty == false) yield return node;
+                    if (node.HasDocument) yield return node;
                 }
             }
         }
@@ -171,7 +171,7 @@ namespace LiteDB.Engine
             if (first.Bytes.Data == null && first.Id is null) throw TooLarge(state, node, true, first);
 
             // the entry of another document can have the _id as its key, because that key was cut as well
-            if (candidates.Count == 1 && ContentReaderV7.IsCutDate(key, first.Id) && this.IsLinkRight(state, page, candidates[0], first))
+            if (candidates.Count == 1 && ContentReaderV7.IsCutDate(key, first.Id) && this.IsLinkRight(state, page, candidates[0], first, true))
             {
                 state.ExtraIds.Add(first.Id);
 
@@ -179,19 +179,23 @@ namespace LiteDB.Engine
             }
 
             var id = ReportV7.Shorten(first.Id);
+            var isExplained = ContentReaderV7.IsEqualInV4(key, first.Id);
 
             if (candidates[0].IsExtended) _account.Mismatched.Add(candidates[0].Place);
 
-            if (state.Recovery.FindUnnamed(key) == null && candidates.Count == 1 && this.IsLinkRight(state, page, candidates[0], first))
+            if (state.Recovery.FindUnnamed(key) == null && candidates.Count == 1 && this.IsLinkRight(state, page, candidates[0], first, isExplained))
             {
-                if (state.ExtraIds.Contains(first.Id) || state.Recovery.CountEntries(first.Id) > 0)
+                // v4 can write a document over another one whose key it calls equal. Without damage, the user must decide.
+                var isMadeByV4 = isExplained && _indexes.IsIntact;
+
+                if (isMadeByV4 == false && (state.ExtraIds.Contains(first.Id) || state.Recovery.CountEntries(first.Id) > 0))
                 {
                     this.AccountFor(candidates);
                     this.AddLoss(state, node, true, $"its _id is {id}, which another document has. The document is damaged, or its index entry");
                     return null;
                 }
 
-                if (ContentReaderV7.IsEqualInV4(key, first.Id) == false)
+                if (isExplained == false)
                 {
                     _report.Add(state.Collection, page.PageID, PageType.Data, $"The document of {LossV7.Describe(node, true)} has _id {id}: one of them is damaged. It was read with _id {id}");
                 }
@@ -208,17 +212,18 @@ namespace LiteDB.Engine
         /// The key and the _id differ. If nothing else can own the document, the link is right, and one of the two ids is
         /// damaged.
         /// </summary>
-        private bool IsLinkRight(CollectionStateV7 state, PageV7 page, DataBlockV7 block, ContentV7 content)
+        /// <param name="isExplained">The difference is one that v4 makes, so damage of other parts of the file is no doubt</param>
+        private bool IsLinkRight(CollectionStateV7 state, PageV7 page, DataBlockV7 block, ContentV7 content, bool isExplained)
         {
             if (page.IsMisnamed || content.Bytes.IsDoubtful) return false;
             if (_indexes.IsContested(block.Position) || state.Returned.Contains(block.Place)) return false;
 
             // a wrong link in the block itself leads to a document whose own block can be unreadable
-            if (_data.IsShared(block, true)) return false;
+            if (_data.IsShared(block, isExplained == false)) return false;
 
             var owner = _indexes.GetOwner(state.Collection, page.PageID, true);
 
-            return owner == DataOwnerV7.Same || (owner == DataOwnerV7.Likely && _indexes.IsIntact);
+            return owner == DataOwnerV7.Same || (owner == DataOwnerV7.Likely && (isExplained || _indexes.IsIntact));
         }
 
         /// <summary>
@@ -290,9 +295,15 @@ namespace LiteDB.Engine
 
             if (state.LostAddresses.Contains(address)) return null;
 
-            var page = this.ReadDataPage(state, node);
+            var page = _reader.ReadPage(address.PageID, PageV7.TYPE_DATA, out var error);
 
-            if (page == null) return null;
+            if (page == null)
+            {
+                this.AddLoss(state, node, false, error, isPageLoss: true);
+                return null;
+            }
+
+            _account.ReportDamagedPage(state.Collection, page);
 
             var candidates = page.FindBlocks(address.Index);
 
@@ -451,22 +462,6 @@ namespace LiteDB.Engine
         /// </summary>
         private static LiteException TooLarge(CollectionStateV7 state, IndexNodeV7 node, bool primary, ContentV7 content) =>
             new LiteException(0, $"The document of {LossV7.Describe(node, primary)} in collection `{ReportV7.Shorten(state.Collection)}` has {content.Bytes.Length} bytes, and the limit of this version is {MAX_DOCUMENT_SIZE} bytes. Make it smaller or delete it with the version of LiteDB that wrote it (v3 or v4), then upgrade again.");
-
-        private PageV7 ReadDataPage(CollectionStateV7 state, IndexNodeV7 node)
-        {
-            var page = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out var error);
-
-            if (page == null)
-            {
-                this.AddLoss(state, node, false, error, isPageLoss: true);
-            }
-            else
-            {
-                _account.ReportDamagedPage(state.Collection, page);
-            }
-
-            return page;
-        }
 
         private ContentV7 ReadContent(CollectionStateV7 state, DataBlockV7 block, BsonValue wanted)
         {

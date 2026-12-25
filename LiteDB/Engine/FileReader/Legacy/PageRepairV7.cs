@@ -17,8 +17,17 @@ namespace LiteDB.Engine
         private const int TYPE_POSITION = 4;
         private const int COUNT_POSITION = 13;
 
+        // a block has at least 8 bytes
+        private const int MAX_BLOCKS = PageV7.EXTEND_DATA_SIZE / 8;
+
+        // v4 searches a free index for a new block from the number of blocks upwards
+        private const int MAX_BLOCK_INDEX = 2 * MAX_BLOCKS;
+
+        // an index entry with an empty key and one level
+        private const int MAX_NODES = PageV7.EXTEND_DATA_SIZE / 37;
+
         private readonly int _position;
-        private readonly int _value;
+        private readonly long _value;
         private readonly int _size;
 
         public string Message { get; }
@@ -29,7 +38,7 @@ namespace LiteDB.Engine
         /// </summary>
         public int Items { get; private set; } = -1;
 
-        public PageRepairV7(int position, int value, int size, string message)
+        public PageRepairV7(int position, long value, int size, string message)
         {
             _position = position;
             _value = value;
@@ -49,6 +58,9 @@ namespace LiteDB.Engine
         /// </summary>
         public void Apply(byte[] buffer)
         {
+            // the page id is in front of all others, so nothing in the header is right
+            if (_position == 0) Array.Clear(buffer, 0, PageV7.PAGE_HEADER_SIZE);
+
             for (var i = 0; i < _size; i++) buffer[_position + i] = (byte)(_value >> (8 * i));
         }
 
@@ -88,6 +100,19 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// Find a data page whose start is lost: neither the type nor the page id is right, but blocks reach the end of the content
+        /// </summary>
+        public static PageRepairV7 FindStart(byte[] buffer, uint pageID, Func<uint, bool> isExtendStart)
+        {
+            var type = buffer[TYPE_POSITION];
+
+            if ((type > 0 && type <= PageV7.TYPE_EXTEND) || BitConverter.ToUInt32(buffer, 0) == pageID) return null;
+            if (FindLastBlocks(buffer, isExtendStart).Count == 0) return null;
+
+            return new PageRepairV7(0, pageID | ((long)PageV7.TYPE_DATA << 32), 5, "its start is lost") { Items = 0 };
+        }
+
+        /// <summary>
         /// The page follows all rules of v4
         /// </summary>
         public static bool IsIntact(byte[] buffer, long pages) =>
@@ -106,11 +131,12 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The bytes of a document follow no rule. A full page can only be an extend page, and pages of an unknown type must
-        /// have zeros behind their content.
+        /// The bytes of a document follow no rule. So the page must count more items than one of its type can have.
         /// </summary>
-        private static bool CanBeExtend(byte type, int count) =>
-            count == PageV7.EXTEND_DATA_SIZE || (type != PageV7.TYPE_DATA && type != PageV7.TYPE_INDEX && type != PageV7.TYPE_COLLECTION && count > 0);
+        private static bool CanBeExtend(byte type, int count) => count > (
+            type == PageV7.TYPE_DATA ? MAX_BLOCKS :
+            type == PageV7.TYPE_INDEX ? MAX_NODES :
+            type == PageV7.TYPE_COLLECTION ? 1 : 0);
 
         private static bool IsIntact(byte[] buffer, byte type, int count, int end, long pages)
         {
@@ -224,7 +250,10 @@ namespace LiteDB.Engine
         /// Find the blocks behind a damaged part of a data page: the longest row of blocks that follows the rules up to the end of
         /// the content. Returns their positions.
         /// </summary>
-        public static List<int> FindLastBlocks(byte[] buffer)
+        /// <param name="buffer">Content of the page</param>
+        /// <param name="isExtendStart">Tells if a document starts at an extend page. The last bytes of a document can look like a
+        /// block that names one.</param>
+        public static List<int> FindLastBlocks(byte[] buffer, Func<uint, bool> isExtendStart)
         {
             var result = new List<int>();
             var end = GetEnd(buffer);
@@ -240,6 +269,11 @@ namespace LiteDB.Engine
                 var behind = GetNextBlock(buffer, position, -1, 0, 0);
 
                 if (behind < 0 || (behind < end && next[behind] == 0)) continue;
+                if (BitConverter.ToUInt16(buffer, position) > MAX_BLOCK_INDEX) continue;
+
+                var extend = BitConverter.ToUInt32(buffer, position + 2);
+
+                if (extend != uint.MaxValue && isExtendStart(extend) == false) continue;
 
                 next[position] = behind;
                 first = position;

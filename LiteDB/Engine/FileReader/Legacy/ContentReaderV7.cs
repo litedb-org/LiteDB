@@ -34,8 +34,8 @@ namespace LiteDB.Engine
     /// </summary>
     internal sealed class ContentReaderV7
     {
-        // how far clocks go back at the end of daylight saving time
-        private static readonly TimeSpan[] _repeatedTimes = { TimeSpan.FromMinutes(60), TimeSpan.FromMinutes(30) };
+        // how far clocks go back at the end of daylight saving time (two hours only in Antarctica/Troll and in the 1940s)
+        private static readonly TimeSpan[] _repeatedTimes = { TimeSpan.FromMinutes(120), TimeSpan.FromMinutes(60), TimeSpan.FromMinutes(30) };
 
         private static readonly TimeSpan _millisecond = TimeSpan.FromMilliseconds(1);
 
@@ -216,6 +216,9 @@ namespace LiteDB.Engine
             if (key.IsDateTime)
             {
                 var difference = id.AsDateTime - key.AsDateTime;
+
+                // v3 keeps parts of a millisecond in the key, which are rounded here, and v4 can write the document with a lower _id
+                if (difference == -_millisecond) return true;
 
                 if (_repeatedTimes.Contains(difference.Duration()) || _repeatedTimes.Contains((difference - _millisecond).Duration())) return true;
             }

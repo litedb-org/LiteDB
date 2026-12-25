@@ -134,7 +134,7 @@ namespace LiteDB.Engine
         /// </summary>
         private void ReportMissing(PageV7 indexPage)
         {
-            foreach (var group in indexPage.Nodes.Where(x => x.DataBlock.IsEmpty == false).GroupBy(x => x.DataBlock.PageID))
+            foreach (var group in indexPage.Nodes.Where(x => x.HasDocument).GroupBy(x => x.DataBlock.PageID))
             {
                 if (_missingPages.Contains(group.Key)) continue;
 
