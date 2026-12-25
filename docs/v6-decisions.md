@@ -67,6 +67,14 @@ This also applies the owner's bar D-34. The owner has not decided it.
 |---|---|---|---|
 | D-36 | **LiteDB is strong-named again, with the key of 5.x** (`LiteDB/LiteDB.snk`, public key token `4ee40123013c9f27`, taken unchanged from the public git history), and the assembly version changes only with the major version (6.0.0.0 for every 6.x). Package validation checks the token; the Windows build job runs a signed net481 application and a library compiled against 5.0.21 (`scripts/test-strong-name-compatibility.py`). | The dev line dropped the key in e71f72e4d ("Use MinVer to compute package versions") without giving a reason. Without it a signed .NET Framework application cannot reference v6, and no library compiled against 5.x loads there. The private key has been public since 5.x, so the name is an identity for binding and not a proof of origin. | LiteDB drops .NET Framework, or a 7.0 release changes the assembly version. |
 
+## Decided by the orchestrating agent on 2026-12-25 (review of the Shared open)
+
+The owner has not decided it.
+
+| ID | Decision | Why | Revisit when |
+|---|---|---|---|
+| D-41 | **An account that may only read the database reads under the database mutex.** A `readonly=true` Shared connection that may not write `-shm` takes no part in the one-file protocol: each of its reads owns the database mutex, and on Unix the `-lock` file, until the result is complete, as every Shared read did in 5.0.21. `-shm` is never opened to such accounts. The cost: an open result of this reader blocks writers. Next to a writer that never pauses, the reader can wait until `TIMEOUT`, because an account with a mutex store of its own (current .NET on Unix) has no place in the queue. | Such a reader cannot publish its snapshot, and before this it and the owner refused each other. This is the behaviour 5.0.21 users know, it adds no shared state, and nothing is left behind when the reader ends or is killed. An account that may write `-shm` could disturb the writers. | Applications need long results of read-only accounts next to busy writers. A shared byte range per snapshot would allow it, at the price of a scan of these ranges at every checkpoint. |
+
 ## Earlier owner decisions
 
 | ID | Date | Decision |
@@ -97,6 +105,7 @@ This also applies the owner's bar D-34. The owner has not decided it.
 | O-04 | A stack update on 2026-12-18 was promoted despite an intermittent failure in `SharedLingerOptedOutLog_Tests`. The same code was already on phase 5. Triage found a test race, not a product defect: the test assumed its participant's drain was the only one leaving, while a peer with `shared linger=0` could leave in the same window, which the linger contract permits. The test now waits for the peer to exit before the participant evaluates its idle state. |
 
 ## History
+- 2026-12-25: D-41 (readers without write access to `-shm`) decided by the orchestrating agent. It replaces the refusal of such a reader next to a one-file participant.
 - 2026-12-23: D-38 (Dispose during a call) decided by the implementing agent. Revised 2026-12-24 after its first review: who decides between 137 and the original error in (a), the checkpoint after a commit in (c), and (g).
 - 2026-12-23: D-37 decided by the implementing agent. Revised the same day after the third review: the bounded wait in (a), and (c) added. Revised again after the fourth: the wait in turns and its place in `TIMEOUT` in (a), and `FOR UPDATE` in (c). Completed after the fifth: a process that attaches between two turns, and the cleanup after the last result.
 - 2026-12-23: D-36 (strong name of 5.x restored) decided by the orchestrating agent.
