@@ -16,7 +16,7 @@ namespace LiteDB.Tests.Engine
     ///    a WAL is never live beside a data file it does not belong to; a complete copy of the
     ///    acknowledged data survives; no handle serves a database that lacks acknowledged data.
     /// 2. With at most one failed rollback move the live path holds a complete database (the
-    ///    original pair or the replacement), the reported state says which, the rebuilding shared
+    ///    original pair or the replacement), the reported state says which, the rebuilding
     ///    handle keeps working, nothing else is left over and a retried rebuild succeeds.
     /// 3. Beyond that the recovery marker stays: every open is refused and nothing is repaired,
     ///    because each further compensation step would itself be fallible.
@@ -241,8 +241,8 @@ namespace LiteDB.Tests.Engine
                     break;
             }
 
-            if (!run.InstallOnly && run.Scenario.Connection == ConnectionType.Shared && run.SameHandleRead != RebuildFaultRun.OldValue)
-                problems.Add("the shared handle cannot reopen the database it left live");
+            if (!run.InstallOnly && run.SameHandleRead != RebuildFaultRun.OldValue)
+                problems.Add("the rebuilding handle cannot use the database it left live");
 
             if (problems.Count == 0 && Retried.Add(run.Signature))
                 problems.AddRange(CheckRetry(run, state));

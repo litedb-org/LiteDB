@@ -328,6 +328,18 @@ namespace LiteDB.Client.Direct
         }
 
         /// <summary>
+        /// Inside maintenance, before a rebuild and before the core opens its files again: the file at the path
+        /// is the one this process holds its locks on. It is not after a move, a delete or a replacement from
+        /// outside, or when the locks could not be moved to the rebuilt file.
+        /// </summary>
+        internal void RequireAdmittedFile()
+        {
+            if (_closed) throw LiteException.EngineDisposed();
+            _admission.EnsureValid();
+            if (!_admission.HoldsFileAtPath()) throw _admission.FileReplaced("Direct");
+        }
+
+        /// <summary>
         /// Run <paramref name="action"/> with the files to itself: only for the last facade, and only while
         /// <paramref name="facade"/>, whose call this is, still holds its reference. A Dispose can overtake
         /// the call; the reference that is left is then another database's, whose engine this would close.

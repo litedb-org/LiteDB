@@ -50,6 +50,14 @@ namespace LiteDB.Engine
         internal bool ClosedUnderCall(Exception ex) =>
             this.ClosedByDispose && !(ex is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED });
 
+        /// <summary>
+        /// What a call that failed with <paramref name="ex"/> before it had a transaction reports, or null for
+        /// <paramref name="ex"/> itself. The caller reads this state once, before the services it uses: a rebuild
+        /// may give the engine a new state meanwhile, which says nothing about the services that were closed.
+        /// </summary>
+        internal Exception ClosedCallError(Exception ex) =>
+            this.ClosedUnderCall(ex) ? LiteException.CallCutOff(ex) : ex is ObjectDisposedException ? this.Failure : null;
+
         /// <summary>The failure that stopped this engine, or null.</summary>
         internal Exception Failure => Volatile.Read(ref _exception);
 
@@ -281,6 +289,12 @@ namespace LiteDB.Engine
             // A later completion/cleanup race must not replace the causal failure.
             return Interlocked.CompareExchange(ref _exception, ClosedEngineFailure(ex), null) == null;
         }
+
+        /// <summary>
+        /// The engine closed itself for a rebuild and could not open again: every later call throws
+        /// <paramref name="failure"/> instead of reporting a Dispose that nobody called.
+        /// </summary>
+        internal void RefuseCalls(Exception failure) => Interlocked.CompareExchange(ref _exception, failure, null);
 
         /// <summary>
         /// Finish teardown for the caller that first published a fatal failure.

@@ -11,16 +11,18 @@ namespace LiteDB.Engine
         private void CopyHostServices()
         {
             var core = _host.Engine;
+            var monitor = core._monitor.CreateOwner();
             _locker = core._locker;
             _disk = core._disk;
             _walIndex = core._walIndex;
             _header = core._header;
             _sortDisk = core._sortDisk;
-            _state = core._state;
             _sequences = core._sequences;
-            _monitor = core._monitor.CreateOwner();
+            _monitor = monitor;
             if (_lifetime != null) _lifetime.Owner = _monitor;
             _systemCollections = new Lazy<System.Collections.Generic.Dictionary<string, SystemCollection>>(this.CreateSystemCollections);
+            // Last: a call on another thread that sees the new state finds the new services.
+            System.Threading.Volatile.Write(ref _state, core._state);
         }
 
     }

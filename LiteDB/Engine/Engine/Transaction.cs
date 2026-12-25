@@ -145,14 +145,15 @@ namespace LiteDB.Engine
 
         private TransactionService EnterTransaction(out bool isNew, bool write = false)
         {
+            var state = Volatile.Read(ref _state);
             try
             {
                 if (write) _monitor.EnsureWriteAllowed();
                 return _monitor.EnterTransaction(true, false, out isNew);
             }
-            catch (Exception ex) when (_state.ClosedUnderCall(ex))
+            catch (Exception ex) when (state.ClosedCallError(ex) != null)
             {
-                throw LiteException.CallCutOff(ex);
+                throw state.ClosedCallError(ex) ?? ex;
             }
         }
 

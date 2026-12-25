@@ -37,7 +37,7 @@ namespace LiteDB
                     {
                         // Rebuild can have closed the core before failing. Drain it
                         // before this facade can reuse a disposed or replaced state.
-                        if (_settings.SharedOneFile) _pin?.RequestRelease(force: true);
+                        _pin?.RequestRelease(force: true);
                         throw;
                     }
                 }

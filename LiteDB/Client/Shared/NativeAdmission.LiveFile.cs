@@ -23,8 +23,25 @@ namespace LiteDB.Client.Shared
         /// <summary>The key of the admitted file now: a rebuild, and legacy Shared (<see cref="FollowFile"/>), change it.</summary>
         internal string FileKey => _entry?.Key;
 
-        internal IOException FileReplaced() => new IOException("The database file '" + _entry?.Path + "' was replaced, moved or deleted " +
-            "while a Shared connection had it open. Nothing more is written to the old file. Close every connection to this database, " +
+        /// <summary>
+        /// The admission's own descriptor has the file at the path open. Reads both identities now: a rename can
+        /// change the one of a FAT file. An unlocked entry (D-23) has no descriptor; there only a file must exist.
+        /// </summary>
+        internal bool HoldsFileAtPath()
+        {
+            var entry = _entry;
+            if (entry?.File == null) return entry == null || System.IO.File.Exists(entry.Path);
+            if (entry.Folder == null) return DatabaseFileIdentity.At(entry.Path) == entry.File.CurrentIdentity;
+            try
+            {
+                using var live = new DatabaseFileLock(entry.Path, true, false, admission: true);
+                return live.SameDatabase(entry.File);
+            }
+            catch (FileNotFoundException) { return false; }
+        }
+
+        internal IOException FileReplaced(string mode = "Shared") => new IOException("The database file '" + _entry?.Path + "' was replaced, moved or deleted " +
+            "while a " + mode + " connection had it open. Nothing more is written to the old file. Close every connection to this database, " +
             "then open it again; close them before you replace or delete the file.");
 
         /// <summary>

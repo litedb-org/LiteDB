@@ -14,24 +14,21 @@ namespace LiteDB.Engine
         /// <summary>
         /// Implement a full rebuild database. Engine will be closed and re-created in another instance.
         /// A backup copy will be created with -backup extention. All data will be readed and re created in another database
-        /// After run, will re-open database
+        /// After run, will re-open database. Also after a failure, when a complete database is at the live path.
         /// </summary>
         public long Rebuild(RebuildOptions options)
         {
             this.ValidatePublicDispatch();
             this.RefuseHandleMaintenance();
-            // Works only with a file of its own, as in 5.x. A caller's stream, :memory: and :temp: have none.
+            // Works only with a file of its own. An in-memory or temporary database ends with its engine: closing it loses it.
             if (!LiteDB.Client.Shared.NativeAdmission.IsFile(_settings)) return this.SkipRebuild(options);
 
             if (_host != null)
             {
+                // A stopped or closed engine says why, before its disposed services do.
+                _state.Validate();
                 _monitor.EnsureWriteAllowed();
-                return _host.Maintain(() =>
-                {
-                    var result = _host.Engine.Rebuild(options);
-                    this.CopyHostServices();
-                    return result;
-                }, _lifetime);
+                return _host.Maintain(() => this.RebuildHost(options), _lifetime);
             }
             if (_settings.ReadOnly) throw new IOException("Cannot rebuild a read-only database.");
             this.RequireAdmittedFile();
@@ -79,12 +76,97 @@ namespace LiteDB.Engine
             _settings.Collation = collation;
 
             // re-open engine
-            this.Open();
+            this.OpenExistingFile();
 
             _state.Disposed = false;
 
             return diff;
         }
+
+        /// <summary>
+        /// Rebuild the core of this facade's host, inside its maintenance. A rebuild that fails after it closed
+        /// the core opens the database it left at the live path again, so the facade keeps working.
+        /// </summary>
+        private long RebuildHost(RebuildOptions options)
+        {
+            var core = _host.Engine;
+            var state = core._state;
+            // Before the core closes: a rebuild would read, or create, a file this process never admitted.
+            _host.RequireAdmittedFile();
+            long result;
+            try
+            {
+                result = core.Rebuild(options);
+            }
+            catch (Exception error)
+            {
+                core.ReopenAfterFailedRebuild(state, error, _host.RequireAdmittedFile, this.CopyHostServices);
+                throw;
+            }
+            this.CopyHostServices();
+            return result;
+        }
+
+        /// <summary>
+        /// <paramref name="closed"/> is the state this engine had when the rebuild began. The recovery marker and
+        /// the admission decide whether the live path may be opened; <see cref="Rebuild(RebuildOptions)"/> has
+        /// already matched the settings to the file that is there. An engine that stays closed leaves the facade
+        /// the services it has: they carry the failure that later calls report.
+        /// </summary>
+        private void ReopenAfterFailedRebuild(EngineState closed, Exception error, Action requireAdmittedFile, Action publish)
+        {
+            // Refused before the close: the engine is still open. Stopped by a failure of its own: it stays stopped.
+            if (!closed.ClosedByDispose) return;
+
+            const string REOPEN = "Dispose every connection of this process to the database, then open it again. ";
+            LiteException failure;
+            if (!ReferenceEquals(_state, closed))
+            {
+                // The rebuild itself succeeded, and opening its result is what failed.
+                failure = new LiteException(CodeOf(error), error,
+                    "The database was rebuilt, but could not be opened again. " + REOPEN + "{0}", error.Message);
+            }
+            else
+            {
+                try
+                {
+                    // A log sync that failed in the close is not repaired by reading the log back from the cache.
+                    if (closed.WriteFailure is WriteFailure write && write.File == "log")
+                        throw new IOException("The log could not be written before the rebuild. " + write, write.Cause);
+                    // The marker explains a missing or half-installed file better than the admission does.
+                    RebuildRecovery.EnsureAvailable(_settings);
+                    requireAdmittedFile();
+                    this.OpenExistingFile();
+                    publish();
+                    return;
+                }
+                catch (Exception reopenError)
+                {
+                    this.Close(reopenError);
+                    failure = new LiteException(CodeOf(reopenError), new AggregateException(error, reopenError),
+                        "Rebuild failed, and the database could not be opened again. " + REOPEN +
+                        "Rebuild: {0} Reopen: {1}", error.Message, reopenError.Message);
+                    // Wrapped: .NET Framework refuses an exception type here that is not serializable.
+                    error.Data[RebuildService.ReopenErrorDataKey] = new AggregateException(reopenError);
+                }
+            }
+            closed.RefuseCalls(failure);
+            _state.RefuseCalls(failure);
+        }
+
+        /// <summary>
+        /// Open the file a rebuild left at the live path. It is never created: a missing or empty file there is a
+        /// failure. A virus scanner or sync client that looks at the new file is waited out, as for the marker.
+        /// </summary>
+        private void OpenExistingFile()
+        {
+            _settings.ExistingFileOnly = true;
+            try { FileHelper.Exec(5, () => this.Open()); }
+            finally { _settings.ExistingFileOnly = false; }
+        }
+
+        // Callers match on codes such as REBUILD_INCOMPLETE.
+        private static int CodeOf(Exception error) => error is LiteException lite ? lite.ErrorCode : LiteException.ENGINE_DISPOSED;
 
         /// <summary>
         /// Implement a full rebuild database. A backup copy will be created with -backup extention. All data will be readed and re created in another database
@@ -98,17 +180,19 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// A database without a file is never rebuilt and answers 0, as in 5.x. A request for a change that only a
-        /// rebuild makes is refused: the caller of a password change would take readable data for encrypted.
+        /// A database without a file is never rebuilt and answers 0, as 5.x did for a caller's stream. A request for a
+        /// change that only a rebuild makes is refused: the caller of a password change would take readable data for
+        /// encrypted. Naming a document storage always asks for a change: the documents may be stored in either way.
         /// </summary>
         private long SkipRebuild(RebuildOptions options)
         {
+            _state.Validate();
             if (options == null) return 0;
 
             var change =
                 options.ResolvePassword(_settings.Password) != _settings.Password ? "password" :
                 options.Collation != null && options.Collation.ToString() != this.Pragma(Pragmas.COLLATION).AsString ? "collation" :
-                options.CompactStorage.HasValue && options.CompactStorage != _settings.CompactStorage ? "document storage" :
+                options.CompactStorage.HasValue ? "document storage" :
                 null;
             if (change == null) return 0;
 

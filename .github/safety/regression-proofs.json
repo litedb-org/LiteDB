@@ -553,6 +553,17 @@
       ]
     },
     {
+      "repro": "Issue_1958_FailedRebuildReopen",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/RebuildFailureReopen_Tests.cs#A_failed_build_leaves_the_same_database_usable",
+        "LiteDB.Tests/Engine/Rebuild_InstallFaultMatrix_Tests.cs#Every_reachable_fault_combination_honours_the_rollback_contract"
+      ]
+    },
+    {
       "repro": "Issue_3202_SystemCollectionStopsEngine",
       "knownBad": {
         "kind": "package",

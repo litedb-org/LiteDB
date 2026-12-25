@@ -38,7 +38,7 @@ namespace LiteDB.Engine
 
             var exec = new QueryExecutor(
                 this, 
-                _state,
+                System.Threading.Volatile.Read(ref _state), // before the services: see CopyHostServices
                 _monitor, 
                 _sortDisk, 
                 _disk,

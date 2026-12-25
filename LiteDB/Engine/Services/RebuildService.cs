@@ -22,6 +22,9 @@ namespace LiteDB.Engine
         internal const string LiveStateDataKey = "LiteDB.Rebuild.LiveState";
         internal const string RollbackErrorsDataKey = "LiteDB.Rebuild.RollbackErrors";
 
+        /// <summary>Exception.Data key on a failed rebuild: why the engine could not open the live database again.</summary>
+        internal const string ReopenErrorDataKey = "LiteDB.Rebuild.ReopenError";
+
         /// <summary>The original data file and WAL are back at their live paths.</summary>
         internal const string LiveStateOriginal = "original-restored";
 

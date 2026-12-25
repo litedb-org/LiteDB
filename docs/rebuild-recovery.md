@@ -49,9 +49,15 @@ and sync clients briefly open a newly written file on Windows.
 On Unix every rename, the marker and its removal are followed by a sync of the directory, in every
 connection mode ([#3011](https://github.com/litedb-org/LiteDB/issues/3011)). So a power loss at any moment leaves
 the complete old database, a guarded one, or the complete new one, and when `Rebuild` returns the new files stay.
-A failed sync fails the rebuild like a failed rename. Storage that cannot sync a directory still rebuilds, without
-this guarantee. Windows has no such sync: there NTFS decides when a rename is on the disk, so a power loss right
-after `Rebuild` can still bring back the old files.
+A failed sync fails the rebuild like a failed rename. When the syncs go on failing, the rollback still puts the
+original pair back and reports `original-restored`, but it keeps the marker: without a sync nothing proves that a
+power loss cannot undo the renames. The database then stays guarded until you
+[recover it](#recovering-a-guarded-database).
+
+On storage that cannot sync a directory at all, Direct and two-file Shared still rebuild, without this guarantee.
+One-file Shared, the default Shared mode, refuses the rebuild there and changes nothing: use a Direct connection for
+it. Windows has no such sync: there NTFS decides when a rename is on the disk, so a power loss right after `Rebuild`
+can still bring back the old files.
 
 ## Files that stay readable
 
@@ -61,19 +67,47 @@ A rebuild that sets, changes or removes a password does not touch other copies o
   files. After a first password they hold the whole database **unencrypted**; after a change they still open with the
   old password. LiteDB never deletes them. Verify the rebuilt database, then delete them yourself.
 - **Files of a killed rebuild or upgrade.** While one runs, `data-temp.db` and `data-temp-log.db` hold the new
-  database. If it removes a password, they are readable. When the process dies, they stay, and LiteDB neither removes
-  nor reports them: it cannot know whether a file with this name is its own, or whether somebody has used the copy
-  since. The next attempt takes another name (`data-temp-1.db` and so on), so a service that is killed during every
-  upgrade leaves one more copy each time. Delete them when no process has the database open and there is no recovery
-  marker (`data-rebuild.db`).
+  database. If it removes a password, they are readable. When the process dies before the recovery marker exists, they
+  stay, and LiteDB neither removes nor reports them: it cannot know whether a file with this name is its own, or
+  whether somebody has used the copy since. The next attempt takes another name (`data-temp-1.db` and so on), so a
+  service that is killed during every upgrade leaves one more copy each time. Delete them when no process has the
+  database open and there is no recovery marker (`data-rebuild.db`). A marker names its replacement; a one-file
+  Shared open that recovers the database deletes that one.
+
+`data-tmp.db` is different: it is the name of the sort file. LiteDB overwrites a file with that name when a large
+sort needs it, and deletes it when the database closes, whatever it holds. Do not give a database of your own that
+name.
 
 Deleting a file does not erase its blocks from the disk.
 
 ## Databases without a file
 
 A database in a caller's stream, `:memory:` or `:temp:` is not rebuilt: `Rebuild()` returns 0 and changes nothing.
-Options that ask for another password, collation or document storage throw `NotSupportedException`. To make such a
-change, create a new database with the settings you want and copy the documents.
+Options that ask for another password or collation throw `NotSupportedException`, and so does every
+`CompactStorage` value: it asks to write all documents again. To make such a change, create a new database with the
+settings you want and copy the documents.
+
+## The connection after a failed rebuild
+
+A rebuild closes the engine before it reads the files. When it fails, the caller gets the rebuild's
+own exception, and the same `LiteDatabase` or `LiteEngine` goes on:
+
+- The original is live (also when building the replacement failed, for example on a full disk): it is
+  opened again with the password and collation it had.
+- The replacement is live: it is opened with the requested password and collation.
+- Anything else: the engine stays closed. The recovery marker is still there, the file at the path is missing,
+  empty or not the one this process holds its locks on, the log could not be synced when the engine closed, or
+  the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an
+  `AggregateException`) has the reason, and every later call throws an error that names both failures. Dispose
+  the connections of this process; with a marker, follow the next section.
+
+If the engine closes with a failed checkpoint, for example because the disk is full, the log still has every
+commit. The rebuild goes on, and after its failure the database is opened with that log, as after any reopen.
+
+A rebuild that is refused before the engine closes changes nothing: an open transaction, conflicting options,
+a second connection, or a Direct connection whose file was moved, deleted or replaced. An engine that a storage
+failure stopped is not opened by a rebuild. A Dispose that runs beside a failing rebuild waits for it and stays
+final. A Shared connection opens the live file at its next call, as it does after every operation.
 
 ## Recovering a guarded database
 
