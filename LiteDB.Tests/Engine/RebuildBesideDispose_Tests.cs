@@ -33,27 +33,33 @@ namespace LiteDB.Tests.Engine
         /// </summary>
         [Theory]
         [InlineData("rebuild")]
+        [InlineData("rebuild, in its open")]
         [InlineData("checkpoint")]
         [InlineData("checkpoint of a stream")]
         public void A_dispose_in_a_callback_does_not_wait_for_a_dispose_that_waits_for_the_call(string during)
         {
             var log = new CallbackLog();
-            var engine = new LiteEngine(during == "checkpoint of a stream"
+            var settings = during == "checkpoint of a stream"
                 ? new EngineSettings { DataStream = new MemoryStream(), LogStream = log }
-                : new EngineSettings { Filename = Filename, LogStream = log });
+                : new EngineSettings { Filename = Filename, LogStream = log };
+            Action opened = null;
+            settings.OpenValidated = () => Interlocked.Exchange(ref opened, null)?.Invoke();
+            var engine = new LiteEngine(settings);
             engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
             var state = engine.State;
             Thread other = null;
-            log.Callback = () =>
+            Action callback = () =>
             {
                 other = Start(engine.Dispose);
                 SpinWait.SpinUntil(() => (other.ThreadState & ThreadState.WaitSleepJoin) != 0, Limit).Should().BeTrue();
                 Thread.Sleep(100);
                 engine.Dispose();
             };
-            var call = Start(() => Record.Exception(() => { if (during == "rebuild") engine.Rebuild(); else engine.Checkpoint(); }));
+            if (during == "rebuild, in its open") opened = callback;
+            else log.Callback = callback;
+            var call = Start(() => Record.Exception(() => { if (during.StartsWith("rebuild")) engine.Rebuild(); else engine.Checkpoint(); }));
             call.Join(Limit).Should().BeTrue();
-            log.Callback.Should().BeNull();
+            (opened ?? log.Callback).Should().BeNull();
             other.Join(Limit).Should().BeTrue();
             state.Disposed.Should().BeTrue();
             Action use = () => engine.Insert("rows", new[] { Row(2) }, BsonAutoId.Int32);
@@ -130,7 +136,11 @@ namespace LiteDB.Tests.Engine
                 insert.Should().BeNull();
                 // Later calls still say why the connection is closed.
                 var read = Record.Exception(() => { using var rows = engine.Query("rows", new Query()); });
-                if (markerStays) read.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.REBUILD_INCOMPLETE);
+                if (markerStays)
+                {
+                    read.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.REBUILD_INCOMPLETE);
+                    engine.State.ClosedUnderCall(read).Should().BeFalse("that error is not a cut-off call");
+                }
                 else read.Should().BeNull();
             }
             if (markerStays) File.Delete(Marker);
