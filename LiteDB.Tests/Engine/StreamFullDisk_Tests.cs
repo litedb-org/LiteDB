@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using FluentAssertions;
 using LiteDB.Engine;
 using LiteDB.Tests.Regressions;
@@ -148,8 +150,10 @@ namespace LiteDB.Tests.Engine
         }
 
         /// <summary>InitialSize sets the length only, so the pages inside a file can still need space.</summary>
-        [Fact]
-        public void A_commit_into_a_hole_of_the_file_needs_its_space_first()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_commit_into_a_hole_of_the_file_needs_its_space_first(bool late)
         {
             using var stream = new LimitedStream(Array.Empty<byte>());
             using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, InitialSize = 200 * PAGE_SIZE, CheckpointEachCommit = true })))
@@ -163,7 +167,7 @@ namespace LiteDB.Tests.Engine
             var refused = 0;
             for (var space = used; space < used + 12 * Step; space += Step)
             {
-                using var storage = new LimitedStream(stream) { Space = space };
+                using var storage = new LimitedStream(stream) { Space = space, Late = late };
                 Exception failure;
                 using (var db = Open(storage, null))
                     failure = Record.Exception(() => { db.GetCollection("rows").Insert(new[] { Row(1001), Row(1002) }); });
@@ -204,19 +208,112 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+        /// <summary>A checkpoint beside an open reader copies only a part, but needs the space for it as well.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_checkpoint_beside_a_reader_refused_by_a_full_disk_leaves_the_last_checkpoint(bool encrypted)
+        {
+            var password = encrypted ? Password : null;
+            var original = Create(password);
+            var refused = 0;
+            for (var space = original.Length; space < original.Length + 12 * Step; space += Step)
+            {
+                using var storage = new LimitedStream(original) { Space = space };
+                using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = storage, Password = password })))
+                {
+                    var rows = db.GetCollection("rows");
+                    rows.Insert(new[] { Row(1001), Row(1002) });
+                    using var reading = new ManualResetEventSlim();
+                    using var done = new ManualResetEventSlim();
+                    var reader = Task.Run(() =>
+                    {
+                        using var cursor = db.Execute("SELECT $ FROM rows");
+                        cursor.Read();
+                        reading.Set();
+                        done.Wait(TimeSpan.FromSeconds(30));
+                    });
+                    reading.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+                    rows.Insert(Row(1003));
+                    if (Record.Exception(() => db.Checkpoint()) is Exception failure)
+                    {
+                        failure.Should().BeAssignableTo<IOException>();
+                        storage.ToArray().Should().Equal(original);
+                        refused++;
+                    }
+                    done.Set();
+                    Record.Exception(() => reader.Wait(TimeSpan.FromSeconds(30)));
+                    // The space stays short, so the close cannot repair anything either.
+                }
+                var kept = Reopened(storage, storage, password);
+                new[] { 0, 2, 3 }.Should().Contain(saved => kept.SequenceEqual(Expected(saved)), "{0} bytes were available", space);
+            }
+            refused.Should().BeGreaterThan(2);
+        }
+
+        /// <summary>The caller can go on with its own temporary stream, while one of the engine is gone with it.</summary>
+        [Fact]
+        public void A_temporary_stream_of_the_caller_keeps_every_earlier_commit()
+        {
+            var original = Create(null);
+            for (var space = original.Length; space < original.Length + 10 * Step; space += Step)
+            {
+                using var stream = new LimitedTempStream();
+                stream.Write(original, 0, original.Length);
+                stream.Space = space;
+                var saved = 0;
+                using (var db = Open(stream, null))
+                {
+                    var failure = Record.Exception(() =>
+                    {
+                        for (var id = 1001; id < 1100; id += 2, saved += 2) db.GetCollection("rows").Insert(new[] { Row(id), Row(id + 1) });
+                    });
+                    failure.Should().BeAssignableTo<IOException>();
+                }
+                stream.Space = long.MaxValue;
+                using var again = Open(stream, null);
+                Dump(again).Should().Equal(Expected(saved), "{0} bytes were available", space);
+            }
+        }
+
         /// <summary>The stream was empty, and part of a first page is no database.</summary>
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public void A_creation_refused_by_a_full_disk_can_be_repeated(bool encrypted)
+        public void A_creation_refused_by_a_full_disk_leaves_an_empty_stream(bool encrypted)
         {
             var password = encrypted ? Password : null;
-            for (var space = 0; space < 5 * Step; space += Step)
+            var needed = encrypted ? 4 : 2; // half pages: the header, and the salt before it
+            for (var blocks = 0; blocks < needed; blocks++)
             {
-                using var storage = new LimitedStream(Array.Empty<byte>()) { Space = space };
-                Record.Exception(() => Open(storage, password).Dispose());
-                Reopened(storage, storage, password).Should().BeEmpty();
+                using var storage = new LimitedStream(Array.Empty<byte>()) { Space = blocks * Step };
+                Record.Exception(() => Open(storage, password)).Should().BeAssignableTo<IOException>();
+                storage.Length.Should().Be(0);
+                Reopened(storage, storage, "another password").Should().BeEmpty();
             }
+        }
+
+        [Fact]
+        public void A_creation_with_refused_settings_leaves_an_empty_stream()
+        {
+            using var stream = new MemoryStream();
+            Record.Exception(() => new LiteEngine(new EngineSettings { DataStream = stream, Password = Password, InitialSize = 10 * PAGE_SIZE }))
+                .Should().BeOfType<LiteException>();
+            stream.Length.Should().Be(0);
+        }
+
+        /// <summary>Every write to /dev/full fails like on a full disk. A held byte would fail again in Dispose.</summary>
+        [Theory]
+        [InlineData(false, 1)]
+        [InlineData(true, 1)]
+        [InlineData(false, 65536)]
+        [InlineData(true, 65536)]
+        public void A_creation_refused_by_a_full_disk_leaves_nothing_in_a_file_stream(bool encrypted, int buffer)
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return;
+            var stream = new FileStream("/dev/full", FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, buffer);
+            Record.Exception(() => Open(stream, encrypted ? Password : null)).Should().BeAssignableTo<IOException>();
+            Record.Exception(() => stream.Dispose()).Should().BeNull();
         }
 
         /// <summary>A new length alone, or its last byte, leaves a hole that takes no space yet.</summary>
@@ -334,6 +431,18 @@ namespace LiteDB.Tests.Engine
         }
 
         private static Stream Buffered(LimitedStream storage, int size) => size == 0 ? storage : (Stream)new BufferedStream(storage, size);
+
+        private sealed class LimitedTempStream : TempStream
+        {
+            internal long Space = long.MaxValue;
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                var fits = (int)Math.Max(0, Math.Min(count, Space - this.Position));
+                base.Write(buffer, offset, fits);
+                if (fits < count) throw new IOException("No space left on device");
+            }
+        }
 
         /// <summary>
         /// A file on a disk with room for a number of bytes, in blocks as a file system takes them: a new length

@@ -54,10 +54,11 @@ namespace LiteDB.Engine
         /// Without a log that outlives the engine nothing can repeat an interrupted copy: a disk that fills up
         /// after some pages were overwritten would leave a mix of old and new pages. Get the space for all
         /// pages first, so that a full disk fails the checkpoint while the data is still untouched.
+        /// Data in memory or a temporary file of the engine itself is gone with it as well.
         /// </summary>
         internal void ReserveCheckpointSpace(IReadOnlyList<PagePosition> pages)
         {
-            if (!LogIsVolatile || pages.Count == 0) return;
+            if (!LogIsVolatile || !_callerData || pages.Count == 0) return;
             var positions = new long[pages.Count];
             for (var i = 0; i < positions.Length; i++) positions[i] = BasePage.GetPagePosition(pages[i].PageID);
             var stream = _dataPool.Writer.Value;

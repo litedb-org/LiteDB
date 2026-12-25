@@ -92,7 +92,6 @@ namespace LiteDB.Engine
         {
             using (UninterruptedLock.Enter(_stream))
             {
-                if (_stream is TempStream) return; // gone with the engine
                 this.BeforeWrite();
                 var current = _stream.Length;
                 var length = current;
@@ -130,6 +129,19 @@ namespace LiteDB.Engine
                 }
                 _held?.Flushed();
             }
+        }
+
+        /// <summary>
+        /// Find a full disk before the first bytes of a new database go through the buffer of a file stream, which
+        /// would keep the refused ones. Other streams write first and are cut back (see <see cref="DiskService"/>).
+        /// </summary>
+        internal static void ReserveCreation(Stream empty, int pages)
+        {
+#if NET6_0_OR_GREATER
+            if (empty.GetType() != typeof(FileStream)) return;
+            using (var file = new ConcurrentStream(empty, true, true, null)) file.Reserve(new[] { (pages - 1L) * PAGE_SIZE });
+            empty.SetLength(0);
+#endif
         }
 
         private bool IsEmptyPage(long position, byte[] page)

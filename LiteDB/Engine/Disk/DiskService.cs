@@ -17,6 +17,7 @@ namespace LiteDB.Engine
         private readonly EngineState _state;
         private readonly bool _readOnly;
         private readonly bool _readOnlyStorage;
+        private readonly bool _callerData;
         private readonly ICoordinationSignals _signals;
         private readonly bool _sharedMode;
         private readonly Action<int> _durableCommitPublication;
@@ -67,6 +68,7 @@ namespace LiteDB.Engine
             _checkpointSyncs = settings.EffectiveCheckpointSyncs();
             _sharedDurability = settings.SharedDurability;
             LogIsVolatile = settings.LogIsVolatile;
+            _callerData = settings.DataStream != null;
             _logMayBuffer = settings.LogStream != null && !(settings.LogStream is MemoryStream);
             _signals = settings.CoordinationSignals;
             _sharedMode = settings.SharedMode;
@@ -102,15 +104,17 @@ namespace LiteDB.Engine
                     LOG($"creating new database: '{Path.GetFileName(_dataFactory.Name)}'", "DISK");
 
                     using var structural = new StructuralScope(_signals);
+                    var empty = settings.DataStream?.Length == 0 ? settings.DataStream : null;
                     try
                     {
+                        if (empty != null) ConcurrentStream.ReserveCreation(empty, settings.Password == null ? 1 : 2);
                         this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
                             settings.CompactStorage == CompactStorageMode.Auto);
                     }
-                    catch when (LogIsVolatile)
+                    catch when (empty != null)
                     {
-                        // A caller's stream was empty: part of a first page would never open again.
-                        try { _dataPool.Writer.Value.SetLength(0); } catch (Exception) { }
+                        // Part of a first page would never open again, and a salt page only with this password.
+                        try { empty.SetLength(0); } catch (Exception) { }
                         throw;
                     }
                     dataLength = _dataFactory.GetLength();

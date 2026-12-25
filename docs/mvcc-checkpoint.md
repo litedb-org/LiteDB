@@ -93,8 +93,8 @@ with the engine and the data must never depend on it. There the steps differ:
   Such a call can read nothing any more, and a page it was just reading is dropped.
 - After a process kill the stream holds the last checkpoint that no open result held back.
 - Nothing can repeat an interrupted copy. The checkpoint first writes zeros over its pages that are still empty or
-  behind the end of the data, and syncs them, so a full disk fails before the first page with data is overwritten. The
-  stream then holds the last complete checkpoint; commits after it are lost with the engine.
+  behind the end of the data, and syncs them, so a full disk fails before the first page with data is overwritten. A
+  `MemoryStream` only gets its new length, which fails for a fixed array. The stream then holds the last complete checkpoint; commits after it are lost with the engine.
 
 ### Recovery and compatibility
 

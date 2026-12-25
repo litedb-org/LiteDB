@@ -744,13 +744,17 @@ the stream that stopped halfway could not be repeated: after a refused insert, o
 refused upgrade of a 5.x file, the database could not be opened again (5.0.21 did this
 too, silently in `Dispose`). The copy now gets its space first. When that fails,
 the stream keeps its last complete checkpoint, and the commit that ran the copy throws.
-Commits that returned while another thread was reading or writing, and with
+Commits that returned while a reader or another transaction was open, and with
 `EngineSettings.DataStream` or a `MemoryStream` all commits since the last checkpoint,
 may not be in it yet: they are lost, and `Dispose` does not report it. A crash or a
 device error during the copy is still not repairable. Supply a log stream to keep both.
 A full disk can still stop the copy where changed blocks need new space: on btrfs, ZFS
 and APFS clones, with file system compression, and in pages of a file that was copied
-with holes. A commit that makes the stream longer now syncs it once more.
+with holes. A commit that makes the stream longer, or uses empty
+pages of `InitialSize`, now syncs it once more. A refused creation leaves an empty
+stream again. A stream that itself buffers (`BufferedStream`, a `FileStream` with more
+than 8 KB on .NET Framework) can keep refused bytes: discard it after a refused
+creation, and delete the file.
 
 A caller's data or log stream that cannot be written (`LiteDatabase(Stream)` or
 `EngineSettings` streams, e.g. a `FileStream` opened with `FileAccess.Read`) opens as
