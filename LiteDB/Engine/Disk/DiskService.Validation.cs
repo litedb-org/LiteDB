@@ -141,7 +141,7 @@ namespace LiteDB.Engine
                 {
                     log.Position = i * WalChecksum.FrameSize;
                     log.ReadRequired(frame, 0, frame.Length);
-                    converted = WalChecksum.IsFrame(frame, i * PAGE_SIZE);
+                    converted = WalChecksum.IsTrailer(new BufferSlice(frame, PAGE_SIZE, WalChecksum.MetadataSize), i * PAGE_SIZE);
                 }
                 if (converted)
                     throw new LiteException(LiteException.INVALID_DATABASE, "Cannot open this database: its log file holds " +

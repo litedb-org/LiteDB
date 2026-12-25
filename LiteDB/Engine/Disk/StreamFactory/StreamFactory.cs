@@ -98,11 +98,11 @@ namespace LiteDB.Engine
                     }
                 }
 
-                // A plain log of one page is not an empty encrypted one: opening it tells.
-                if (_isLog && length == PAGE_SIZE && _stream.CanRead && _stream.CanSeek)
+                // A plain log of one page or frame is not an encrypted one without frames: opening it tells.
+                if (_isLog && length < 2 * PAGE_SIZE && _stream.CanRead && _stream.CanSeek)
                 {
                     var position = _stream.Position;
-                    try { return HeaderJournal.HoldsPlainPage(_stream) ? length : 0; }
+                    try { return HeaderJournal.HoldsPlainPage(_stream) ? length : length - PAGE_SIZE; }
                     finally { _stream.Position = position; }
                 }
 

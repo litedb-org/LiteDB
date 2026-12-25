@@ -241,7 +241,9 @@ namespace LiteDB.Tests.Regressions
                 }
                 finally { FileStreamFactory.AroundOpen = null; }
             }
-            Opens(pair.NewWal).Should().Be(Opens(new byte[0]));
+            var expected = Opens(new byte[0]);
+            expected.Should().BeGreaterThan(0, "the hook sees the opens of this file");
+            Opens(pair.NewWal).Should().Be(expected);
         }
 #endif
     }

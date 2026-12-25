@@ -146,12 +146,14 @@ threat model), so it compares content:
   copy is made, and the next open refuses again. If the page is damaged in the data
   file, the message names that page instead, because the log can hold the good version.
 - The log commits nothing: it is cut like any unconfirmed tail.
-- It is a 5.x log with commits, or an encrypted log beside a data file opened
-  without a password: refused, since nothing in it can be compared.
+- It is a 5.x log with commits, a log with the records of another file's conversion, or
+  an encrypted log beside a data file opened without a password: refused, since nothing
+  in it can be compared. A log that is not encrypted, beside an encrypted data file, is
+  refused with `NOT_ENCRYPTED`.
 
 A log that starts with frames of the own generation is recovered by the rules below;
 stale frames after them were checkpointed before. If the data file is missing, empty, or
-encrypted and cut off within its first page, and the log has commits, the open is
+encrypted and cut off within its first page, and the log has commits, a writable open is
 refused too, instead of creating a new database over that log. An interrupted creation
 still opens: it leaves no log with commits. The candidate file of a rebuild is exempt: it
 is only a copy.
@@ -161,19 +163,23 @@ one exception. After a checkpoint, a power loss can undo the truncation of the l
 still keep some sectors of the next, unacknowledged commit, which then tear an obsolete
 log. Such a log contains the footer of its checkpoint (also a half damaged one, or one in
 the middle of a longer file) or frames of the data file's generation. Each torn or
-overwritten frame can hide the newest version of one page, so as many pages may differ as
-frames are torn or overwritten, and a page may also match an intact version whose
-confirmation was torn. `$database` reports the cut log. More differences are refused.
+overwritten frame can hide the newest version of one page. So as many of the pages that can
+still be read may differ as frames are torn or overwritten, and a page may also match a
+newer intact version whose confirmation was torn. `$database` reports the cut log. More
+differences are refused. If the power loss destroyed both halves of the footer and left no
+trailer of the next commit, nothing shows that the log is obsolete: a torn frame in it then
+stops the open, although nothing is missing.
 What this can still delete beside a wrong data file:
 
-- a log with such a footer or frames whose commits changed no more pages than it has torn
-  or overwritten frames;
-- a log in which damage hit the only confirmations of the commits that are missing, while
+- a log with such a footer or frames in which no more of the readable changed pages differ
+  than it has torn or overwritten frames;
+- any log in which damage hit the only confirmations of the commits that are missing, while
   the pages of all other commits match;
 - a log without one intact confirmation, which is garbage to this check.
 
 The check reads one frame when the log is the file's own. Otherwise it reads the whole
-log and the pages it names, through the streams that the open already has.
+log and the pages it names, through the streams that the open already has. A refused open
+also leaves the rights of the log as they are.
 
 ### Verification
 

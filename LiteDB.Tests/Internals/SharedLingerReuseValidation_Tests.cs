@@ -169,7 +169,7 @@ namespace LiteDB.Internals
             // Nothing tells this log from one with commits that the data file never had: it is kept (D-44).
             var data = TempFile.ReadAllBytesShared(Filename);
             FluentActions.Invoking(() => Observe(next, table)).Should().Throw<LiteException>()
-                .Which.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
+                .Which.Should().Match<LiteException>(x => x.ErrorCode == LiteException.INVALID_DATABASE && x.Message.StartsWith("Cannot open this database"));
             TempFile.ReadAllBytesShared(Log).Should().Equal(stale);
             TempFile.ReadAllBytesShared(Filename).Should().Equal(data);
             File.Delete(Log);

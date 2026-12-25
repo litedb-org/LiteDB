@@ -127,6 +127,7 @@ namespace LiteDB.Tests.Regressions
             // With its footer, and without: the two places that compare.
             var bare = obsolete.Wal.Take(obsolete.Wal.Length - HeaderJournal.Size).ToArray();
             var expected = Opens(new byte[0]);
+            expected.Should().BeGreaterThan(0, "the hook sees the opens of this file");
             Opens(obsolete.Wal).Should().Be(expected);
             Opens(bare).Should().Be(expected);
         }

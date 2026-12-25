@@ -25,7 +25,7 @@ namespace LiteDB.Engine
         private readonly string _database;
         private readonly Action<string> _setHiddenAttribute;
         private readonly SharedFileHandles _handles;
-        // An encrypted log without frames keeps its first page, so its length is asked for often.
+        // An encrypted log without frames keeps its first page. One open asks for its length several times.
         private volatile bool _emptyLogSeen;
 #if DEBUG || TESTING
         internal Action BeforeReadLength;
@@ -211,8 +211,8 @@ namespace LiteDB.Engine
                 }
             }
 
-            // A plain log of one page is not an empty encrypted one: opening it tells.
-            if (_isLog && length == PAGE_SIZE && !_emptyLogSeen)
+            // A plain log of one page or frame is not an encrypted one without frames: opening it tells.
+            if (_isLog && length < 2 * PAGE_SIZE && !_emptyLogSeen)
             {
                 try
                 {
@@ -221,7 +221,9 @@ namespace LiteDB.Engine
                         if (HeaderJournal.HoldsPlainPage(stream)) return length;
                 }
                 // Another process removed the empty log.
-                catch (FileNotFoundException) { return 0; }
+                catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException) { return 0; }
+                // This account may not read the log. The first real use of it says so.
+                catch (UnauthorizedAccessException) { return length - PAGE_SIZE; }
                 _emptyLogSeen = true;
             }
 

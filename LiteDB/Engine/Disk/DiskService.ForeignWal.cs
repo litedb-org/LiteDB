@@ -17,12 +17,12 @@ namespace LiteDB.Engine
         /// What happens to such a log (D-44): the open fails and the user picks the files. Every refusal comes
         /// from here, before the open has written anything; the caller still holds a reader of the log.
         /// </summary>
-        private LiteException KeepLog(string reason, string advice = null)
+        private LiteException KeepLog(string reason, string advice = null, int code = LiteException.INVALID_DATABASE)
         {
             // Streams of the caller have no file name.
             var name = _logFactory.Name;
             var stream = name.StartsWith(":");
-            return new LiteException(LiteException.INVALID_DATABASE,
+            return new LiteException(code,
                 "Cannot open this database: {0} {1} would delete {2}. The log was not changed. {3}", reason,
                 _readOnly ? "Opening it for writing" : "Opening it", stream ? "the content of the log stream" : "the log file '" + name + "'",
                 advice ?? (stream ? "Keep both streams, and open the log with the data that belongs to it. If you do not need " +
@@ -55,7 +55,7 @@ namespace LiteDB.Engine
         private void RefuseForeignWal(BufferSlice header, Stream data)
         {
             if (_logGenerationChecked || !this.HasLogContent()) return;
-            var log = (ChecksummedWalStream)_logPool.Rent();
+            var log = this.RentLogToCheck();
             try { this.InspectWal(log.RawStream, data, header, null); }
             finally { _logPool.Return(log); }
         }
@@ -72,7 +72,7 @@ namespace LiteDB.Engine
                     "or another copy of this one.",
                     "Keep a copy of both. If the data file was replaced or restored without its log, put back the one that " +
                     "belongs to this log. A copy of the data file alone, in another place, opens without the log and can be " +
-                    "rebuilt, but that loses what was on the page.");
+                    "rebuilt, but that loses what was on every damaged or missing page. In a file that was cut off, this can be everything.");
             throw this.KeepLog("its log holds committed transactions that are not in this data file " +
                 $"(page {pageID} differs), and it does not continue this data file. The log is most likely from another " +
                 "database, or from another (older or newer) copy of this one.");
@@ -85,7 +85,7 @@ namespace LiteDB.Engine
         private void RefuseOrphanedWal()
         {
             if (!this.HasLogContent()) return;
-            var log = (ChecksummedWalStream)_logPool.Rent();
+            var log = this.RentLogToCheck();
             try
             {
                 if (!ForeignWal.HoldsCommits(log.RawStream)) return;
@@ -104,7 +104,16 @@ namespace LiteDB.Engine
         {
             Reachability.Sometimes("refusal:foreign-wal");
             return this.KeepLog("its log does not belong to this data file. It holds the transactions of a LiteDB 5.x " +
-                "database, or it is encrypted and this data file is not.");
+                "database or records of its conversion, or it is encrypted and this data file is not.");
+        }
+
+        private ChecksummedWalStream RentLogToCheck()
+        {
+            try { return (ChecksummedWalStream)_logPool.Rent(); }
+            catch (LiteException ex) when (ex.ErrorCode == LiteException.NOT_ENCRYPTED)
+            {
+                throw this.KeepLog("its log is not encrypted, but the database is opened with a password.", code: ex.ErrorCode);
+            }
         }
     }
 }

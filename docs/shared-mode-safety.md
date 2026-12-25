@@ -157,11 +157,11 @@ One-file Shared does not follow the new file, because the coordination file
 
 A `-log` file of the old database that stays behind is not applied to another
 database. If it holds commits that the file at the path does not have, or if there is no
-file at the path, every open is refused with `INVALID_DATABASE` and neither file changes
+file at the path, every writable open is refused with `INVALID_DATABASE` and neither file changes
 ([logs of another generation](page-and-wal-checksums.md#logs-of-another-generation)). Move
 the old `-log` away together with the old database, and keep it as long as you may need its
-commits. Only one case is not noticed: a backup of the same database, taken since its log
-was last emptied, matches the log, and the commits in the log are applied to it.
+commits. The main case that is not noticed: a backup of the same database, taken since its log
+was last emptied, matches the log, and the commits in the log are applied to it. The link lists the others.
 
 What the check does not cover: a file whose content is overwritten in place is still
 the same file, a replacement in the moment between the check and the write counts as

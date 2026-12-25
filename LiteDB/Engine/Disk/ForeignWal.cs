@@ -63,7 +63,7 @@ namespace LiteDB.Engine
             var damagedFrames = 0L;
             var otherFrames = 0L;
             // A footer, or frames of the own generation: the log was obsolete when it was damaged.
-            var tornCheckpoint = footer == null && end != null;
+            var tornCheckpoint = end != null;
             for (var i = 0L; i < frames; i++)
             {
                 Generation current = null;
@@ -105,8 +105,8 @@ namespace LiteDB.Engine
                 foreach (var page in committed ?? ReadDamaged(generation))
                 {
                     if (IsCopied(log, page.Value, data, page.Key, header, bytes)) continue;
-                    // The newest version is intact, but the confirmation of its transaction was hit.
-                    if (damaged && unconfirmed[page.Key].Any(x => IsCopied(log, x.Position, data, page.Key, header, bytes))) continue;
+                    // A newer version is intact, but the confirmation of its transaction was hit.
+                    if (damaged && unconfirmed[page.Key].Any(x => x.Position > page.Value && IsCopied(log, x.Position, data, page.Key, header, bytes))) continue;
                     if (damaged && --hidden >= 0) continue;
                     missing = page.Key;
                     return Content.MissingCommits;
@@ -161,8 +161,7 @@ namespace LiteDB.Engine
                 log.Position = position;
                 log.ReadRequired(bytes, 0, bytes.Length);
                 var page = new BufferSlice(bytes, 0, PAGE_SIZE);
-                if (page.ReadInt64(0) == 0 && page.ReadInt64(8) == 0) continue;
-                // One damaged page does not hide the commits after it.
+                // One damaged or blank page does not hide the commits after it.
                 if (page[BasePage.P_PAGE_FORMAT] != PageChecksum.Legacy || !DiskService.IsWalPagePrefix(page) ||
                     page.ReadUInt32(BasePage.P_TRANSACTION_ID) == 0) continue;
                 if (page.ReadBool(BasePage.P_IS_CONFIRMED)) return true;

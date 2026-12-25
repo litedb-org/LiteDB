@@ -60,7 +60,7 @@ namespace LiteDB.Engine
         private void RecoverHeaderJournal(ref byte[] header, Stream primary)
         {
             if (!_logFactory.Exists() || _logFactory.GetLength() < PAGE_SIZE) return;
-            var reader = (ChecksummedWalStream)_logPool.Rent();
+            var reader = this.RentLogToCheck();
             try
             {
                 var journal = HeaderJournal.Read(reader.RawStream);

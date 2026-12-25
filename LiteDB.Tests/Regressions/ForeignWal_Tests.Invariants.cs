@@ -125,7 +125,15 @@ namespace LiteDB.Tests.Regressions
                 files.Install(foreign ? Crash(null, 2, checkpoint: true).Data : final, foreign ? Crash(null, 1).Wal : image.Wal);
                 File.SetUnixFileMode(files.Filename, mode);
                 File.SetUnixFileMode(files.LogName, mode);
-                if (foreign) files.RefusesTwice(connection);
+                if (foreign)
+                {
+                    files.RefusesTwice(connection);
+                    // "The log was not changed" also holds for the rights of a log that more accounts may read.
+                    File.SetUnixFileMode(files.LogName, mode | UnixFileMode.OtherRead);
+                    files.RefusesTwice(connection);
+                    File.GetUnixFileMode(files.LogName).Should().Be(mode | UnixFileMode.OtherRead);
+                    File.SetUnixFileMode(files.LogName, mode);
+                }
                 else files.Values(connection).Should().Equal(Final);
                 File.GetUnixFileMode(files.Filename).Should().Be(mode);
                 if (File.Exists(files.LogName)) File.GetUnixFileMode(files.LogName).Should().Be(mode);

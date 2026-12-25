@@ -181,8 +181,21 @@ namespace LiteDB.Engine
         internal static long? FindFooter(Stream stream)
         {
             for (var position = stream.Length / PAGE_SIZE * PAGE_SIZE - Size; position >= 0; position -= PAGE_SIZE)
-                if (IsFooter(stream, position)) return position;
+                if (IsFooter(stream, position) && !HoldsFrame(stream, position)) return position;
             return null;
+        }
+
+        // The content of a page can look like a footer. A real one is behind the frames of its generation.
+        private static bool HoldsFrame(Stream stream, long position)
+        {
+            var bytes = new byte[WalChecksum.FrameSize];
+            for (var i = position / WalChecksum.FrameSize; i * WalChecksum.FrameSize < position + Size && (i + 1) * WalChecksum.FrameSize <= stream.Length; i++)
+            {
+                stream.Position = i * WalChecksum.FrameSize;
+                stream.ReadRequired(bytes, 0, bytes.Length);
+                if (WalChecksum.IsFrame(bytes, i * PAGE_SIZE)) return true;
+            }
+            return false;
         }
 
         private static bool IsFooter(Stream stream, long position)
