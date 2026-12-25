@@ -42,7 +42,7 @@ namespace LiteDB.Engine
                 if (stored.Any(x => MayHoldStaleKey(x.Value)))
                 {
                     BsonDocument document;
-                    using (var reader = new BufferReader(data.Read(primary.DataBlock)))
+                    using (var reader = new BufferReader(data.Read(primary.DataBlock)) { AllowDeeperNesting = true })
                         document = reader.ReadDocument().GetValue();
                     var keys = memberPaths.Select(index => new KeyValuePair<CollectionIndex, BsonValue[]>(
                         index, index.BsonExpr.GetIndexKeys(document, collation).ToArray())).ToArray();
@@ -104,7 +104,7 @@ namespace LiteDB.Engine
             foreach (var dataBlock in blocks)
             {
                 BsonDocument document;
-                using (var reader = new BufferReader(data.Read(dataBlock)))
+                using (var reader = new BufferReader(data.Read(dataBlock)) { AllowDeeperNesting = true })
                     document = reader.ReadDocument().GetValue();
                 var last = indexer.AddNode(col.PK, document["_id"], dataBlock, null);
                 foreach (var name in memberPaths)

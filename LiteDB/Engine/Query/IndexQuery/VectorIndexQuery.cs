@@ -14,12 +14,15 @@ namespace LiteDB.Engine
         private readonly double _maxDistance;
         private readonly int? _limit;
         private readonly Collation _collation;
+        private readonly BsonExpression _otherForm;
         private DatafileLookup _lookup;
         private PageAddress _scoreAddress = PageAddress.Empty;
         private double _score;
         private bool _hasScore;
 
-        public string Expression => _index.Expression;
+        public string Expression => _otherForm?.ExactSource ?? _index.Expression;
+
+        private BsonExpression Field => _otherForm ?? _index.BsonExpr;
 
         public VectorIndexQuery(
             string name,
@@ -29,7 +32,8 @@ namespace LiteDB.Engine
             float[] target,
             double maxDistance,
             int? limit,
-            Collation collation)
+            Collation collation,
+            BsonExpression otherForm = null)
             : base(name, Query.Ascending)
         {
             _snapshot = snapshot;
@@ -39,6 +43,8 @@ namespace LiteDB.Engine
             _maxDistance = maxDistance;
             _limit = limit;
             _collation = collation;
+            // The index gives only its metric to this field. Its entries are vectors of another expression.
+            _otherForm = otherForm;
         }
 
         public override uint GetCost(CollectionIndex index)
@@ -74,13 +80,13 @@ namespace LiteDB.Engine
         internal void ConfigureLookup(DataService data, bool utcDate, HashSet<string> fields)
         {
             var required = new HashSet<string>(fields, StringComparer.OrdinalIgnoreCase);
-            if (required.Count > 0) required.UnionWith(_index.BsonExpr.Fields);
+            if (required.Count > 0) required.UnionWith(this.Field.Fields);
             _lookup = new DatafileLookup(data, utcDate, required);
         }
 
         internal OrderByItem CreateOrderByItem(int order)
         {
-            var expression = BsonExpression.Create($"VECTOR_SIM({_index.Expression}, @0)", new BsonVector(_target));
+            var expression = BsonExpression.Create($"VECTOR_SIM({Expression}, @0)", new BsonVector(_target));
             var direction = _metadata.Metric == VectorDistanceMetric.DotProduct ? -1 : 1;
             return new OrderByItem(expression, order * direction, document => this.GetScore(document.RawId));
         }
@@ -122,7 +128,7 @@ namespace LiteDB.Engine
         public BsonDocument Load(PageAddress rawId)
         {
             var document = _lookup.Load(rawId);
-            var value = _index.BsonExpr.ExecuteScalar(document, _collation);
+            var value = this.Field.ExecuteScalar(document, _collation);
             _scoreAddress = rawId;
             _hasScore = false;
             if (VectorIndexService.TryExtractVector(value, _metadata.Dimensions, out var vector))
@@ -154,6 +160,7 @@ namespace LiteDB.Engine
 
         public override string ToString()
         {
+            if (_otherForm != null) return "VECTOR EXACT SCAN (INDEX ON OTHER FORM)";
             return _index.VectorRepairDeferred ? "VECTOR EXACT SCAN (REPAIR DEFERRED)" : "VECTOR INDEX SEARCH";
         }
     }

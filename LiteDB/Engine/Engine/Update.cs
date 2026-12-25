@@ -95,7 +95,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Implement internal update document
         /// </summary>
-        private bool UpdateDocument(Snapshot snapshot, CollectionPage col, BsonDocument doc, IndexService indexer, DataService data, VectorIndexService vectorService, bool rejectInvalidLocalTime = false)
+        private bool UpdateDocument(Snapshot snapshot, CollectionPage col, BsonDocument doc, IndexService indexer, DataService data, VectorIndexService vectorService, bool validate = false)
         {
             // normalize id before find
             var id = doc["_id"];
@@ -113,7 +113,11 @@ namespace LiteDB.Engine
             if (pkNode == null) return false;
 
             // Upsert already checked the document; Update only checks what it is about to write
-            if (rejectInvalidLocalTime) this.RejectInvalidLocalTime(doc);
+            if (validate)
+            {
+                DocumentWriteCheck.Validate(doc);
+                this.RejectInvalidLocalTime(doc);
+            }
 
             // open queries of this transaction may still have to read this row
             snapshot.BeforeUpdate(pkNode.DataBlock, doc);

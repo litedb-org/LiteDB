@@ -92,8 +92,15 @@ namespace LiteDB.Client.Coordinated
                     var message = Read(stream);
                     if (!message.ContainsKey("next")) return Result(message).AsInt32;
                     if (previous != null && !message["id"].IsNull) previous["_id"] = message["id"];
-                    bool more;
-                    try { more = e.MoveNext(); }
+                    byte[] frame = null;
+                    try
+                    {
+                        if (e.MoveNext())
+                        {
+                            previous = e.Current;
+                            frame = Frame(new BsonDocument { ["doc"] = previous });
+                        }
+                    }
                     catch (Exception ex)
                     {
                         // Let the engine roll the operation back, then report the caller's error.
@@ -101,13 +108,12 @@ namespace LiteDB.Client.Coordinated
                         Read(stream);
                         throw;
                     }
-                    if (!more)
+                    if (frame == null)
                     {
                         Write(stream, new BsonDocument { ["end"] = true });
                         return Result(Read(stream)).AsInt32;
                     }
-                    previous = e.Current;
-                    Write(stream, new BsonDocument { ["doc"] = previous });
+                    Write(stream, frame);
                 }
             }
             catch (Exception ex) when (IsPipeFailure(ex))

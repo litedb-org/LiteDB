@@ -37,12 +37,20 @@ namespace LiteDB
         private static BsonValue SnapshotQueryValue(BsonValue value)
         {
             if (value == null) return BsonValue.Null;
-            if (value.IsArray) return new BsonArray(value.AsArray.Select(SnapshotQueryValue));
-            if (value.IsDocument)
+            if (value.IsArray || value.IsDocument)
             {
-                var copy = new BsonDocument();
-                foreach (var item in value.AsDocument) copy[item.Key] = SnapshotQueryValue(item.Value);
-                return copy;
+                var lowStack = NestingGuard.Enter();
+                try
+                {
+                    if (value.IsArray) return new BsonArray(value.AsArray.Select(SnapshotQueryValue));
+                    var copy = new BsonDocument();
+                    foreach (var item in value.AsDocument) copy[item.Key] = SnapshotQueryValue(item.Value);
+                    return copy;
+                }
+                finally
+                {
+                    if (lowStack) NestingGuard.Exit();
+                }
             }
             if (value.IsBinary) return new BsonValue((byte[])value.AsBinary.Clone());
             if (value.Type == BsonType.Vector) return new BsonVector((float[])value.AsVector.Clone());
