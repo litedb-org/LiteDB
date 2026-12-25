@@ -153,9 +153,9 @@ namespace LiteDB
             if (expr.IsScalar)
             {
 #if DEBUG || TESTING
-                var cached = UseCache ? _compiledCache.Get<BsonExpressionScalarDelegate>(expr.Source) : null;
+                var cached = UseCache ? _compiledCache.Get<BsonExpressionScalarDelegate>(expr.ExactSource) : null;
 #else
-                var cached = _compiledCache.Get<BsonExpressionScalarDelegate>(expr.Source);
+                var cached = _compiledCache.Get<BsonExpressionScalarDelegate>(expr.ExactSource);
 #endif
                 if (cached == null)
                 {
@@ -172,18 +172,18 @@ namespace LiteDB
             else
             {
 #if DEBUG || TESTING
-                var cached = UseCache ? _compiledCache.Get<BsonExpressionEnumerableDelegate>(expr.Source) : null;
+                var cached = UseCache ? _compiledCache.Get<BsonExpressionEnumerableDelegate>(expr.ExactSource) : null;
 #else
-                var cached = _compiledCache.Get<BsonExpressionEnumerableDelegate>(expr.Source);
+                var cached = _compiledCache.Get<BsonExpressionEnumerableDelegate>(expr.ExactSource);
 #endif
                 if (cached == null)
                 {
                     var lambda = System.Linq.Expressions.Expression.Lambda<BsonExpressionEnumerableDelegate>(expr.Expression, context.Source, context.Root, context.Current, context.Collation, context.Parameters);
                     cached = lambda.Compile();
 #if DEBUG || TESTING
-                    if (UseCache) _compiledCache.Add(expr.Source, cached);
+                    if (UseCache) _compiledCache.Add(expr.ExactSource, cached);
 #else
-                    _compiledCache.Add(expr.Source, cached);
+                    _compiledCache.Add(expr.ExactSource, cached);
 #endif
                 }
 

@@ -7,7 +7,7 @@ and differential-test setup: [shared query IR](../shared-query-ir.md).
 
 - LINQ and SQL share `BsonExpressionFactory`. LINQ bindings construct nodes
   directly, without tokenizing templates or parsing generated text. Preserve
-  canonical `Source`: persisted indexes and delegate caches depend on it.
+  canonical `Source` and `ExactSource`: persisted indexes and delegate caches depend on them.
 - Expression functions and operators return `BsonValue.Null` for "no value", never a CLR
   null: index maintenance and pipelines read the type of every result. The
   [CLR null sweep](../../LiteDB.Tests/Expressions/ExpressionClrNull_Tests.cs) calls
@@ -66,6 +66,27 @@ key into the parameter document.
 
 A reader may load only the root fields an expression names. `$` in `Fields` means the whole
 document, not a field of that name: pass `FieldsToRead`, never `Fields`, to a document read.
+
+The delegate cache is keyed by `ExactSource`. A delegate may only call functions of
+expressions whose `ExactSource` is a part of its own, never one with the same text:
+`AND`/`OR` look their text up again on first execution and would find the caller. An
+expression copied from a compiled one, with or without parentheses added, therefore takes
+over its function instead of being compiled again. The text of a rebuilt expression must
+parse back to the same meaning and evaluation order: keep the parentheses of an `OR`
+that moves below an `AND`.
+
+`Source` is the public text and does not identify an expression. An operator or function
+that converts a path into a sequence shows it as `path[*]`: `Tags ALL > 1` and
+`Tags[*] ALL > 1` share a `Source`, but where `Tags` is no array only the first one tests
+anything: the bytes of a binary value, or any other value itself. `ExactSource` keeps the
+form that was written and parses back to the same expression (except for a few LINQ shapes
+that the grammar cannot express, such as an index on a function result), so use it wherever text is a key, is stored or is parsed again (caches,
+index definitions, query composition, vector queries, the coordinator, the conversion of
+an expression to a string). A factory that builds `Source` from children must build
+`ExactSource` too. Text can also depend on the operator around it: `RangeText` holds
+`1 AND 2`, which is a range only inside `BETWEEN` and a logical `AND` on its own. LINQ
+builds operands without the parentheses that a parser would need; `OperatorPrecedence`
+tells the factory to write them into `ExactSource`.
 
 ## SQL aliases
 

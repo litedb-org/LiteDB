@@ -30,8 +30,14 @@ namespace LiteDB.Engine
 
         internal IReadOnlyCollection<BsonExpression> ConsumedExpressions { get; }
 
-        public IndexCost(CollectionIndex index, BsonExpression expr, BsonExpression value, Collation collation)
+        /// <summary>
+        /// The index can find documents that the expression refuses, so it stays a filter
+        /// </summary>
+        internal bool KeepsFilter { get; }
+
+        public IndexCost(CollectionIndex index, BsonExpression expr, BsonExpression value, Collation collation, bool keepsFilter = false)
         {
+            this.KeepsFilter = keepsFilter;
             this.IndexExpression = index.Expression;
             this.Expression = expr;
 

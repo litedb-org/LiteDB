@@ -32,7 +32,7 @@ namespace LiteDB
                 }
             }
 
-            var source = expression.Source;
+            var source = expression.ExactSource;
             var tokenizer = new Tokenizer(source);
             var builder = new StringBuilder();
             var offset = 0;
