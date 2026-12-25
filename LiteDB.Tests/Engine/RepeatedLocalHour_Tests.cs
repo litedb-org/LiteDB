@@ -303,19 +303,20 @@ namespace LiteDB.Tests.Engine
 
         /// <summary>
         /// Merging spilled containers compares keys that were written and read again. Local time went wrong there for
-        /// scalar dates with UtcDate, and for dates in documents without it.
+        /// scalar dates with UtcDate, and for dates in documents without it. Without UtcDate the documents themselves carry
+        /// local dates, which cannot name the hour that Moscow repeated in 2014.
         /// </summary>
         [Theory]
-        [InlineData("$.t", true, 70000)]
-        [InlineData("$.t", false, 70000)]
-        [InlineData("{t:$.t, pad:$.pad}", true, 4000)]
-        [InlineData("{t:$.t, pad:$.pad}", false, 4000)]
-        public void Order_by_merges_spilled_keys_by_instant(string key, bool utcDate, int count)
+        [InlineData("Europe/Moscow", "2014-10-25T20:00:00Z", "$.t", true, 70000)]
+        [InlineData("Europe/Vienna", "2020-10-24T23:00:00Z", "$.t", false, 70000)]
+        [InlineData("Europe/Moscow", "2014-10-25T20:00:00Z", "{t:$.t, pad:$.pad}", true, 4000)]
+        [InlineData("Europe/Vienna", "2020-10-24T23:00:00Z", "{t:$.t, pad:$.pad}", false, 4000)]
+        public void Order_by_merges_spilled_keys_by_instant(string zone, string start, string key, bool utcDate, int count)
         {
-            using var local = new LocalZone("Europe/Vienna");
+            using var local = new LocalZone(zone);
             using var db = new LiteDatabase(":memory:") { UtcDate = utcDate };
             var rows = db.GetCollection("rows");
-            var first = new DateTime(2020, 10, 24, 23, 0, 0, DateTimeKind.Utc);
+            var first = DateTime.Parse(start, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
             var pad = count < 10000 ? new string('x', 900) : "";
             rows.Insert(Enumerable.Range(0, count).Select(i => new BsonDocument { ["_id"] = i, ["t"] = first.AddMinutes(30 * (7 - i % 8)), ["pad"] = pad }));
 
