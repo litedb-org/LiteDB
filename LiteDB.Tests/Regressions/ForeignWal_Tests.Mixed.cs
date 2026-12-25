@@ -246,5 +246,35 @@ namespace LiteDB.Tests.Regressions
             Opens(pair.NewWal).Should().Be(expected);
         }
 #endif
+
+        [Theory]
+        [InlineData(4)]
+        [InlineData(2)]
+        public void Log_of_a_copy_that_went_another_way_is_kept(int syncs)
+        {
+            // Both logs have the salt of the common header. After 2 syncs, the new header still accepts it.
+            (byte[] Data, byte[] Wal) GoOn(byte[] start, bool checkpoint, params int[] values)
+            {
+                using var data = new RecordingStream(start);
+                using var log = new RecordingStream();
+                using var engine = new LiteEngine(Settings(data, log, null, syncs));
+                using var db = new LiteDatabase(engine, disposeOnClose: false);
+                db.CheckpointSize = 0;
+                foreach (var value in values) Write(db, value);
+                if (checkpoint) db.Checkpoint();
+                return (data.ToArray(), log.ToArray());
+            }
+            var common = Crash(null, 1, checkpoint: true).Data;
+            var data = GoOn(common, true, 2, 3, 4).Data;
+            var wal = GoOn(common, false, 77).Wal;
+            using var files = new Pair(null);
+            foreach (var connection in new[] { "direct", "read-only", "shared", "shared-one-file" })
+            {
+                files.Install(data, wal);
+                files.RefusesTwice(connection);
+            }
+            files.Install(common, wal);
+            files.Values("direct").Should().Equal(Enumerable.Repeat(77, Documents));
+        }
     }
 }

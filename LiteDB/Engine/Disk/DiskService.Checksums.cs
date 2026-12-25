@@ -122,6 +122,7 @@ namespace LiteDB.Engine
             SyncPublishedHeader(stream);
             SetLength(0, FileOrigin.Log);
             SyncLogBarrier(log);
+            _logPool.DropReaders();
             _recoveredHeader = null;
             FileVersion = HeaderPage.CHECKSUM_FILE_VERSION;
             header = new HeaderPage(buffer);

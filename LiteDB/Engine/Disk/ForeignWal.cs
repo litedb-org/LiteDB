@@ -53,7 +53,12 @@ namespace LiteDB.Engine
             missing = 0;
             var bytes = new byte[WalChecksum.FrameSize];
             var accepted = AcceptedSalts(header);
-            bool IsOwn(byte[] salt) => accepted.Any(x => WalGeneration.Equal(x, salt));
+            // A 2-sync checkpoint copied the previous chain, which is replayed only while it is complete. Without that,
+            // its frames are what later commits left of it, or the commits of another copy of this file.
+            var previous = accepted.Count > 1 && RetirementRoot(header) == 0 && WalGeneration.Equal(accepted[0],
+                WalGeneration.Select(header, log, (footer?.Position ?? log.Length) / WalChecksum.FrameSize * PAGE_SIZE)) ? accepted[1] : null;
+            bool IsPrevious(byte[] salt) => previous != null && WalGeneration.Equal(previous, salt);
+            bool IsOwn(byte[] salt) => !IsPrevious(salt) && accepted.Any(x => WalGeneration.Equal(x, salt));
             // The normal open: one frame tells.
             if ((footer?.Position ?? log.Length) >= WalChecksum.FrameSize && ReadFrame(log, 0, bytes) && IsOwn(Salt(bytes)))
                 return Content.Ordinary;
@@ -104,11 +109,11 @@ namespace LiteDB.Engine
             var hidden = damagedFrames + otherFrames;
             var footerSalts = footer == null ? new List<byte[]>() : AcceptedSalts(new BufferSlice(footer.Header, 0, PAGE_SIZE));
             // The one sync of a 2-sync checkpoint was lost: its footer arrived, and parts of the log before it did not.
-            if (footer != null) tornCheckpoint = footerSalts.Any(IsOwn);
+            if (footer != null) tornCheckpoint = footerSalts.Any(x => IsOwn(x) || IsPrevious(x));
             foreach (var generation in generations)
             {
                 // The checkpoint of this generation began, so the data file can have moved on from it.
-                var checkpointed = footerSalts.Any(x => WalGeneration.Equal(x, generation.Salt));
+                var checkpointed = IsPrevious(generation.Salt) || footerSalts.Any(x => WalGeneration.Equal(x, generation.Salt));
                 var committed = generations.Count == 1 && otherFrames == 0 ? ReadCommitted(log, generation.Salt, checkpointed ? footer : null, frames * PAGE_SIZE) : null;
                 var damaged = committed == null && hidden > 0 && (checkpointed || tornCheckpoint);
                 var unconfirmed = damaged ? ReadUnconfirmed(generation) : null;
@@ -219,8 +224,7 @@ namespace LiteDB.Engine
             var header = new BufferSlice(bytes, 0, PAGE_SIZE);
             var next = new BufferSlice(bytes, PAGE_SIZE, PAGE_SIZE);
             return header.ReadString(HeaderPage.P_HEADER_INFO, HeaderPage.HEADER_INFO.Length) == HeaderPage.HEADER_INFO &&
-                !header.ReadBool(BasePage.P_IS_CONFIRMED) &&
-                next.ReadUInt32(BasePage.P_PAGE_ID) == 1 && next[BasePage.P_PAGE_TYPE] != (byte)PageType.Empty;
+                !header.ReadBool(BasePage.P_IS_CONFIRMED) && next.ReadUInt32(BasePage.P_PAGE_ID) == 1;
         }
 
         private static bool HoldsTrailer(Stream log)

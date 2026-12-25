@@ -51,7 +51,7 @@ namespace LiteDB.Engine
             }
             // The conversion of this data file is complete. It began with an empty log, so commits beside
             // its records are those of another file.
-            if (published ? !journal.IsConversionOf(page, log.Length) : journal.IsOfAnotherFile(primary, log)) throw this.UnreadableForeignLog();
+            if (published ? !journal.IsConversionOf(page, log.Length) : journal.IsOfAnotherFile(primary, log)) throw this.UnreadableForeignLog(log);
             return false;
         }
 
@@ -79,7 +79,7 @@ namespace LiteDB.Engine
                     "Keep both files, and put the log that belongs to this data file back beside it. This data file cannot be " +
                     "opened without that log.", LiteException.InvalidDatabase());
             }
-            if (content == ForeignWal.Content.UnreadableCommits) throw this.UnreadableForeignLog();
+            if (content == ForeignWal.Content.UnreadableCommits) throw this.UnreadableForeignLog(log);
             if (content != ForeignWal.Content.MissingCommits) return content;
             Reachability.Sometimes("refusal:foreign-wal");
             if (pageID != 0 && ForeignWal.IsDamaged(data, pageID))
@@ -106,9 +106,9 @@ namespace LiteDB.Engine
             {
                 if (!ForeignWal.HoldsCommits(log.RawStream)) return;
                 Reachability.Sometimes("refusal:orphaned-wal");
+                if (ForeignWal.IsDatabase(log.RawStream)) throw this.LogIsDatabase();
                 throw this.KeepLog("its data file is missing, empty or cut off, but its log " + (ForeignWal.IsEncrypted(log.RawStream) ?
-                    "is encrypted and can hold committed transactions." : ForeignWal.IsDatabase(log.RawStream) ?
-                    "is a database of its own." : "holds committed transactions."));
+                    "is encrypted and can hold committed transactions." : "holds committed transactions."));
             }
             finally { _logPool.Return(log); }
         }
@@ -117,11 +117,15 @@ namespace LiteDB.Engine
         private bool HasLogContent() => _logFactory.Exists() &&
             _logFactory.GetLength() + ((ChecksummedWalFactory)_logFactory).TrailingBytes >= PAGE_SIZE;
 
-        private LiteException UnreadableForeignLog()
+        private LiteException LogIsDatabase() => this.KeepLog("its log is a database of its own.",
+            "Rename one of the two databases: LiteDB keeps the log of this one under that name.");
+
+        private LiteException UnreadableForeignLog(Stream log)
         {
             Reachability.Sometimes("refusal:foreign-wal");
+            if (ForeignWal.IsDatabase(log)) return this.LogIsDatabase();
             return this.KeepLog("its log does not belong to this data file. It holds the transactions of a LiteDB 5.x " +
-                "database or records of its conversion, it is encrypted and this data file is not, or it is a database of its own.");
+                "database or records of its conversion, or it is encrypted and this data file is not.");
         }
 
         private ChecksummedWalStream RentLogToCheck()

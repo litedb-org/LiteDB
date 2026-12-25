@@ -144,7 +144,9 @@ reordered unsynced writes, with successful syncs honored. Two things differ:
   header (its write was lost while other pages landed) or already the final
   header, damage looks like an unfinished barrier or a newer generation: the WAL
   is recovered to its verified prefix and `$database.recoveryInvalidWalTail`
-  reports the discarded tail. This is the `corrupt-input` model combined with
+  reports the discarded tail. Beside the final header, the open is refused instead
+  when more pages of the WAL are missing in the data file than frames are damaged
+  ([logs of another generation](page-and-wal-checksums.md#logs-of-another-generation)). This is the `corrupt-input` model combined with
   lost writes, not power loss alone.
 - **Older pre-release v6 builds.** Headers with `Q != 0` are unknown to engines
   built before this change. Steady-state mode-2 files open normally there (the

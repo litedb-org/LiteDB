@@ -151,7 +151,7 @@ threat model), so it compares content:
 - It is a 5.x log with commits beside a converted data file, or an encrypted log beside a
   data file opened without a password: refused, since nothing in it can be compared.
 - It is not a log but a database with that name, such as `app-log.db` beside `app.db`: refused.
-  The two names cannot be used together; rename one of the databases.
+  The two names cannot be used together: rename one of the databases.
 - A log that is not encrypted, or whose first page is damaged, is refused with
   `NOT_ENCRYPTED` when the database is opened with a password; a log with another password
   with `INVALID_PASSWORD`. Both messages name the log.

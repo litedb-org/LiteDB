@@ -169,6 +169,17 @@ namespace LiteDB.Tests.Regressions
         }
 
         [Fact]
+        public void Rest_of_a_replayed_chain_is_obsolete_with_as_many_differences_as_torn_frames()
+        {
+            // The header names sequence 9 of the chain before it, and the next commits tore a frame of that chain.
+            var previous = WalGeneration.Predecessor(OwnSalt);
+            var log = new Frames().Add(previous, 1, 1, 1).Add(previous, 2, 2, 1).Add(previous, 3, 3, 1).Tear(1);
+            log.Beside(null, 9, out _, 1, 1, 1).Should().Be(Obsoleted);
+            log.Beside(null, 9, out _, 1, 0, 0).Should().Be(Obsoleted, "the torn frame can have held a newer version of page 3");
+            log.Beside(null, 9, out _, 0, 0, 0).Should().Be(Missing);
+        }
+
+        [Fact]
         public void Overwritten_frame_before_a_footer_of_the_own_generation_hides_one_page()
         {
             var log = new Frames().Add(SaltA, 1, 1, 1).Add(SaltA, 2, 2, 1).Add(SaltA, 3, 3, 1).Add(OwnSalt, 9, 4, 1);

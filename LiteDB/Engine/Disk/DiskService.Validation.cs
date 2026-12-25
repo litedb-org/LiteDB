@@ -92,6 +92,7 @@ namespace LiteDB.Engine
             try
             {
                 var log = reader.RawStream;
+                if (!legacyLength.HasValue && ForeignWal.IsDatabase(log)) throw this.UnreadableForeignLog(log);
                 var prefix = new byte[BasePage.P_PAGE_FORMAT + 1];
                 // Ordinary replay checks later complete pages in RestoreIndex. Header
                 // repair runs earlier, so it must preflight the whole replayable range.

@@ -3,6 +3,7 @@ using System.Linq;
 using FluentAssertions;
 using LiteDB.Engine;
 using Xunit;
+using static LiteDB.Constants;
 
 namespace LiteDB.Tests.Regressions
 {
@@ -28,10 +29,36 @@ namespace LiteDB.Tests.Regressions
             using var files = new Pair(null);
             files.Install(Crash(null, 2).Data, database);
             files.RefusesTwice(connection);
-            files.Open(connection).Message.Should().Contain("it is a database of its own");
+            files.Open(connection).Message.Should().Contain(version == "encrypted" ?
+                "or it is encrypted and this data file is not" : "Rename one of the two databases");
             files.Install(null, database);
             if (connection != "read-only") files.RefusesTwice(connection);
             File.ReadAllBytes(files.LogName).Should().Equal(database);
+        }
+
+        [Fact]
+        public void Database_without_its_first_collection_is_kept_beside_v6_and_5x_files()
+        {
+            byte[] database;
+            using (var other = new Pair(null))
+            {
+                using (var db = other.Database("direct"))
+                {
+                    db.GetCollection("first").Insert(new BsonDocument());
+                    Write(db, 1);
+                    db.DropCollection("first");
+                }
+                database = Pair.Read(other.Filename);
+            }
+            database[PAGE_SIZE + BasePage.P_PAGE_TYPE].Should().Be((byte)PageType.Empty, "page 1 is free");
+            using var files = new Pair(null);
+            foreach (var data in new[] { Crash(null, 2).Data, ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "plain.db") })
+                foreach (var log in new[] { database, ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "closed-plain.db") })
+                {
+                    files.Install(data, log);
+                    files.RefusesTwice("direct");
+                    files.Open("direct").Message.Should().Contain("its log is a database of its own");
+                }
         }
 
         [Theory]
