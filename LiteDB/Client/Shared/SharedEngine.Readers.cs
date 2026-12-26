@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using LiteDB.Client.Shared;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -262,6 +263,23 @@ namespace LiteDB
             finally
             {
                 _owner.Exit();
+            }
+        }
+
+        /// <summary>
+        /// Close the engine and the snapshots Dispose found; returns whether there was an engine.
+        /// Failures go to <paramref name="tc"/>, so only the lock itself can be interrupted, before any change.
+        /// </summary>
+        private bool CloseOnDispose(TryCatch tc)
+        {
+            lock (_useLock)
+            {
+                var engine = _engine;
+                _engine = null;
+                if (engine != null) tc.Catch(() => this.CloseRetainedCore(engine, final: true));
+                tc.Catch(() => this.CloseMutexSnapshotsLocked());
+                _databaseUsers = 0;
+                return engine != null;
             }
         }
 

@@ -196,9 +196,10 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>Wait until the holder closed the engine and released the mutex.</summary>
-        public void WaitReleased()
+        public void WaitReleased(DeferredInterrupt interrupt = null)
         {
-            _released.Wait();
+            if (interrupt == null) _released.Wait();
+            else interrupt.Wait(_released.Wait);
             if (_error != null) ExceptionDispatchInfo.Capture(_error).Throw();
         }
 

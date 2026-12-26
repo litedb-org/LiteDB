@@ -442,11 +442,13 @@ namespace LiteDB
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
             var tc = new TryCatch();
+            // A step must not start before the wait it depends on is over.
+            using var interrupt = new DeferredInterrupt();
             tc.Catch(() => this.RetireCoordinatedReads());
             // Any thread can end a pin; its holder closes the engine and releases. Read
             // under the lock that orders a starting pin's publication with this Dispose.
-            SharedMutexPin pin;
-            lock (_useLock) pin = _pin;
+            SharedMutexPin pin = null;
+            interrupt.Wait(() => { lock (_useLock) pin = _pin; });
             tc.Catch(() => this.MarkDisposeOverlaps(pin));
             if (pin != null)
             {
@@ -459,25 +461,14 @@ namespace LiteDB
                     tc.RethrowIfAny();
                     return;
                 }
-                tc.Catch(() => pin.WaitReleased());
+                tc.Catch(() => pin.WaitReleased(interrupt));
             }
 
             // Calls admitted before Dispose started finish first; later ones are refused.
-            tc.Catch(() => this.WaitForAdmittedCalls());
+            tc.Catch(() => interrupt.Wait(this.WaitForAdmittedCalls));
             var closed = false;
             // The ownership an open engine implies ends only after ReleaseAll below.
-            using (this.OwnershipFrame(() => _owner.IsHeld))
-            lock (_useLock)
-            {
-                if (_engine != null)
-                {
-                    tc.Catch(() => this.CloseRetainedCore(_engine, final: true));
-                    _engine = null;
-                    closed = true;
-                }
-                tc.Catch(() => this.CloseMutexSnapshotsLocked());
-                _databaseUsers = 0;
-            }
+            using (this.OwnershipFrame(() => _owner.IsHeld)) interrupt.Wait(() => closed = this.CloseOnDispose(tc));
             // Open readers and transactions of any thread end with the connection.
             tc.Catch(() => _owner.ReleaseAll());
             // Operations left a WAL below the close threshold: checkpoint it now, so
@@ -488,7 +479,7 @@ namespace LiteDB
             tc.Catch(() => _readers.Dispose());
             // A disposed connection holds no mutex, even for the moment its holder
             // needs to release it; another connection's final close may try it next.
-            tc.Catch(() => _owner.WaitForRelease());
+            tc.Catch(() => interrupt.Wait(_owner.WaitForRelease));
             tc.Catch(() => this.DisposeCoordination());
 
             tc.RethrowIfAny();
