@@ -438,8 +438,7 @@ namespace LiteDB.Engine
             {
                 foreach (var snapshot in this.Snapshots)
                 {
-                    TransactionPageCleanup.Release(snapshot, _disk.Cache,
-                        _ownerThread == Thread.CurrentThread, ref errors);
+                    TransactionPageCleanup.Release(snapshot, _disk.Cache, ref errors);
                 }
             }
 
