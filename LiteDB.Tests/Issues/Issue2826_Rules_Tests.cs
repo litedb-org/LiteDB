@@ -38,6 +38,56 @@ namespace LiteDB.Tests.Issues
             }
         }
 
+        /// <summary>
+        /// v3 writes 8 reserved bytes as zero into the header of each page, and never counts more than the page has room for. A file
+        /// that only starts with a possible page id and type is none of its journals.
+        /// </summary>
+        [Theory]
+        [InlineData("reserved bytes", false)]
+        [InlineData("free bytes", false)]
+        [InlineData("items", false)]
+        [InlineData("header type", false)]
+        [InlineData("nothing", true)]
+        [InlineData("first page", true)]
+        public void File_with_the_name_of_a_journal_is_one_only_with_the_page_headers_of_v3(string wrong, bool refused)
+        {
+            var builder = new V7Builder();
+            builder.Add("rows", Docs("rows", 1, 3));
+            builder.Build();
+            var journal = builder[2].Concat(builder[3]).ToArray();
+            for (var page = 0; page < journal.Length; page += V7Image.PageSize)
+            {
+                if (wrong == "reserved bytes") journal[page + 24] = 1;
+                if (wrong == "free bytes") BitConverter.GetBytes((ushort)4072).CopyTo(journal, page + 15);
+                if (wrong == "items") BitConverter.GetBytes((ushort)4072).CopyTo(journal, page + 13);
+                if (wrong == "header type") journal[page + 4] = 1;
+            }
+            // a damaged copy does not hide the next one
+            if (wrong == "first page") for (var i = 0; i < V7Image.PageSize; i++) journal[i] = 0xAA;
+
+            var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "litedb-2826-" + Guid.NewGuid().ToString("n")));
+            try
+            {
+                var path = Path.Combine(dir.FullName, "old.db");
+                var other = Path.Combine(dir.FullName, "old-journal.db");
+                File.WriteAllBytes(path, builder.ToArray());
+                File.WriteAllBytes(other, journal);
+                int Upgrade()
+                {
+                    using var db = new LiteDatabase(new ConnectionString { Filename = path, Upgrade = true });
+                    return db.GetCollection("rows").Count();
+                }
+
+                if (refused) ((Func<int>)Upgrade).Should().Throw<LiteException>().Which.Message.Should().Contain("journal file");
+                else Upgrade().Should().Be(3);
+                File.ReadAllBytes(other).Should().Equal(journal);
+            }
+            finally
+            {
+                dir.Delete(true);
+            }
+        }
+
         [Theory]
         [InlineData("header")]
         [InlineData("index list")]

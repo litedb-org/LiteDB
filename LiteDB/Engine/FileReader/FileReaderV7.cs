@@ -230,14 +230,22 @@ namespace LiteDB.Engine
                 if (file.Length >= buffer.Length) stream.ReadRequired(buffer, PageV7.PAGE_SIZE, PageV7.PAGE_SIZE);
             }
 
-            var pageID = BitConverter.ToUInt32(buffer, 0);
-            var pageType = buffer[4];
-
             // the first two pages of a v7 database are its header and the empty page 1
-            if (pageID == 0) return IsVersion(buffer) && (file.Length < buffer.Length || buffer.Skip(PageV7.PAGE_SIZE).Any(x => x != 0));
+            if (BitConverter.ToUInt32(buffer, 0) == 0) return IsVersion(buffer) && (file.Length < buffer.Length || buffer.Skip(PageV7.PAGE_SIZE).Any(x => x != 0));
 
-            return pageID != 1 && pageType <= PageV7.TYPE_EXTEND;
+            // a damaged copy does not hide the next one
+            return IsJournalPage(buffer, 0) || IsJournalPage(buffer, PageV7.PAGE_SIZE);
         }
+
+        /// <summary>
+        /// All versions of v3 write the last 8 bytes of a page header as zero, and never count more items or free bytes than fit
+        /// </summary>
+        private static bool IsJournalPage(byte[] buffer, int start) =>
+            BitConverter.ToUInt32(buffer, start) > 1 &&
+            (buffer[start + 4] == 0 || buffer[start + 4] >= PageV7.TYPE_COLLECTION && buffer[start + 4] <= PageV7.TYPE_EXTEND) &&
+            BitConverter.ToUInt16(buffer, start + 13) <= PageV7.EXTEND_DATA_SIZE &&
+            BitConverter.ToUInt16(buffer, start + 15) <= PageV7.EXTEND_DATA_SIZE &&
+            BitConverter.ToUInt64(buffer, start + 17) == 0;
 
         private void LoadCollections()
         {
