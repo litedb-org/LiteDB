@@ -6,4 +6,5 @@ for users as in [release-notes.md](../release-notes.md). Pull requests then do n
 change the same lines and do not have to be merged again after each other.
 
 Change `release-notes.md` itself only to correct a section that is already there.
-When a release is prepared, move the sections into it and delete their files.
+When a release is prepared, move the sections into it, adjust their relative links
+(`../x.md` becomes `x.md`), and delete their files.
