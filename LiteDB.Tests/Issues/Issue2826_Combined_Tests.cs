@@ -189,7 +189,9 @@ namespace LiteDB.Tests.Issues
             var builder = new V7Builder();
             var entries = names.Select(x => builder.Add(x, Documents(x, 10))).ToList();
             builder.Build();
-            Array.Copy(builder[builder.CollectionPage(source)], 0, builder[builder.CollectionPage(target)], 0, 512);
+            Array.Copy(builder[builder.CollectionPage(source)], 0, builder[builder.CollectionPage(target)], 0, 256);
+            // the rest of the page is different, so it is not a copy of the other one
+            builder[builder.CollectionPage(target)][379] ^= 1;
 
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
