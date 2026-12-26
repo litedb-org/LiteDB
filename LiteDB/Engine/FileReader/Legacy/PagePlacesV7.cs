@@ -60,7 +60,7 @@ namespace LiteDB.Engine
             var isCopy = isInPlace && other.SequenceEqual(buffer);
 
             // the content at this place belongs to the page that it names
-            if (isCopy || (isInPlace == false && this.IsPlace(named, pageID, buffer) && this.IsPage(buffer, pageID)))
+            if (isCopy || (isInPlace == false && this.IsPlace(named, pageID, buffer) && this.IsWhole(buffer, pageID)))
             {
                 var found = this.FindMissing(pageID, named);
 
@@ -95,7 +95,7 @@ namespace LiteDB.Engine
             var content = _reader.ReadPlace((uint)place);
 
             // only a part of the page can be at the wrong place
-            if (this.IsPage(content, (uint)place) == false) return null;
+            if (this.IsWhole(content, (uint)place) == false) return null;
 
             if (place != named)
             {
@@ -107,6 +107,19 @@ namespace LiteDB.Engine
             }
 
             return content;
+        }
+
+        /// <summary>
+        /// All of the page is at this place. If it is damaged, the page that it was exchanged with can still prove that.
+        /// </summary>
+        private bool IsWhole(byte[] buffer, uint place)
+        {
+            if (this.IsPage(buffer, place)) return true;
+
+            var named = BitConverter.ToUInt32(buffer, 0);
+            var other = named < 2 ? null : _reader.ReadPlace(named);
+
+            return other != null && BitConverter.ToUInt32(other, 0) == place && other[4] == buffer[4] && this.IsPage(other, named);
         }
 
         /// <summary>

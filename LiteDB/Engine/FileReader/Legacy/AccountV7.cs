@@ -212,6 +212,40 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// Get an error if the extend pages of the block belong to another document that was read. Otherwise returns null.
+        /// </summary>
+        public ContentV7 FindTaken(CollectionStateV7 state, DataBlockV7 block)
+        {
+            if (block.IsExtended == false) return null;
+
+            var isShared = this.SharedChains.Contains(block.ExtendPageID);
+
+            if (isShared == false && state.Chains.Contains(block.ExtendPageID) == false) return null;
+
+            var owner = isShared ? "several other documents" : $"the document at {this.Chains[block.ExtendPageID]}";
+
+            return new ContentV7 { Error = PageV7.Damaged($"its extend page {block.ExtendPageID} belongs to {owner}"), IsTaken = true };
+        }
+
+        /// <summary>
+        /// A document with extend pages was read. No other one can have the same pages.
+        /// </summary>
+        public void AddChain(string collection, DataBlockV7 block, BsonValue id)
+        {
+            if (this.Chains.TryGetValue(block.ExtendPageID, out var other) == false)
+            {
+                this.Chains[block.ExtendPageID] = block.Position;
+                return;
+            }
+
+            _report.Add(collection, block.Position.PageID, PageType.Data, other.Equals(block.Position) ?
+                $"The document at {other} (_id {ReportV7.Shorten(id)}) was read twice, because entries of several collections lead to it" :
+                $"The documents at {other} and {block.Position} (_id {ReportV7.Shorten(id)}) have the same extend page {block.ExtendPageID}, so one of them has the content of the other");
+
+            this.SharedChains.Add(block.ExtendPageID);
+        }
+
         public void ReportDamagedPage(string collection, PageV7 page)
         {
             if (page.Damage == null || _damagedPages.Add(page.PageID) == false) return;

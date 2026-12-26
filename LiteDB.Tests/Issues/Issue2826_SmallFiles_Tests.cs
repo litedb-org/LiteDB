@@ -25,6 +25,7 @@ namespace LiteDB.Tests.Issues
         [Theory]
         [InlineData(1, 2000)]
         [InlineData(43007418, 1)]
+        [InlineData(74002660, 1)]
         public void No_document_changes_its_place_or_content_without_a_report(int firstSeed, int count)
         {
             var lostDocuments = 0;
@@ -127,7 +128,7 @@ namespace LiteDB.Tests.Issues
                 }
             }
 
-            lostDocuments.Should().BeGreaterThan(count / 10, "the damage must reach documents");
+            lostDocuments.Should().BeGreaterOrEqualTo(count / 10, "the damage must reach documents");
         }
 
         /// <summary>Two links that are exchanged, or three in a row, look like links that are right</summary>

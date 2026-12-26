@@ -103,6 +103,8 @@ namespace LiteDB.Engine
                 first += this.RemoveOlder(ids, first);
             }
 
+            this.RemoveNew(ids, first);
+
             this.IsInterrupted = true;
 
             var damaged = this.Load(ids, first);
@@ -176,6 +178,19 @@ namespace LiteDB.Engine
             ids.RemoveRange(0, start);
 
             return start;
+        }
+
+        /// <summary>
+        /// v4 makes no copy of a page that the write adds, so a copy behind the old last page has a wrong number. If there are
+        /// several, that last page is wrong.
+        /// </summary>
+        private void RemoveNew(List<long> ids, long first)
+        {
+            if (ids.Count == 0 || ids[ids.Count - 1] != 0) return;
+
+            var last = BitConverter.ToUInt32(_read(first + ids.Count - 1), LAST_PAGE_POSITION);
+
+            if (ids.Count(x => x > last) == 1) ids[ids.FindIndex(x => x > last)] = NOT_VALID;
         }
 
         /// <summary>

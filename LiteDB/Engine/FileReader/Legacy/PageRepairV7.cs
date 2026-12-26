@@ -38,6 +38,9 @@ namespace LiteDB.Engine
         /// </summary>
         public int Items { get; private set; } = -1;
 
+        // number of items if the header is lost
+        private ushort _count;
+
         /// <summary>
         /// The whole page header is lost
         /// </summary>
@@ -61,6 +64,9 @@ namespace LiteDB.Engine
         public static PageRepairV7 Type(byte type, byte expected) =>
             new PageRepairV7(TYPE_POSITION, expected, 1, $"its type is {type}, but its content is that of type {expected}");
 
+        private static PageRepairV7 Start(uint pageID, byte type, int count = 1, int items = -1) =>
+            new PageRepairV7(0, pageID | ((long)type << 32), 5, "its start is lost") { _count = (ushort)(items < 0 ? count : 0), Items = items };
+
         /// <summary>
         /// Write the repaired value into a copy of the page
         /// </summary>
@@ -70,6 +76,8 @@ namespace LiteDB.Engine
             if (this.IsStart) Array.Clear(buffer, 0, PageV7.PAGE_HEADER_SIZE);
 
             for (var i = 0; i < _size; i++) buffer[_position + i] = (byte)(_value >> (8 * i));
+
+            if (this.IsStart) BitConverter.GetBytes(_count).CopyTo(buffer, COUNT_POSITION);
         }
 
         /// <summary>
@@ -108,16 +116,25 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Find a data page whose start is lost: neither the type nor the page id is right, but blocks reach the end of the content
+        /// Find a page whose start is lost: neither the type nor the page id is right, but its content is that of a collection or an
+        /// index, or blocks reach its end
         /// </summary>
-        public static PageRepairV7 FindStart(byte[] buffer, uint pageID, Func<uint, bool> isExtendStart)
+        public static PageRepairV7 FindStart(byte[] buffer, uint pageID, long pages, Func<uint, bool> isExtendStart)
         {
             var type = buffer[TYPE_POSITION];
 
-            if ((type > 0 && type <= PageV7.TYPE_EXTEND) || BitConverter.ToUInt32(buffer, 0) == pageID) return null;
-            if (FindLastBlocks(buffer, isExtendStart).Count == 0) return null;
+            if (BitConverter.ToUInt32(buffer, 0) == pageID) return null;
 
-            return new PageRepairV7(0, pageID | ((long)PageV7.TYPE_DATA << 32), 5, "its start is lost") { Items = 0 };
+            // the type can be any number, and the list of indexes follows strict rules
+            if (type != PageV7.TYPE_COLLECTION && new CollectionPageRepairV7(buffer).FindIndexes(out _) >= 0) return Start(pageID, PageV7.TYPE_COLLECTION);
+            if (type > 0 && type <= PageV7.TYPE_EXTEND) return null;
+
+            var count = new IndexPageRepairV7(buffer, GetEnd(buffer), pages, pageID).CountWithoutHeader();
+
+            if (count > 0) return Start(pageID, PageV7.TYPE_INDEX, count);
+            if (FindLastBlocks(buffer, isExtendStart).Count > 0) return Start(pageID, PageV7.TYPE_DATA, items: 0);
+
+            return null;
         }
 
         /// <summary>

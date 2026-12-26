@@ -199,11 +199,13 @@ namespace LiteDB.Engine
                 buffer = _places.Find(pageID, buffer, out isAmbiguous);
             }
 
+            if (buffer[4] == PageV7.TYPE_INDEX) IndexPageRepairV7.UseNamedLengths(buffer, this.MaxPages);
+
             var isNew = _checked.Add(pageID);
 
             if (isNew)
             {
-                var found = PageRepairV7.Find(buffer, this.MaxPages) ?? PageRepairV7.FindStart(buffer, pageID, this.IsExtendStart);
+                var found = PageRepairV7.Find(buffer, this.MaxPages) ?? PageRepairV7.FindStart(buffer, pageID, this.MaxPages, this.IsExtendStart);
 
                 if (found != null) _repairs[pageID] = found;
             }

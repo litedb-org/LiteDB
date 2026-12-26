@@ -61,12 +61,13 @@ namespace LiteDB.Engine
         /// <param name="buffer">Content of the page</param>
         /// <param name="end">Position behind the last byte that is not zero</param>
         /// <param name="pages">Number of pages in the file</param>
-        public IndexPageRepairV7(byte[] buffer, int end, long pages)
+        /// <param name="pageID">Number of the page if its header does not tell</param>
+        public IndexPageRepairV7(byte[] buffer, int end, long pages, uint? pageID = null)
         {
             _buffer = buffer;
             _end = end;
             _pages = pages;
-            _pageID = BitConverter.ToUInt32(buffer, 0);
+            _pageID = pageID ?? BitConverter.ToUInt32(buffer, 0);
         }
 
         public bool IsIntact(int count)
@@ -74,6 +75,53 @@ namespace LiteDB.Engine
             var entries = this.ReadEntries(out var isComplete);
 
             return isComplete && entries.Count == count && this.IsUnique(entries);
+        }
+
+        /// <summary>
+        /// Number of entries if the page header is lost, or 0 if nothing proves that this is an index page
+        /// </summary>
+        public int CountWithoutHeader()
+        {
+            var entries = this.ReadEntries(out var isComplete);
+
+            if (isComplete == false || this.IsUnique(entries) == false) return 0;
+
+            var reading = this.Rate(entries, null);
+
+            return reading.Confirmed > reading.Broken ? entries.Count : 0;
+        }
+
+        /// <summary>
+        /// If a program changed a document in place that is a key, v4 leaves the old key length in the entry. It reads such a key by
+        /// the length in the document, so this is no damage. Write the right lengths into the page.
+        /// </summary>
+        public static void UseNamedLengths(byte[] buffer, long pages)
+        {
+            var count = BitConverter.ToUInt16(buffer, 13);
+            var position = PageV7.PAGE_HEADER_SIZE;
+            byte[] copy = null;
+
+            for (var i = 0; i < count; i++)
+            {
+                if (position + FRAME_SIZE + 4 > buffer.Length) return;
+
+                var type = (BsonType)buffer[position + 18];
+                int length = BitConverter.ToUInt16(buffer, position + 16);
+                var named = BitConverter.ToInt32(buffer, position + FRAME_SIZE);
+
+                if ((type == BsonType.Document || type == BsonType.Array) && named != length)
+                {
+                    if (named < 5 || named > MAX_KEY_LENGTH) return;
+
+                    copy = copy ?? (byte[])buffer.Clone();
+                    BitConverter.GetBytes((ushort)named).CopyTo(copy, position + 16);
+                    length = named;
+                }
+
+                position = new Entry { Position = position, Levels = buffer[position + 2], KeyLength = length }.End;
+            }
+
+            if (copy != null && PageRepairV7.IsIntact(copy, pages)) copy.CopyTo(buffer, 0);
         }
 
         public PageRepairV7 Find(int count)

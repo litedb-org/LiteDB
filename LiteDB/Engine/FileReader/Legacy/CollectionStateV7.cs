@@ -20,6 +20,9 @@ namespace LiteDB.Engine
         public List<LossV7> Losses = new List<LossV7>();
         public long Count;
 
+        // content that was read and refused, and the reason. Many entries can lead to it.
+        public Dictionary<AddressV7, string> RefusedContents = new Dictionary<AddressV7, string>();
+
         // documents that are in the file and in the right place, but not in the result
         public long Refused;
         public RecoveryV7 Recovery;
@@ -42,6 +45,15 @@ namespace LiteDB.Engine
         {
             this.FirstUnproven = this.FirstUnproven ?? $"{block.Position} (_id {ReportV7.Shorten(content.Id)})";
             this.Unproven++;
+        }
+
+        /// <summary>
+        /// A field of the document is left out, because the name of another one differs only in case
+        /// </summary>
+        public void AddLostField(DataBlockV7 block, ContentV7 content)
+        {
+            this.FirstLostField = this.FirstLostField ?? $"the one at {block.Position} (_id {ReportV7.Shorten(content.Id)}) with `{ReportV7.Shorten(content.LostField)}`";
+            this.LostFields++;
         }
 
         /// <summary>

@@ -107,7 +107,10 @@ namespace LiteDB.Engine
             return content;
         }
 
-        private static AddressV7 GetContentKey(DataBlockV7 block) =>
+        /// <summary>
+        /// All blocks with this key have the same bytes
+        /// </summary>
+        public static AddressV7 GetContentKey(DataBlockV7 block) =>
             block.IsExtended ? new AddressV7(block.ExtendPageID, ushort.MaxValue) : block.Place;
 
         public ContentV7 GetKnown(DataBlockV7 block) => _known.TryGetValue(GetContentKey(block), out var content) ? content : null;

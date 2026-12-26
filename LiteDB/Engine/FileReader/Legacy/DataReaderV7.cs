@@ -353,6 +353,9 @@ namespace LiteDB.Engine
             // these pages are never extend pages
             if (page.PageID < 2) return false;
             if (page.IsMisnamed || page.Damage != null) return true;
+
+            // an empty page of v4, and not an extend page whose type is damaged
+            if (page.PageType == 0 && page.ItemCount == 0) return false;
             if (page.PageType != PageV7.TYPE_EXTEND) return page.PageType < PageV7.TYPE_COLLECTION || page.PageType > PageV7.TYPE_EXTEND;
 
             // the last page of a chain, or a page that both sides connect with another one

@@ -256,6 +256,7 @@ namespace LiteDB.Tests
                 case BsonType.MinValue: case BsonType.MaxValue: return new byte[0];
                 case BsonType.Int32: return BitConverter.GetBytes(key.AsInt32);
                 case BsonType.Double: return BitConverter.GetBytes(key.AsDouble);
+                case BsonType.Document: return BsonSerializer.Serialize(key.AsDocument);
                 case BsonType.String: return Encoding.UTF8.GetBytes(key.AsString);
                 default: throw new NotSupportedException(key.Type.ToString());
             }

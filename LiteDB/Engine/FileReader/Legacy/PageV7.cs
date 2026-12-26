@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace LiteDB.Engine
 {
@@ -90,6 +91,8 @@ namespace LiteDB.Engine
         public List<KeyValuePair<string, uint>> Collections { get; private set; }
 
         // collection page
+        private bool _areIndexesRead;
+
         public string CollectionName { get; private set; }
         public long DocumentCount { get; private set; }
         public List<CollectionIndexV7> Indexes { get; } = new List<CollectionIndexV7>();
@@ -114,6 +117,11 @@ namespace LiteDB.Engine
         /// Number of blocks that were found behind the damaged part of the page
         /// </summary>
         public int LastBlocks { get; private set; }
+
+        /// <summary>
+        /// The block was found behind the damaged part of the page
+        /// </summary>
+        public bool IsBehindDamage(DataBlockV7 block) => block.Place.Index >= this.Blocks.Count - this.LastBlocks;
 
         // extend page
 
@@ -259,6 +267,8 @@ namespace LiteDB.Engine
                 wrong = 0;
             }
 
+            _areIndexesRead = true;
+
             if (damaged >= 0) throw Damaged($"entry {damaged + 1} in its list of indexes is not valid");
         }
 
@@ -269,11 +279,15 @@ namespace LiteDB.Engine
         {
             var hasName = CollectionPageRepairV7.IsValidName(this.CollectionName);
 
-            if (hasName && this.Indexes.Count > 0) return;
+            // the damage is behind the first index, or it hides no other index
+            if (hasName && this.Indexes.Count > 0 && (this.Indexes[0].Name == "_id" || _areIndexesRead)) return;
 
             var position = new CollectionPageRepairV7(buffer).FindIndexes(out var slot);
 
             if (position < 0) return;
+
+            // the first index is intact, but the name does not end in front of it
+            if (slot == 0) hasName = false;
 
             this.Damage = null;
             this.StartDamage = "the start of its list of indexes is lost";
@@ -364,6 +378,12 @@ namespace LiteDB.Engine
             var positions = PageRepairV7.FindLastBlocks(buffer, isExtendStart);
 
             if (positions.Count == 0) return;
+
+            var last = PAGE_HEADER_SIZE + this.Blocks.Sum(x => 8 + x.Data.Length);
+
+            // A changed byte in the zeros behind the last block. The first block of a page has index 0, and there is only one.
+            if (this.Blocks.Count > 0 && positions[0] >= last && BitConverter.ToUInt16(buffer, positions[0]) == 0 &&
+                this.FindBlocks(0).Count > 0 && buffer.Skip(last).Take(positions[0] - last).All(x => x == 0)) return;
 
             // what was read from there started in the damaged part
             var end = PAGE_HEADER_SIZE;

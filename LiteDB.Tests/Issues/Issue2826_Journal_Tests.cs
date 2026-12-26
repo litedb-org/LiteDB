@@ -37,6 +37,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("empty", true)]
         [InlineData("wrong id", false)]
         [InlineData("too high id", false)]
+        [InlineData("id of a new page", false)]
         [InlineData("cut", false)]
         [InlineData("cut", true)]
         [InlineData("missing", false)]
@@ -49,6 +50,11 @@ namespace LiteDB.Tests.Issues
             if (damage == "empty") Array.Clear(journal[1], 0, V7Image.PageSize);
             if (damage == "wrong id") BitConverter.GetBytes(2u).CopyTo(journal[1], 0);
             if (damage == "too high id") BitConverter.GetBytes(Nowhere).CopyTo(journal[1], 0);
+            if (damage == "id of a new page")
+            {
+                BitConverter.GetBytes(image.PageCount - 1).CopyTo(journal[1], 0);
+                BitConverter.GetBytes(image.PageCount - 2).CopyTo(journal[journal.Count - 1], 59);
+            }
             if (damage == "cut") journal.RemoveRange(2, journal.Count - 2);
             if (damage == "missing") journal.Clear();
 
