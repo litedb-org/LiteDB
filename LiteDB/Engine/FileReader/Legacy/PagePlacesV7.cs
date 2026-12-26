@@ -20,6 +20,9 @@ namespace LiteDB.Engine
         // place => the page there is the one that its header names
         private readonly Dictionary<uint, bool> _isPage = new Dictionary<uint, bool>();
 
+        // place => all of that page is there. A hostile file can have many links to a page that is not.
+        private readonly Dictionary<uint, bool> _isWhole = new Dictionary<uint, bool>();
+
         private readonly HashSet<uint> _reported = new HashSet<uint>();
         private readonly HashSet<uint> _lost = new HashSet<uint>();
         private readonly SortedDictionary<uint, uint> _moved = new SortedDictionary<uint, uint>();
@@ -114,15 +117,27 @@ namespace LiteDB.Engine
         /// </summary>
         private bool IsWhole(byte[] buffer, uint place)
         {
-            if (this.IsPage(buffer, place)) return true;
+            if (_isWhole.TryGetValue(place, out var result)) return result;
 
-            // the content can be read, and it belongs to this place. The content of an extend page tells nothing.
-            if (buffer[4] == PageV7.TYPE_EXTEND || PageRepairV7.IsIntact(buffer, _reader.MaxPages) || PageRepairV7.Find(buffer, _reader.MaxPages) != null) return false;
+            return _isWhole[place] = this.IsPage(buffer, place) || this.IsExchanged(buffer, place);
+        }
+
+        /// <summary>
+        /// The page is damaged, and the intact page at the place that it names also names this place
+        /// </summary>
+        private bool IsExchanged(byte[] buffer, uint place)
+        {
+            // the content can be read, and it belongs to this place
+            if (PageRepairV7.IsIntact(buffer, _reader.MaxPages) || PageRepairV7.Find(buffer, _reader.MaxPages) != null) return false;
 
             var named = BitConverter.ToUInt32(buffer, 0);
             var other = named < 2 ? null : _reader.ReadPlace(named);
 
-            return other != null && BitConverter.ToUInt32(other, 0) == place && other[4] == buffer[4] && PageRepairV7.IsIntact(other, _reader.MaxPages) && this.IsPage(other, named);
+            if (other == null || BitConverter.ToUInt32(other, 0) != place || other[4] != buffer[4]) return false;
+            if (PageRepairV7.IsIntact(other, _reader.MaxPages) == false || this.IsPage(other, named) == false) return false;
+
+            // if only the headers of two extend pages were exchanged, one page has more content than its header counts, and the other less
+            return other[4] != PageV7.TYPE_EXTEND || PageRepairV7.GetEnd(other) > PageV7.PAGE_HEADER_SIZE + BitConverter.ToUInt16(other, 13) - 16;
         }
 
         /// <summary>

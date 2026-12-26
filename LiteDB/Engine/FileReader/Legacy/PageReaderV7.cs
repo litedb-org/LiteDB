@@ -23,6 +23,7 @@ namespace LiteDB.Engine
         private readonly Dictionary<uint, PageRepairV7> _repairs = new Dictionary<uint, PageRepairV7>();
         private readonly HashSet<uint> _checked = new HashSet<uint>();
         private readonly Dictionary<uint, bool> _isExtendStart = new Dictionary<uint, bool>();
+        private readonly Dictionary<uint, KeyValuePair<int, int>> _lastNodes = new Dictionary<uint, KeyValuePair<int, int>>();
         private readonly PagePlacesV7 _places;
 
         private PageV7 _last;
@@ -205,16 +206,16 @@ namespace LiteDB.Engine
 
             if (isNew)
             {
-                var found = PageRepairV7.FindStart(buffer, pageID, this.MaxPages, this.IsExtendStart) ?? PageRepairV7.Find(buffer, this.MaxPages);
+                var found = PageRepairV7.FindStart(buffer, pageID, this.MaxPages, this.IsExtendStart, this.ReadContent) ?? PageRepairV7.Find(buffer, this.MaxPages);
 
                 if (found != null) _repairs[pageID] = found;
             }
 
-            if (_repairs.TryGetValue(pageID, out var repair) == false) return new PageV7(pageID, buffer, null, isAmbiguous, this.IsExtendStart, this.MaxPages);
+            if (_repairs.TryGetValue(pageID, out var repair) == false) return new PageV7(pageID, buffer, null, isAmbiguous, this.IsExtendStart, this.FindLastNodes);
 
             repair.Apply(buffer);
 
-            var page = new PageV7(pageID, buffer, repair, isAmbiguous, this.IsExtendStart, this.MaxPages);
+            var page = new PageV7(pageID, buffer, repair, isAmbiguous, this.IsExtendStart, this.FindLastNodes);
 
             if (isNew && pageID < this.ExpectedPages && repair.Items < 0) this.OnRepaired?.Invoke(page, $"Page {pageID} was repaired: {repair.Message}");
 
@@ -234,6 +235,19 @@ namespace LiteDB.Engine
             result = buffer[4] == PageV7.TYPE_EXTEND && BitConverter.ToUInt32(buffer, 0) == pageID && BitConverter.ToUInt32(buffer, 5) == uint.MaxValue;
 
             return _isExtendStart[pageID] = result;
+        }
+
+        /// <summary>
+        /// Get position and number of the index entries behind the damaged part of a page. The position is -1 if there are none. Many
+        /// links can lead to the page, and each reads it again.
+        /// </summary>
+        private KeyValuePair<int, int> FindLastNodes(uint pageID, byte[] buffer)
+        {
+            if (_lastNodes.TryGetValue(pageID, out var result)) return result;
+
+            var position = new IndexPageRepairV7(buffer, PageRepairV7.GetEnd(buffer), this.MaxPages, pageID, this.ReadContent).FindLast(out var count);
+
+            return _lastNodes[pageID] = new KeyValuePair<int, int>(position, count);
         }
 
         /// <summary>

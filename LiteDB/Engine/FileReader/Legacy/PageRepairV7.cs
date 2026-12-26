@@ -119,12 +119,15 @@ namespace LiteDB.Engine
         /// Find a page whose start is lost: neither the type nor the page id is right, but its content is that of a collection or an
         /// index, or blocks reach its end
         /// </summary>
-        public static PageRepairV7 FindStart(byte[] buffer, uint pageID, long pages, Func<uint, bool> isExtendStart)
+        public static PageRepairV7 FindStart(byte[] buffer, uint pageID, long pages, Func<uint, bool> isExtendStart, Func<uint, byte[]> read)
         {
             var type = buffer[TYPE_POSITION];
 
             // in a small file, a number that lost only its last bytes is still right
             var isLost = type == 0 && BitConverter.ToUInt16(buffer, COUNT_POSITION) == 0;
+
+            // no page has such a type, and nothing else tells the right one, so the damage starts behind the number
+            isLost |= type > PageV7.TYPE_EXTEND && Find(buffer, pages) == null;
 
             if (BitConverter.ToUInt32(buffer, 0) == pageID && isLost == false) return null;
 
@@ -132,15 +135,12 @@ namespace LiteDB.Engine
             if (type != PageV7.TYPE_COLLECTION && new CollectionPageRepairV7(buffer).FindIndexes(out _) >= 0) return Start(pageID, PageV7.TYPE_COLLECTION);
             if (type > 0 && type <= PageV7.TYPE_EXTEND && IsIntact(buffer, pages)) return null;
 
-            if (type != PageV7.TYPE_INDEX)
-            {
-                var index = new IndexPageRepairV7(buffer, GetEnd(buffer), pages, pageID);
-                var count = index.CountWithoutHeader();
+            // the last link of an index page can look like a block, so this comes first
+            var index = new IndexPageRepairV7(buffer, GetEnd(buffer), pages, pageID, read);
+            var count = index.CountWithoutHeader();
 
-                if (count > 0) return Start(pageID, PageV7.TYPE_INDEX, count);
-                if (index.FindLast(out _) > 0) return Start(pageID, PageV7.TYPE_INDEX, items: 0);
-            }
-
+            if (count > 0) return Start(pageID, PageV7.TYPE_INDEX, count);
+            if (index.FindLast(out _) > 0) return Start(pageID, PageV7.TYPE_INDEX, items: 0);
             if (type != PageV7.TYPE_DATA && FindLastBlocks(buffer, isExtendStart).Count > 0) return Start(pageID, PageV7.TYPE_DATA, items: 0);
 
             return null;

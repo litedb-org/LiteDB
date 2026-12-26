@@ -20,6 +20,12 @@ namespace LiteDB.Engine
         private const int FRAME_SIZE = 2 + 1 + 1 + 6 + 6 + 2 + 1;
         private const int ADDRESS_SIZE = 6;
 
+        // false entries in front of a row of right ones
+        private const int MAX_CHANCES = 3;
+
+        // links to other pages that are checked for one page
+        private const int MAX_CHECKS = 8;
+
         // The page id in the last address of an entry is not zero, so only the other bytes of the address can be
         private const int MAX_ZEROS = 5;
 
@@ -52,6 +58,7 @@ namespace LiteDB.Engine
         private readonly int _end;
         private readonly long _pages;
         private readonly uint _pageID;
+        private readonly Func<uint, byte[]> _read;
 
         private bool _ignoresUpperLevels;
 
@@ -62,8 +69,10 @@ namespace LiteDB.Engine
         /// <param name="end">Position behind the last byte that is not zero</param>
         /// <param name="pages">Number of pages in the file</param>
         /// <param name="pageID">Number of the page if its header does not tell</param>
-        public IndexPageRepairV7(byte[] buffer, int end, long pages, uint? pageID = null)
+        /// <param name="read">Gets the content of another page</param>
+        public IndexPageRepairV7(byte[] buffer, int end, long pages, uint? pageID = null, Func<uint, byte[]> read = null)
         {
+            _read = read;
             _buffer = buffer;
             _end = end;
             _pages = pages;
@@ -86,9 +95,7 @@ namespace LiteDB.Engine
 
             if (isComplete == false || this.IsUnique(entries) == false) return 0;
 
-            var reading = this.Rate(entries, null);
-
-            return reading.Confirmed > reading.Broken ? entries.Count : 0;
+            return this.IsLinkedHere(entries, entries) ? entries.Count : 0;
         }
 
         /// <summary>
@@ -119,11 +126,58 @@ namespace LiteDB.Engine
 
             for (var position = first; position < _end; position = entries[entries.Count - 1].End) entries.Add(this.ReadEntry(position));
 
+            // by chance, the end of the damaged part can look like one more entry
+            for (var i = 0; i < MAX_CHANCES && entries.Count > 1 && this.IsUnique(entries) == false; i++)
+            {
+                entries.RemoveAt(0);
+                first = entries[0].Position;
+                count--;
+            }
+
             if (this.IsUnique(entries) == false) return -1;
 
+            // if the keys have no order, most links of the last entries lead to those in front of the damage
+            var indexes = new HashSet<ushort>(entries.Select(x => BitConverter.ToUInt16(_buffer, x.Position)));
+            var known = this.ReadEntries(out _).TakeWhile(x => this.IsRight(x) && x.End <= first && indexes.Add(BitConverter.ToUInt16(_buffer, x.Position)));
+
+            return this.IsLinkedHere(known.Concat(entries).ToList(), entries) ? first : -1;
+        }
+
+        /// <summary>
+        /// The links of the entries prove that they belong to this page
+        /// </summary>
+        /// <param name="entries">All entries that can be read</param>
+        /// <param name="unproven">Those that can be from another page</param>
+        private bool IsLinkedHere(List<Entry> entries, List<Entry> unproven)
+        {
             var reading = this.Rate(entries, null);
 
-            return reading.Confirmed > reading.Broken ? first : -1;
+            if (reading.Confirmed > reading.Broken) return true;
+            if (_read == null) return false;
+
+            // all neighbours can be on other pages
+            var links = unproven.SelectMany(x => new[] { (Entry: x, Link: x.Next), (Entry: x, Link: x.Prev) })
+                .Where(x => BitConverter.ToUInt32(_buffer, x.Link) != _pageID && BitConverter.ToUInt32(_buffer, x.Link) != uint.MaxValue)
+                .Take(MAX_CHECKS).ToList();
+
+            var confirmed = links.Count(x => this.HasAddress(_read(BitConverter.ToUInt32(_buffer, x.Link)), BitConverter.ToUInt16(_buffer, x.Entry.Position)));
+
+            return reading.Confirmed + confirmed > reading.Broken + links.Count - confirmed;
+        }
+
+        /// <summary>
+        /// Another index page has the address of an entry of this page
+        /// </summary>
+        private bool HasAddress(byte[] page, ushort index)
+        {
+            if (page == null || page[4] != PageV7.TYPE_INDEX) return false;
+
+            for (var i = PageV7.PAGE_HEADER_SIZE; i <= page.Length - ADDRESS_SIZE; i++)
+            {
+                if (BitConverter.ToUInt32(page, i) == _pageID && BitConverter.ToUInt16(page, i + 4) == index) return true;
+            }
+
+            return false;
         }
 
         /// <summary>

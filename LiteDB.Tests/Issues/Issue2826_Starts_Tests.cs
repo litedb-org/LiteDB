@@ -60,15 +60,18 @@ namespace LiteDB.Tests.Issues
         /// <summary>
         /// An entry has more than 32 bytes, so a lost block damages one or two of them
         /// </summary>
-        [Fact]
-        public void Damaged_entries_do_not_hide_the_ones_behind_them()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Damaged_entries_do_not_hide_the_ones_behind_them(bool isOrdered)
         {
-            var builder = new V7Builder();
-            var rows = builder.Add("rows", Docs("rows", 1, 300));
+            var builder = new V7Builder { IsOrdered = isOrdered };
+            // each document has its own page, so nothing but its entry leads to it
+            var rows = builder.Add("rows", Docs("rows", 1, 300, 2500));
             builder.Build();
             var page = rows[150].NodePage;
 
-            for (var block = 1; block < 20; block++)
+            for (var block = 5; block < 200; block += 8)
             {
                 var bytes = builder.ToArray();
                 var damaged = builder[page].ToArray();
@@ -77,9 +80,49 @@ namespace LiteDB.Tests.Issues
 
                 var result = Issue2826_Fixture.UpgradeAny(bytes);
 
-                result.Ids("rows").Distinct().Count().Should().BeGreaterOrEqualTo(299, "block {0} has one or two entries", block);
+                result.Ids("rows").Distinct().Count().Should().BeGreaterOrEqualTo(298, "block {0} has one or two entries", block);
                 result.Messages().Should().NotBeEmpty();
             }
+        }
+
+        /// <summary>
+        /// The damage starts behind the page number and reaches into the first item
+        /// </summary>
+        [Theory]
+        [InlineData("collection")]
+        [InlineData("index")]
+        [InlineData("data")]
+        public void Page_that_lost_all_but_its_number_is_read(string kind)
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs("rows", 1, 60));
+            builder.Build();
+            var page = builder[kind == "collection" ? builder.CollectionPage(0) : kind == "index" ? rows[0].NodePage : rows[0].Page];
+            var bytes = new byte[34];
+            new Random(1).NextBytes(bytes);
+            bytes[0] = 77;
+            bytes.CopyTo(page, 4);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Distinct().Count().Should().BeGreaterOrEqualTo(59);
+            result.Messages().Should().Contain(x => x.Contains("start is lost") || x.StartsWith("The start of data page"));
+        }
+
+        [Fact]
+        public void Exchanged_extend_pages_are_found_if_one_is_damaged()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Enumerable.Range(1, 2).Select(i => new BsonDocument { ["_id"] = i, ["data"] = Enumerable.Repeat((byte)i, 5000).ToArray() }).ToArray());
+            builder.Build();
+            var pages = rows.Select(x => x.Extend + 1).ToArray();
+            var bytes = builder.ToArray();
+            builder[pages[0]].CopyTo(bytes, pages[1] * V7Image.PageSize);
+            builder[pages[1]].CopyTo(bytes, pages[0] * V7Image.PageSize);
+            // behind the content
+            bytes[pages[0] * V7Image.PageSize + 4000] ^= 1;
+
+            Issue2826_Fixture.UpgradeAny(bytes).Ids("rows").Should().BeEquivalentTo(new[] { 1, 2 });
         }
 
         /// <summary>

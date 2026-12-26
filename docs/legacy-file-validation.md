@@ -119,8 +119,8 @@ Some losses cannot be avoided:
   its documents are copied only if their data page has another document of the
   collection whose index entry is still readable. The others are listed with their
   address. The same is true for the whole collection if both ends of the index are lost.
-- If a part of a data or index page is damaged, the entries behind it are still read, but
-  the damaged ones are lost. In an encrypted file, one changed bit makes 16 bytes
+- If a part of a data or index page is damaged, the entries behind it are still read if
+  their links or lengths prove them, but the damaged ones are lost. In an encrypted file, one changed bit makes 16 bytes
   unreadable and changes one bit of the next 16, so it can damage two of them. An extend
   page without its header loses its document.
 - If the first part of a page was replaced by that of a page of another type, the rest is
