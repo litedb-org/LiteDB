@@ -146,5 +146,166 @@ namespace LiteDB.Tests.Issues
             result["_rebuild_errors"].Count(x => x["message"] == "old").Should().Be(2);
             result["_rebuild_errors"].Count.Should().BeGreaterThan(4);
         }
+
+        /// <summary>
+        /// The header is an old copy, and the name of the collection page behind its end is lost
+        /// </summary>
+        [Fact]
+        public void Collection_without_a_name_behind_the_end_is_reported()
+        {
+            var builder = new V7Builder();
+            builder.Add("a", Docs("a", 3));
+            builder.Add("b", Docs("b", 3));
+            builder.Build(1).Set(0, 59, 2u);
+            for (var i = 25; i < 41; i++) builder[builder.CollectionPage(1)][i] = 0xEE;
+
+            Issue2826_Fixture.UpgradeAny(builder.ToArray()).Messages().Should().Contain(x => x.Contains("is that of a collection whose name is lost"));
+        }
+
+        /// <summary>
+        /// The last page of a document has the type of an index page, and an index leads to it. The document proves that it is an extend page.
+        /// </summary>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void Extend_page_in_an_index_does_not_end_the_upgrade(int ordinal)
+        {
+            var builder = new V7Builder();
+            var rows = new[] { "a", "b" }.Select(name => builder.Add(name, Enumerable.Range(1, 5).Select(i => new BsonDocument { ["_id"] = i, ["from"] = name, ["text"] = new string('x', i == 2 ? 4080 : 10) }).ToArray())).ToArray();
+            builder.Build();
+            var last = rows[ordinal][1].Extend + 1;
+            builder[last][4] = 3;
+
+            // the last entry of the index of this collection
+            builder.Set(builder.CollectionPage(ordinal), 25 + 4 + 1 + 12 + 4 + 3 + 1 + 6, last);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            foreach (var name in new[] { "a", "b" })
+            {
+                result.Ids(name).Should().Equal(1, 2, 3, 4, 5);
+                result[name].Should().OnlyContain(x => x["from"] == name);
+            }
+        }
+
+        /// <summary>
+        /// Bytes behind the last document look like a block that ends with the page, and has no room for a document
+        /// </summary>
+        [Theory]
+        [InlineData(4085, 1)]
+        [InlineData(4085, 3)]
+        [InlineData(4086, 2)]
+        [InlineData(4087, 1)]
+        public void Block_at_the_end_of_a_page_does_not_end_the_upgrade(int position, int length)
+        {
+            var builder = new V7Builder();
+            var docs = Docs("rows", 3);
+            docs[0]["text"] = new string('x', position - 25 - 8 - BsonSerializer.Serialize(docs[0]).Length + 10);
+            var rows = builder.Add("rows", docs);
+            builder.Build();
+            var page = rows[0].Page;
+            rows[1].Page.Should().NotBe(page);
+            builder.Set(page, position, (ushort)9);
+            builder.Set(page, position + 2, V7Image.None);
+            builder.Set(page, position + 6, (ushort)length);
+
+            Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").Should().Equal(1, 2, 3);
+        }
+
+        /// <summary>
+        /// v4 counts the characters of the names in its header, not the bytes
+        /// </summary>
+        [Fact]
+        public void Names_with_long_characters_have_room()
+        {
+            var builder = new V7Builder();
+            var names = Enumerable.Range(10, 29).Select(i => new string('\u00e9', 58) + i).ToList();
+            foreach (var name in names) builder.Add(name, Docs(name, 2));
+            builder.Build();
+            builder.Set(0, 25 + 27 + 1 + 2 + 4 + 4 + 2 + 36 + 1 + 4 + 118, 9999u);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            foreach (var name in names) result[name].Should().HaveCount(2);
+        }
+
+        /// <summary>
+        /// A collection without a readable page has nothing to copy, so its damaged name must not end the upgrade
+        /// </summary>
+        [Fact]
+        public void Damaged_name_of_a_lost_collection_does_not_end_the_upgrade()
+        {
+            var builder = new V7Builder();
+            builder.Add("other", Docs("other", 5));
+            builder.Add("11", Docs("q1", 5));
+            builder.Build();
+            Array.Clear(builder[builder.CollectionPage(1)], 0, V7Image.PageSize);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result["other"].Should().HaveCount(5);
+            result.Messages().Should().Contain(x => x.StartsWith("Collection `11` cannot be read"));
+        }
+
+        /// <summary>
+        /// The bytes of the last document of a page contain blocks, and the document in front of it is damaged
+        /// </summary>
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void Blocks_inside_a_document_do_not_hide_it(int count)
+        {
+            var docs = Docs("rows", 6, 60);
+            docs[5]["data"] = Enumerable.Range(20, count).SelectMany(i => new byte[] { (byte)i, 0, 255, 255, 255, 255, 5, 0, 5, 0, 0, 0, 0 }).ToArray();
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", docs);
+            builder.Build();
+            Array.Clear(builder[rows[4].Page], rows[4].BlockOffset, 16);
+
+            Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").Should().Equal(1, 2, 3, 4, 6);
+        }
+
+        /// <summary>
+        /// Two damaged documents of one page, and one of them with the type of the page
+        /// </summary>
+        [Theory]
+        [InlineData(false, 5, 15)]
+        [InlineData(false, 0, 28)]
+        [InlineData(false, 3, 5)]
+        [InlineData(true, 15, 15)]
+        [InlineData(true, 28, 28)]
+        public void Documents_between_two_damages_are_read(bool isTypeLost, int first, int second)
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs("rows", 30, 60));
+            builder.Build();
+            var page = builder[rows[0].Page];
+            rows[29].Page.Should().Be(rows[0].Page);
+            Array.Clear(page, rows[second].BlockOffset, 16);
+            if (isTypeLost) page[4] = 196; else builder.Set(rows[0].Page, rows[first].BlockOffset + 6, (ushort)7);
+
+            var ids = Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").ToList();
+
+            ids.Should().Contain(Enumerable.Range(1, 30).Where(x => x != first + 1 && x != second + 1)).And.OnlyHaveUniqueItems();
+        }
+
+        /// <summary>
+        /// A document whose damaged link leads to another one does not hide that one, which has no data block any more
+        /// </summary>
+        [Fact]
+        public void Failed_link_does_not_hide_a_document_without_a_block()
+        {
+            var builder = new V7Builder();
+            var first = builder.Add("a", new BsonDocument { ["_id"] = 1, ["data"] = new byte[13000] });
+            var second = builder.Add("b", new BsonDocument { ["_id"] = 76, ["data"] = new byte[5] }, new BsonDocument { ["_id"] = 77, ["data"] = new byte[5000] });
+            builder.Build();
+            builder.Set(first[0].Extend, V7Image.NextPage, second[1].Extend);
+            builder.Set(first[0].Extend + 1, V7Image.PrevPage, 1_000_000u);
+            Array.Clear(builder[second[1].Page], second[1].BlockOffset, 8);
+            builder.Set(second[1].Page, V7Image.ItemCount, (ushort)1);
+
+            Issue2826_Fixture.UpgradeAny(builder.ToArray()).Messages().Should().Contain(x => x.StartsWith("No data block leads to the extend pages of ") && x.Contains($"{second[1].Extend} (_id 77)"));
+        }
     }
 }

@@ -41,6 +41,9 @@ namespace LiteDB.Engine
         // ids of blocks that can be asked for again, so that no document is decoded for each entry that leads to it
         private readonly Dictionary<AddressV7, ContentV7> _known = new Dictionary<AddressV7, ContentV7>();
 
+        // extend pages of complete documents that do not name the page before them
+        private readonly HashSet<uint> _joined = new HashSet<uint>();
+
         // _id => first extend page of a document that no data block leads to, or 0 if there are several
         private Dictionary<BsonValue, uint> _lostStarts;
 
@@ -95,6 +98,8 @@ namespace LiteDB.Engine
 
                 // content with an error has no _id
                 content.Id = id;
+
+                _joined.UnionWith(content.Bytes.JoinedPages);
             }
             catch (Exception ex) when (ex is IOException == false && ex is OutOfMemoryException == false)
             {
@@ -165,7 +170,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// The extend page was read as part of a document, although its header does not say so
         /// </summary>
-        public bool IsJoined(uint pageID) => _data.IsJoined(pageID);
+        public bool IsJoined(uint pageID) => _joined.Contains(pageID);
 
         public void Remember(DataBlockV7 block, ContentV7 content)
         {

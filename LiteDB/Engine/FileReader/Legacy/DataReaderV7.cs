@@ -31,6 +31,11 @@ namespace LiteDB.Engine
         /// Something about the extend pages is wrong, so only the right _id proves that this is the right document
         /// </summary>
         public bool IsDoubtful { get; set; }
+
+        /// <summary>
+        /// Extend pages of the document that do not name the page before them
+        /// </summary>
+        public List<uint> JoinedPages { get; } = new List<uint>();
     }
 
     /// <summary>
@@ -342,6 +347,7 @@ namespace LiteDB.Engine
             }
 
             result.IsDoubtful = true;
+            result.JoinedPages.Add(page.PageID);
             result.Warnings.Add($"its extend page {page.PageID} has a wrong back link to page {named}");
         }
 
@@ -378,11 +384,6 @@ namespace LiteDB.Engine
 
             return _shared.Contains(block.ExtendPageID) || (certain && _allBlocksRead == false);
         }
-
-        /// <summary>
-        /// The page was read as part of a document, although it does not name the page before it
-        /// </summary>
-        public bool IsJoined(uint pageID) => _joined.ContainsKey(pageID);
 
         /// <summary>
         /// Get the first extend pages that no data block names. Returns nothing if a damaged page can have such a block.

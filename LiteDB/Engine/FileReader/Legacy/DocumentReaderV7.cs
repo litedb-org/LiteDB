@@ -99,7 +99,12 @@ namespace LiteDB.Engine
         {
             foreach (var pageID in indexPages)
             {
-                foreach (var node in _reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _).Nodes)
+                // the end of a document can prove later that this is an extend page with a damaged type
+                var page = _reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _);
+
+                if (page == null) continue;
+
+                foreach (var node in page.Nodes)
                 {
                     if (node.HasDocument) yield return node;
                 }

@@ -99,7 +99,7 @@ namespace LiteDB.Engine
 
                     if (page.PageType == PageV7.TYPE_COLLECTION && page.Damage == null && _indexes.HasCollectionPage(pageID) == false)
                     {
-                        _report.Add(page.CollectionName, pageID, PageType.Collection, $"Page {pageID} behind the last page of the header is that of a collection `{ReportV7.Shorten(page.CollectionName)}`. It was not read. Either it is the rest of an interrupted write, or the header is an old copy and collections are missing");
+                        _report.Add(page.CollectionName, pageID, PageType.Collection, $"Page {pageID} behind the last page of the header is that of a collection {(page.CollectionName == null ? "whose name is lost" : $"`{ReportV7.Shorten(page.CollectionName)}`")}. It was not read. Either it is the rest of an interrupted write, or the header is an old copy and collections are missing");
                     }
 
                     if (isTailUsed == false) continue;

@@ -314,8 +314,8 @@ namespace LiteDB.Engine
 
             if (failed.Count > 0 || (header.Collections.Count == 0 && _collections.Count > 0)) allReadable = false;
 
-            // an entry with a damaged name is no reason to create a collection
-            foreach (var name in failed.Select(x => x.Key).Where(IsValidName))
+            // an entry with a damaged name is no reason to create a collection, or to end the upgrade
+            foreach (var name in failed.Select(x => x.Key).Where(x => IsValidName(x) && x.IsWord()))
             {
                 if (_names.Contains(name, StringComparer.OrdinalIgnoreCase) == false) _names.Add(name);
             }
@@ -450,7 +450,7 @@ namespace LiteDB.Engine
         // the current version has no extend pages
         private static PageType GetPageType(PageV7 page) => page.PageType == PageV7.TYPE_EXTEND ? PageType.Data : (PageType)page.PageType;
 
-        private static int GetHeaderSize(string name) => Encoding.UTF8.GetByteCount(name) + 8;
+        private static int GetHeaderSize(string name) => name.Length + 8;
 
         private static bool IsSameName(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 

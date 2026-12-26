@@ -151,6 +151,10 @@ namespace LiteDB.Engine
 
             if (count > 0) return Start(pageID, PageV7.TYPE_INDEX, count);
             if (index.FindLast(out _) > 0) return Start(pageID, PageV7.TYPE_INDEX, items: 0);
+
+            // only the type is lost, and there is another damage behind the first documents
+            if (isTypeLost && isLost == false && BitConverter.ToUInt32(buffer, 0) == pageID && ReadBlocks(buffer, GetEnd(buffer), -1, 0, 0, out var items) == false && items.Count > 2) return Type(type, PageV7.TYPE_DATA);
+
             if (type != PageV7.TYPE_DATA && FindLastBlocks(buffer, isExtendStart).Count > 0) return Start(pageID, PageV7.TYPE_DATA, items: 0);
 
             return null;
@@ -258,7 +262,7 @@ namespace LiteDB.Engine
             var isBlockWrong = expected >= 0 && expected <= ushort.MaxValue && ReadBlocks(buffer, end, position, 6, expected, out items) && items.Count == count;
 
             // the document has its length as well, and that one can be damaged
-            if (isExtended == false && position + 8 + length <= buffer.Length)
+            if (isExtended == false && position + 8 + length <= buffer.Length && position + 12 <= buffer.Length)
             {
                 var copy = (byte[])buffer.Clone();
                 var repair = new PageRepairV7(position + 8, length, 4, $"document {number} of {count} names {named} instead of {length} bytes as its length");
@@ -396,11 +400,26 @@ namespace LiteDB.Engine
                 if (behind < 0 || BitConverter.ToUInt16(buffer, behind) != BitConverter.ToUInt16(buffer, first) + 1) first = behind;
             }
 
+            // The bytes of a document can hold blocks as well. An intact document around them is the real one, with the blocks in front of it.
+            var isInside = false;
+
+            for (var position = first - 1; position > start; position--)
+            {
+                if (next[position] == 0) continue;
+
+                var isAround = next[position] > first && DataReaderV7.IsDocument(buffer.Skip(position + 8).Take(next[position] - position - 8).ToArray());
+
+                if (isAround == false && (isInside == false || next[position] != first)) continue;
+
+                first = position;
+                isInside = true;
+            }
+
             // the damage reaches the end, or the zeros behind it have a changed bit
             if (first < 0 && isStartLost == false)
             {
-                var last = items[items.Count - 1];
-                var single = Enumerable.Range(last + 1, Math.Max(0, end - last - 1))
+                var damaged = items[items.Count - 1];
+                var single = Enumerable.Range(damaged + 1, Math.Max(0, end - damaged - 1))
                     .Where(x => IsExtendBlock(buffer, x, isExtendStart))
                     .Take(2).ToList();
 
@@ -412,6 +431,23 @@ namespace LiteDB.Engine
             if (isStartLost == false && first > start + 16 && IsExtendBlock(buffer, first - 16, isExtendStart)) result.Add(first - 16);
 
             for (var position = first; position > 0 && position < end; position = next[position]) result.Add(position);
+
+            // between two damaged parts, only a complete document proves a block
+            var last = result.Count > 0 ? result[0] : end;
+            var between = new List<int>();
+
+            for (var position = items[items.Count - 1] + 1; position < last; position++)
+            {
+                var behind = GetNextBlock(buffer, position, -1, 0, 0);
+
+                if (behind <= position + 8 || behind > last || BitConverter.ToUInt16(buffer, position) > MAX_BLOCK_INDEX) continue;
+                if (DataReaderV7.IsDocument(buffer.Skip(position + 8).Take(behind - position - 8).ToArray()) == false) continue;
+
+                between.Add(position);
+                position = behind - 1;
+            }
+
+            result.InsertRange(0, between);
 
             return result;
         }

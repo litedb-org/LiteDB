@@ -175,7 +175,8 @@ above all the backup.
   this name, such as a database, is ignored;
 - an intact document larger than the limit of v5 (about 16.7 MB; v4 has
   no limit);
-- a collection name that v5 refuses, and duplicate keys in a unique index.
+- a collection name that v5 refuses, and duplicate keys in a unique index. Keys that are different
+  in v4 can be equal in this version, such as `a` and `A`, or two large numbers of different types.
 
 See [Issue2826_Tests](../LiteDB.Tests/Issues/Issue2826_Tests.cs) and the other
 `Issue2826` tests next to it.

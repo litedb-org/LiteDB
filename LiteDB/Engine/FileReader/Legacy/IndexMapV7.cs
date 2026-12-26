@@ -367,7 +367,12 @@ namespace LiteDB.Engine
             {
                 foreach (var pageID in index.Groups.SelectMany(x => x.Pages))
                 {
-                    foreach (var node in _reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _).Nodes)
+                    var page = _reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _);
+
+                    // the end of a document can prove later that this is an extend page with a damaged type
+                    if (page == null) continue;
+
+                    foreach (var node in page.Nodes)
                     {
                         if (node.DataBlock.IsEmpty == false) _owners.Add(index.Collection, node.DataBlock, primary);
                     }
