@@ -123,6 +123,9 @@ jobs:
         shell: bash
         env:
           REPRO: ${{ matrix.repro }}
+          # A build of dev refuses to open a database until the caller acknowledges it as a prerelease, and a
+          # repro that does not would fail there although it passed in its pull request.
+          LiteDBPreDev: 'false'
         run: >-
           dotnet run --project LiteDB.ReproRunner/LiteDB.ReproRunner.Cli -c Release --
           run "$REPRO" --ci --report "$RUNNER_TEMP/proof.json"
