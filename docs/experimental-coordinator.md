@@ -158,10 +158,11 @@ The earlier negative control remains: removing the lease file makes
   - An open explicit transaction fails with *"transaction was aborted"*. If a document source hid
     that error, the next call of the caller reports it again.
   - Reads are retried after re-election.
-- **`Thread.Interrupt` during a call:** the outcome of that call is unknown, and the client gives up its
-  connection for all its threads, as if the coordinator had exited. Their open explicit transactions
+- **`Thread.Interrupt` during a call:** if the call was already sent, its outcome is unknown, and the client
+  gives up its connection for all its threads, as if the coordinator had exited. Their open explicit transactions
   fail with *"transaction was aborted"*, and a write that is running fails with *"outcome is unknown"*.
-  Interrupting a read that only waits for a snapshot does not have this effect.
+  A call that is interrupted before it is sent, or a read that only waits for a snapshot, does not have
+  this effect: an open transaction is then still open.
 - **Calls inside an uploaded stream:** `FileStorage.Upload` reports that the file was not stored if the
   coordinator exits during a call that the content stream makes. If the stream hid the error of its
   call, the explicit transaction has ended, and a later call is stored by itself.

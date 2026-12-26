@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using FluentAssertions;
@@ -70,7 +71,7 @@ namespace LiteDB.Tests.Engine
                 var seen = otherThread ? OnOtherThread(pages) : pages();
                 // The transaction's own thread reads the collection lists through the transaction itself.
                 if (view == "$dump" || otherThread) seen.Should().Equal(before);
-                else seen.Should().Contain(before);
+                else seen.Should().Contain(before.Where(x => !x.EndsWith(":Empty")));
                 (otherThread ? OnOtherThread(single) : single()).Should().BeEmpty();
 
                 db.Commit().Should().BeTrue("reading a page view must not end the transaction");
@@ -163,6 +164,48 @@ namespace LiteDB.Tests.Engine
             reopened.GetCollection("col").Count("v = 129").Should().Be(1);
             reopened.GetCollection("other").Count().Should().Be(31);
             Pages(reopened, "$page_list").Should().OnlyHaveUniqueItems();
+        }
+
+        [Fact]
+        public void A_page_list_names_a_reused_page_once_before_the_transaction_has_written_it()
+        {
+            using var file = new TempFile();
+            using var db = new LiteDatabase(file.Filename);
+            var col = db.GetCollection("col");
+            col.Insert(Doc(1, 200_000));
+            col.Delete(1);
+            db.Checkpoint();
+            Pages(db, "$page_list").Count(x => x.EndsWith(":Empty")).Should().BeGreaterThan(20);
+
+            db.BeginTrans();
+            col.Insert(Doc(2, 60_000));
+            Pages(db, "$page_list").Select(x => x.Split(':')[0]).Should().OnlyHaveUniqueItems();
+            // Another reader still sees the pages as they were.
+            OnOtherThread(() => Pages(db, "$page_list")).Select(x => x.Split(':')[0]).Should().OnlyHaveUniqueItems();
+            db.Commit().Should().BeTrue();
+        }
+
+        [Fact]
+        public void A_page_list_reports_a_link_behind_the_end_of_the_file()
+        {
+            using var file = new TempFile();
+            int first;
+            using (var db = new LiteDatabase(file.Filename))
+            {
+                db.GetCollection("col").Insert(Doc(1, 200_000));
+                db.GetCollection("col").Delete(1);
+                db.Checkpoint();
+                first = Read(db, "$page_list").First(x => x["pageType"] == "Empty")["pageID"].AsInt32;
+            }
+            using (var stream = File.OpenWrite(file.Filename))
+            {
+                stream.Position = first * 8192L + BasePage.P_NEXT_PAGE_ID;
+                stream.Write(BitConverter.GetBytes(1_000_000u), 0, 4);
+            }
+
+            using var damaged = new LiteDatabase(file.Filename);
+            Action read = () => Read(damaged, "$page_list");
+            read.Should().Throw<LiteException>();
         }
 
         [Fact]

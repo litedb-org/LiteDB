@@ -52,7 +52,7 @@ internal static class Program
     private static IEnumerable<(string, Func<string, bool>)> Cases() => new (string, Func<string, bool>)[]
     {
         ("source", path => Stops(path, db => db.GetCollection("rows").Insert(Failing()), typeof(FileNotFoundException))),
-        ("external-file", path => Stops(path, db => db.Execute("SELECT $ FROM $file('" + path.Replace('\\', '/') + ".missing.json')").ToList(),
+        ("external-file", path => Stops(path, db => db.Execute("SELECT $ FROM $file('" + path.Replace('\\', '/').Replace("'", "\\'") + ".missing.json')").ToList(),
             typeof(FileNotFoundException))),
         ("pragma", path => Stops(path, db => db.Pragma("USER_VERSION", "abc"), typeof(FormatException))),
         ("dump", path => Stops(path, db =>

@@ -3,10 +3,9 @@
 ## Errors of the caller no longer stop the database
 
 An `IOException` from the caller's own document source or read transform, an external
-`$file` that cannot be read, a pragma value of the wrong type, and `$dump` or `$page_list`
-beside a transaction that has added pages each stopped the engine until it was reopened.
-Now only the operation fails and is rolled back. A failure of the database's own files
-still stops the engine.
+`$file` that cannot be read and a pragma value of the wrong type each stopped the engine
+until it was reopened. Now only the operation fails and is rolled back. A failure of the
+database's own files still stops the engine.
 
 The same goes for such an error inside `$query(...)`.
 
@@ -32,8 +31,9 @@ refused value stored opens and rebuilds with the nearest valid one. A `CHECKPOIN
 than its `LIMIT_SIZE`, or has just reached it, can be rebuilt: the limit is raised to the size
 of the rebuilt file where it has to be.
 
-`$dump` and `$page_list` leave out pages that their own snapshot cannot see, such as those that
-another transaction has added.
+`$dump` or `$page_list` beside a transaction that has added pages stopped the engine as well.
+Now they succeed and the transaction goes on. They leave out pages that their own snapshot
+cannot see, such as those that another transaction has added.
 
 In shared mode, a query that a document source runs outside an explicit transaction can still
 miss what the running write has stored, when its result is large or a read transform is set.
@@ -78,7 +78,8 @@ the limit of a key, could store an empty file with `OpenWrite` before and is now
 flush. Before, it counted the chunks that were written.
 
 Inside a transaction of the caller, a replacement that the database refuses rolls that
-transaction back, as every other refused write does.
+transaction back, as every other refused write does. So does one whose own read transform
+or mapper fails after the first write.
 
 A file with the id `0`, an empty `Guid` or an empty `ObjectId` is stored under that id.
 Before, its record got a generated one and the file could not be found again. To repair such

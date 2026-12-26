@@ -150,12 +150,27 @@ namespace LiteDB
         }
 
         /// <summary>
+        /// The mapper and the ReadTransform run code of the caller, which can end the transaction. Each write after
+        /// that would be stored by itself, so this is checked between the last of that code and the first write.
+        /// </summary>
+        private void RequireTransaction()
+        {
+            bool ended;
+            try { ended = _db.BeginTrans(); }
+            catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE) { return; }
+            if (!ended) return;
+            _db.Rollback();
+            throw new LiteException(0, "File '{0}' was not stored: its transaction was ended while its record was read or serialized.", _fileId);
+        }
+
+        /// <summary>
         /// Add the buffered content behind the chunks written so far.
         /// </summary>
         private void Append() => this.InTransaction(() =>
         {
             // Locks the chunks, so no other writer can take the file over before the end of this transaction.
             if (!this.IsUnchanged(_published == null && _replaces ? null : _files.FindCurrent(_fileId))) throw this.NotReplaced();
+            this.RequireTransaction();
             if (!_marked) this.Mark();
             foreach (var data in this.TakeBuffer()) this.InsertChunk(this.NewChunkId(_chunkCount), data);
         }, chunksOnly: true);
@@ -253,6 +268,20 @@ namespace LiteDB
             // A stored file keeps its ID, which can differ from this one where the collation finds no difference.
             record["_id"] = current == null ? _fileId : _records.FindCurrent(_fileId)?["_id"] ?? _fileId;
 
+            this.RequireTransaction();
+            try { this.Store(record); }
+            catch
+            {
+                // Something is written already. The caller must not commit it, also if only code of its own failed.
+                try { _db.Rollback(); }
+                catch (Exception) { }
+                throw;
+            }
+            return true;
+        }
+
+        private void Store(BsonDocument record)
+        {
             if (_replaces)
             {
                 // Also repairs missing or orphaned chunks: the old record may describe an interrupted upload.
@@ -277,8 +306,6 @@ namespace LiteDB
             if (_published != null) (_file.StoredFilename, _file.UploadDate) = ((true, _published.Filename), _published.UploadDate);
 
             if (_disposed && _marked) _chunks.Delete(this.ChunkId(MARKER));
-
-            return true;
         }
 
         private LiteException NotReplaced() => new LiteException(LiteException.INVALID_FORMAT,

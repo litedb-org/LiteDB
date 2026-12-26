@@ -108,6 +108,9 @@ namespace LiteDB.Engine
                 yield return document;
 
                 pageID = next;
+
+                // Not a page that this snapshot cannot see: no transaction has it.
+                ENSURE(pageID == uint.MaxValue || pageID <= _header.LastPageID, "page list links to a page behind the end of the data file");
             }
         }
     }
