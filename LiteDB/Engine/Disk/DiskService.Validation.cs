@@ -62,7 +62,8 @@ namespace LiteDB.Engine
         /// an ordinary crash on storage honoring sync. Legacy rules would replay frames as pages at
         /// positions read from their trailers, so refuse the open; it changes neither file. A converted
         /// WAL starts over at its first frame, whose trailer lands on a legacy page's page ID, which
-        /// no document controls. A later trailer counts only outside the pages of 5.x. Journal
+        /// no document controls. A later trailer counts only outside the pages of 5.x, or with its
+        /// whole frame. Behind a first page of 5.x both are needed: an intact frame outside those pages. Journal
         /// recovery also preflights every complete legacy slot before its validated journal
         /// records, plus any tail after a confirmed footer.
         /// </summary>
@@ -138,15 +139,16 @@ namespace LiteDB.Engine
                 // refuse its slot only when its random salt and CRC fail legacy page checks, and
                 // would discard an incomplete one.
                 var converted = (wholeFrame && WalChecksum.IsFrame(frame, 0)) || WalChecksum.HasFirstFrameTrailer(frame);
-                // The first frames can be lost or blank. Behind a page of 5.x, a frame is content of a document.
+                // The first frames can be lost or blank. In a log that starts with a page of 5.x, also a whole frame can be
+                // content of a document.
                 var released = ForeignWal.StartsWithReleasedPage(log);
-                for (var i = 1L; !converted && !released && (i + 1) * WalChecksum.FrameSize <= length; i++)
+                for (var i = 1L; !converted && (i + 1) * WalChecksum.FrameSize <= length; i++)
                 {
                     log.Position = i * WalChecksum.FrameSize;
                     log.ReadRequired(frame, 0, frame.Length);
-                    converted = WalChecksum.IsFrame(frame, i * PAGE_SIZE) ||
-                        (WalChecksum.IsTrailer(new BufferSlice(frame, PAGE_SIZE, WalChecksum.MetadataSize), i * PAGE_SIZE) &&
-                        !ForeignWal.IsInReleasedPage(log, i));
+                    var intact = WalChecksum.IsFrame(frame, i * PAGE_SIZE);
+                    var trailer = WalChecksum.IsTrailer(new BufferSlice(frame, PAGE_SIZE, WalChecksum.MetadataSize), i * PAGE_SIZE);
+                    converted = (intact && !released) || ((released ? intact : trailer) && !ForeignWal.IsInReleasedPage(log, i));
                 }
                 if (converted)
                     throw new LiteException(LiteException.INVALID_DATABASE, "Cannot open this database: its log file holds " +

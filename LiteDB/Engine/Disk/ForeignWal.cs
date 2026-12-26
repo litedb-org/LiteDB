@@ -112,9 +112,12 @@ namespace LiteDB.Engine
                 if (IsRetirementRecord(bytes)) reclaimed = true;
                 else current.Slots.Add(ReadSlot(bytes, i * PAGE_SIZE));
             }
-            // Nothing in a page of 5.x or in a database is random, so a document there can hold a whole frame.
-            if (!framed || (!firstIntact && IsDatabase(log, header)))
+            if (generations.Count == 0)
                 return footer == null && HoldsUnreadableCommits(log, header) ? Content.UnreadableCommits : Content.Ordinary;
+            // Nothing in a page of 5.x or in a database is random, so a document there can hold a whole frame. The content
+            // of a frame can also look like a page of 5.x: without such commits, the frames are compared.
+            if (footer == null && !firstIntact && (IsDatabase(log, header) || (!framed && HoldsUnreadableCommits(log, header))))
+                return Content.UnreadableCommits;
 
             // A slot that was reclaimed and not used again is blank: it held no newest version. In a chain that ends before
             // the sequence which the header copied, and without such slots, a blank frame is a write that a failed sync
@@ -283,19 +286,8 @@ namespace LiteDB.Engine
             return position % PAGE_SIZE != 0 && IsReleasedPage(log, position / PAGE_SIZE * PAGE_SIZE);
         }
 
-        /// <summary>
-        /// Whether this is a log of 5.x. The first page in a frame has another format, and if that is damaged, its trailer
-        /// is where the next page of 5.x has its header.
-        /// </summary>
-        internal static bool StartsWithReleasedPage(Stream log)
-        {
-            if (log.Length < PAGE_SIZE || !IsReleasedPage(log, 0)) return false;
-            if (log.Length < PAGE_SIZE + WalChecksum.TrailerIdentityBytes) return true;
-            var trailer = new byte[WalChecksum.TrailerIdentityBytes];
-            log.Position = PAGE_SIZE;
-            log.ReadRequired(trailer, 0, trailer.Length);
-            return !WalChecksum.IsTrailer(new BufferSlice(trailer, 0, trailer.Length), 0);
-        }
+        /// <summary>Whether this starts like a log of 5.x. The first page in a frame has another format.</summary>
+        internal static bool StartsWithReleasedPage(Stream log) => log.Length >= PAGE_SIZE && IsReleasedPage(log, 0);
 
         private static bool IsReleasedPage(Stream log, long position)
         {

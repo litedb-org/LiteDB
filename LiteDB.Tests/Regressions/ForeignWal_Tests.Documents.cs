@@ -113,6 +113,102 @@ namespace LiteDB.Tests.Regressions
         }
 
         [Theory]
+        [InlineData(null)]
+        [InlineData("wal-secret")]
+        public void Numbers_in_documents_do_not_hide_the_commits_behind_a_damaged_first_frame(string password)
+        {
+            // The place where a 5.x log has its next page is inside every one of these documents.
+            byte[] Numbers(byte value) => Enumerable.Range(0, 8000).Select(i => i % 4 == 0 ? value : (byte)0).ToArray();
+            var inside = 0;
+            for (var shift = 0; shift < 4; shift++)
+            {
+                // The alignment of the numbers in the page depends on the length of the name, its end on the rest.
+                var name = new string('n', 1 + shift);
+                byte[] data, wal;
+                using (var source = new Pair(password))
+                using (var db = source.Database("direct"))
+                {
+                    void Update(byte value)
+                    {
+                        for (var i = 1; i <= 6; i++) db.GetCollection("c").Upsert(new BsonDocument { ["_id"] = i, [name] = Numbers(value).Concat(Numbers(value).Take(88)).ToArray() });
+                    }
+                    db.CheckpointSize = 0;
+                    Update(4);
+                    db.Checkpoint();
+                    data = Pair.Read(source.Filename);
+                    Update(3);
+                    db.Checkpoint();
+                    Update(1);
+                    wal = Pair.Read(source.LogName);
+                }
+                wal = ConvertedWalFiles.Rewrite(wal, password, x => x[4000] ^= 1);
+                using var plain = new MemoryStream(ConvertedWalFiles.Plaintext(wal, password));
+                var frames = (int)(plain.Length / WalChecksum.FrameSize);
+                if (Enumerable.Range(1, frames - 1).All(i => ForeignWal.IsInReleasedPage(plain, i) ||
+                    !WalChecksum.IsFrame(plain.ToArray().Skip(i * WalChecksum.FrameSize).Take(WalChecksum.FrameSize).ToArray(), i * PAGE_SIZE))) inside++;
+                using var files = new Pair(password);
+                files.Install(data, wal);
+                files.RefusesTwice("direct");
+            }
+            inside.Should().BeGreaterThan(0, "one alignment must look like pages of 5.x everywhere");
+        }
+
+        [Theory]
+        [MemberData(nameof(Passwords))]
+        public void Start_of_a_database_over_a_log_with_a_footer_does_not_hide_its_commits(string password)
+        {
+            using var data = new RecordingStream();
+            using var log = new RecordingStream();
+            using var engine = new LiteEngine(Settings(data, log, password, 4));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.CheckpointSize = 0;
+            Write(db, 0);
+            db.Checkpoint();
+            var old = data.ToArray();
+            Write(db, 1);
+            db.Checkpoint();
+            for (var value = 2; value < 9; value++) Write(db, value);
+            var wal = Record(data, log, () => db.Checkpoint()).First(x => x.Wal.Length > Preamble(password) &&
+                HeaderJournal.Read(new MemoryStream(ConvertedWalFiles.Plaintext(x.Wal, password))) != null).Wal;
+            using var files = new Pair(password);
+            foreach (var length in new[] { 512, PAGE_SIZE })
+            {
+                files.Install(old, ConvertedWalFiles.Rewrite(wal, password, x =>
+                    Buffer.BlockCopy(ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "closed-plain.db"), 0, x, 0, length)));
+                files.RefusesTwice("direct");
+            }
+        }
+
+        [Theory]
+        [InlineData(PAGE_SIZE)]
+        [InlineData(WalChecksum.FrameSize)]
+        [InlineData(3 * PAGE_SIZE)]
+        public void Converted_log_whose_start_is_from_5x_is_not_replayed_over_a_5x_file(int length)
+        {
+            var wal = Crash(null, 7).Wal;
+            Buffer.BlockCopy(ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain-log.db"), 0, wal, 0, length);
+            using var files = new Pair(null);
+            files.Install(ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "closed-plain.db"), wal);
+            files.RefusesTwice("direct");
+        }
+
+        [Fact]
+        public void Document_with_a_whole_frame_does_not_hide_a_v6_database()
+        {
+            byte[] database;
+            using (var other = new Pair(null))
+            {
+                using (var db = other.Database("direct"))
+                    for (var i = 0; i < 10; i++) db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = i, ["b"] = new byte[7000] });
+                database = Forge(Pair.Read(other.Filename), confirmed: false);
+            }
+            using var files = new Pair(null);
+            files.Install(Crash(null, 1, checkpoint: true).Data, database);
+            files.RefusesTwice("direct");
+            files.Open("direct").Message.Should().Contain("a database of its own");
+        }
+
+        [Theory]
         [InlineData(0, true)]
         [InlineData(PAGE_SIZE, true)]
         [InlineData(12 * PAGE_SIZE, false)]
