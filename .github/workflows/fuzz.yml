@@ -1,7 +1,10 @@
 name: Fuzz
 
+# A pull request runs every shard on Linux. The shards meant for Windows and macOS, and .NET Framework,
+# run there after the merge, or on a pull request with the label "ci-platforms" or "full-ci".
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'LiteDB/**'
       - 'LiteDB.Fuzz/**'
@@ -70,11 +73,19 @@ permissions:
   contents: read
   issues: write
 
+concurrency:
+  # A new push to a pull request replaces the run of its previous commit. After a merge to dev only the
+  # newest later push waits for the run in progress; the markers of the ones it replaces were judged
+  # on their pull requests. Every other run has a group of its own.
+  group: fuzz-${{ github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   smoke:
-    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.tier == 'smoke')
+    if: (github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.tier == 'smoke')) && (github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'ci-platforms'))
     name: Smoke (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    # The arm64 shard is Linux already and stays on its own machine.
+    runs-on: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !contains(github.event.pull_request.labels.*.name, 'ci-platforms') && !startsWith(matrix.os, 'ubuntu') && 'ubuntu-latest' || matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -208,7 +219,7 @@ jobs:
 
   checksums:
     name: Checksums (${{ matrix.os }}, ${{ matrix.framework }})
-    if: github.event_name != 'workflow_dispatch' || inputs.tier != 'campaign'
+    if: (github.event_name != 'workflow_dispatch' || inputs.tier != 'campaign') && (github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'ci-platforms'))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     strategy:
@@ -217,7 +228,7 @@ jobs:
         include:
           - os: ubuntu-latest
             framework: net8.0
-          - os: windows-latest
+          - os: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !contains(github.event.pull_request.labels.*.name, 'ci-platforms') && 'ubuntu-latest' || 'windows-latest' }}
             framework: net10.0
     steps:
       - uses: actions/checkout@v4
@@ -375,7 +386,7 @@ jobs:
           jq -e '.blockingFailures == 0' artifacts/fuzz/failure-groups.json
 
   v8-differential:
-    if: github.event_name == 'schedule' || (github.event_name != 'workflow_dispatch' || inputs.tier == 'smoke')
+    if: (github.event_name != 'workflow_dispatch' || inputs.tier == 'smoke') && (github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'ci-platforms'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -392,7 +403,7 @@ jobs:
           fi
 
   legacy-runtime:
-    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.tier == 'smoke')
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.tier == 'smoke') || contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'ci-platforms')
     name: Legacy net481 (${{ matrix.platform }})
     runs-on: windows-latest
     timeout-minutes: 15
@@ -412,7 +423,7 @@ jobs:
         run: '& "LiteDB.Fuzz.Legacy/bin/Release/net481/LiteDB.Fuzz.Legacy.exe" 2947 100'
 
   determinism:
-    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.tier == 'smoke')
+    if: (github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.tier == 'smoke')) && (github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'ci-platforms'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -489,3 +500,28 @@ jobs:
           name: fuzz-campaign-${{ github.run_id }}
           path: artifacts/fuzz
           if-no-files-found: error
+
+  notify-ci-failure:
+    name: Report the failure in an issue
+    # A job that hit its time limit counts as cancelled; cancelled() is only true when the whole run was.
+    if: >-
+      !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule')
+      && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    needs: [smoke, reachability, checksums, nightly, v8-differential, legacy-runtime, determinism]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Create or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: >-
+            ${{ github.event_name == 'schedule' && 'CI: nightly fuzzing is failing' || 'CI: fuzzing after a merge is failing on dev' }}
+        run: >-
+          python .github/scripts/ci_failure_issue.py --title "$TITLE" --workflow fuzz.yml --event "$GITHUB_EVENT_NAME"
