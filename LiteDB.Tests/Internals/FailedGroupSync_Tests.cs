@@ -241,6 +241,51 @@ namespace LiteDB.Tests.Internals
             finally { NativeFileSync.SimulateErrno = null; NativeFileSync.SimulateDirectoryErrno = null; DiskService.WrittenAgain = null; state.AtCrashPoint = null; engine.Dispose(); }
         }
 
+        /// <summary>
+        /// The engine's first grouped sync gets the EIO, while the sync that proves the log for a second commit, which wants
+        /// free slots, gets 0: that success proves nothing until the grouped sync ends.
+        /// </summary>
+        [Fact]
+        public void Proof_for_free_slots_succeeds_while_the_grouped_sync_fails()
+        {
+            using var tmp = new TempFile();
+            var file = tmp.Filename; var log = NativeFileSyncCollection.LogPath(file);
+            SeedSlots(file);
+            var engine = Open(file);
+            try
+            {
+                using var db = new LiteDatabase(engine, disposeOnClose: false);
+                db.CheckpointSize = 0;
+                var free = Free(engine);
+                Assert.True(free > 6);
+                var model = new Model(log);
+                DiskService.WrittenAgain = (p, s, c) => { if (p == log) model.Rewritten(s, c); };
+                using var failed = new ManualResetEventSlim(); using var go = new ManualResetEventSlim(); using var proof = new ManualResetEventSlim();
+                var syncs = 0;
+                NativeFileSync.SimulateErrno = p =>
+                {
+                    if (p != log) return 0;
+                    if (Interlocked.Increment(ref syncs) != 1) { model.Synced(); proof.Set(); return 0; }
+                    model.WritebackFails();
+                    failed.Set(); go.Wait(Bound);
+                    return 5;
+                };
+                // One page, so only the appended confirmation: it takes no free slot.
+                var first = Start(() => db.GetCollection("small").Update(new BsonDocument { ["_id"] = 1, ["v"] = 1 }));
+                Assert.True(failed.Wait(Bound));
+                var second = Start(() => db.GetCollection("rows").Update(Row(2, 9)));
+                Assert.True(proof.Wait(Bound));
+                Assert.False(second.Wait(200));
+                Assert.Equal(free, Free(engine));
+                go.Set();
+                Assert.True(first.Wait(Bound) && second.Wait(Bound));
+                Assert.NotNull(first.Result); Assert.NotNull(second.Result);
+                engine.Dispose();
+                ReopenCommitPowerLoss(file, log, model);
+            }
+            finally { NativeFileSync.SimulateErrno = null; DiskService.WrittenAgain = null; engine.Dispose(); }
+        }
+
         /// <summary>A barrier gets the EIO of frames that a grouped sync beside it covers; the grouped sync gets 0.</summary>
         [Theory]
         [InlineData(false)] // control: the grouped sync gets the EIO, no barrier beside it

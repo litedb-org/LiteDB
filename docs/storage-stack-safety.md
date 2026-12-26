@@ -126,9 +126,9 @@ ordered OS-cache flushes that survive a process crash, not power loss, as before
 #2818; encrypted preambles still require a successful sync. On Unix, released .NET
 runtimes report every fsync failure as success (dotnet/runtime#124725), so file
 handles are synced natively (`fsync`; `F_FULLFSYNC` with `fsync` fallback on macOS)
-and the raw errno decides between "cannot sync" and a failed sync. "Read-only" (`EROFS`) from the log or its
-directory after a sync that succeeded is a failed one: the system switched the storage to read-only after an
-error and drops what it had not written.
+and the raw errno decides between "cannot sync" and a failed sync. "Read-only" (`EROFS`) is a failed
+one: LiteDB syncs what it has just written, so the system switched the storage to read-only after an error and
+drops what it had not written.
 
 Caller streams require their own correct I/O behavior. In-memory fault models do
 not validate a real filesystem, controller or device cache. Real-file and process

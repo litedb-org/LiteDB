@@ -181,6 +181,63 @@ namespace LiteDB.Tests.Issues
             insert.Should().BeAssignableTo<LiteException>().Which.ErrorCode.Should().Be(LiteException.CHECKSUM_MISMATCH);
         }
 
+        /// <summary>
+        /// The checkpoint of the commit waits for that of a Dispose, which fails, and then does nothing itself: the
+        /// commit still says what the other checkpoint made of it.
+        /// </summary>
+        [Theory]
+        [InlineData("memory", false)]
+        [InlineData("opted-out", false)]
+        [InlineData("damage", false)]
+        [InlineData("durable", true)]
+        public void Checkpoint_of_a_Dispose_fails_while_that_of_the_commit_waits(string mode, bool saved)
+        {
+            using var file = new SeededFile(null);
+            using var data = new LimitedStream(long.MaxValue);
+            using var engine = new LiteEngine(mode == "memory" ? new EngineSettings { DataStream = data } : file.Settings(durable: mode != "opted-out"));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.GetCollection("rows").Insert(Row(1));
+            engine.Checkpoint();
+            db.CheckpointSize = 1;
+            var writer = Thread.CurrentThread;
+            Thread close = null;
+            var failed = 0;
+            void Fail()
+            {
+                failed++;
+                // The commit's checkpoint is on its way to the locks that this one holds.
+                SpinWait.SpinUntil(() => (writer.ThreadState & ThreadState.WaitSleepJoin) != 0, Bound).Should().BeTrue();
+            }
+            engine.SimulateDataWriteFail = page =>
+            {
+                if (Thread.CurrentThread != close || (mode != "memory" && mode != "damage")) return;
+                Fail();
+                throw mode == "memory" ? new IOException("disk full") : new LiteException(LiteException.CHECKSUM_MISMATCH, "injected damage");
+            };
+            using var reached = new ManualResetEventSlim();
+            engine.CheckpointStage = stage =>
+            {
+                if (stage != "before-commit-lock" || Thread.CurrentThread != writer || close != null) return;
+                close = new Thread(() => Record.Exception(engine.Dispose));
+                State(engine).CheckpointStage = other => { if (Thread.CurrentThread == close && other == "before-index-lock") reached.Set(); };
+                close.Start();
+                reached.Wait(Bound).Should().BeTrue();
+            };
+            using (new SyncErrno(path =>
+            {
+                if (Thread.CurrentThread != close || path != file.Log || mode == "memory" || mode == "damage") return 0;
+                Fail();
+                return 5;
+            }))
+            {
+                var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(2)));
+                close.Join(Bound).Should().BeTrue();
+                failed.Should().Be(1);
+                if (saved) insert.Should().BeNull();
+                else insert.Should().NotBeNull();
+            }
+        }
+
         /// <summary>Control: the close saved the commit, or the commit was synced before it.</summary>
         [Theory]
         [InlineData(true, false)]

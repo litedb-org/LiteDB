@@ -39,32 +39,40 @@ namespace LiteDB.Tests.Issues
 
         /// <summary>
         /// An error of the device can make the system switch a file system to read-only. It then drops what it had not
-        /// written, so a sync that answers EROFS after one that succeeded is a failed one, not storage that cannot sync.
+        /// written, so a sync of the log or its directory that answers EROFS is a failed one, not storage that cannot sync.
         /// </summary>
         [Theory]
-        [InlineData(null)]
-        [InlineData("secret")]
-        public void Commit_on_storage_that_turned_read_only_fails(string password)
+        [InlineData(null, ConnectionType.Direct, false)]
+        [InlineData("secret", ConnectionType.Direct, false)]
+        [InlineData(null, ConnectionType.Direct, true)]
+        [InlineData(null, ConnectionType.Shared, false)] // two files: an engine per call
+        public void Commit_on_storage_that_turned_read_only_fails(string password, ConnectionType connection, bool directory)
         {
+            if (directory && Environment.OSVersion.Platform == PlatformID.Win32NT) return; // no directory syncs there
             using var file = new SeededFile(password);
-            using var engine = new LiteEngine(file.Settings(durable: true));
-            using var db = new LiteDatabase(engine, disposeOnClose: false);
-            db.CheckpointSize = 0;
-            db.GetCollection("rows").Insert(Row(1));
-            using (new SyncErrno(path => path == file.Log ? EROFS : 0))
+            using var db = file.Open(connection, oneFile: false);
+            if (!directory)
             {
-                Action insert = () => db.GetCollection("rows").Insert(Row(2));
-                insert.Should().Throw<IOException>();
-                insert.Should().Throw<IOException>().WithMessage("Engine closed after an I/O failure*");
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(Row(1));
             }
+            try
+            {
+                if (directory) NativeFileSync.SimulateDirectoryErrno = path => EROFS;
+                using (new SyncErrno(path => !directory && path == file.Log ? EROFS : 0))
+                {
+                    Action insert = () => db.GetCollection("rows").Insert(Row(2));
+                    insert.Should().Throw<IOException>();
+                }
+            }
+            finally { NativeFileSync.SimulateDirectoryErrno = null; }
         }
 
         /// <summary>
-        /// The same before any sync of this engine succeeded: the answer alone can mean storage that cannot sync, but
-        /// then the checkpoint fails too. Control: storage that really cannot sync keeps the commit in its cache.
+        /// The same when the caller opted out of syncs, and the checkpoint after the commit is the first to notice, by a
+        /// write or a sync. Control: storage that cannot sync, or is full, keeps the commit in its cache.
         /// </summary>
         [Theory]
-        [InlineData(EROFS, true, false)]
         [InlineData(EROFS, false, false)]
         [InlineData(EINVAL, true, true)]
         [InlineData(EINVAL, false, true)]
@@ -81,6 +89,54 @@ namespace LiteDB.Tests.Issues
                 if (saved) insert.Should().BeNull();
                 else insert.Should().BeAssignableTo<IOException>();
             }
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Opted_out_commit_when_another_thread_cannot_write(bool readOnly)
+        {
+            using var file = new SeededFile(null);
+            file.Seed();
+            using var engine = new LiteEngine(file.Settings(durable: false));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var writer = Thread.CurrentThread;
+            TransactionService.AfterCommitStateSet = transaction =>
+            {
+                // Recorded, and its stop is still to come.
+                if (Thread.CurrentThread == writer) Disk(engine).RecordWriteFailure("A write", CannotWrite(readOnly));
+            };
+            try
+            {
+                var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+                if (readOnly) insert.Should().BeAssignableTo<IOException>();
+                else insert.Should().BeNull();
+            }
+            finally { TransactionService.AfterCommitStateSet = null; }
+        }
+
+        private static IOException CannotWrite(bool readOnly)
+        {
+            var windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
+            return readOnly
+                ? new IOException("read-only file system", windows ? unchecked((int)0x80070013) : EROFS)
+                : new IOException("no space left on device", windows ? unchecked((int)0x80070070) : 28);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Opted_out_commit_when_the_checkpoint_cannot_write(bool readOnly)
+        {
+            using var file = new SeededFile(null);
+            file.Seed();
+            using var engine = new LiteEngine(file.Settings(durable: false));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var failure = CannotWrite(readOnly);
+            engine.CheckpointStage = stage => { if (stage == "before-index-lock") throw failure; };
+            var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+            if (readOnly) insert.Should().BeSameAs(failure);
+            else insert.Should().BeNull();
         }
 
         [Theory]

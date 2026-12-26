@@ -317,6 +317,8 @@ namespace LiteDB.Engine
                  _disk.GetFileLength(FileOrigin.Log) > ((long)checkpointPages * PAGE_SIZE)))
             {
                 _walIndex.TryAutoCheckpoint();
+                // It does nothing when a close began meanwhile, whose own checkpoint may have failed.
+                if (state.Closing && state.CommitInDoubt(state.Failure, changed, unsaved)) state.ThrowCommitInDoubt();
             }
         }
 

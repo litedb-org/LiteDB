@@ -235,7 +235,7 @@ namespace LiteDB.Engine
                 // Not after a Dispose, or beside it: it closes the log, which a failed sync here could not write again.
                 if (!closing && _disk.EngineClosing)
                 {
-                    // The commit that asked for this one is saved.
+                    // The commit that asked for this one looks what became of it (LiteEngine.CheckpointAfterCommit).
                     if (rationed) { outcome = "refused:closing"; return 0; }
                     refused = true;
                     throw LiteException.EngineDisposed();

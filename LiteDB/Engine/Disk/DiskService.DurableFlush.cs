@@ -12,7 +12,6 @@ namespace LiteDB.Engine
         private const int HR_ERROR_INVALID_FUNCTION = unchecked((int)0x80070001);
         private const int HR_ERROR_NOT_SUPPORTED = unchecked((int)0x80070032);
         private const int ERRNO_EINVAL = 22;
-        private const int ERRNO_EROFS = 30;
         private const int ERRNO_ENOTSUP_BSD = 45;
         private const int ERRNO_ENOTSUP_LINUX = 95;
 
@@ -87,12 +86,6 @@ namespace LiteDB.Engine
         }
 
         internal bool LogSyncFailed => _logSyncFailure != null;
-
-        // The storage of the log answered a sync with "read-only", although the engine had just written to it.
-        private volatile bool _logTurnedReadOnly;
-
-        /// <summary>A commit without a proven sync can be gone, not only from the device but from the system's cache.</summary>
-        internal bool LogContentUncertain => this.LogSyncFailed || _logTurnedReadOnly;
 
         /// <summary>
         /// Nothing saved this commit yet (<see cref="TransactionPages.UnsavedCommit"/>). One without a number was synced.
@@ -243,7 +236,7 @@ namespace LiteDB.Engine
                 log.FlushToDisk();
                 synced = true;
             }
-            catch (Exception ex) when (this.RefusesLogSync(ex))
+            catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
                 // The pages were written successfully; only the sync request was refused.
                 log.Flush();
@@ -312,7 +305,7 @@ namespace LiteDB.Engine
             this.FlushLogBuffer(raw);
             Interlocked.Increment(ref _logSyncsRunning);
             try { raw.FlushToDisk(); }
-            catch (Exception ex) when (this.RefusesLogSync(ex))
+            catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
                 raw.Flush();
                 this.MarkLogFlushDegraded(ex);
@@ -330,22 +323,6 @@ namespace LiteDB.Engine
             _logSyncProven = true;
             return true;
         }
-
-        /// <summary>
-        /// The log's storage cannot sync (#2242). Not when it answers "read-only" after a sync that succeeded: then an
-        /// error made the system stop writing to it, and what it had not written is lost, as after a failed sync.
-        /// </summary>
-        private bool RefusesLogSync(Exception ex)
-        {
-            if (!IsDurableFlushUnsupported(ex)) return false;
-            if (!IsReadOnlyStorage(ex)) return true;
-            _logTurnedReadOnly = true;
-            return !_logSyncProven;
-        }
-
-        private static bool IsReadOnlyStorage(Exception ex) => ex is FileSyncException sync
-            ? sync.Errno == ERRNO_EROFS
-            : ex.HResult == ERRNO_EROFS && !RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
         private void MarkLogFlushDegraded(Exception ex)
         {
@@ -386,7 +363,7 @@ namespace LiteDB.Engine
                 ((ChecksummedWalFactory)_logFactory).SyncDirectory();
                 _logDirectorySynced = true;
             }
-            catch (Exception ex) when (this.RefusesLogSync(ex))
+            catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
                 _logDirectoryUnsyncable = true;
                 if (_sharedDurability != null) _sharedDurability.Degraded = true;
@@ -400,7 +377,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// True only for answers that mean "this handle cannot be synced", never for a failed sync.
         /// FlushFileBuffers: ERROR_ACCESS_DENIED (on a handle that was just written), ERROR_INVALID_FUNCTION,
-        /// ERROR_NOT_SUPPORTED. fsync/F_FULLFSYNC: EINVAL, ENOTSUP/EOPNOTSUPP, EROFS, reported by
+        /// ERROR_NOT_SUPPORTED. fsync/F_FULLFSYNC: EINVAL, ENOTSUP/EOPNOTSUPP, reported by
         /// <see cref="NativeFileSync"/> for file handles (released .NET runtimes lose Unix sync errors)
         /// and as a raw-errno HResult by other Unix streams.
         /// </summary>
@@ -416,7 +393,7 @@ namespace LiteDB.Engine
                 return ex.HResult == HR_ERROR_INVALID_FUNCTION || ex.HResult == HR_ERROR_NOT_SUPPORTED;
             }
 
-            return ex.HResult == ERRNO_EINVAL || ex.HResult == ERRNO_EROFS ||
+            return ex.HResult == ERRNO_EINVAL ||
                 ex.HResult == ERRNO_ENOTSUP_BSD || ex.HResult == ERRNO_ENOTSUP_LINUX;
         }
     }

@@ -87,8 +87,8 @@ namespace LiteDB.Tests.Issues
         public void The_sync_decides_what_a_commit_under_the_last_Dispose_reports(string moment, string kind, bool waiting)
         {
             var synced = moment == "syncing" || moment == "wal-after-durable-flush";
-            // The close can sync the log before it waits, unless a commit holds the log or the header, or syncs.
-            var closeSyncs = kind != "new collection" && (moment == "wal-before-durable-flush" || moment == "wal-after-durable-flush");
+            // The close can sync the log before it waits, unless a commit holds the log or the header.
+            var closeSyncs = kind != "new collection" && moment != "wal-before-batch-flush";
             var engine = this.Open(null);
             Insert(engine, kind, 1);
             Insert(engine, "autocommit", 1, "other");
@@ -104,6 +104,7 @@ namespace LiteDB.Tests.Issues
                 go.Wait(Bound);
             }
             using var second = new ManualResetEventSlim();
+            using var closing = new ManualResetEventSlim();
             state.AtCrashPoint = point =>
             {
                 if (point == "wal-after-index-confirmation" && paused.IsSet) second.Set();
@@ -111,7 +112,8 @@ namespace LiteDB.Tests.Issues
             };
             if (moment == "syncing") NativeFileSync.SimulateErrno = path =>
             {
-                if (path == log) Pause();
+                if (path == log && state.Disposed) closing.Set();
+                else if (path == log) Pause();
                 return 0;
             };
             try
@@ -124,10 +126,9 @@ namespace LiteDB.Tests.Issues
                     commits.Add(Start(() => Record.Exception(() => Insert(engine, "autocommit", 3, "other"))));
                     second.Wait(Bound).Should().BeTrue();
                 }
-                using var closing = new ManualResetEventSlim();
-                // A commit that holds the log or the header keeps the close at its first step. A running device sync does so
-                // too: the checkpoint must know whether it failed before it builds on the log.
-                state.CloseBegun = () => { if (moment == "wal-before-batch-flush" || moment == "syncing" || kind == "new collection") closing.Set(); };
+                // A commit that holds the log or the header keeps the close at its first step. A running device sync lets
+                // the close sync the log, but then its checkpoint must know whether that one failed.
+                state.CloseBegun = () => { if (moment == "wal-before-batch-flush" || kind == "new collection") closing.Set(); };
                 state.CheckpointOutcome = _ => { if (state.Disposed) closing.Set(); };
                 var close = Start(() => Record.Exception(engine.Dispose));
                 closing.Wait(Bound).Should().BeTrue("the close does its checkpoint before it waits for the sync");

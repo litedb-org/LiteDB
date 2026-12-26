@@ -112,7 +112,7 @@ namespace LiteDB.Engine
                 NativeFileSync.FlushDevice(handle, path);
                 _logSyncProven = true;
             }
-            catch (System.Exception error) when (this.RefusesLogSync(error))
+            catch (System.Exception error) when (IsDurableFlushUnsupported(error))
             {
                 this.GroupSyncRefused = true;
                 MarkLogFlushDegraded(error);

@@ -75,7 +75,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal bool CommitInDoubt(Exception failure, bool changed, long unsaved) => ShowsDamage(failure) ||
             (changed && (ShowsDamage(this.Failure) || ShowsDamage(this.CloseCheckpointFailure) ||
-                (this.Disk != null && this.Disk.MayBeLost(unsaved) && (this.Disk.LogContentUncertain || (this.Disk.LogIsVolatile &&
+                (this.Disk != null && this.Disk.MayBeLost(unsaved) && (this.Disk.LogSyncFailed || TurnedReadOnly(failure) || TurnedReadOnly(this.WriteFailure?.Cause) || (this.Disk.LogIsVolatile &&
                     (this.Stopped || this.WriteFailure != null || this.CloseCheckpointFailure != null))))));
 
         /// <summary>For a commit in doubt: throw what put it there, or else <paramref name="seen"/>.</summary>
@@ -101,6 +101,19 @@ namespace LiteDB.Engine
                 if (ex is EndOfStreamException || ex is LiteException
                     { ErrorCode: LiteException.INVALID_DATAFILE_STATE or LiteException.CHECKSUM_MISMATCH }) return true;
             }
+            return false;
+        }
+
+        /// <summary>
+        /// A write or sync found the file system read-only, although this engine had written to it: the system switched
+        /// it after an error, and drops from its cache what it had not stored.
+        /// </summary>
+        private static bool TurnedReadOnly(Exception failure)
+        {
+            const int EROFS = 30, ERROR_WRITE_PROTECT = unchecked((int)0x80070013);
+            var code = Environment.OSVersion.Platform == PlatformID.Win32NT ? ERROR_WRITE_PROTECT : EROFS;
+            for (var ex = failure; ex != null; ex = ex.InnerException)
+                if (ex is IOException && ex.HResult == code) return true;
             return false;
         }
 
