@@ -69,7 +69,8 @@ class ReproMatrixTests(unittest.TestCase):
                           "Issue_3137_PreparedJournalSuffix", "Issue_3137_MultifieldHeaderTear",
                           "SharedSymlinkedTmpfsCoordination",
                           "Issue_3135_WarmAbandonedReader", "Issue_3135_OffThreadCursorRemoval",
-                          "Issue_3124_ConvertedWalClearedMarker", "Issue_3213_SharedLostRelease"},
+                          "Issue_3124_ConvertedWalClearedMarker", "Issue_3213_SharedLostRelease",
+                          "Issue_3190_VectorIndexKey"},
                          {repro["name"] for repro in active})
         for tier in ("pr", "full"):
             with self.subTest(tier=tier):

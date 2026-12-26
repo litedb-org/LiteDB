@@ -656,6 +656,17 @@
         "LiteDB.Tests/Issues/Issue3192_Tests.cs#An_index_means_the_expression_it_was_created_with",
         "LiteDB.Tests/Expressions/ExactSource_Tests.cs#Random_expressions_mean_what_the_model_says"
       ]
+    },
+    {
+      "repro": "Issue_3190_VectorIndexKey",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3190_Tests.cs#Collection_stays_usable_when_an_ordinary_index_holds_a_vector",
+        "LiteDB.Tests/Issues/Issue3190_Tests.cs#Range_query_returns_the_same_rows_with_and_without_the_index"
+      ]
     }
   ]
 }
