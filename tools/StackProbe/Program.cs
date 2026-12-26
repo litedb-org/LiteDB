@@ -88,8 +88,64 @@ static unsafe class Program
         return (code, untouched);
     }
 
+    // Runs an engine operation with exactly this much stack left. Returns "code untouched".
+    static (string code, int untouched) RunWithFree(Action action, int free)
+    {
+        var code = ""; var untouched = 0;
+        var t = new Thread(() =>
+        {
+            byte here;
+            GetCurrentThreadStackLimits(out var low, out _);
+            Use((int)((long)&here - (long)low) - free * 1024, () =>
+            {
+                try { action(); code = "ok"; } catch (LiteException e) { code = e.ErrorCode.ToString(); } catch (Exception e) { code = e.GetType().Name; }
+            });
+            untouched = Untouched();
+        }, 1024 * 1024);
+        t.Start(); t.Join();
+        return (code, untouched);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void Use(int bytes, Action action) { var used = stackalloc byte[bytes]; used[0] = 0; action(); }
+
+    static void Engine(string connection)
+    {
+        var file = System.IO.Path.GetTempFileName(); System.IO.File.Delete(file);
+        using var db = new LiteDatabase("filename=" + file + ";connection=" + connection);
+        var rows = db.GetCollection("rows");
+        var id = 0;
+        for (var i = 0; i < 20; i++) rows.Insert(new BsonDocument { ["_id"] = ++id, ["value"] = Nest(60, 1) });
+        for (var i = 0; i < 5; i++) rows.Insert(new BsonDocument { ["_id"] = ++id, ["value"] = Nest(240, 1) });
+        var deep = Nest(240, 1);
+        var operations = new Dictionary<string, Action>
+        {
+            ["store60"] = () => rows.Insert(new BsonDocument { ["_id"] = ++id, ["value"] = Nest(60, 1) }),
+            ["store100"] = () => rows.Insert(new BsonDocument { ["_id"] = ++id, ["value"] = Nest(100, 1) }),
+            ["find"] = () => rows.Find("$.value = @0", deep).ToList(),
+            ["in"] = () => rows.Find("$.value IN [@0]", deep).ToList(),
+            ["order"] = () => rows.Query().OrderBy("$.value").ToList(),
+            ["group"] = () => db.Execute("SELECT @key FROM rows GROUP BY $.value").ToList(),
+            ["delete"] = () => rows.DeleteMany("$.value = @0 AND $._id > 100000", deep),
+        };
+        foreach (var operation in operations)
+        {
+            var least = int.MaxValue; var at = 0; var codes = new SortedSet<string>();
+            for (var round = 0; round < 3; round++)
+                for (var free = 240; free >= 112; free -= 4)
+                {
+                    Console.Error.WriteLine(operation.Key + " " + free);
+                    var (code, untouched) = RunWithFree(operation.Value, free);
+                    codes.Add(code);
+                    if (untouched < least) { least = untouched; at = free; }
+                }
+            Console.WriteLine($"{connection}-{operation.Key} 1024 KB: edge 0, least untouched {least} KB at {at}, when refused {string.Join("/", codes)} KB");
+        }
+    }
+
     static void Main(string[] a)
     {
+        if (a[0] == "engine") { Engine("direct"); Engine("shared"); return; }
         var name = a[0]; var kb = int.Parse(a[1]);
         if (a.Length > 2) // cold: one single call at a given depth
         {
