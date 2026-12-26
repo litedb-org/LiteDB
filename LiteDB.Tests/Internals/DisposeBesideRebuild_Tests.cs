@@ -139,6 +139,57 @@ namespace LiteDB.Internals
             (rows.FindById(1001) != null).Should().Be(rows.FindById(1000) != null);
         }
 
+        /// <summary>
+        /// The application has disposed the engine of the second database, so that has no part in the file any more. The
+        /// Dispose of the database around it must not refuse the Rebuild of the first.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_late_dispose_of_another_database_leaves_the_rebuild_alone(bool handle)
+        {
+            using var file = new TempFile();
+            using var first = new LiteDatabase(file.Filename);
+            first.Timeout = TimeSpan.FromSeconds(20);
+            first.GetCollection("a").Insert(Row(1));
+            var engine = new LiteEngine(new EngineSettings { Filename = file.Filename });
+            var second = new LiteDatabase(engine);
+            if (handle) second.BeginTransaction().GetCollection("b").Insert(Row(1));
+            engine.Dispose();
+            using var ready = new ManualResetEventSlim();
+            using var end = new ManualResetEventSlim();
+            var user = Start(() => { first.BeginTrans(); first.GetCollection("a").Insert(Row(2)); ready.Set(); end.Wait(); first.Commit(); });
+            ready.Wait();
+            Exception error = null;
+            var rebuild = Start(() => error = Record.Exception(() => first.Rebuild()));
+            Thread.Sleep(400);
+            Record.Exception(() => second.Dispose());
+            Thread.Sleep(200);
+            end.Set();
+            user.Join();
+            rebuild.Join();
+            error.Should().BeNull();
+            first.GetCollection("a").Count().Should().Be(2);
+        }
+
+        /// <summary>An engine that the application uses itself, with an open handle.</summary>
+        [Fact]
+        public void Disposing_the_engine_refuses_its_rebuild()
+        {
+            using var file = new TempFile();
+            var engine = new LiteEngine(new EngineSettings { Filename = file.Filename });
+            var db = new LiteDatabase(engine, null, false);
+            db.Timeout = TimeSpan.FromSeconds(20);
+            db.GetCollection("a").Insert(Row(1));
+            db.BeginTransaction().GetCollection("a").Insert(Row(2));
+            Exception refused = null;
+            var rebuild = Start(() => refused = Record.Exception(() => engine.Rebuild(null)));
+            Thread.Sleep(400);
+            engine.Dispose();
+            rebuild.Join();
+            ShouldBeRefused(refused);
+        }
+
         /// <summary>The refusal ends with the Rebuild that it was for: the engine of the file can live on.</summary>
         [Fact]
         public void The_next_rebuild_waits_again()

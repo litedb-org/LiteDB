@@ -61,6 +61,9 @@ namespace LiteDB.Engine
             try { _state.Validate(); _monitor.ValidateOwner(); return null; }
             catch (Exception error) { return error; }
         }
+        /// <summary>Neither closed nor stopped by a failure.</summary>
+        internal bool IsOpen => !_state.Disposed && !this.StorageUncertain;
+
         internal void ThrowIfHandleUnavailable() { _state.Validate(); _monitor.ValidateOwner(); }
 
         internal string[] GetTransactionCollectionNames() => AutoReadTransaction(transaction =>

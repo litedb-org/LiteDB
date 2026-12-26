@@ -18,6 +18,7 @@ namespace LiteDB
         {
             this.ThrowIfForeignLocalTransaction(writing: true);
             this.ThrowIfCallerRetainsOwnership();
+            this.RefuseBesideStoppedRead(_pin);
             // A pending admission belongs to this call, not to the old native
             // ownership. Dead-owner cleanup must never release the successor's lease.
             SharedLocalTransactionOwner.Lease pending = null;
