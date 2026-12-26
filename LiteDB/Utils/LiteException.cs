@@ -240,12 +240,12 @@ namespace LiteDB
             return new LiteException(INVALID_UPDATE_FIELD, "'{0}' can't be modified in UPDATE command.", field);
         }
 
-        internal static LiteException IndexDuplicateKey(string field, BsonValue key, TimeZoneInfo zone = null)
+        internal static LiteException IndexDuplicateKey(string field, BsonValue key, TimeZoneInfo zone = null, DateTime? local = null)
         {
             var message = "Cannot insert duplicate key in unique index '{0}'. The duplicate value is '{1}'.";
 
             // #2357: the duplicate is real, but baffling when the two inputs looked different
-            if (key.IsDateTime && CollapsesAcrossDaylightSaving(key.AsDateTime, zone ?? TimeZoneInfo.Local)) message += DaylightSavingKeyHint;
+            if (key.IsDateTime && CollapsesAcrossDaylightSaving(local ?? key.AsDateTime, zone ?? TimeZoneInfo.Local)) message += DaylightSavingKeyHint;
 
             return new LiteException(INDEX_DUPLICATE_KEY, message, field, key);
         }

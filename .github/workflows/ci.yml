@@ -1,31 +1,56 @@
 name: CI
 
+# A pull request tests Linux only, and a draft tests nothing until it is marked ready for review.
+# Labels change that, also on a draft: "ci-platforms" adds Windows, .NET Framework and macOS,
+# "full-ci" runs everything. Windows and macOS otherwise run after the merge (publish-prerelease.yml)
+# and everything runs every night (full-ci.yml). See docs/rules/safety-evidence.md#ci-tiers.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   # Validates the queued candidate tree once a merge queue is enabled for dev
   # (a repository setting; see docs/rules/safety-evidence.md). Without a queue
   # GitHub never sends this event.
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+    inputs:
+      tier:
+        description: How much to test
+        type: choice
+        options: [linux, platforms, full]
+        default: full
 
 concurrency:
   # GitHub replaces a pending group member even when cancel-in-progress is false.
   # Unrelated label events must never enter the validation run's group.
-  group: ci-${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('ignored-label-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event.action != 'labeled' || github.event.label.name == 'full-ci' }}
+  group: ci-${{ github.event.action == 'labeled' && !contains(fromJson('["full-ci", "ci-platforms"]'), github.event.label.name) && format('ignored-label-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event.action != 'labeled' || contains(fromJson('["full-ci", "ci-platforms"]'), github.event.label.name) }}
 
 jobs:
   build-and-test:
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    if: >-
+      (github.event.action != 'labeled' || contains(fromJson('["full-ci", "ci-platforms"]'), github.event.label.name))
+      && (github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'ci-platforms'))
     uses: ./.github/workflows/_reusable-ci.yml
     with:
-      tier: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') && 'full' || 'pr' }}
+      tier: >-
+        ${{ inputs.tier
+        || contains(github.event.pull_request.labels.*.name, 'full-ci') && 'full'
+        || contains(github.event.pull_request.labels.*.name, 'ci-platforms') && 'platforms'
+        || 'linux' }}
+
+  # Writes indexes on one operating system and migrates them on another, so it belongs to the platforms.
+  index-migration:
+    if: >-
+      (github.event.action != 'labeled' || contains(fromJson('["full-ci", "ci-platforms"]'), github.event.label.name))
+      && (inputs.tier == 'platforms' || inputs.tier == 'full' || contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'ci-platforms'))
+    uses: ./.github/workflows/index-migration-compatibility.yml
 
   repro-runner:
-    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
+    if: >-
+      (github.event.action != 'labeled' || contains(fromJson('["full-ci", "ci-platforms"]'), github.event.label.name))
+      && (inputs.tier == 'full' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     uses: ./.github/workflows/reprorunner.yml
     with:
-      tier: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') && 'full' || 'pr' }}
+      tier: full
     secrets: inherit

@@ -96,6 +96,42 @@ A file with the id `0`, an empty `Guid` or an empty `ObjectId` is stored under t
 Before, its record got a generated one and the file could not be found again. To repair such
 a file, store it again and delete the record with the generated id from the files collection.
 
+## Dates keep their value in upgrades and rebuilds
+
+Most time zones repeat a local hour, usually at the end of summer time. The v4 upgrade,
+`Rebuild()` and `AutoRebuild` could store a date of that hour one hour off, without an error.
+Dates closer to either end of the date range than the UTC offset of the zone changed too. All
+of them now keep their exact value. Dates that an earlier upgrade or rebuild already moved
+cannot be recognized or restored; compare with the `-backup` file if they matter.
+
+`EnsureIndex` and the automatic index migration of 5.x files had the same fault. They could
+write index keys that did not match the documents, or refuse a unique index with a false
+duplicate. Migration now also repairs such keys that 5.0.21 left in a 5.x file. If an array index
+such as `$.items[*]` lacks keys because of this, a file close to its `LIMIT_SIZE` can be refused. It
+stays unchanged, and the message names the `index migration limit size` that lets it open.
+
+**If you used a 6.0 prerelease** on a machine that is not in UTC, and dates are indexed or are part
+of a document `_id`, run `Rebuild()` once. Those files are not migrated again, and their
+indexes can contain wrong keys or a wrong order. `Rebuild()` does nothing for a database opened
+from a stream: close it, save the stream as a file (and a log stream that is not empty as the
+`-log` file next to it), run `Rebuild()` on that file, and use its content from then on. After
+the rebuild, do not open the file in an older prerelease.
+
+**Use `UtcDate = true` if you need every instant exactly.** Without it, documents are read with local
+dates, and local time cannot name every instant. Reading a document and writing it back now keeps the
+repeated hour in most zones, such as Vienna, London, New York and Sydney. It still loses
+
+- the repeated hour in zones where .NET cannot tell its two passes apart. Which ones depends on the
+  time zone data of the machine: with the data of 2026, Vancouver, Edmonton and Winnipeg up to 2025;
+- the hour that repeats because a zone changed its UTC offset (Moscow, 2014-10-26);
+- dates close to the ends of the range.
+
+This also applies to SQL `UPDATE`, `UpdateMany` and `SELECT ... INTO`, and to filters, `ORDER BY` and
+`GROUP BY` that do not use an index on the date. If the `_id` is such a date, `Update` and `DeleteMany`
+can change or delete the document of the other pass. Index expressions that compute with a date, make
+text, or use `+` or `-`, such as `HOUR($.t)`, `DATEADD(...)` or `STRING(...)`, read local dates when
+the index is built, whatever `UtcDate` says.
+
 ## Shared mode excludes processes with different named mutexes on Unix
 
 .NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and

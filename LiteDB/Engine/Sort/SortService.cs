@@ -108,7 +108,7 @@ namespace LiteDB.Engine
                 // initialize container readers: if single container, do not use Stream file... only buffer memory
                 if (_done.Running == false && _containers.Count == 1)
                 {
-                    container.InitializeReader(null, _buffer, _pragmas.UtcDate);
+                    container.InitializeReader(null, _buffer);
                 }
                 else
                 {
@@ -117,7 +117,7 @@ namespace LiteDB.Engine
 
                     _disk.Write(container.Position, _buffer);
 
-                    container.InitializeReader(_reader.Value, null, _pragmas.UtcDate);
+                    container.InitializeReader(_reader.Value, null);
                 }
             }
         }
