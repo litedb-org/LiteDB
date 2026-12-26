@@ -175,5 +175,85 @@ namespace LiteDB.Tests.Issues
             result.Ids("rows").Should().Equal(2);
             result.Messages().Should().Contain(x => x.Contains("the lengths of two documents are not valid"));
         }
+
+        /// <summary>
+        /// v4 has each name once, so the end of the list was moved out of it
+        /// </summary>
+        [Fact]
+        public void Repeated_index_is_reported() =>
+            UpgradeWith(("n=$.n", false), ("text=$.text", false), ("n=$.n", false)).Messages().Should().ContainSingle(x => x.Contains("more than once"));
+
+        [Theory]
+        [InlineData("a_b.c-$d", false)]
+        [InlineData("a|+ b", true)]
+        public void Impossible_name_of_an_index_is_reported(string name, bool isReported) =>
+            UpgradeWith((name + "=$.n", false)).Messages().Any(x => x.Contains("v4 does not allow the one in the file")).Should().Be(isReported);
+
+        [Fact]
+        public void Many_ordinary_indexes_are_created()
+        {
+            var builder = new V7Builder();
+            for (var i = 0; i < 80; i++) builder.Add("c" + i, Docs(1));
+            builder.Build();
+            for (var i = 0; i < 80; i++) SetIndexes(builder[builder.CollectionPage(i)], Enumerable.Range(0, 15).Select(x => ($"i{x}=IIF(IS_NULL($.x.f{i * 15 + x}), '', LOWER($.y.name))", false)).ToArray());
+
+            using (var reader = new TempReader(builder.ToArray()))
+            {
+                reader.Reader.GetCollections().ToList().Sum(x => reader.Reader.GetIndexes(x).Count()).Should().Be(1200);
+                reader.Errors.Should().BeEmpty();
+            }
+        }
+
+        /// <summary>
+        /// The values that v4 writes behind the list moved into the zeros in front of them
+        /// </summary>
+        [Fact]
+        public void List_of_indexes_that_moved_to_the_front_is_read()
+        {
+            var builder = new V7Builder();
+            builder.Add("rows", Docs(20));
+            builder.Build();
+            var page = builder[builder.CollectionPage(0)];
+            page[4072] = 1;
+            Buffer.BlockCopy(page, 12, page, 8, page.Length - 12);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Should().BeEquivalentTo(Enumerable.Range(1, 20));
+            result.Messages().Should().NotBeEmpty();
+        }
+
+        /// <summary>
+        /// One changed bit in an encrypted page damages 16 bytes, and one bit in the next 16
+        /// </summary>
+        [Fact]
+        public void Block_between_two_damaged_ones_is_read()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs(20, 5000));
+            builder.Build();
+            var page = builder[rows[0].Page];
+            for (var i = 0; i < 16; i++) page[rows[4].BlockOffset + i] ^= 0x5a;
+            page[rows[7].BlockOffset + 7] ^= 1;
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Should().Contain(Enumerable.Range(1, 4)).And.Contain(7).And.Contain(Enumerable.Range(9, 12));
+        }
+
+        [Fact]
+        public void Report_is_added_to_a_collection_of_the_source_with_its_name()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs(10));
+            builder.Add("_rebuild_errors", new BsonDocument { ["_id"] = "text", ["message"] = "own" });
+            builder.Build();
+            builder[rows[4].Page][rows[4].BlockOffset + 8] ^= 1;
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result["_rebuild_errors"].Should().Contain(x => x["_id"] == "text");
+            result["_rebuild_errors"].Count.Should().BeGreaterThan(1);
+        }
     }
 }

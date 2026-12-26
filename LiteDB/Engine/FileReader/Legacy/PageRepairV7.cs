@@ -315,6 +315,12 @@ namespace LiteDB.Engine
             return position + 8 + length;
         }
 
+        private static bool IsExtendBlock(byte[] buffer, int position, Func<uint, bool> isExtendStart) =>
+            GetNextBlock(buffer, position, -1, 0, 0) == position + 8 &&
+            BitConverter.ToUInt16(buffer, position) <= MAX_BLOCK_INDEX &&
+            BitConverter.ToUInt32(buffer, position + 2) != uint.MaxValue &&
+            isExtendStart(BitConverter.ToUInt32(buffer, position + 2));
+
         /// <summary>
         /// Find the blocks behind a damaged part of a data page: the longest row of blocks that follows the rules up to the end of
         /// the content. Returns their positions.
@@ -357,6 +363,10 @@ namespace LiteDB.Engine
                 // The last bytes of a document can look like a block as well, so the first one counts if both rows are as long.
                 if (first < 0 || counts[position] >= counts[first]) first = position;
             }
+
+            // In an encrypted page, one changed bit damages 16 bytes, and one bit in the 16 behind them. If all documents are in extend
+            // pages, an intact block can be between the two, in front of one damaged block.
+            if (isStartLost == false && first > start + 16 && IsExtendBlock(buffer, first - 16, isExtendStart)) result.Add(first - 16);
 
             for (var position = first; position > 0 && position < end; position = next[position]) result.Add(position);
 

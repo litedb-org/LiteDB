@@ -20,7 +20,8 @@ namespace LiteDB.Engine
     {
         private const int MAX_EXPRESSION_SYMBOLS = 300;
 
-        // about 10 seconds. The most indexes that a file can have (255 x 15) stay below it if each has an own simple expression.
+        // about 10 seconds, or 30 for the slowest operators. The most indexes that a file can have (255 x 15) stay below it with up to 11
+        // symbols in each expression.
         private const int MAX_EXPRESSION_COST = 500000;
 
         // of v4, for the names and pages of all collections in the header
@@ -43,6 +44,7 @@ namespace LiteDB.Engine
 
         private readonly HashSet<string> _expressions = new HashSet<string>();
         private int _expressionCost;
+        private int _expressionParts;
 
         private bool _isComplete;
         private bool _disposedValue;
@@ -125,8 +127,20 @@ namespace LiteDB.Engine
 
             var created = new Dictionary<string, (string Expression, bool IsUnique)>();
 
+            var names = new HashSet<string> { "_id" };
+
             foreach (var index in page.Indexes.Where(x => x.Slot > 0))
             {
+                // v4 has each name once
+                if (names.Add(index.Name) == false)
+                {
+                    _report.Add(collection, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` is more than once in the list of collection `{collection}`, so a part of the list was overwritten and other indexes can be lost");
+                    continue;
+                }
+
+                // the upgrade creates no second index on the _id
+                if (index.Expression == "$._id") continue;
+
                 var name = Regex.Replace(index.Name, @"[^a-z0-9]", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
                 if (name.Length > INDEX_NAME_MAX_LENGTH)
@@ -142,9 +156,7 @@ namespace LiteDB.Engine
 
                 var expression = BsonExpression.Create(index.Expression);
 
-                // the upgrade creates no second index on the _id, ignores the same index, and refuses another one with this name
-                if (expression.Source == "$._id") continue;
-
+                // the upgrade ignores the same index, and refuses another one with this name
                 if (created.TryGetValue(name, out var other))
                 {
                     if (IndexExpressionIdentity.WasStoredFor(other.Expression, expression, index.IsUnique) && (other.IsUnique || index.IsUnique == false)) continue;
@@ -156,6 +168,11 @@ namespace LiteDB.Engine
                 if (index.UniqueFlag > 1)
                 {
                     _report.Add(collection, page.PageID, PageType.Collection, $"Index `{name}` of collection `{collection}` was created without a check for unique keys, because the mark for it is damaged: it is {index.UniqueFlag} instead of 0 or 1");
+                }
+
+                if (Regex.IsMatch(index.Name, @"^[\w.$-]+$") == false)
+                {
+                    _report.Add(collection, page.PageID, PageType.Collection, $"Index `{name}` of collection `{collection}` can have another name, because v4 does not allow the one in the file: `{ReportV7.Shorten(index.Name)}`");
                 }
 
                 created.Add(name, (expression.ExactSource, index.IsUnique));
@@ -439,8 +456,8 @@ namespace LiteDB.Engine
                 return false;
             }
 
-            // each part of an expression is compiled with all parts in front of it, and the same expression only once
-            var cost = _expressions.Contains(index.Expression) ? 0 : symbols * (symbols + 40);
+            // each part of an expression is compiled with all parts in front of it
+            var cost = _expressions.Contains(index.Expression) ? 0 : symbols * symbols;
 
             if (_expressionCost + cost > MAX_EXPRESSION_COST)
             {
@@ -448,8 +465,20 @@ namespace LiteDB.Engine
                 return false;
             }
 
-            _expressions.Add(index.Expression);
             _expressionCost += cost;
+
+            // the engine keeps the last 128 expressions and 1000 of their parts, and compiles others again
+            if (_expressions.Contains(index.Expression) == false)
+            {
+                if (_expressionParts + symbols + 5 > 500)
+                {
+                    _expressions.Clear();
+                    _expressionParts = 0;
+                }
+
+                _expressions.Add(index.Expression);
+                _expressionParts += symbols + 5;
+            }
 
             try
             {

@@ -92,7 +92,32 @@ namespace LiteDB.Engine
                 if (this.IsIntactFrom(1, position)) return position;
             }
 
-            return isCollection ? this.FindLastIndexes(out slot) : -1;
+            if (isCollection == false) return -1;
+
+            var moved = this.FindMovedIndexes();
+
+            if (moved < 0) return this.FindLastIndexes(out slot);
+
+            slot = 0;
+            return moved;
+        }
+
+        /// <summary>
+        /// Find a complete list of indexes at any place. The values behind it can have moved as well, so they tell nothing.
+        /// </summary>
+        private int FindMovedIndexes()
+        {
+            for (var position = PageV7.PAGE_HEADER_SIZE; position < END; position++)
+            {
+                var next = position;
+                var slot = 0;
+
+                while (slot < PageV7.COLLECTION_INDEXES && this.ReadIndex(slot, ref next, -1)) slot++;
+
+                if (slot == PageV7.COLLECTION_INDEXES) return position;
+            }
+
+            return -1;
         }
 
         /// <summary>

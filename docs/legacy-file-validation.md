@@ -112,8 +112,11 @@ entry, these numbers are the only sign.
 
 Some losses cannot be avoided:
 
-- If the first sector of a collection page is lost, or the whole page, its indexes are lost too, and
-  often its documents are only listed, because nothing else tells where the lists of its indexes start.
+- If the first sector of a collection page is lost, the indexes in it are lost too. If the whole page is
+  lost, or almost all of its list of indexes, its documents are often only listed, because nothing else
+  tells where the lists of its indexes start.
+- A data page whose type became by chance that of an extend page, with a possible count, is read as one.
+  Its documents are listed, not copied.
 - v4 tells field names apart that differ only in case, and v5 does not. One of the
   two fields is kept, and a row counts these documents. The `_id` in exactly this
   spelling is always kept.
