@@ -267,27 +267,40 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
-        /// Two damaged documents of one page, and one of them with the type of the page
+        /// A page has lost its type, and one of its documents is damaged
         /// </summary>
         [Theory]
-        [InlineData(false, 5, 15)]
-        [InlineData(false, 0, 28)]
-        [InlineData(false, 3, 5)]
-        [InlineData(true, 15, 15)]
-        [InlineData(true, 28, 28)]
-        public void Documents_between_two_damages_are_read(bool isTypeLost, int first, int second)
+        [InlineData(15)]
+        [InlineData(28)]
+        public void Lost_type_and_a_damaged_document_lose_only_that_document(int damaged)
         {
             var builder = new V7Builder();
             var rows = builder.Add("rows", Docs("rows", 30, 60));
             builder.Build();
             var page = builder[rows[0].Page];
             rows[29].Page.Should().Be(rows[0].Page);
-            Array.Clear(page, rows[second].BlockOffset, 16);
-            if (isTypeLost) page[4] = 196; else builder.Set(rows[0].Page, rows[first].BlockOffset + 6, (ushort)7);
+            Array.Clear(page, rows[damaged].BlockOffset, 16);
+            page[4] = 196;
 
-            var ids = Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").ToList();
+            Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").Should().Equal(Enumerable.Range(1, 30).Where(x => x != damaged + 1));
+        }
 
-            ids.Should().Contain(Enumerable.Range(1, 30).Where(x => x != first + 1 && x != second + 1)).And.OnlyHaveUniqueItems();
+        /// <summary>
+        /// One sector of a data page has the content of another collection, whose documents have the same _ids
+        /// </summary>
+        [Theory]
+        [InlineData(21)]
+        [InlineData(31)]
+        [InlineData(45)]
+        public void Sector_of_another_collection_gives_no_foreign_documents(int size)
+        {
+            var builder = new V7Builder();
+            var a = builder.Add("a", Docs("a", 40, 30));
+            var b = builder.Add("b", Docs("b", 40, size));
+            builder.Build();
+            Buffer.BlockCopy(builder[b[0].Page], 1024, builder[a[0].Page], 1024, 512);
+
+            Issue2826_Fixture.UpgradeAny(builder.ToArray())["a"].Should().OnlyContain(x => x["from"] == "a");
         }
 
         /// <summary>

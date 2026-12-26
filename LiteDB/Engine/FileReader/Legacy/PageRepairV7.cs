@@ -432,23 +432,6 @@ namespace LiteDB.Engine
 
             for (var position = first; position > 0 && position < end; position = next[position]) result.Add(position);
 
-            // between two damaged parts, only a complete document proves a block
-            var last = result.Count > 0 ? result[0] : end;
-            var between = new List<int>();
-
-            for (var position = items[items.Count - 1] + 1; position < last; position++)
-            {
-                var behind = GetNextBlock(buffer, position, -1, 0, 0);
-
-                if (behind <= position + 8 || behind > last || BitConverter.ToUInt16(buffer, position) > MAX_BLOCK_INDEX) continue;
-                if (DataReaderV7.IsDocument(buffer.Skip(position + 8).Take(behind - position - 8).ToArray()) == false) continue;
-
-                between.Add(position);
-                position = behind - 1;
-            }
-
-            result.InsertRange(0, between);
-
             return result;
         }
     }

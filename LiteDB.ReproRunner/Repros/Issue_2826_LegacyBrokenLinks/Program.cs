@@ -10,8 +10,8 @@ namespace Issue_2826_LegacyBrokenLinks;
 
 /// <summary>
 /// Repro of LiteDB issue #2826. Exit code 0 means the bug reproduced, which the known-bad
-/// LiteDB pinned in the .csproj must do; exit code 1 means that the upgrade kept the other
-/// 1023 documents and reported the lost one, which the fixed source must do. Exit code 2: anything else.
+/// LiteDB pinned in the .csproj must do; exit code 1 means that the upgrade kept all
+/// 1024 documents and reported the repaired link, which the fixed source must do. Exit code 2: anything else.
 /// </summary>
 internal static class Program
 {
