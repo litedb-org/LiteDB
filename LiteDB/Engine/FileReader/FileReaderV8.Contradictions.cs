@@ -127,6 +127,41 @@ namespace LiteDB.Engine
             return false;
         }
 
+        /// <summary>Without the other blocks reading a document fails, but the _id comes first. Null when it cannot be read.</summary>
+        private static BsonValue ReadFirstID(BufferSlice data)
+        {
+            using var reader = new BufferReader(data);
+
+            return reader.ReadDocument(new HashSet<string> { "_id" }).Value["_id"];
+        }
+
+        /// <summary>The documents that start on a data page, except those in a damaged slot. An _id that cannot be read is null.</summary>
+        private static IEnumerable<(PageAddress Address, BsonValue ID)> GetDocumentStarts(uint pageID, BasePage page)
+        {
+            for (var i = 0; i <= page.HighestIndex && i < byte.MaxValue; i++)
+            {
+                if (page.Buffer.ReadUInt16(BasePage.CalcPositionAddr((byte)i)) == 0) continue;
+
+                var address = new PageAddress(pageID, (byte)i);
+                BsonValue id;
+
+                try
+                {
+                    var data = ReadBlock(page.Buffer, address, out var extend, out _);
+
+                    if (extend) continue;
+
+                    id = ReadFirstID(data);
+                }
+                catch (LiteException)
+                {
+                    continue;
+                }
+
+                yield return (address, id);
+            }
+        }
+
         /// <summary>The primary key of this collection leads to at least one of its documents.</summary>
         private bool HasDocuments(uint colID)
         {

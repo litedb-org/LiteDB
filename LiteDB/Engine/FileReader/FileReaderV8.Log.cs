@@ -72,6 +72,7 @@ namespace LiteDB.Engine
                     else if (isConfirmed)
                     {
                         // 5.x can use the ID of a finished transaction again after a crash, so finish each one here
+                        _commits++;
                         foreach (var page in transactions[transactionID]) this.UseLogPage(page);
                         transactions.Remove(transactionID);
                     }

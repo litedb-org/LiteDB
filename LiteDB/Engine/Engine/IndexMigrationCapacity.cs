@@ -20,6 +20,19 @@ namespace LiteDB.Engine
                 throw new ArgumentException("IndexMigrationLimitSize must be at least the stored LIMIT_SIZE and database size.");
         }
 
+        /// <summary>
+        /// 5.x adds a page only while the file stays within LIMIT_SIZE. A LastPageID far beyond it is damaged, and every
+        /// check against the limit would refuse the file for its size. (5.x counts bytes in 32 bits, so a file over 4 GB
+        /// can really be larger than its limit.)
+        /// </summary>
+        internal static void ValidateLastPageID(HeaderPage header, long fileLength)
+        {
+            var limit = header.Pragmas.LimitSize;
+
+            if (fileLength - PAGE_SIZE <= limit && (long)header.LastPageID * PAGE_SIZE > limit)
+                ENSURE(false, "LastPageID {0} is beyond LIMIT_SIZE {1}", header.LastPageID, limit);
+        }
+
         internal void AddOrdinaryIndex(long maximumNodeBytes, int retainedPages)
         {
             if (maximumNodeBytes == 0) return;

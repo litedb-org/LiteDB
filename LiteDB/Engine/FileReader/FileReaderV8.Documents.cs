@@ -9,6 +9,8 @@ namespace LiteDB.Engine
 {
     internal partial class FileReaderV8
     {
+        private DocumentScan _scan;
+
         // the blocks of the document that was read last
         private HashSet<PageAddress> _documentBlocks;
 
@@ -23,6 +25,7 @@ namespace LiteDB.Engine
 
             // Hash of the _id that the primary key has for an address
             public readonly Dictionary<PageAddress, int> Keys = new Dictionary<PageAddress, int>();
+            public HashSet<int> KeyHashes;
             public readonly List<PageAddress> Doubtful = new List<PageAddress>();
             public readonly Dictionary<PageAddress, BsonValue> UnconfirmedIDs = new Dictionary<PageAddress, BsonValue>();
 
@@ -48,7 +51,7 @@ namespace LiteDB.Engine
         {
             if (!_collections.TryGetValue(collection, out var colID)) yield break;
 
-            var scan = new DocumentScan { Collection = collection, ColID = colID };
+            var scan = _scan = new DocumentScan { Collection = collection, ColID = colID };
 
             if (_collectionsIndexPages.TryGetValue(colID, out var indexPages))
             {
@@ -236,7 +239,7 @@ namespace LiteDB.Engine
                         if (!visited.Add(nextBlock) || mem.Length > MAX_DOCUMENT_SIZE) throw new InvalidDataException("Document block cycle/size limit.");
                         // read next page block
                         var current = nextBlock;
-                        var nextPage = this.ReadContinuation(current, colID, useReplaced, out data, out nextBlock, out var damage, out var nextInfo);
+                        var nextPage = this.ReadContinuation(address, current, colID, useReplaced, out data, out nextBlock, out var damage, out var nextInfo);
 
                         if (damage != null && damagedLink == null)
                         {
@@ -264,14 +267,28 @@ namespace LiteDB.Engine
                 {
                     var result = DocumentStorageCodec.Read(r, null, () => ReadSchemas(colID), false, collection, address);
 
+                    // Another page can be in the place of one of the others
+                    if ((result.Fail || !isSound) && !useReplaced && !_checksums.Enabled && visited.Any(x => x.PageID != address.PageID && _logIndexMap.ContainsKey(x.PageID)))
+                    {
+                        var replacedInfo = pageInfo;
+
+                        try
+                        {
+                            var document = this.ReadDocument(collection, colID, buffer, address, ref replacedInfo, out extend, useReplaced: true);
+                            pageInfo = replacedInfo;
+                            return document;
+                        }
+                        catch (Exception ex) when (StorageDamage.IsDamage(ex))
+                        {
+                            _documentBlocks = visited;
+                        }
+                    }
+
                     if (damagedLink != null)
                     {
                         // A damaged slot gives a wrong link and shifted content, which can still fit
                         if (result.Fail || !isSound)
                         {
-                            // Another page can be in the place of the damaged one
-                            if (!useReplaced && _logIndexMap.Count > 0) return this.ReadDocument(collection, colID, buffer, address, ref pageInfo, out extend, useReplaced: true);
-
                             pageInfo = damagedPage;
                             ExceptionDispatchInfo.Capture(damagedLink).Throw();
                         }
@@ -291,36 +308,33 @@ namespace LiteDB.Engine
         /// Read a block that is not the first one of its document. Returns its page, and in <paramref name="damage"/> why
         /// that is doubtful.
         /// </summary>
-        private BufferSlice ReadContinuation(PageAddress address, uint colID, bool useReplaced, out BufferSlice data, out PageAddress nextBlock, out Exception damage, out PageInfo pageInfo)
+        private BufferSlice ReadContinuation(PageAddress document, PageAddress address, uint colID, bool useReplaced, out BufferSlice data, out PageAddress nextBlock, out Exception damage, out PageInfo pageInfo)
         {
-            try
-            {
-                var page = this.ReadPage(address.PageID, out pageInfo, true).GetValue();
+            var page = this.ReadPage(address.PageID, out pageInfo, true).GetValue();
+            bool isExtend;
 
-                data = ReadBlock(page.Buffer, address, out var isExtend, out nextBlock);
-                damage = this.CheckContinuation(page, address, colID, isExtend, data);
-
-                if (damage != null && useReplaced) ExceptionDispatchInfo.Capture(damage).Throw();
-
-                return page.Buffer;
-            }
-            catch (Exception ex) when (StorageDamage.IsDamage(ex))
+            // A page of this collection can be another one without any sign in its header
+            if (useReplaced ? this.IsReplaced(address.PageID, colID) || this.WasUnchanged(document, address.PageID) :
+                page.PageType == PageType.Data && this.GetOwner(page) == colID && this.IsReplaced(address.PageID, colID))
             {
                 foreach (var version in this.GetReplacedVersions(address.PageID, colID))
                 {
                     if (version.Buffer.ReadUInt16(BasePage.CalcPositionAddr(address.Index)) == 0) break;
 
-                    data = ReadBlock(version.Buffer, address, out var isExtend, out nextBlock);
-                    if (!isExtend) break;
+                    data = ReadBlock(version.Buffer, address, out isExtend, out nextBlock);
+                    if (!isExtend || (!this.IsReplaced(address.PageID, colID) && !this.IsPrevious(version.PageInfo)) || HasBlock(page.Buffer, address, data, nextBlock)) break;
 
                     pageInfo = version.PageInfo;
-                    damage = new LiteException(LiteException.INVALID_DATAFILE_STATE, ex, "The last version of page {0} in the log holds something else, so a block comes from an older one", address.PageID);
+                    damage = new LiteException(LiteException.INVALID_DATAFILE_STATE, "The last version of page {0} in the log is not the right one, so a block comes from an older one", address.PageID);
 
                     return version.Buffer;
                 }
-
-                throw;
             }
+
+            data = ReadBlock(page.Buffer, address, out isExtend, out nextBlock);
+            damage = this.CheckContinuation(page, address, colID, isExtend, data);
+
+            return page.Buffer;
         }
 
         /// <summary>
@@ -378,6 +392,20 @@ namespace LiteDB.Engine
             }
 
             return true;
+        }
+
+        private static bool HasBlock(BufferSlice page, PageAddress address, BufferSlice content, PageAddress next)
+        {
+            try
+            {
+                var data = ReadBlock(page, address, out var extend, out var link);
+
+                return extend && link == next && data.Count == content.Count && data.ToArray().SequenceEqual(content.ToArray());
+            }
+            catch (LiteException)
+            {
+                return false;
+            }
         }
 
         private static bool IsDocumentStart(BufferSlice data)

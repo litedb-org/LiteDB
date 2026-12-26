@@ -38,6 +38,7 @@ namespace LiteDB.Engine
             // Traverse links, never seek using the new comparer in an old skip list.
             // Inspect all structures and unique keys before any persistent mutation.
             this.ValidateLegacyCollation(migrating: true);
+            if (!_disk.ChecksumsEnabled) IndexMigrationCapacity.ValidateLastPageID(_header, _disk.GetFileLength(FileOrigin.Data));
             var capacity = new IndexMigrationCapacity(_header, _settings.IndexMigrationLimitSize);
             var incomplete = new HashSet<string>();
             var vectors = new HashSet<string>();

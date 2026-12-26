@@ -9,8 +9,18 @@ namespace LiteDB.Engine
         // positions in the log of the committed versions that a later one replaced, oldest first
         private readonly Dictionary<uint, List<long>> _replacedVersions = new Dictionary<uint, List<long>>();
 
+        private readonly Dictionary<(uint PageID, uint ColID), bool> _replacedPages = new Dictionary<(uint PageID, uint ColID), bool>();
+
+        // the commit that wrote the last version of a page, and all pages of each commit
+        private readonly Dictionary<uint, int> _lastCommits = new Dictionary<uint, int>();
+        private readonly HashSet<(int Commit, uint PageID)> _committedPages = new HashSet<(int Commit, uint PageID)>();
+        private int _commits;
+
         private void UseLogPage(PagePosition page)
         {
+            _lastCommits[page.PageID] = _commits;
+            _committedPages.Add((_commits, page.PageID));
+
             if (_logIndexMap.TryGetValue(page.PageID, out var replaced))
             {
                 if (!_replacedVersions.TryGetValue(page.PageID, out var versions)) _replacedVersions[page.PageID] = versions = new List<long>();
@@ -55,13 +65,96 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// Another page is in the place of this one: it has another type or owner, or a document that the primary key has at
+        /// another address, or no document where the primary key has one. Damage inside of the right page is no reason to use
+        /// an older version: its first and last block could then come from two versions of a document.
+        /// </summary>
+        private bool IsReplaced(uint pageID, uint colID)
+        {
+            if (_checksums.Enabled || !_logIndexMap.ContainsKey(pageID)) return false;
+            if (_replacedPages.TryGetValue((pageID, colID), out var isReplaced)) return isReplaced;
+
+            var result = this.ReadPage(pageID, out var pageInfo, true);
+
+            this.EnsureAnswer(result, pageInfo);
+
+            if (result.Fail) return false;
+
+            if (result.Value.PageType != PageType.Data || this.GetOwner(result.Value) != colID) isReplaced = true;
+            else if (_scan?.ColID == colID && _scan.Keys.Count > 0)
+            {
+                _scan.KeyHashes ??= new HashSet<int>(_scan.Keys.Values);
+
+                foreach (var start in GetDocumentStarts(pageID, result.Value))
+                {
+                    var id = start.ID.GetHashCode();
+
+                    if (start.ID.IsNull || (_scan.Keys.TryGetValue(start.Address, out var key) && key == id)) continue;
+
+                    isReplaced = _scan.KeyHashes.Contains(id);
+
+                    if (isReplaced) break;
+                }
+
+                for (var i = 0; i <= result.Value.HighestIndex && i < byte.MaxValue && !isReplaced; i++)
+                {
+                    isReplaced = this.IsOtherBlock(result.Value.Buffer, new PageAddress(pageID, (byte)i));
+                }
+            }
+
+            return _replacedPages[(pageID, colID)] = isReplaced;
+        }
+
+        /// <summary>
+        /// An intact block that continues a document is where the primary key has the start of one.
+        /// </summary>
+        private bool IsOtherBlock(BufferSlice page, PageAddress address)
+        {
+            if (!_scan.Keys.TryGetValue(address, out var key) || page.ReadUInt16(BasePage.CalcPositionAddr(address.Index)) == 0) return false;
+
+            try
+            {
+                var data = ReadBlock(page, address, out var extend, out _);
+
+                // The flag alone can be damaged
+                return extend && IsSoundSlot(page, address) && ReadFirstID(data).GetHashCode() != key;
+            }
+            catch (LiteException)
+            {
+                return false;
+            }
+        }
+
+        private bool IsPrevious(PageInfo version)
+        {
+            var previous = _replacedVersions.TryGetValue(version.PageID, out var versions) ? versions[versions.Count - 1] : -1;
+
+            return previous == -1 ? version.Origin == FileOrigin.Data : version.Origin == FileOrigin.Log && version.Position == previous;
+        }
+
+        /// <summary>
+        /// The version before the last one has the right block of this document when the commit of the last one did not
+        /// change the document: a change always writes all of its pages.
+        /// </summary>
+        private bool WasUnchanged(PageAddress document, uint pageID)
+        {
+            return !_checksums.Enabled && _lastCommits.TryGetValue(pageID, out var commit) && !_committedPages.Contains((commit, document.PageID));
+        }
+
+        /// <summary>
         /// A damaged page ID in the log puts one page in the place of another. The document that the primary key has there
         /// is then in the version before it. Returns null when no version has it, or when it was deleted.
         /// </summary>
         private BsonDocument ReadReplacedDocument(DocumentScan scan, BsonValue id, PageAddress address)
         {
+            if (!this.IsReplaced(address.PageID, scan.ColID)) return null;
+
+            var reports = _errors.Count;
+
             foreach (var version in this.GetReplacedVersions(address.PageID, scan.ColID))
             {
+                while (_errors.Count > reports) _errors.RemoveAt(_errors.Count - 1);
+
                 if (version.Buffer.ReadUInt16(BasePage.CalcPositionAddr(address.Index)) == 0) return null;
 
                 var pageInfo = version.PageInfo;
@@ -72,7 +165,7 @@ namespace LiteDB.Engine
 
                     if (extend || !this.WereEqual(doc["_id"], id)) continue;
 
-                    this.HandleError($"Document {id} at {address} is kept from an older version of its page: the last one in the log holds something else", pageInfo);
+                    this.HandleError($"Document {id} at {address} is kept from an older version of its page: the last one in the log holds another page", pageInfo);
 
                     return doc;
                 }
@@ -81,6 +174,8 @@ namespace LiteDB.Engine
                     // An older one can be intact
                 }
             }
+
+            while (_errors.Count > reports) _errors.RemoveAt(_errors.Count - 1);
 
             return null;
         }

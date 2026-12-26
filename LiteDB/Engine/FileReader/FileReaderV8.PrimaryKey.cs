@@ -70,8 +70,8 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// A data page with a damaged collection number would put its documents into another collection. The primary
-        /// keys tell the owner: the page moves when the collection it names lists nothing on it and another one lists a
-        /// document that is there.
+        /// keys tell the owner: the page moves when the collection it names lists nothing on it and another one lists
+        /// every document that is there. Collections often use the same _ids, so one of them alone proves nothing.
         /// </summary>
         private void CorrectOwners()
         {
@@ -110,11 +110,29 @@ namespace LiteDB.Engine
                 }
             }
 
+            var claimed = new Dictionary<(uint, PageAddress), BsonValue>();
+            foreach (var claim in claims) claimed[(claim.ColID, claim.Address)] = claim.ID;
+
+            var refused = new HashSet<(uint, uint)>();
+
             foreach (var claim in claims)
             {
                 var pageID = claim.Address.PageID;
 
-                if (confirmed.Contains(pageID) || !this.IsDocumentAt(claim.ColID, claim.ID, claim.Address, out var pageInfo)) continue;
+                if (confirmed.Contains(pageID) || refused.Contains((claim.ColID, pageID))) continue;
+
+                var page = this.ReadPage(pageID, out var claimedInfo);
+
+                this.EnsureAnswer(page, claimedInfo);
+
+                if (page.Fail || GetDocumentStarts(pageID, page.Value).Any(x => !x.ID.IsNull &&
+                    !(claimed.TryGetValue((claim.ColID, x.Address), out var id) && this.WereEqual(x.ID, id))))
+                {
+                    refused.Add((claim.ColID, pageID));
+                    continue;
+                }
+
+                if ( !this.IsDocumentAt(claim.ColID, claim.ID, claim.Address, out var pageInfo)) continue;
 
                 confirmed.Add(pageID);
                 _correctedOwners[pageID] = claim.ColID;
@@ -221,20 +239,25 @@ namespace LiteDB.Engine
 
                 var doc = this.ReadMissedDocument(scan, entry.Key, entry.Value, isKnown || unconfirmed.Contains(entry.Key), out var isDeleted);
 
-                // Old releases left keys of deleted documents (#2417). A page of another time has empty slots too.
-                if (isDeleted && !isKnown && doubtfulPages.Contains(entry.Value.PageID))
-                {
-                    doc = this.ReadReplacedDocument(scan, entry.Key, entry.Value);
+                var isLinked = isDeleted && !isKnown && this.IsLinkedKey(item.IndexPageID, entry.Value);
 
-                    if (doc == null)
+                if (isLinked) doc = this.ReadReplacedDocument(scan, entry.Key, entry.Value);
+
+                // Old releases left keys of deleted documents (#2417). A page of another time has empty slots too.
+                if (doc != null || !isDeleted || isKnown)
+                {
+                    // nothing is lost, or it is reported already
+                }
+                else if (doubtfulPages.Contains(entry.Value.PageID))
+                {
                     this.HandleError($"Document {entry.Key} at {entry.Value} is lost: its page lost it, or holds the documents of another page", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
                 }
-                else if (isDeleted && !isKnown && _logIndexMap.TryGetValue(item.IndexPageID, out var keyVersion) &&
+                else if (_logIndexMap.TryGetValue(item.IndexPageID, out var keyVersion) &&
                     (!_logIndexMap.TryGetValue(entry.Value.PageID, out var pageVersion) || pageVersion < keyVersion))
                 {
                     this.HandleError($"Document {entry.Key} at {entry.Value} was deleted, or its page in the log is lost", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
                 }
-                else if (isDeleted && !isKnown && this.IsLinkedKey(item.IndexPageID, entry.Value))
+                else if (isLinked)
                 {
                     this.HandleError($"Document {entry.Key} at {entry.Value} is lost: its page does not have it", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
                 }

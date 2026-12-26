@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FluentAssertions;
@@ -66,13 +68,7 @@ namespace LiteDB.Tests.Issues
             {
                 // Before its first use the page was in the list of empty pages
                 lost = source.RowsOnPage(address.PageID);
-                page.Slice(PAGE_HEADER_SIZE, PAGE_SIZE - PAGE_HEADER_SIZE).Clear();
-                page.Slice(BasePage.P_PAGE_TYPE, PAGE_HEADER_SIZE - BasePage.P_PAGE_TYPE).Clear();
-                page.Write(uint.MaxValue, BasePage.P_PREV_PAGE_ID);
-                page.Write(uint.MaxValue, BasePage.P_NEXT_PAGE_ID);
-                page.Write(uint.MaxValue, BasePage.P_COL_ID);
-                page.Write((ushort)PAGE_HEADER_SIZE, BasePage.P_NEXT_FREE_POSITION);
-                page[BasePage.P_HIGHEST_INDEX] = byte.MaxValue;
+                Clear(page);
             }
             else
             {
@@ -99,6 +95,146 @@ namespace LiteDB.Tests.Issues
             errors.Should().ContainSingle(x => x.StartsWith("Transaction 9 has no commit in the log"));
         }
 
+        [Fact]
+        public void A_page_in_the_place_of_another_never_moves_its_documents_there()
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+            {
+                db.GetCollection("a").Insert(Enumerable.Range(1, 40).Select(x => Document(x, 'a', 700)));
+                db.GetCollection("b").Insert(new[] { 1 }.Concat(Enumerable.Range(50, 40)).Select(x => Document(x, 'b', 700)));
+            }, Collation.Default);
+            // The first document of both pages has the _id 1 and the same slot
+            var pages = Issue2953_Reports_Tests.DataPages(bytes).Where(x => System.Text.Encoding.ASCII.GetString(x.ToArray()).Contains("id-1\0")).ToArray();
+            pages.Should().HaveCount(2);
+
+            foreach (var page in pages)
+            {
+                var errors = RebuildAll(bytes, Commit(page.ToArray(), pages.Single(x => x != page).ReadUInt32(BasePage.P_PAGE_ID)), out var rows);
+
+                rows.Keys.Count(x => x.StartsWith("a")).Should().Be(40);
+                rows.Keys.Count(x => x.StartsWith("b")).Should().Be(41);
+                errors.Should().Contain(x => x.StartsWith("Document 1 at ") && x.Contains("is kept from an older version of its page"));
+            }
+        }
+
+        [Fact]
+        public void A_page_in_the_place_of_another_never_mixes_two_documents()
+        {
+            // The end of each long document shares a page with others
+            var bytes = Issue2953_Reports_Tests.Legacy(db => db.GetCollection("a").Insert(Enumerable.Range(1, 24)
+                .Select(x => Document(x, (char)('a' + x), x % 2 == 0 ? 8400 : 900))), Collation.Default);
+            var pages = Issue2953_Reports_Tests.DataPages(bytes);
+            var shared = pages.Where(x => x[BasePage.P_ITEMS_COUNT] > 1).Select(x => x.ReadUInt32(BasePage.P_PAGE_ID)).ToArray();
+            shared.Length.Should().BeGreaterThan(1);
+
+            foreach (var source in pages)
+            {
+                foreach (var target in shared.Where(x => x != source.ReadUInt32(BasePage.P_PAGE_ID)))
+                {
+                    RebuildAll(bytes, Commit(source.ToArray(), target), out var rows);
+
+                    rows.Should().HaveCount(24);
+                }
+            }
+        }
+
+        [Fact]
+        public void An_empty_page_in_the_place_of_another_costs_no_document()
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db => db.GetCollection("a").Insert(Enumerable.Range(1, 40).Select(x => Document(x, 'a', 700))), Collation.Default);
+            var empty = new BufferSlice(new byte[PAGE_SIZE], 0, PAGE_SIZE);
+            Clear(empty);
+
+            foreach (var page in Issue2953_Reports_Tests.DataPages(bytes))
+            {
+                RebuildAll(bytes, Commit(empty.ToArray(), page.ReadUInt32(BasePage.P_PAGE_ID)), out var rows)
+                    .Should().Contain(x => x.Contains("is kept from an older version of its page"));
+
+                rows.Should().HaveCount(40);
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Two_versions_of_a_document_are_never_mixed(bool length)
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db => db.GetCollection("a").Insert(new[] { Document(1, 'p', 9000), Document(2, 'x', 300), Document(3, 'x', 300) }), Collation.Default);
+            var updated = Issue2953_Reports_Tests.DataPages(bytes).Select(x => Replace(x.ToArray())).ToArray();
+            updated.Should().HaveCount(2);
+            var second = new BufferSlice(updated[1], 0, PAGE_SIZE);
+            second[BasePage.P_ITEMS_COUNT].Should().Be(3);
+            var slot = Enumerable.Range(0, 3).Select(x => length ? BasePage.CalcLengthAddr((byte)x) : BasePage.CalcPositionAddr((byte)x))
+                .OrderByDescending(x => second.ReadUInt16(length ? x : x - 2)).First();
+            second.Write((ushort)(second.ReadUInt16(slot) ^ (length ? 0x4000 : 0x2000)), slot);
+
+            var log = updated.SelectMany(x => Commit(x)).ToArray();
+            log[BasePage.P_IS_CONFIRMED] = 0;
+            var errors = RebuildAll(bytes, log, out var rows, 'q');
+
+            rows.Keys.Should().BeEquivalentTo("a2", "a3");
+            errors.Should().ContainSingle(x => x.StartsWith("Document 1 at ") && x.Contains("is lost"));
+        }
+
+        [Theory]
+        [InlineData("$.name")]
+        [InlineData("UPPER($.name)")]
+        public void A_last_page_beyond_the_size_limit_is_damage(string index)
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+            {
+                db.GetCollection("a").Insert(Enumerable.Range(1, 40).Select(x => Document(x, 'a', 700)));
+                db.GetCollection("a").EnsureIndex("i", index);
+                db.Pragma(Pragmas.LIMIT_SIZE, 100_000_000);
+            }, Collation.Default);
+            bytes[HeaderPage.P_LAST_PAGE_ID + 1] ^= 0x40;
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            Issue2953_Tests.AssertDamage(Record.Exception(() => Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct).Dispose()));
+
+            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+            db.GetCollection("a").Count().Should().Be(40);
+            db.GetCollection("a").Insert(Document(41, 'a', 9000));
+        }
+
+        private static byte[] Replace(byte[] page)
+        {
+            // Only the text: a number can have this byte too
+            return page.Select((x, i) => x == 'p' && i > 0 && i < page.Length - 1 && (page[i - 1] == 'p' || page[i + 1] == 'p') ? (byte)'q' : x).ToArray();
+        }
+
+        private static BsonDocument Document(int id, char letter, int length) =>
+            new BsonDocument { ["_id"] = id, ["name"] = "id-" + id, ["v"] = new string(letter, length) };
+
+        /// <summary>Rebuild a file with this log. Every document must be one that the file had, in its collection.</summary>
+        private static string[] RebuildAll(byte[] bytes, byte[] log, out Dictionary<string, string> rows, char updated = 'p')
+        {
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+            Func<LiteDatabase, Dictionary<string, string>> read = db => db.GetCollectionNames().Where(x => x.Length == 1)
+                .SelectMany(x => db.GetCollection(x).FindAll().Select(y => new KeyValuePair<string, string>(x + y["_id"].AsInt32, y.ToString().Replace('p', updated)))).ToDictionary(x => x.Key, x => x.Value);
+            Dictionary<string, string> before;
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct)) before = read(db);
+
+            var marked = (byte[])bytes.Clone();
+            marked[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+            File.WriteAllBytes(file.Filename, marked);
+            File.WriteAllBytes(FileHelper.GetLogFile(file.Filename), log);
+            using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+            rows = read(rebuilt);
+            foreach (var row in rows) before.Should().Contain(row.Key, row.Value);
+            return rebuilt.GetCollection("_rebuild_errors").FindAll().Select(x => x["message"].AsString).ToArray();
+        }
+
+        private static byte[] Commit(byte[] page, uint pageID)
+        {
+            new BufferSlice(page, 0, PAGE_SIZE).Write(pageID, BasePage.P_PAGE_ID);
+            return Commit(page);
+        }
+
         /// <summary>Rebuild the marked file with this log. Every other row must be as before.</summary>
         private static string[] Rebuild(DamagedLegacyFile source, string password, byte[] log, params int[] lost)
         {
@@ -123,6 +259,17 @@ namespace LiteDB.Tests.Issues
             new BufferSlice(bytes, 0, PAGE_SIZE).Write(1u, BasePage.P_TRANSACTION_ID);
             bytes[BasePage.P_IS_CONFIRMED] = 1;
             return bytes;
+        }
+
+        /// <summary>As 5.x writes an empty page.</summary>
+        private static void Clear(BufferSlice page)
+        {
+            page.Slice(BasePage.P_PAGE_TYPE, PAGE_SIZE - BasePage.P_PAGE_TYPE).Clear();
+            page.Write(uint.MaxValue, BasePage.P_PREV_PAGE_ID);
+            page.Write(uint.MaxValue, BasePage.P_NEXT_PAGE_ID);
+            page.Write(uint.MaxValue, BasePage.P_COL_ID);
+            page.Write((ushort)PAGE_HEADER_SIZE, BasePage.P_NEXT_FREE_POSITION);
+            page[BasePage.P_HIGHEST_INDEX] = byte.MaxValue;
         }
 
         /// <summary>As a 5.x delete leaves the page.</summary>
