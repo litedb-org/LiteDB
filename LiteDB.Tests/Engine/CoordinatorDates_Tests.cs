@@ -129,6 +129,28 @@ namespace LiteDB.Tests.Engine
             if (lowStack) NestedDocuments.RunWithLowStack(Test);
             else NestedDocuments.RunWithStack(1024, Test);
         }
+
+        [Fact]
+        public void A_message_that_only_the_kinds_make_too_large_is_refused_before_it_is_sent()
+        {
+            var limit = CoordinatorProtocol.MaxMessageBytes;
+            var dates = new BsonDocument { ["t"] = new BsonArray(Enumerable.Range(0, 100).Select(i => new BsonValue(new DateTime(2020, 7, 1, 0, 0, 0, i == 0 ? DateTimeKind.Local : DateTimeKind.Utc)))) };
+            try
+            {
+                CoordinatorProtocol.MaxMessageBytes = dates.GetBytesCount(true) + 50;
+                using var stream = new MemoryStream();
+                Assert.Throws<LiteException>(() => CoordinatorProtocol.Write(stream, dates));
+                stream.Length.Should().Be(0);
+                CoordinatorProtocol.MaxMessageBytes += 100;
+                CoordinatorProtocol.Write(stream, dates);
+                stream.Position = 0;
+                CoordinatorProtocol.Read(stream)["t"][1].AsDateTime.Kind.Should().Be(DateTimeKind.Utc);
+            }
+            finally
+            {
+                CoordinatorProtocol.MaxMessageBytes = limit;
+            }
+        }
     }
 }
 #endif

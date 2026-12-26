@@ -302,7 +302,7 @@ namespace LiteDB.Engine
 
         public void Write(float[] vector)
         {
-            ENSURE(vector.Length <= ushort.MaxValue, "Vector length must fit into UInt16");
+            DocumentWriteCheck.RequireVectorLength(vector);
 
             this.Write((ushort)vector.Length);
 

@@ -57,12 +57,15 @@ namespace LiteDB.Tests.Engine
             Bytes(rows.FindAll()).Should().Equal(Bytes(all));
             if (collection == "dates")
             {
+                // Shared mode opens the engine for every call. A transaction keeps it open.
+                db.BeginTrans().Should().BeTrue();
                 foreach (var row in all)
                 {
                     FindDates(rows, "nested", "$.nested.t = @0", row["nested"]["t"]).Should().Equal(row["n"].AsInt32);
                     FindDates(rows, "list", "$.list[*].t ANY = @0", row["list"][1]["t"]).Should().Equal(row["n"].AsInt32);
                     rows.FindById(row["_id"])["n"].AsInt32.Should().Be(row["n"].AsInt32);
                 }
+                db.Commit().Should().BeTrue();
             }
             db.UtcDate = utcDate;
         }

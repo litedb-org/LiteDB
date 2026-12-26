@@ -424,6 +424,31 @@
         "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
         "LiteDB.Tests/Regressions/LegacyDeepDocument_Tests.cs#File_opens_with_every_document_whole"
       ]
+    },
+    {
+      "id": "3235-vector-free-pages-fixture",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all eleven existing entries keep their path and SHA-256.",
+      "reason": "Adds VectorFreePages_6_0_0_prerelease_355.zip, written by the published 6.0.0-prerelease.355 package (tools/VectorFreePagesFixture), and moves the pin to an artifacts commit that contains the previous pin e49e6d5d5.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#File_of_a_prerelease_takes_inserts_again"
+      ]
+    },
+    {
+      "id": "ci-split-engine-dates-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "Windows engine (x64 .NET 10, run 51857441170) aborted at the 300-second session limit with 421 cases passed and none failed; RepeatedLocalHour_Tests took 139 s of its 240 s in the run before. engine-dates selects that class and engine keeps the old filter AND NOT the class, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier reports 0 methods outside exactly one partition."
     }
   ]
 }

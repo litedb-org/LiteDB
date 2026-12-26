@@ -29,16 +29,17 @@ namespace LiteDB.Tests.Engine
                 db.BeginTrans();
                 docs.Insert(Document(2, 3, nesting));
                 Action insert = () => docs.Insert(Document(3, ushort.MaxValue + 1, nesting));
-                insert.Should().Throw<LiteException>().WithMessage("Vector length must fit into UInt16");
+                insert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_DATA_TYPE);
+                docs.Insert(Document(4, 3, nesting));
             }
 
-            // The BSON vector validation closes the engine. Reopen must discard the
-            // complete failed transaction, including its earlier valid document/schema.
+            // The refusal rolls the transaction back and the engine goes on. Reopen must not find the
+            // failed transaction, including its earlier valid document/schema, but the later insert.
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 using var db = new LiteDatabase(connection);
                 var docs = db.GetCollection("docs");
-                docs.FindAll().Select(doc => doc["_id"].AsInt32).Should().Equal(1);
+                docs.FindAll().Select(doc => doc["_id"].AsInt32).Should().Equal(1, 4);
                 BsonSerializer.Serialize(docs.FindById(1)).Should().Equal(BsonSerializer.Serialize(committed));
                 docs.Find(Query.EQ("Marker", 1)).Select(doc => doc["_id"].AsInt32).Should().Equal(1);
                 docs.Find(Query.EQ("Marker", 2)).Should().BeEmpty();

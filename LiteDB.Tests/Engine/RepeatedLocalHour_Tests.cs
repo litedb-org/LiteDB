@@ -231,12 +231,15 @@ namespace LiteDB.Tests.Engine
             Bytes(rows.FindAll()).Should().Equal(Bytes(_instants.Select(Row)));
             ids.FindAll().Select(x => x["_id"].AsDateTime).Should().Equal(_instants);
 
+            // Shared mode opens the engine for every call. A transaction keeps it open, else this takes minutes on .NET Framework.
+            db.BeginTrans().Should().BeTrue();
             for (var i = 0; i < _instants.Length; i++)
             {
                 var instant = new BsonValue(_instants[i]);
                 foreach (var index in _indexes) FindByIndex(rows, index.Name, index.Condition, instant).Should().Equal(new[] { i }, "index {0}", index.Name);
                 ids.FindById(instant)["n"].AsInt32.Should().Be(i);
             }
+            db.Commit().Should().BeTrue();
 
             var first = new BsonValue(_instants[0]);
             FindByIndex(rows, "t", "$.t >= @0", first).Should().Equal(Enumerable.Range(0, _instants.Length));

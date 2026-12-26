@@ -32,6 +32,12 @@ namespace LiteDB
         [BsonField("metadata")]
         public BsonDocument Metadata { get; set; } = new BsonDocument();
 
+        /// <summary>
+        /// Largest file record. The reserve is for the message around the record in the experimental
+        /// coordinated mode, which would otherwise be refused after the old content is deleted.
+        /// </summary>
+        private const int MAX_RECORD_SIZE = MAX_DOCUMENT_SIZE - 64;
+
         // database instances references
         private BsonValue _fileId;
         private ILiteCollection<LiteFileInfo<TFileId>> _files;
@@ -65,9 +71,16 @@ namespace LiteDB
         internal LiteFileStream<TFileId> OpenWrite(bool preserveExisting)
         {
             // The file record is written last. Refuse one that cannot be stored before the old content is deleted.
-            // A registered serializer or a custom mapping decides how deep the metadata is there. It expects one call
-            // for each write, so ask only where the metadata is unusually deep already.
-            if (DocumentWriteCheck.IsDeeperThan(this.Metadata, 32)) DocumentWriteCheck.Validate(_mapper.ToDocument(this));
+            // A registered serializer or a custom mapping decides what the record holds. It expects one call for each
+            // write, so make a second one only where the metadata is unusually deep, or large enough for an oversized
+            // vector. A record that such code alone makes too large or too deep is found when it is written.
+            if (DocumentWriteCheck.IsDeeperThan(this.Metadata, 32) ||
+                (this.Metadata?.GetBytesCount(true) ?? 0) + (long)(this.Filename?.Length ?? 0) > ushort.MaxValue * 4)
+            {
+                var record = _mapper.ToDocument(this);
+                DocumentWriteCheck.Validate(record);
+                if (record.GetBytesCount(true) > MAX_RECORD_SIZE) throw LiteException.DocumentSizeExceeded(MAX_RECORD_SIZE);
+            }
 
             return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, FileAccess.Write, preserveExisting);
         }
