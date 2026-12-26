@@ -37,6 +37,9 @@ namespace LiteDB
         // The record this stream stored, as the database returns it. Null before the first flush.
         private LiteFileInfo<TFileId> _published;
 
+        // The same record itself.
+        private BsonDocument _stored;
+
         // Its marker counts them. A rollback restores the marker with an earlier count.
         private int _publications;
 
@@ -65,6 +68,8 @@ namespace LiteDB
 
             var record = FindStored(_records, _fileId);
             if (record == null) this.DeleteChunks(0, int.MaxValue);
+            // Its fields can have other names or be encrypted.
+            else if (_stored != null && IsSameRecord(record, _stored)) this.DeleteChunks(_publishedChunks, int.MaxValue);
             else if (record["chunks"].IsNumber && record["length"].IsNumber)
             {
                 // Chunks of a damaged record may be all that is left of the file: then the count is too small for the length.
@@ -80,13 +85,6 @@ namespace LiteDB
         /// </summary>
         private static BsonDocument FindStored(ILiteCollection<BsonDocument> collection, BsonValue id) =>
             FindStored(collection, "_id = @0", id);
-
-        private bool HasChunk(int number)
-        {
-            var query = _chunks.QueryCurrent().Where("_id = @0", this.NewChunkId(number));
-            (query as LiteQueryable<BsonDocument>)?.SkipReadTransform();
-            return query.Exists();
-        }
 
         /// <summary>
         /// The stored record without a lock: a writer that holds only the chunks must not wait for the files.
@@ -114,16 +112,16 @@ namespace LiteDB
         }
 
         private void StoreMarker(int publications) =>
-            this.StoreAsIs(new BsonDocument { ["_id"] = this.ChunkId(MARKER), ["w"] = _writer, ["p"] = publications });
+            this.StoreAsIs(_chunks, new BsonDocument { ["_id"] = this.ChunkId(MARKER), ["w"] = _writer, ["p"] = publications });
 
         /// <summary>
-        /// Store a marker, or a chunk from <see cref="FindStored(ILiteCollection{BsonDocument}, BsonValue)"/>, without the
-        /// mapper. It could change what a marker is compared by, has converted the chunk before, and could end the transaction.
+        /// Store a document without the mapper, which could end the transaction. It has converted a file record and a staged
+        /// chunk already, and could change what a marker is compared by.
         /// </summary>
-        private void StoreAsIs(BsonDocument document)
+        private void StoreAsIs(ILiteCollection<BsonDocument> collection, BsonDocument document)
         {
-            if (_chunks is LiteCollection<BsonDocument> chunks) chunks.UpsertStored(document);
-            else _guard.Write(() => _chunks.Upsert(new[] { document }));
+            if (collection is LiteCollection<BsonDocument> stored) stored.UpsertStored(document);
+            else _guard.Write(() => collection.Upsert(new[] { document }));
         }
 
         /// <summary>
@@ -304,7 +302,7 @@ namespace LiteDB
             // A rollback of the caller can have removed some.
             for (var number = _publishedChunks; number < _chunkCount; number++)
             {
-                if (!this.HasChunk(number)) throw this.NotReplaced();
+                if (!_chunks.ExistsCurrent("_id = @0", this.NewChunkId(number))) throw this.NotReplaced();
             }
 
             _file.UploadDate = NextUploadDate(current);
@@ -340,13 +338,14 @@ namespace LiteDB
                     var chunk = FindStored(_chunks, stagedId) ?? throw this.NotReplaced();
                     _chunks.Delete(stagedId);
                     chunk["_id"] = this.ChunkId(number);
-                    this.StoreAsIs(chunk);
+                    this.StoreAsIs(_chunks, chunk);
                 }
             }
 
             foreach (var data in this.TakeBuffer()) this.InsertChunk(this.ChunkId(_chunkCount), data);
 
-            _guard.Write(() => _records.Upsert(new[] { record }));
+            this.StoreAsIs(_records, record);
+            _stored = this.PeekRecord();
             if (_marked ? !this.OwnsPublished() : FindStored(_chunks, CHUNK_RANGE, _fileId, FIRST, int.MaxValue) != null) throw this.NotReplaced();
             if (_marked && !_disposed) this.StoreMarker(_publications + 1);
 

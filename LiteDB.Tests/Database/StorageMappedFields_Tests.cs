@@ -15,9 +15,11 @@ namespace LiteDB.Tests.Database
         private sealed class DocumentMapper : BsonMapper
         {
             internal Func<BsonDocument, BsonDocument> Map = document => document;
+            internal bool AllTypes;
+            internal bool Raw;
 
             public override BsonDocument ToDocument<T>(T entity) =>
-                typeof(T) == typeof(BsonDocument) ? this.Map(base.ToDocument(entity)) : base.ToDocument(entity);
+                this.AllTypes || typeof(T) == typeof(BsonDocument) ? this.Map(base.ToDocument(entity)) : base.ToDocument(entity);
         }
 
         private static byte[] Bytes(int length, int seed) => Enumerable.Range(0, length).Select(i => (byte)(i * 31 + i / 251 + seed)).ToArray();
@@ -36,6 +38,8 @@ namespace LiteDB.Tests.Database
             var result = new BsonDocument();
             foreach (var field in document.ToArray())
             {
+                if (field.Key != "_id" && !store && (encrypt ? !field.Value.IsBinary : !field.Key.StartsWith("x_")))
+                    throw new InvalidOperationException("Unconverted field " + field.Key);
                 if (field.Key == "_id") result["_id"] = field.Value;
                 else if (!encrypt) result[store ? "x_" + field.Key : field.Key.Substring(2)] = field.Value;
                 else if (store) result[field.Key] = Encrypt(BsonSerializer.Serialize(new BsonDocument { ["v"] = field.Value }));
@@ -44,37 +48,83 @@ namespace LiteDB.Tests.Database
             return result;
         }
 
-        [Theory]
-        [InlineData(true, 0)]
-        [InlineData(true, 5)]
-        [InlineData(true, Chunk)]
-        [InlineData(true, 2 * Chunk + 5)]
-        [InlineData(false, 0)]
-        [InlineData(false, 5)]
-        [InlineData(false, Chunk)]
-        [InlineData(false, 2 * Chunk + 5)]
-        public void Files_can_be_stored_with_encrypted_or_renamed_fields(bool encrypt, int length)
+        private static LiteDatabase Open(string file, bool shared, bool encrypt, bool allTypes, out DocumentMapper mapper)
         {
+            var mapping = new DocumentMapper { AllTypes = allTypes, Map = document => Convert(document, encrypt, true) };
             var settings = new EngineSettings
             {
-                DataStream = new MemoryStream(),
-                ReadTransform = (collection, value) =>
-                    value is BsonDocument document && (collection == "_files" || collection == "_chunks") ? Convert(document, encrypt, false) : value
+                Filename = file,
+                ReadTransform = (collection, value) => !mapping.Raw && value is BsonDocument document && (collection == "_chunks" || allTypes && collection == "_files")
+                    ? Convert(document, encrypt, false)
+                    : value
             };
-            var mapper = new DocumentMapper { Map = document => Convert(document, encrypt, true) };
-            using var db = new LiteDatabase(new LiteEngine(settings), mapper);
-            for (var seed = 1; seed < 3; seed++)
+            mapper = mapping;
+            return new LiteDatabase(shared ? new SharedEngine(settings) : (ILiteEngine)new LiteEngine(settings), mapper);
+        }
+
+        /// <summary>Each stored chunk and record is converted once, whichever way it takes, and nothing else is.</summary>
+        [Theory]
+        [InlineData(false, true, true)]
+        [InlineData(false, true, false)]
+        [InlineData(false, false, true)]
+        [InlineData(false, false, false)]
+        [InlineData(true, true, true)]
+        [InlineData(true, false, false)]
+        public void Files_can_be_stored_with_encrypted_or_renamed_fields(bool shared, bool encrypt, bool allTypes)
+        {
+            foreach (var length in new[] { 0, 5, Chunk, 2 * Chunk + 5 })
             {
-                db.FileStorage.Upload("file", "upload", new MemoryStream(Bytes(length, seed)));
-                Read(db).Should().Equal(Bytes(length, seed));
+                using var file = new TempFile();
+                using var db = Open(file.Filename, shared, encrypt, allTypes, out _);
+                for (var seed = 1; seed < 4; seed++)
+                {
+                    if (seed == 3) db.BeginTrans().Should().BeTrue();
+                    db.FileStorage.Upload("file", "upload", new MemoryStream(Bytes(length, seed)));
+                    Read(db).Should().Equal(Bytes(length, seed));
+                }
+                db.Commit().Should().BeTrue();
+                foreach (var name in new[] { "file", "other" })
+                {
+                    using var writer = db.FileStorage.OpenWrite(name, "write");
+                    writer.Write(Bytes(length, 4), 0, length / 2);
+                    writer.Flush();
+                    writer.Write(Bytes(length, 4), length / 2, length - length / 2);
+                }
+                db.FileStorage.Delete("other").Should().BeTrue();
+                db.FileStorage.Exists("other").Should().BeFalse();
+                db.FileStorage.Exists("file").Should().BeTrue();
+                db.FileStorage.SetMetadata("file", new BsonDocument { ["k"] = 1 }).Should().BeTrue();
+                db.FileStorage.FindById("file").Metadata["k"].AsInt32.Should().Be(1);
+                Read(db).Should().Equal(Bytes(length, 4));
             }
-            using (var writer = db.FileStorage.OpenWrite("file", "write"))
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void A_failed_writer_removes_its_chunks_behind_a_converted_record(bool encrypt)
+        {
+            using var file = new TempFile();
+            using var db = Open(file.Filename, false, encrypt, true, out var mapper);
+            var writer = db.FileStorage.OpenWrite("file", "new");
+            writer.WriteByte(1);
+            writer.Flush();
+            writer.Write(new byte[Chunk], 0, Chunk);
+            Count().Should().Be(3);
+            var convert = mapper.Map;
+            mapper.Map = document => document.ContainsKey("data") ? throw new IOException("of the caller") : convert(document);
+            Action write = () => writer.Write(new byte[Chunk], 0, Chunk);
+            write.Should().Throw<IOException>();
+            mapper.Map = convert;
+            Count().Should().Be(1);
+            Read(db).Should().Equal(1);
+
+            int Count()
             {
-                writer.Write(Bytes(length, 3), 0, length / 2);
-                writer.Flush();
-                writer.Write(Bytes(length, 3), length / 2, length - length / 2);
+                mapper.Raw = true;
+                try { return db.GetCollection("_chunks").Count(); }
+                finally { mapper.Raw = false; }
             }
-            Read(db).Should().Equal(Bytes(length, 3));
         }
 
         [Theory]

@@ -9,8 +9,15 @@ namespace LiteDB
         internal static T FindCurrent<T>(this ILiteCollection<T> collection, BsonValue id) =>
             collection.QueryCurrent().Where(BsonExpression.Create("_id = @0", id)).FirstOrDefault();
 
-        internal static bool ExistsCurrent<T>(this ILiteCollection<T> collection, string predicate, params BsonValue[] args) =>
-            collection.QueryCurrent().Where(BsonExpression.Create(predicate, args)).Exists();
+        /// <summary>
+        /// Without the ReadTransform: the result is no document of the collection.
+        /// </summary>
+        internal static bool ExistsCurrent<T>(this ILiteCollection<T> collection, string predicate, params BsonValue[] args)
+        {
+            var query = collection.QueryCurrent().Where(BsonExpression.Create(predicate, args));
+            (query as LiteQueryable<T>)?.SkipReadTransform();
+            return query.Exists();
+        }
 
         internal static ILiteQueryable<T> QueryCurrent<T>(this ILiteCollection<T> collection)
         {

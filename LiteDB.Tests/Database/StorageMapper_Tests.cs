@@ -149,7 +149,7 @@ namespace LiteDB.Tests.Database
             db.FileStorage.Upload("file", "old", new MemoryStream(Bytes(5, 1)));
             mapper.Converting = entity =>
             {
-                if (entity is BsonDocument document && document.ContainsKey(field)) throw new IOException("of the caller");
+                if (entity is LiteFileInfo<string> ? field == "filename" : entity is BsonDocument document && document.ContainsKey(field)) throw new IOException("of the caller");
             };
             var error = Record.Exception(() =>
             {
