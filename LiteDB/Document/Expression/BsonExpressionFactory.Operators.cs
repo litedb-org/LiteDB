@@ -69,6 +69,10 @@ namespace LiteDB
             ["OR"] = Tuple.Create(" OR ", (MethodInfo)null, BsonExpressionType.Or),
         };
 
+        // Position in the table above, from 1: a higher number binds weaker.
+        private static readonly Dictionary<string, int> Precedence =
+            Operators.Keys.Select((x, i) => (x, i)).ToDictionary(x => x.x, x => x.i + 1);
+
         internal static readonly MethodInfo _parameterPathMethod = M("PARAMETER_PATH");
         internal static readonly MethodInfo _memberPathMethod = M("MEMBER_PATH");
         internal static readonly MethodInfo _arrayIndexMethod = M("ARRAY_INDEX");

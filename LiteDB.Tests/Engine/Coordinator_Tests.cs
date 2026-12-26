@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FluentAssertions;
+using LiteDB.Client.Coordinated;
 using LiteDB.Engine;
 using Xunit;
 
@@ -61,6 +62,59 @@ namespace LiteDB.Tests.Engine
             viaClient.Should().Equal(viaHost);
             viaClient.Should().HaveCount(49);
             clientDb.GetCollectionNames().Should().Contain("items");
+        }
+
+        // The message around a document adds nesting levels that must not count against it (#2981).
+        [Fact]
+        public void Client_and_coordinator_agree_on_the_deepest_document()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var clientDb = new LiteDatabase(client, disposeOnClose: false);
+            var docs = clientDb.GetCollection("docs");
+
+            docs.Insert(NestedDocuments.Create(1, 256));
+            docs.Update(NestedDocuments.Create(1, 256)).Should().BeTrue();
+            NestedDocuments.Depth(docs.FindById(1)).Should().Be(256);
+            clientDb.BeginTrans().Should().BeTrue();
+            docs.Upsert(NestedDocuments.Create(2, 256)).Should().BeTrue();
+            NestedDocuments.Depth(docs.FindById(2)).Should().Be(256, "a transaction reads through the coordinator");
+            clientDb.Commit().Should().BeTrue();
+
+            var circular = new BsonDocument { ["_id"] = 4 };
+            circular["self"] = circular;
+            foreach (var refused in new[] { NestedDocuments.Create(3, 257), circular })
+            {
+                Action insert = () => docs.Insert(new[] { new BsonDocument { ["_id"] = 9 }, refused });
+                insert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+                docs.Insert(new BsonDocument { ["_id"] = 9 });
+                docs.Delete(9).Should().BeTrue("the session stays usable after a refusal");
+            }
+
+            docs.Count().Should().Be(2);
+        }
+
+        [Fact]
+        public void Reply_that_cannot_be_encoded_becomes_an_error_reply()
+        {
+            var frame = CoordinatorHost.FrameReply(CoordinatorProtocol.Ok(NestedDocuments.Create(1, 200_000)));
+            var reply = CoordinatorProtocol.Read(new MemoryStream(frame));
+            reply["ok"].AsBoolean.Should().BeFalse();
+            reply["code"].AsInt32.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+
+            // a zero character in a field name cannot be encoded; the coordinator and the session go on
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var clientDb = new LiteDatabase(client, disposeOnClose: false);
+            var docs = clientDb.GetCollection("docs");
+            docs.Insert(new BsonDocument { ["_id"] = 1, ["text"] = "text" });
+            clientDb.BeginTrans().Should().BeTrue();
+            Action select = () => clientDb.Execute("SELECT { 'a\\u0000b': 1 } FROM docs").ToList();
+            select.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_NULL_CHAR_STRING);
+            docs.FindById(1)["text"].AsString.Should().Be("text");
+            clientDb.Rollback().Should().BeTrue();
         }
 
         [Fact]

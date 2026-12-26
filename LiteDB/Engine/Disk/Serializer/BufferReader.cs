@@ -11,6 +11,9 @@ namespace LiteDB.Engine
     /// </summary>
     internal partial class BufferReader : IDisposable
     {
+        /// <summary>
+        /// Documents and arrays one document may nest, itself included. Writes refuse more (DocumentWriteCheck).
+        /// </summary>
         internal const int MAX_BSON_NESTING_DEPTH = 256;
         private IEnumerator<BufferSlice> _source;
         private readonly DataService _dataSource;
@@ -38,6 +41,12 @@ namespace LiteDB.Engine
         public bool IsEOF => _isEOF;
         internal bool AllowZeroLengthDocument { get; set; }
         internal BsonFieldNameCache FieldNames { get; set; }
+
+        /// <summary>
+        /// Read containers below <see cref="MAX_BSON_NESTING_DEPTH"/> as well. Set for stored documents:
+        /// LiteDB up to 5.0.21 accepted any depth, and those documents must stay readable.
+        /// </summary>
+        internal bool AllowDeeperNesting { get; set; }
 
         public BufferReader(byte[] buffer, bool utcDate = false)
             : this(new BufferSlice(buffer, 0, buffer.Length), utcDate)
@@ -263,13 +272,11 @@ namespace LiteDB.Engine
         #region Complex Types
 
         /// <summary>
-        /// Read DateTime as UTC ticks (not BSON format)
+        /// Read DateTime as UTC ticks (not BSON format). Always returns UTC: it only reads sort keys
         /// </summary>
         public DateTime ReadDateTime()
         {
-            var date = this.ReadInt64().ToUtcDateTime();
-
-            return _utcDate ? date.ToLocalTime() : date;
+            return this.ReadInt64().ToUtcDateTime();
         }
 
         /// <summary>
@@ -384,109 +391,6 @@ namespace LiteDB.Engine
             return buffer;
         }
 
-        #endregion
-        #region BsonDocument as SPECS
-
-        /// <summary>
-        /// Read a BsonDocument from reader
-        /// </summary>
-        public Result<BsonDocument> ReadDocument(HashSet<string> fields = null, int containerDepth = 1, int? storedLength = null)
-        {
-            var doc = new BsonDocument();
-
-            try
-            {
-                ENSURE(containerDepth <= MAX_BSON_NESTING_DEPTH, "BSON nesting depth exceeds the supported limit");
-                var length = storedLength ?? this.ReadInt32();
-                if (length == 0 && AllowZeroLengthDocument && containerDepth == 1) return doc;
-                ENSURE(length >= 5 && length <= MAX_DOCUMENT_SIZE,
-                    "document length must include its header and terminator and stay within the document limit");
-                var end = (long)_position + length - 5;
-                ENSURE(end <= int.MaxValue, "document length exceeds the supported buffer range");
-                var remaining = fields == null || fields.Count == 0 ? null : new HashSet<string>(fields, StringComparer.OrdinalIgnoreCase);
-
-                while (_position < end)
-                {
-                    var value = BsonElementReader.Read(this, remaining, _utcDate, out string name, containerDepth, end);
-
-                    // null value means are not selected field
-                    if (value != null)
-                    {
-                        doc[name] = value;
-
-                        // remove from remaining fields
-                        remaining?.Remove(name);
-                    }
-                }
-
-                ENSURE(_position == end, "document element exceeds its declared container boundary");
-                ENSURE(this.ReadByte() == 0, "document must end with a null terminator");
-
-                return doc;
-            }
-            catch (Exception ex)
-            {
-                return new Result<BsonDocument>(doc, ex);
-            }
-        }
-
-        /// <summary>
-        /// Read an BsonArray from reader
-        /// </summary>
-        public Result<BsonArray> ReadArray(int containerDepth = 1)
-        {
-            var arr = new BsonArray();
-
-            try
-            {
-                ENSURE(containerDepth <= MAX_BSON_NESTING_DEPTH, "BSON nesting depth exceeds the supported limit");
-                var length = this.ReadInt32();
-                ENSURE(length >= 5 && length <= MAX_DOCUMENT_SIZE,
-                    "array length must include its header and terminator and stay within the document limit");
-                var end = (long)_position + length - 5;
-                ENSURE(end <= int.MaxValue, "array length exceeds the supported buffer range");
-
-                while (_position < end)
-                {
-                    var value = BsonElementReader.Read(this, null, _utcDate, out string name, containerDepth, end);
-                    arr.Add(value);
-                }
-
-                ENSURE(_position == end, "array element exceeds its declared container boundary");
-                ENSURE(this.ReadByte() == 0, "array must end with a null terminator");
-
-                return arr;
-            }
-            catch (Exception ex)
-            {
-                return new Result<BsonArray>(arr, ex);
-            }
-        }
-
-        internal void SkipDocument(int containerDepth) => this.SkipContainer(containerDepth);
-
-        internal void SkipArray(int containerDepth) => this.SkipContainer(containerDepth);
-
-        private void SkipContainer(int containerDepth)
-        {
-            ENSURE(containerDepth <= MAX_BSON_NESTING_DEPTH, "BSON nesting depth exceeds the supported limit");
-            var length = this.ReadInt32();
-            ENSURE(length >= 5 && length <= MAX_DOCUMENT_SIZE,
-                "BSON container length must include its header and terminator and stay within the document limit");
-            var end = (long)_position + length - 5;
-            ENSURE(end <= int.MaxValue, "BSON container length exceeds the supported buffer range");
-
-            while (_position < end)
-            {
-                var type = this.ReadByte();
-                ENSURE(type != 0, "unexpected terminator inside BSON container");
-                BsonElementReader.SkipCString(this);
-                BsonElementReader.SkipValue(this, type, containerDepth, end);
-            }
-
-            ENSURE(_position == end, "BSON element exceeds its declared container boundary");
-            ENSURE(this.ReadByte() == 0, "BSON container must end with a null terminator");
-        }
         #endregion
 
         public void Dispose()

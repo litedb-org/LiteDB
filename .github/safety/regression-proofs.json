@@ -3,6 +3,19 @@
   "description": "Regression proofs: each ReproRunner repro pinned to a real state in which its bug existed (published package, then a dev commit, then a commit of the originating PR). Pull requests prove added or changed entries (known bad MUST FAIL, candidate MUST PASS), the push to dev proves them once on the integrated revision, then the historical comparison retires while the permanent guard stays in the ordinary suites. Maintained by .github/scripts/regression_proof.py; see docs/rules/safety-evidence.md.",
   "proofs": [
     {
+      "repro": "Issue_1776_RepeatedLocalHour",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Rebuild_keeps_every_instant_and_index_key",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Auto_rebuild_keeps_every_instant_and_index_key",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Opening_an_older_file_keeps_every_index_key",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Upgrade_from_v4_keeps_every_instant"
+      ]
+    },
+    {
       "repro": "Issue_2586_RollbackTransaction",
       "knownBad": {
         "kind": "package",
@@ -326,6 +339,19 @@
       ]
     },
     {
+      "repro": "Issue_3191_FirstLastIndexEmptyList",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3191_Tests.cs#Insert_and_reopen_and_rebuild",
+        "LiteDB.Tests/Issues/Issue3191_Tests.cs#Create_index_over_existing_documents",
+        "LiteDB.Tests/Issues/Issue3191_Tests.cs#Update_upsert_and_delete",
+        "LiteDB.Tests/Expressions/ExpressionClrNull_Tests.cs#Result_is_never_a_clr_null"
+      ]
+    },
+    {
       "repro": "Issue_3124_ModernWalLegacyReplay",
       "knownBad": {
         "kind": "package",
@@ -443,6 +469,18 @@
       ]
     },
     {
+      "repro": "Issue_3195_DeleteAheadInLoop",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3195_Tests.cs#Removing_duplicates_in_a_loop_keeps_one_of_each",
+        "LiteDB.Tests/Issues/Issue3195_Tests.cs#Row_that_takes_the_place_of_the_next_one_does_not_end_the_loop",
+        "LiteDB.Tests/Issues/Issue3195_Model_Tests.cs#Loop_returns_the_rows_of_its_start"
+      ]
+    },
+    {
       "repro": "Issue_3197_MultikeyChangeStopsScan",
       "knownBad": {
         "kind": "package",
@@ -462,6 +500,41 @@
       "permanentGuard": [
         "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Registered_attributes_survive_database_persistence",
         "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Later_registrations_are_isolated_in_both_directions"
+      ]
+    },
+    {
+      "repro": "Issue_2981_DeepDocument",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue2981_Tests.cs#Refused_document_changes_nothing_and_the_engine_goes_on",
+        "LiteDB.Tests/Issues/Issue2981_Tests.cs#Deepest_supported_document_can_be_read_back",
+        "LiteDB.Tests/Regressions/LegacyDeepDocument_Tests.cs#File_opens_with_every_document_whole"
+      ]
+    },
+    {
+      "repro": "Issue_3193_OversizedVector",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3193_Tests.cs#Refused_vector_changes_nothing_and_leaves_the_database_usable",
+        "LiteDB.Tests/Issues/Issue3193_Tests.cs#File_keeps_committed_data_and_is_not_marked_as_damaged"
+      ]
+    },
+    {
+      "repro": "VectorIndexPageSpace",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#Index_takes_inserts_deletes_and_updates",
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#File_of_a_prerelease_takes_inserts_again",
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#Pages_that_are_too_full_leave_the_list_one_after_the_other"
       ]
     },
     {
@@ -536,6 +609,52 @@
       "permanentGuard": [
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#A_late_exited_owner_cleanup_does_not_lose_the_next_owners_release",
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#Dispose_ends_and_frees_the_file_after_a_late_cleanup_of_a_transaction_owner"
+      ]
+    },
+    {
+      "repro": "Issue_3230_LogFileRights",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/DatabaseFileRights_Tests.cs#The_log_gets_the_rights_of_the_database",
+        "LiteDB.Tests/Engine/DatabaseFileRights_Tests.cs#A_rebuilt_database_keeps_its_rights"
+      ]
+    },
+    {
+      "repro": "Issue_3198_NestedOrAndOverflow",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3198_Tests.cs#The_reported_filter_returns_its_rows",
+        "LiteDB.Tests/Issues/Issue3198_Tests.cs#Every_way_to_run_the_filter_agrees",
+        "LiteDB.Tests/Query/RebuiltPredicate_Tests.cs#A_rebuilt_predicate_takes_over_the_functions_of_its_operands"
+      ]
+    },
+    {
+      "repro": "Issue_3198_RebuiltFilterText",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3198_Tests.cs#A_rebuilt_filter_does_not_take_the_text_of_another"
+      ]
+    },
+    {
+      "repro": "Issue_3192_SharedExpressionText",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3192_Tests.cs#An_expression_keeps_its_result_whatever_ran_before",
+        "LiteDB.Tests/Issues/Issue3192_Tests.cs#Both_filters_select_their_own_rows_through_every_entry_point",
+        "LiteDB.Tests/Issues/Issue3192_Tests.cs#An_index_means_the_expression_it_was_created_with",
+        "LiteDB.Tests/Expressions/ExactSource_Tests.cs#Random_expressions_mean_what_the_model_says"
       ]
     },
     {

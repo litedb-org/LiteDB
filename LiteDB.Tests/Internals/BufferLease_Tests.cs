@@ -95,12 +95,12 @@ namespace LiteDB.Internals
             container.Position = 0;
             if (fail)
             {
-                Action initialize = () => container.InitializeReader(stream, null, false);
+                Action initialize = () => container.InitializeReader(stream, null);
                 initialize.Should().Throw<IOException>();
             }
             else
             {
-                container.InitializeReader(stream, null, false);
+                container.InitializeReader(stream, null);
                 pool.Outstanding.Should().HaveCount(1);
             }
             container.Dispose();

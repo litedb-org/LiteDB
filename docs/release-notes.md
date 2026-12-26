@@ -1,5 +1,41 @@
 # Release notes
 
+## Dates keep their value in upgrades and rebuilds
+
+Most time zones repeat a local hour, usually at the end of summer time. The v4 upgrade,
+`Rebuild()` and `AutoRebuild` could store a date of that hour one hour off, without an error.
+Dates closer to either end of the date range than the UTC offset of the zone changed too. All
+of them now keep their exact value. Dates that an earlier upgrade or rebuild already moved
+cannot be recognized or restored; compare with the `-backup` file if they matter.
+
+`EnsureIndex` and the automatic index migration of 5.x files had the same fault. They could
+write index keys that did not match the documents, or refuse a unique index with a false
+duplicate. Migration now also repairs such keys that 5.0.21 left in a 5.x file. If an array index
+such as `$.items[*]` lacks keys because of this, a file close to its `LIMIT_SIZE` can be refused. It
+stays unchanged, and the message names the `index migration limit size` that lets it open.
+
+**If you used a 6.0 prerelease** on a machine that is not in UTC, and dates are indexed or are part
+of a document `_id`, run `Rebuild()` once. Those files are not migrated again, and their
+indexes can contain wrong keys or a wrong order. `Rebuild()` does nothing for a database opened
+from a stream: close it, save the stream as a file (and a log stream that is not empty as the
+`-log` file next to it), run `Rebuild()` on that file, and use its content from then on. After
+the rebuild, do not open the file in an older prerelease.
+
+**Use `UtcDate = true` if you need every instant exactly.** Without it, documents are read with local
+dates, and local time cannot name every instant. Reading a document and writing it back now keeps the
+repeated hour in most zones, such as Vienna, London, New York and Sydney. It still loses
+
+- the repeated hour in zones where .NET cannot tell its two passes apart. Which ones depends on the
+  time zone data of the machine: with the data of 2026, Vancouver, Edmonton and Winnipeg up to 2025;
+- the hour that repeats because a zone changed its UTC offset (Moscow, 2014-10-26);
+- dates close to the ends of the range.
+
+This also applies to SQL `UPDATE`, `UpdateMany` and `SELECT ... INTO`, and to filters, `ORDER BY` and
+`GROUP BY` that do not use an index on the date. If the `_id` is such a date, `Update` and `DeleteMany`
+can change or delete the document of the other pass. Index expressions that compute with a date, make
+text, or use `+` or `-`, such as `HOUR($.t)`, `DATEADD(...)` or `STRING(...)`, read local dates when
+the index is built, whatever `UtcDate` says.
+
 ## Shared mode excludes processes with different named mutexes on Unix
 
 .NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and
@@ -11,6 +47,20 @@ participating account read access to it, and delete it together with the databas
 only after every participant has closed. A read-only account in a directory it
 cannot write needs the file to exist already: pre-create it (empty, readable by every
 participating account) or grant create rights; the refusal says so. See [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
+
+## Unix: the log has the rights of the data file
+
+The log, the sort file and the replacement that a rebuild writes were created with
+what the umask leaves, usually `0644`. Beside a data file of mode `0600` every
+account that may enter the directory could read the documents in them, and a rebuild
+made the data file itself `0644`. On Linux (x64, arm64, arm) and macOS new files now
+get the read and write bits, the group and, on Linux, the access list of the data
+file; root also hands them to the owner of the data file. 5.0.21 has the same
+defect. File formats are unchanged.
+
+Only new files are touched. Correct a log that is already there, and backups of
+earlier rebuilds, once: `chmod 600 test-log.db test-backup*.db`. After you change the
+rights of a data file, change those of its log too.
 
 ## Shared mapped reads
 
@@ -110,6 +160,21 @@ Finite `LIMIT_SIZE` is checked before promotion for migrations that must grow th
 file; insufficient budgets leave legacy files unchanged. Computed-index pages are reused during regeneration. An explicit
 `index migration limit size` connection option raises the budget atomically with
 a successful migration and allows retrying previously interrupted v11 migrations.
+
+Files from 6.0 prereleases that already use v11 or later rebuild their computed, multikey
+and computed vector indexes once, on the first writable open. `FIRST`, `LAST` and `MATCH`
+now give null when they have no value, so an index over `DISTINCT`, `UNION` or `EXCEPT` of
+their results can hold outdated keys (#3191). An index over the whole document, such as
+`KEYS($)`, held the keys of empty documents for everything inserted before the index was
+created; files from 5.x and older prereleases get it repaired by the migration above. That
+migration still refuses a file, unchanged, when unique keys collide or a key is invalid, and
+these changes can cause that: drop the index with the version that wrote the file, or change the documents. Files without such an index only get a new
+revision in the header. Until the rebuild has happened, or when it cannot succeed, the file
+opens as usual and queries do not use these indexes; `$database.indexRebuildPending` tells.
+That includes a database opened from a stream other than a `MemoryStream` without a stored log
+stream. [Reasons and remedies](collation-runtime-compatibility.md#files-of-revision-1-60-prereleases).
+Earlier prereleases refuse the file afterwards with "Database index ordering/collation
+differs from this comparer or runtime"; open it with the newer version.
 
 ## Legacy WAL conversion (5.x files)
 
@@ -350,6 +415,11 @@ writable open reports it as damage (`INVALID_DATAFILE_STATE`), and the rebuild d
 index, listing it in `_rebuild_errors` instead of rebuilding it as an ordinary index. Vector
 indexes written by 6.0.0 prereleases keep their metadata through migration and rebuild.
 
+Up to 6.0.0-prerelease.355, inserts into a vector index failed with error 999 ("this page shout be
+space enouth for this new vector node") and stopped the engine for vectors of 365 to 378, 467 to 519,
+637 to 801 or 977 to 1646 dimensions, such as 512, 768, 1024 and 1536. This version inserts them, also
+into files written by those prereleases. The indexes need no rebuild.
+
 ## Shared mode on Unix: long and non-ASCII database paths
 
 On Linux and macOS, `Connection=shared` now opens databases whose URI-escaped
@@ -363,3 +433,38 @@ names of up to 244 characters keep their existing identity, and Windows naming i
 unchanged. Earlier prereleases without the `.Turn` mutex could open names of 245
 to 249 characters; running them together with this version on such a path is
 unsupported.
+
+## Filters on `Tags` and `Tags[*]` no longer change each other (#3192, #3199)
+
+`$.Tags ALL > 1` tests a value that is no array itself; `$.Tags[*] ALL > 1` tests only array
+items. Both had one text, `BsonExpression.Source`, and the first of the two to run decided the
+result of both for the rest of the process. Now each keeps its own meaning. `Source` is unchanged.
+
+- An existing index on a computed value of the first form, such as `COUNT(MAP($.Tags => @))` or
+  LINQ `x => x.Items.Sum(i => i.Price)`, is no longer used, because its keys may belong to either
+  form. Queries scan instead. Drop the index and create it again to use it. The same holds for an
+  index on an expression that subtracts a negative number, `$.a - -1`; drop that one before a
+  `Rebuild`, after which it cannot be ensured by name.
+- Indexes on fields, on array items and on mapped or filtered items are still used, unless the
+  part inside is itself of the first form, as in `FILTER($.Items => @.Tags ANY = 1)` or LINQ
+  `x => x.Items.Select(i => i.Parts.Sum(p => p.Price))`. `ORDER BY` on such a sequence, or on
+  `DISTINCT(MAP($.Items => @.Name))`, is refused until the index is dropped and created again. If the path of
+  such an index, or of a computed value of the second form such as `COUNT(MAP($.Tags[*] => @))`, can
+  be anything but an array, an earlier version may have stored keys of the other form. Run
+  `Rebuild` once, or drop the index and create it again.
+- If such an index is unique, writes and `Rebuild` can fail with a duplicate key until it is dropped.
+- Ensuring a unique index on both forms under one name, or without a name, now fails for the
+  second form when the first one was indexed first. Give the two indexes different names.
+- The implicit conversion of an expression to `string`, `ToSQL`, `EXPLAIN` and the `expression` column of
+  `$indexes` show the form that was written: `$.Tags ALL>1`, not `$.Tags[*] ALL>1`.
+- A new index on a mapped or filtered path, `MAP($.Address => @.City)` or LINQ
+  `x => x.Items.Select(i => i.Name)`, always covers documents in which the path is a single value, null
+  or binary. One that an earlier version created may cover only arrays, and does so after `Rebuild`;
+  `ANY` queries and `ORDER BY` still use it and leave out the other documents, so drop it and create it
+  again if the path can be anything else, for example a list that is null.
+- An earlier 6.0.0 prerelease reports `INDEX_ALREADY_EXIST` when it ensures an index that this
+  version created from a text whose first and second form differ, such as `MAP($.Tags => @.Name)`, or
+  with `- -1`, and its `Rebuild` can fail on the latter. If it writes to the file, it may give an index
+  the keys of the other form; run `Rebuild` with this version afterwards (a unique index with colliding keys has to
+  be dropped first). If it rebuilds the file, it
+  turns such indexes into those of the second form; drop them and create them again.

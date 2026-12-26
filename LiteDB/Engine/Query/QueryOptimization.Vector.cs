@@ -33,13 +33,12 @@ namespace LiteDB.Engine
                 maxDistance = filterDistance;
             }
 
-            foreach (var (candidate, metadata) in _snapshot.CollectionPage.GetVectorIndexes())
+            var candidates = _snapshot.CollectionPage.GetVectorIndexes().ToArray();
+            var sameForm = candidates.Where(x => VectorExpressionIdentity.HasSameSource(x.Index.Expression, expression)).ToArray();
+            var field = sameForm.Length == candidates.Length ? null : BsonExpression.Create(expression);
+            foreach (var (candidate, metadata) in sameForm.Concat(
+                candidates.Where(x => !sameForm.Contains(x) && VectorExpressionIdentity.IsOtherForm(x.Index, field))))
             {
-                if (!VectorExpressionIdentity.HasSameSource(candidate.Expression, expression))
-                {
-                    continue;
-                }
-
                 if (metadata.Dimensions != target.Length)
                 {
                     continue;
@@ -57,12 +56,15 @@ namespace LiteDB.Engine
 
                 // ANN top-k is only valid when no remaining operation can discard or reorder candidates.
                 // All other shapes use a complete document scan, including unbounded vector queries.
-                int? limit = !candidate.VectorRepairDeferred && _query.Limit > 0 && _query.Limit < int.MaxValue && _query.Offset == 0 &&
+                var holdsField = sameForm.Any(x => x.Index == candidate);
+                int? limit = holdsField && this.HasCurrentKeys(candidate) && !candidate.VectorRepairDeferred && _query.Limit > 0 && _query.Limit < int.MaxValue && _query.Offset == 0 &&
                     _query.GroupBy == null && _query.Includes.Count == 0 &&
                     (_terms.Count == 0 || (_terms.Count == 1 && _terms[0] == consumedTerm)) &&
                     (_query.OrderBy.Count == 0 || _vectorOrderConsumed) ? _query.Limit : (int?)null;
 
-                index = new VectorIndexQuery(candidate.Name, _snapshot, candidate, metadata, target, maxDistance, limit, _collation);
+                index = new VectorIndexQuery(candidate.Name, _snapshot, candidate, metadata, (float[])target.Clone(), maxDistance, limit, _collation,
+                    holdsField ? null : field)
+                    { OutdatedKeys = !this.HasCurrentKeys(candidate) };
                 _vectorOrderConsumed &= limit.HasValue;
 
                 return true;
@@ -113,7 +115,7 @@ namespace LiteDB.Engine
             }
 
             var field = expression.Left;
-            if (field == null || string.IsNullOrEmpty(field.Source) || expression.Right?.IsValue != true)
+            if (field == null || string.IsNullOrEmpty(field.ExactSource) || expression.Right?.IsValue != true)
             {
                 return false;
             }
@@ -125,7 +127,7 @@ namespace LiteDB.Engine
                 return false;
             }
 
-            fieldExpression = field.Source;
+            fieldExpression = field.ExactSource;
             return true;
         }
 
@@ -201,7 +203,7 @@ namespace LiteDB.Engine
             // Prefix only a legacy leading-dot path, never a computed expression such as COALESCE(...).
             try
             {
-                return BsonExpression.Create(field.StartsWith(".", StringComparison.Ordinal) ? "$" + field : field).Source;
+                return BsonExpression.Create(field.StartsWith(".", StringComparison.Ordinal) ? "$" + field : field).ExactSource;
             }
             catch (LiteException)
             {

@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       tier:
-        description: Coverage tier (pr or full)
+        description: Coverage tier (linux, platforms or full), see docs/rules/safety-evidence.md#ci-tiers
         required: false
         type: string
         default: full
@@ -61,7 +61,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: python .github/scripts/net_proof.py validate
   # docs/legacy-file-validation.md: pinned databases from every stable v4/v5 writer.
-  # The PR tier covers ICU and NLS; the full tier adds Windows/ICU and macOS/ICU.
+  # The linux tier covers ICU, the platforms tier adds NLS and macOS, the full tier Windows/ICU.
   released-file-compatibility:
     name: Released databases (${{ matrix.os }}, ${{ matrix.globalization }})
     runs-on: ${{ matrix.os }}
@@ -69,13 +69,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJson(inputs.tier == 'full' && '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"NLS","use-nls":"1"},{"os":"macos-latest","globalization":"ICU","use-nls":"0"}]' || '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"NLS","use-nls":"1"}]') }}
+        include: ${{ fromJson(inputs.tier == 'full' && '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"NLS","use-nls":"1"},{"os":"macos-latest","globalization":"ICU","use-nls":"0"}]' || inputs.tier == 'platforms' && '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"NLS","use-nls":"1"},{"os":"macos-latest","globalization":"ICU","use-nls":"0"}]' || '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"}]') }}
     env:
       DOTNET_SYSTEM_GLOBALIZATION_USENLS: ${{ matrix.use-nls }}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Fetch the pinned released databases
+        uses: ./.github/actions/pinned-fixtures
+        with:
+          set: released
 
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
@@ -85,7 +90,7 @@ jobs:
             8.0.x
 
       - name: Verify every stable v5 and v4 database
-        run: python scripts/test-release-compatibility.py
+        run: python scripts/test-release-compatibility.py --artifacts .pinned-fixtures/released/compatibility/released
 
   build-linux:
     name: Build (Linux)
@@ -96,6 +101,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
@@ -180,6 +188,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
+
       - name: Set up .NET SDK ${{ matrix.item.display }}
         uses: actions/setup-dotnet@v4
         with:
@@ -217,7 +228,7 @@ jobs:
           if-no-files-found: warn
 
   build-macos:
-    if: inputs.tier == 'full'
+    if: inputs.tier != 'linux'
     name: Build (macOS)
     runs-on: macos-latest
 
@@ -253,18 +264,21 @@ jobs:
           path: tests-build-macos.tar.gz
 
   test-macos:
-    if: inputs.tier == 'full'
+    if: inputs.tier != 'linux'
     name: Test (macOS ${{ matrix.item.display }})
     runs-on: macos-latest
     needs: build-macos
     strategy:
       fail-fast: false
       matrix:
-        item: ${{ fromJson(inputs.sdk-matrix) }}
+        item: ${{ fromJson(inputs.tier == 'full' && inputs.sdk-matrix || '[{"display":".NET 10","runtimeMajor":10,"sdk":"10.0.x","framework":"net10.0","includePrerelease":false}]') }}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
         uses: actions/setup-dotnet@v4
@@ -303,6 +317,7 @@ jobs:
           if-no-files-found: warn
 
   build-windows:
+    if: inputs.tier != 'linux'
     name: Build (Windows)
     runs-on: windows-latest
 
@@ -348,6 +363,7 @@ jobs:
             LiteDB.Tests.SharedMutexHarness/obj/Release
 
   test-windows:
+    if: inputs.tier != 'linux'
     name: Test (Windows ${{ matrix.os }} - ${{ matrix.arch }} - ${{ matrix.item.display }})
     runs-on: ${{ matrix.os }}
     needs: build-windows
@@ -363,6 +379,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
         uses: actions/setup-dotnet@v4
@@ -472,6 +491,7 @@ jobs:
           if-no-files-found: warn
 
   test-windows-framework:
+    if: inputs.tier != 'linux'
     name: Test (Windows ${{ matrix.framework }})
     runs-on: windows-2022
     # The Framework runner still executes the complete assembly in one xunit
@@ -489,6 +509,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
@@ -557,6 +580,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
         uses: actions/setup-dotnet@v4

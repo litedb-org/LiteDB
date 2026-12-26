@@ -19,14 +19,18 @@ namespace LiteDB.Engine
         private readonly List<PageAddress> _cache = new List<PageAddress>();
         private readonly IDocumentLookup _lookup;
         private readonly Action _safepoint;
-        private readonly bool _drainOnDispose;
+
+        /// <summary>
+        /// Read the source to its end when disposed
+        /// </summary>
+        public bool DrainOnDispose { get; set; }
 
         public DocumentCacheEnumerable(IEnumerable<BsonDocument> source, IDocumentLookup lookup, Action safepoint = null, bool drainOnDispose = true)
         {
             _enumerator = source.GetEnumerator();
             _lookup = lookup;
             _safepoint = safepoint ?? (() => { });
-            _drainOnDispose = drainOnDispose;
+            this.DrainOnDispose = drainOnDispose;
         }
 
         public void Dispose()
@@ -41,7 +45,7 @@ namespace LiteDB.Engine
             {
                 // Group replay must advance to the next group. An aggregate
                 // owns the entire source and can instead stop immediately.
-                if (_drainOnDispose)
+                if (this.DrainOnDispose)
                 {
                     while (enumerator.MoveNext()) { }
                 }

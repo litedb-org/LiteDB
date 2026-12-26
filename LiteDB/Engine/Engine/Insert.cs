@@ -33,6 +33,7 @@ namespace LiteDB.Engine
 
                     transaction.Safepoint();
 
+                    DocumentWriteCheck.Validate(doc);
                     this.RejectInvalidLocalTime(doc);
 
                     this.InsertDocument(snapshot, doc, autoId, indexer, data, vectorService);
@@ -68,6 +69,9 @@ namespace LiteDB.Engine
             {
                 throw LiteException.InvalidDataType("_id", id);
             }
+
+            // the new row does not belong to the result of a query that is already open in this transaction
+            snapshot.BeforeInsertOrDropIndex();
 
             // storage in data pages - returns dataBlock address
             var dataBlock = data.Insert(doc);

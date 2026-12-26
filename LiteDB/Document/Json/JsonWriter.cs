@@ -150,50 +150,106 @@ namespace LiteDB
 
         private void WriteObject(BsonDocument obj)
         {
-            var length = obj.Keys.Count();
-            var hasData = length > 0;
+            if (this.TryWriteDeepContainer(obj)) return;
 
-            this.WriteStartBlock("{", hasData);
-
-            var index = 0;
-
-            foreach (var el in obj.GetElements())
+            var lowStack = this.Pretty && NestingGuard.Enter();
+            try
             {
-                this.WriteKeyValue(el.Key, el.Value, index++ < length - 1);
-            }
+                var length = obj.Keys.Count();
+                var hasData = length > 0;
 
-            this.WriteEndBlock("}", hasData);
+                this.WriteStartBlock("{", hasData);
+
+                var index = 0;
+
+                foreach (var el in obj.GetElements())
+                {
+                    this.WriteKeyValue(el.Key, el.Value, index++ < length - 1);
+                }
+
+                this.WriteEndBlock("}", hasData);
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
+        }
+
+        /// <summary>
+        /// Write a document or array without recursion where the stack runs low. Pretty output grows with the square of
+        /// the depth, so it ends at the stack limit instead.
+        /// </summary>
+        private bool TryWriteDeepContainer(BsonValue container)
+        {
+            if (this.Pretty || NestingGuard.HasStack()) return false;
+
+            var walk = new ContainerWalk(container);
+            _writer.Write(container.IsArray ? '[' : '{');
+
+            while (true)
+            {
+                if (walk.Next(out var key, out var value))
+                {
+                    if (key != null) this.WriteKey(key);
+
+                    if (value != null && (value.IsArray || value.IsDocument))
+                    {
+                        _writer.Write(value.IsArray ? '[' : '{');
+                        walk.Enter(value);
+                        continue;
+                    }
+
+                    this.WriteValue(value ?? BsonValue.Null);
+                }
+                else
+                {
+                    _writer.Write(walk.Container.IsArray ? ']' : '}');
+                    if (!walk.Leave()) return true;
+                }
+
+                if (!walk.IsLast) _writer.Write(',');
+            }
         }
 
         private void WriteArray(BsonArray arr)
         {
-            var hasData = arr.Count > 0;
+            if (this.TryWriteDeepContainer(arr)) return;
 
-            this.WriteStartBlock("[", hasData);
-
-            for (var i = 0; i < arr.Count; i++)
+            var lowStack = this.Pretty && NestingGuard.Enter();
+            try
             {
-                var item = arr[i];
+                var hasData = arr.Count > 0;
 
-                // do not do this tests if is not pretty format - to better performance
-                if (this.Pretty && item != null)
+                this.WriteStartBlock("[", hasData);
+
+                for (var i = 0; i < arr.Count; i++)
                 {
-                    if (!((item.IsDocument && item.AsDocument.Keys.Any()) || (item.IsArray && item.AsArray.Count > 0)))
+                    var item = arr[i];
+
+                    // do not do this tests if is not pretty format - to better performance
+                    if (this.Pretty && item != null)
                     {
-                        this.WriteIndent();
+                        if (!((item.IsDocument && item.AsDocument.Keys.Any()) || (item.IsArray && item.AsArray.Count > 0)))
+                        {
+                            this.WriteIndent();
+                        }
                     }
+
+                    this.WriteValue(item ?? BsonValue.Null);
+
+                    if (i < arr.Count - 1)
+                    {
+                        _writer.Write(',');
+                    }
+                    this.WriteNewLine();
                 }
 
-                this.WriteValue(item ?? BsonValue.Null);
-
-                if (i < arr.Count - 1)
-                {
-                    _writer.Write(',');
-                }
-                this.WriteNewLine();
+                this.WriteEndBlock("]", hasData);
             }
-
-            this.WriteEndBlock("]", hasData);
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         private void WriteString(string s)
@@ -281,13 +337,17 @@ namespace LiteDB
             _writer.Write("\"}");
         }
 
-        private void WriteKeyValue(string key, BsonValue value, bool comma)
+        private void WriteKey(string key)
         {
-            this.WriteIndent();
-
             _writer.Write('\"');
             _writer.Write(key);
             _writer.Write("\":");
+        }
+
+        private void WriteKeyValue(string key, BsonValue value, bool comma)
+        {
+            this.WriteIndent();
+            this.WriteKey(key);
 
             // do not do this tests if is not pretty format - to better performance
             if (this.Pretty)

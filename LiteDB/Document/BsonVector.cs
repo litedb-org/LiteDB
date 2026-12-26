@@ -2,6 +2,9 @@
 
 namespace LiteDB;
 
+/// <summary>
+/// A vector of single-precision numbers. A stored vector can have at most 65,535 values.
+/// </summary>
 public class BsonVector(float[] values) : BsonValue(values)
 {
     public float[] Values => AsVector;
