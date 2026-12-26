@@ -297,6 +297,89 @@ namespace LiteDB.Tests.Database
             db.FileStorage.Exists("file").Should().Be(existing);
         }
 
+        [Fact]
+        public void A_rollback_is_noticed_when_the_mapper_shows_dates_by_day()
+        {
+            var fail = false;
+            var ordinary = new BsonMapper();
+            var mapper = new BsonMapper();
+            mapper.RegisterType<LiteFileInfo<string>>(info => ordinary.ToDocument(info), value =>
+            {
+                if (fail && value["filename"] == "new") throw new IOException("of the caller");
+                var shown = new BsonDocument();
+                value.AsDocument.CopyTo(shown);
+                shown["uploadDate"] = value["uploadDate"].AsDateTime.Date;
+                return ordinary.ToObject<LiteFileInfo<string>>(shown);
+            });
+            foreach (var read in new[] { true, false })
+            {
+                using var db = new LiteDatabase(":memory:", mapper);
+                db.FileStorage.Upload("file", "old", new MemoryStream(new byte[] { 1 }));
+                var writer = db.FileStorage.OpenWrite("file", "new");
+                db.BeginTrans().Should().BeTrue();
+                writer.WriteByte(2);
+                fail = !read;
+                writer.Flush();
+                fail = false;
+                db.Rollback().Should().BeTrue();
+                writer.WriteByte(3);
+                Action dispose = () => writer.Dispose();
+                dispose.Should().Throw<LiteException>().Which.Message.Should().Contain("not replaced");
+                Read(db).Should().Equal(1);
+            }
+        }
+
+        /// <summary>A callback for raw documents rolls back in each of its calls while a file is replaced, one at a time.</summary>
+        [Fact]
+        public void A_callback_for_raw_documents_cannot_end_the_transaction_between_two_writes()
+        {
+            const int length = 300_000;
+            for (var call = 1; ; call++)
+            {
+                LiteDatabase db = null;
+                var calls = 0;
+                var armed = false;
+                var mapper = new BsonMapper();
+                mapper.OnDeserialization = (sender, type, value) =>
+                {
+                    if (!armed || ++calls != call) return value;
+                    db.Rollback();
+                    return value;
+                };
+                using (db = new LiteDatabase(":memory:", mapper))
+                {
+                    db.FileStorage.Upload("file", "old", new MemoryStream(new byte[] { 1 }));
+                    var writer = db.FileStorage.OpenWrite("file", "new");
+                    db.BeginTrans().Should().BeTrue();
+                    armed = true;
+                    var error = Record.Exception(() =>
+                    {
+                        writer.Write(new byte[length], 0, length);
+                        writer.Dispose();
+                    });
+                    armed = false;
+                    db.Commit();
+                    Read(db).Length.Should().Be(error == null ? length : 1, "call {0} ended with {1}", call, error);
+                }
+                if (calls < call) break;
+            }
+        }
+
+        [Fact]
+        public void A_writer_whose_content_was_rolled_back_removes_its_marker()
+        {
+            using var db = new LiteDatabase(":memory:");
+            db.FileStorage.Upload("file", "old", new MemoryStream(new byte[] { 1 }));
+            var writer = db.FileStorage.OpenWrite("file", "new");
+            db.BeginTrans().Should().BeTrue();
+            writer.WriteByte(2);
+            writer.Flush();
+            db.Rollback().Should().BeTrue();
+            writer.Dispose();
+            Read(db).Should().Equal(1);
+            db.GetCollection("_chunks").Count().Should().Be(1);
+        }
+
         private class NestedUpload : MemoryStream
         {
             private readonly ILiteDatabase _db;

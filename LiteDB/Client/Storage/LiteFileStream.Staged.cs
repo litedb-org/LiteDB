@@ -34,8 +34,11 @@ namespace LiteDB
         // The record this stream stored, as the database returns it. Null before the first flush.
         private LiteFileInfo<TFileId> _published;
 
-        // The stored record itself, when the database could not return it because the caller's code failed.
-        private BsonDocument _unread;
+        // Its marker counts them. A rollback restores the marker with an earlier count.
+        private int _publications;
+
+        // The database could not return the last record because the caller's code failed.
+        private bool _unread;
 
         // The stored record when an exclusive writer took over the file. Before its first chunk, that writer has no
         // marker, and only the record shows another one.
@@ -94,21 +97,29 @@ namespace LiteDB
 
         private bool OwnsMarker() => FindStored(_chunks, this.ChunkId(MARKER))?["w"] == _writer;
 
+        private bool OwnsPublished()
+        {
+            var marker = FindStored(_chunks, this.ChunkId(MARKER));
+            return marker != null && marker["w"] == _writer && marker["p"] == _publications;
+        }
+
+        private BsonDocument Marker(int publications) => new BsonDocument { ["_id"] = this.ChunkId(MARKER), ["w"] = _writer, ["p"] = publications };
+
         /// <summary>
-        /// Whether no other writer or deletion has taken the file over. Runs no code of the caller.
+        /// Whether no other writer or deletion has taken the file over, and nothing published was rolled back. Runs no code of the caller.
         /// </summary>
-        private bool OwnsChunks() => _marked ? this.OwnsMarker() :
+        private bool OwnsChunks() => _marked ? this.OwnsPublished() :
             FindStored(_chunks, CHUNK_RANGE, _fileId, MARKER, int.MaxValue) == null && IsSameRecord(this.PeekRecord(), _previous);
 
         /// <summary>
-        /// Whether the chunks and the record are still as this writer left them. The marker shows other writers and
-        /// deletions, the record shows a rollback of what this stream has published.
+        /// Whether the chunks and the record are still as this writer left them. The marker shows other writers,
+        /// deletions and a rollback of what this stream has published. The record shows a writer of an older version.
         /// </summary>
         private bool IsUnchanged(LiteFileInfo<TFileId> current)
         {
             if (!this.OwnsChunks()) return false;
             if (!_marked) return true;
-            if (_unread != null) return this.IsSameUnread(this.PeekRecord());
+            if (_unread) return true;
             if (_published == null) return _replaces || _exclusive || current == null;
             return IsSameContent(current, _published);
         }
@@ -136,7 +147,7 @@ namespace LiteDB
 
         private void Mark()
         {
-            _chunks.Insert(new BsonDocument { ["_id"] = this.ChunkId(MARKER), ["w"] = _writer });
+            _chunks.Insert(this.Marker(_publications));
             _marked = true;
         }
 
@@ -229,7 +240,7 @@ namespace LiteDB
         {
             // Locks the chunks, so no other writer can take the file over before the end of this transaction.
             var unchanged = RunCallerCode(_chunks, () =>
-                this.IsUnchanged(_unread != null || _published == null && (_replaces || _exclusive) ? null : _files.FindCurrent(_fileId)));
+                this.IsUnchanged(_unread || _published == null && (_replaces || _exclusive) ? null : _files.FindCurrent(_fileId)));
             if (!unchanged) throw this.NotReplaced();
             if (!_marked) this.Mark();
             foreach (var data in this.TakeBuffer()) this.InsertChunk(this.NewChunkId(_chunkCount), data);
@@ -291,6 +302,7 @@ namespace LiteDB
             }
 
             if (!stored) return;
+            if (!_disposed) _publications++;
             _replaces = false;
             _publishedChunks = _chunkCount;
             _length = _streamPosition;
@@ -383,9 +395,10 @@ namespace LiteDB
             foreach (var data in this.TakeBuffer()) this.InsertChunk(this.ChunkId(_chunkCount), data);
 
             _records.Upsert(record["_id"], record);
+            if (_marked && !_disposed) _chunks.Update(this.Marker(_publications + 1));
 
             // As a reader gets them. The name must not replace the given one, which the next flush stores again.
-            _unread = null;
+            _unread = false;
             _published = RunCallerCode(_records, () =>
             {
                 try { return _files.FindCurrent(_fileId); }
@@ -393,7 +406,7 @@ namespace LiteDB
                 // database ends this operation.
                 catch (Exception)
                 {
-                    _unread = FindStored(_records, _fileId);
+                    _unread = true;
                     return new LiteFileInfo<TFileId> { UploadDate = _file.UploadDate, Length = _file.Length, Chunks = _file.Chunks, Filename = _file.Filename };
                 }
             });
@@ -408,19 +421,6 @@ namespace LiteDB
 
         private static bool IsSameContent(LiteFileInfo<TFileId> current, LiteFileInfo<TFileId> other) =>
             current != null && IsSameDate(current.UploadDate, other.UploadDate) && current.Length == other.Length && current.Chunks == other.Chunks;
-
-        /// <summary>
-        /// Compare the content of the records as their mapper gives it, or as they are if that fails.
-        /// </summary>
-        private bool IsSameUnread(BsonDocument current)
-        {
-            if (current == null) return false;
-            try
-            {
-                return IsSameContent(_db.Mapper.ToObject<LiteFileInfo<TFileId>>(current), _db.Mapper.ToObject<LiteFileInfo<TFileId>>(_unread));
-            }
-            catch (Exception) { return IsSameRecord(current, _unread); }
-        }
 
         // A registered mapper names the fields as it likes, so compare all. A change of the metadata is no other content.
         private static bool IsSameRecord(BsonDocument current, BsonDocument other)

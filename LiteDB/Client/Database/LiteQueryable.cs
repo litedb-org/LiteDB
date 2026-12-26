@@ -255,7 +255,8 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// Return the documents as they are stored, without <see cref="Engine.EngineSettings.ReadTransform"/>.
+        /// Return the documents as they are stored: without <see cref="Engine.EngineSettings.ReadTransform"/>, and
+        /// without the deserialization callbacks of the mapper.
         /// </summary>
         internal void SkipReadTransform() => _query.SkipReadTransform = true;
 
@@ -341,6 +342,8 @@ namespace LiteDB
             }
             else if (typeof(T) == typeof(BsonDocument))
             {
+                if (_query.SkipReadTransform) return this.ToDocuments().Cast<T>();
+
                 // Raw reads still need deserialization callbacks; ToObject returns documents unchanged.
                 return this.ToDocuments()
                     .Select(x => (T)_mapper.Deserialize(typeof(T), x));
