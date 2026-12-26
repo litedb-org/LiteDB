@@ -154,7 +154,7 @@ namespace LiteDB.Client.Coordinated
                         callerError = ex;
                         try
                         {
-                            Write(stream, new BsonDocument { ["abort"] = ex.GetType().Name });
+                            Write(stream, new BsonDocument { ["abort"] = ex.GetType().FullName });
                             Read(stream);
                             answered = true;
                         }

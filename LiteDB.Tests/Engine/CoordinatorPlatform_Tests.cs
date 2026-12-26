@@ -147,7 +147,7 @@ namespace LiteDB.Tests.Engine
 
                 // One row that no frame can hold is an error of this query only.
                 Action tooLarge = () => clientDb.Execute("SELECT { all: ARRAY(*.payload) } FROM docs").ToList();
-                tooLarge.Should().Throw<LiteException>().WithMessage("*too large*");
+                tooLarge.Should().Throw<LiteException>().WithMessage("*Document size exceed*");
                 clientDb.GetCollection("docs").Count().Should().Be(300);
                 clientDb.Rollback().Should().BeTrue();
             }
