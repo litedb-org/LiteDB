@@ -297,10 +297,10 @@ namespace LiteDB.Engine
 
         private void CheckpointAfterCommit(EngineState state, bool changed, long unsaved)
         {
-            // After another thread's failure stopped the engine, or recorded a failure whose stop is
-            // still in progress, nothing more may be written or synced on its handles.
+            // After another thread's failure stopped the engine, or recorded a failure (also one of a log sync) whose
+            // stop is still in progress, nothing more may be written or synced on its handles.
             // A close that began meanwhile does its own checkpoint.
-            if (state.Stopped || state.WriteFailure != null || state.Disposed)
+            if (state.Stopped || state.WriteFailure != null || state.Disposed || state.Disk?.LogSyncFailed == true)
             {
                 // That failure, or one of the close's checkpoint, can also have taken this commit with it.
                 if (changed && state.CommitInDoubt(state.Failure, changed, unsaved)) state.ThrowCommitInDoubt();
@@ -317,8 +317,8 @@ namespace LiteDB.Engine
                  _disk.GetFileLength(FileOrigin.Log) > ((long)checkpointPages * PAGE_SIZE)))
             {
                 _walIndex.TryAutoCheckpoint();
-                // It does nothing when a close began meanwhile, whose own checkpoint may have failed.
-                if (changed && state.Closing && state.CommitInDoubt(state.Failure, changed, unsaved)) state.ThrowCommitInDoubt();
+                // It can do nothing, for a close or a failure that began meanwhile.
+                if (changed && state.CommitInDoubt(state.Failure, changed, unsaved)) state.ThrowCommitInDoubt();
             }
         }
 

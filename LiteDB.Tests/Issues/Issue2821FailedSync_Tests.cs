@@ -74,16 +74,19 @@ namespace LiteDB.Tests.Issues
         /// </summary>
         [Theory]
         [InlineData(EROFS, false, false)]
+        [InlineData(28, false, false)] // ENOSPC of a sync: what it was to store is lost, unlike after a full disk's write
         [InlineData(EINVAL, true, true)]
         [InlineData(EINVAL, false, true)]
-        public void Failed_checkpoint_after_a_refused_sync(int answer, bool durable, bool saved)
+        [InlineData(EINVAL, true, true, true)]
+        [InlineData(EINVAL, false, true, true)]
+        public void Failed_checkpoint_after_a_refused_sync(int answer, bool durable, bool saved, bool data = false)
         {
             using var file = new SeededFile(null);
             file.Seed();
             using var engine = new LiteEngine(file.Settings(durable));
             using var db = new LiteDatabase(engine, disposeOnClose: false);
-            engine.SimulateDataWriteFail = page => throw CannotWrite("full");
-            using (new SyncErrno(path => path == file.Log ? answer : 0))
+            if (!data) engine.SimulateDataWriteFail = page => throw CannotWrite("full");
+            using (new SyncErrno(path => path == file.Log || data ? answer : 0))
             {
                 var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
                 if (saved) insert.Should().BeNull();
@@ -114,6 +117,49 @@ namespace LiteDB.Tests.Issues
                 else insert.Should().BeNull();
             }
             finally { TransactionService.AfterCommitStateSet = null; }
+        }
+
+        /// <summary>The same while the thread whose sync of the log failed has not recorded more than that yet.</summary>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)] // with a checkpoint of its own
+        public void Opted_out_commit_when_another_thread_cannot_sync(int checkpointSize)
+        {
+            using var file = new SeededFile(null);
+            file.Seed();
+            using var engine = new LiteEngine(file.Settings(durable: false));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.CheckpointSize = checkpointSize;
+            using var sync = new SyncErrno(path => path == file.Log ? EIO : 0);
+            using var noted = new ManualResetEventSlim();
+            // Time for the commit to look. Its own failure then waits for the lock that this thread holds. On a slower
+            // machine it finds the recorded failure instead.
+            Disk(engine).LogRewritten = (position, all) =>
+            {
+                if (noted.IsSet) return;
+                noted.Set();
+                Thread.Sleep(500);
+            };
+            var writer = Thread.CurrentThread;
+            Exception checkpoint = null;
+            var other = new Thread(() => checkpoint = Record.Exception(() => engine.Checkpoint()));
+            TransactionService.AfterCommitStateSet = transaction =>
+            {
+                if (Thread.CurrentThread != writer) return;
+                other.Start();
+                noted.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            };
+            try
+            {
+                var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+                insert.Should().BeAssignableTo<IOException>();
+            }
+            finally
+            {
+                TransactionService.AfterCommitStateSet = null;
+                other.Join();
+            }
+            checkpoint.Should().BeAssignableTo<IOException>();
         }
 
         /// <summary>What .NET reports for a write on a read-only file system.</summary>

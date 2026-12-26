@@ -109,7 +109,7 @@ namespace LiteDB.Engine
         /// The storage failed in a way that can cost what it had not stored: a system that stops a file system after an
         /// error, or loses its device, drops the cache, and then answers with one of many codes. So each counts, denied
         /// access too, except those that refuse one operation: no space, quota, size or file handle left, or a file that
-        /// others hold. The engine and .NET wrap one failure in another, so the whole chain is searched for these.
+        /// others hold. The caller's stream must report it as one of these two types. The engine and .NET wrap one failure in another, so the whole chain is searched for these.
         /// </summary>
         private static bool MayDropCache(Exception failure)
         {
@@ -117,6 +117,7 @@ namespace LiteDB.Engine
             for (var ex = failure; ex != null; ex = ex.InnerException)
             {
                 if (ex is IOException && RefusesOneOperation(ex.HResult & 0xffff)) return false;
+                if (ex is FileSyncException { IsUnsupported: true }) return false; // it cannot sync, which costs nothing
                 failed |= ex is IOException || ex is UnauthorizedAccessException;
             }
             return failed;
