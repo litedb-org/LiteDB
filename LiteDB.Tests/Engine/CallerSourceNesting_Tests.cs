@@ -253,6 +253,32 @@ namespace LiteDB.Tests.Engine
             read.Should().Throw<IOException>().WithMessage("*Engine closed*");
         }
 
+        /// <summary>
+        /// An operation that failed ends its sources early and ignores their errors: that must not read pages, whose
+        /// failure would have to stop the engine.
+        /// </summary>
+        [Theory]
+        [InlineData("SELECT { k: @key, n: COUNT(*) } FROM docs GROUP BY k")]
+        [InlineData("SELECT { k: @key, d: ARRAY(*) } FROM docs GROUP BY k HAVING COUNT(*) > 1")]
+        [InlineData("SELECT { k: @key, d: FIRST(*) } FROM docs GROUP BY k ORDER BY k")]
+        [InlineData("SELECT $ FROM docs ORDER BY k")]
+        [InlineData("SELECT ITEMS(*) FROM docs")]
+        public void Ending_a_nested_query_early_reads_no_page(string sql)
+        {
+            using var file = new TempFile();
+            using (var db = new LiteDatabase(file.Filename))
+                db.GetCollection("docs").Insert(Enumerable.Range(1, 300).Select(i => new BsonDocument { ["_id"] = i, ["k"] = i % 3, ["pad"] = new string('x', 900) }));
+            using var engine = new LiteEngine(file.Filename);
+            var reads = 0;
+            engine.SimulateDiskReadFail = _ => reads++;
+            var reader = engine.Query("$query('" + sql.Replace("'", "\\'") + "')", new Query());
+            reader.Read().Should().BeTrue();
+            reads.Should().BeGreaterThan(0);
+            reads = 0;
+            reader.Dispose();
+            reads.Should().Be(0);
+        }
+
         [Fact]
         public void A_failed_page_read_of_a_system_collection_stops_the_engine()
         {

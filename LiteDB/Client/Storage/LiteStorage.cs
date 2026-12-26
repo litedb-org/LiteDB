@@ -198,7 +198,7 @@ namespace LiteDB
             catch (Exception uploadError)
             {
                 writer?.Abort();
-                if (ownsTransaction) this.RollbackUpload(uploadError);
+                if (ownsTransaction && writer?.IsReplaced() != true) this.RollbackUpload(uploadError);
                 throw;
             }
         }

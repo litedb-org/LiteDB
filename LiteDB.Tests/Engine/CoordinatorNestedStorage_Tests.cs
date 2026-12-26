@@ -333,6 +333,17 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
+        public void The_coordinator_lets_no_client_copy_documents_without_its_transform()
+        {
+            var read = CoordinatorProtocol.QueryToBson(new Query());
+            CoordinatorProtocol.QueryFromBson(read).SkipReadTransform.Should().BeTrue();
+
+            var copy = CoordinatorProtocol.QueryToBson(new Query { Into = "copy" });
+            copy["stored"] = true;
+            CoordinatorProtocol.QueryFromBson(copy).SkipReadTransform.Should().BeFalse();
+        }
+
+        [Fact]
         public void A_client_replaces_a_file_without_its_own_read_transform()
         {
             using var file = new TempFile();
