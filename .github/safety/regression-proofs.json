@@ -574,6 +574,17 @@
       ]
     },
     {
+      "repro": "Issue_3230_LogFileRights",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/DatabaseFileRights_Tests.cs#The_log_gets_the_rights_of_the_database",
+        "LiteDB.Tests/Engine/DatabaseFileRights_Tests.cs#A_rebuilt_database_keeps_its_rights"
+      ]
+    },
+    {
       "repro": "Issue_3198_NestedOrAndOverflow",
       "knownBad": {
         "kind": "package",
@@ -593,6 +604,19 @@
       },
       "permanentGuard": [
         "LiteDB.Tests/Issues/Issue3198_Tests.cs#A_rebuilt_filter_does_not_take_the_text_of_another"
+      ]
+    },
+    {
+      "repro": "Issue_3192_SharedExpressionText",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3192_Tests.cs#An_expression_keeps_its_result_whatever_ran_before",
+        "LiteDB.Tests/Issues/Issue3192_Tests.cs#Both_filters_select_their_own_rows_through_every_entry_point",
+        "LiteDB.Tests/Issues/Issue3192_Tests.cs#An_index_means_the_expression_it_was_created_with",
+        "LiteDB.Tests/Expressions/ExactSource_Tests.cs#Random_expressions_mean_what_the_model_says"
       ]
     },
     {
