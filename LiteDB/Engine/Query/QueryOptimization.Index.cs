@@ -22,7 +22,7 @@ namespace LiteDB.Engine
             if (!_indexesOrdered) return null;
 
             var indexes = _snapshot.CollectionPage.GetCollectionIndexes()
-                .Where(x => x.IndexType == 0 && !this.HoldsOtherDateParts(x) &&
+                .Where(x => x.IndexType == 0 && this.HasCurrentKeys(x) && !this.HoldsOtherDateParts(x) &&
                     !_query.Includes.Any(include => IncludeChangesIndex(include, x.BsonExpr)))
                 .ToArray();
 
@@ -81,6 +81,10 @@ namespace LiteDB.Engine
 
             return lowest;
         }
+
+        // Keys that an expression computed can be outdated until the file is migrated.
+        private bool HasCurrentKeys(CollectionIndex index) =>
+            _computedKeysCurrent || IndexExpressionIdentity.IsMemberPath(index.BsonExpr);
 
         /// <summary>
         /// Indexes such as HOUR($.t) are built from local dates, but with UtcDate this query computes with UTC dates. Where

@@ -84,9 +84,11 @@ if ($PartitionSuite) {
         'engine-allocation-stress' = 'FullyQualifiedName~LiteDB.Tests.Engine.AllocationConcurrent_Tests|FullyQualifiedName~LiteDB.Tests.Engine.AllocationPowerLoss_Tests|FullyQualifiedName~LiteDB.Tests.Engine.AllocationOracle_Tests'
         # This complement intentionally catches future Allocation test classes.
         'engine-allocation' = 'FullyQualifiedName~LiteDB.Tests.Engine.Allocation&FullyQualifiedName!~LiteDB.Tests.Engine.AllocationWalFailure_Tests&FullyQualifiedName!~LiteDB.Tests.Engine.AllocationConcurrent_Tests&FullyQualifiedName!~LiteDB.Tests.Engine.AllocationPowerLoss_Tests&FullyQualifiedName!~LiteDB.Tests.Engine.AllocationOracle_Tests'
-        # The date tests take more than half of the engine session on slow Windows runners.
-        'engine-dates' = 'FullyQualifiedName~LiteDB.Tests.Engine.RepeatedLocalHour_Tests'
-        engine = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation&FullyQualifiedName!~LiteDB.Tests.Engine.RepeatedLocalHour_Tests'
+        # Windows x64 .NET 10 aborted engine at the 300 s limit (docs/ci-partition-capacity.md).
+        # Each slice is the old filter AND a class prefix, the complement the old filter AND NOT either.
+        'engine-migration' = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation&FullyQualifiedName~LiteDB.Tests.Engine.ComputedIndex'
+        'engine-dates' = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation&FullyQualifiedName~LiteDB.Tests.Engine.RepeatedLocalHour'
+        engine = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation&FullyQualifiedName!~LiteDB.Tests.Engine.ComputedIndex&FullyQualifiedName!~LiteDB.Tests.Engine.RepeatedLocalHour'
         'query-not-equal' = 'FullyQualifiedName~LiteDB.Tests.QueryTest.NotEqualIndex_Tests'
         # Keep deterministic 5k/20k qualification out of the general query session.
         # The four cases still run on every complete-suite leg, with the same timeout.

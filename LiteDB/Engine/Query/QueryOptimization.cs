@@ -14,13 +14,15 @@ namespace LiteDB.Engine
         private readonly Query _query;
         private readonly Collation _collation;
         private readonly bool _indexesOrdered;
+        private readonly bool _computedKeysCurrent;
         private readonly bool _utcDate;
         private readonly QueryPlan _queryPlan;
         private readonly List<BsonExpression> _terms = new List<BsonExpression>();
         private bool _vectorOrderConsumed;
         private bool _vectorPrimaryOrderMatched;
 
-        public QueryOptimization(Snapshot snapshot, Query query, IEnumerable<BsonDocument> source, Collation collation, bool indexesOrdered = true, bool utcDate = false)
+        public QueryOptimization(Snapshot snapshot, Query query, IEnumerable<BsonDocument> source, Collation collation,
+            bool indexesOrdered = true, bool computedKeysCurrent = true, bool utcDate = false)
         {
             if (query.Select == null) throw new ArgumentNullException(nameof(query.Select));
 
@@ -28,6 +30,7 @@ namespace LiteDB.Engine
             _query = query;
             _collation = collation;
             _indexesOrdered = indexesOrdered;
+            _computedKeysCurrent = computedKeysCurrent;
             _utcDate = utcDate;
 
             _queryPlan = new QueryPlan(snapshot.CollectionName)

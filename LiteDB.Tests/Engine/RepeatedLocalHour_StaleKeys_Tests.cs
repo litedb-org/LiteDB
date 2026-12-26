@@ -191,6 +191,65 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+        /// <summary>
+        /// The first open of a 6.0 prerelease file computes the keys of expressions again, also from compact documents.
+        /// Read as local time, this date would come back one hour earlier.
+        /// </summary>
+        [Theory]
+        [InlineData("Legacy")]
+        [InlineData("Auto")]
+        public void Opening_a_prerelease_file_repairs_date_keys_of_an_expression(string storage)
+        {
+            using var local = new LocalZone("Europe/Moscow");
+            var right = new DateTime(2014, 10, 25, 22, 30, 0, DateTimeKind.Utc);
+            var wrong = right.AddHours(-1);
+            BsonDocument Document(int id, DateTime date) => new BsonDocument
+            {
+                ["_id"] = id, ["a long field name that a compact document does not repeat"] = id, ["another long field name"] = "x", ["t"] = date
+            };
+
+            using var file = new TempFile();
+            using (var engine = new LiteEngine(new EngineSettings
+                { Filename = file.Filename, CompactStorage = (CompactStorageMode)Enum.Parse(typeof(CompactStorageMode), storage) }))
+            {
+                engine.EnsureIndex("rows", "date", BsonExpression.Create("COALESCE($.t, $.u)"), true);
+                engine.Insert("rows", Enumerable.Range(1, 20).Select(x => Document(x, wrong.AddDays(x - 1))), BsonAutoId.Int32);
+                OrderedIndexFixtures.ReplaceDocument(engine, "rows", Document(1, right));
+                engine.Checkpoint();
+            }
+            OrderedIndexFixtures.ContainsCompactDocument(File.ReadAllBytes(file.Filename)).Should().Be(storage == "Auto");
+            OrderedIndexFixtures.SetRevision(file.Filename, null, EnginePragmas.INDEX_ORDERED_VERSION);
+
+            using var db = new LiteDatabase(file.Filename);
+            var rows = db.GetCollection("rows");
+            CountByIndex(rows, "date", "COALESCE($.t, $.u) = @0", right).Should().Be(1);
+            CountByIndex(rows, "date", "COALESCE($.t, $.u) = @0", wrong).Should().Be(0);
+            rows.Insert(Document(21, wrong));
+            rows.Count().Should().Be(21);
+        }
+
+        /// <summary>A 6.0 prerelease took the hour from the date as the caller passed it, so a UTC date had the key of its UTC hour.</summary>
+        [Fact]
+        public void Opening_a_prerelease_file_repairs_the_hours_of_UTC_dates()
+        {
+            var date = new DateTime(2020, 7, 1, 12, 0, 0, DateTimeKind.Utc);
+            using var file = new TempFile();
+            using (new LocalZone("UTC"))
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename }))
+            {
+                engine.EnsureIndex("rows", "hour", BsonExpression.Create("HOUR($.t)"), false);
+                engine.Insert("rows", new[] { new BsonDocument { ["_id"] = 1, ["t"] = date } }, BsonAutoId.Int32);
+                engine.Checkpoint();
+            }
+            OrderedIndexFixtures.SetRevision(file.Filename, null, EnginePragmas.INDEX_ORDERED_VERSION);
+
+            using var local = new LocalZone("Europe/Vienna");
+            using var db = new LiteDatabase(file.Filename);
+            var rows = db.GetCollection("rows");
+            CountByIndex(rows, "hour", "HOUR($.t) = @0", 14).Should().Be(1);
+            CountByIndex(rows, "hour", "HOUR($.t) = @0", 12).Should().Be(0);
+        }
+
         private static int CountByIndex(ILiteCollection<BsonDocument> rows, string index, string condition, BsonValue value)
         {
             var query = rows.Query().Where(BsonExpression.Create(condition, value));

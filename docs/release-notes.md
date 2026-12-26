@@ -51,13 +51,13 @@ upload date of a file in `FileStorage`, which `SetMetadata` writes back.
   also in existing files, with the exceptions in the next point. A 5.x file with a unique index that
   already holds `MaxValue` twice is still refused at its first writable open, with a duplicate key error. If a 6.0
   prerelease already stored it twice, the file opens, but `Rebuild()` needs one of the documents deleted first.
-- **Files of a 6.0 prerelease can hold index keys that no longer fit. Run `Rebuild()` once** if you have a computed
-  index over dates, such as `STRING($.t)`, `TO_UTC($.t)`, `TO_LOCAL($.t)` or `HOUR($.t)`, or stored
-  `DateTimeOffset.MinValue` or `MaxValue` together with dates within a day of them. Until then such an index can miss
-  documents, or find the one of the other pass of a repeated hour. Files of 5.x are corrected at their first open.
-  `Rebuild()` is refused if a unique index would then hold a key twice, for example `FORMAT($.t, 'yyyy-MM-dd HH:mm')`
-  in a repeated hour: drop that index first. A 5.x file with such an index is refused at its first writable open and
-  stays unchanged: drop the index with 5.x.
+- **Files of a 6.0 prerelease can hold index keys that no longer fit.** Computed indexes over dates, such as
+  `STRING($.t)`, `TO_UTC($.t)`, `TO_LOCAL($.t)` or `HOUR($.t)`, are rebuilt once at the first writable open. If a unique
+  index would then hold a key twice, for example `FORMAT($.t, 'yyyy-MM-dd HH:mm')` in a repeated hour, the file opens
+  without using such indexes until you drop that index. **Run `Rebuild()` once** if you stored `DateTimeOffset.MinValue` or
+  `MaxValue` in an indexed field together with dates within a day of them: until then the index can miss documents.
+  Files of 5.x are corrected at their first open. A 5.x file with a unique index as above is refused at its first
+  writable open and stays unchanged: drop the index with 5.x.
 - `DateTimeOffset.MaxValue`, `DateTimeOffset.MinValue` and `default` in a query did not match the same value in a
   document, east or west of UTC. East of UTC, `DeleteMany(x => x.Expires < DateTimeOffset.MaxValue)` also deleted the documents
   that never expire. Such values are now equal, whatever their `Kind`, and sort as local times: dates within one UTC
@@ -205,6 +205,21 @@ Finite `LIMIT_SIZE` is checked before promotion for migrations that must grow th
 file; insufficient budgets leave legacy files unchanged. Computed-index pages are reused during regeneration. An explicit
 `index migration limit size` connection option raises the budget atomically with
 a successful migration and allows retrying previously interrupted v11 migrations.
+
+Files from 6.0 prereleases that already use v11 or later rebuild their computed, multikey
+and computed vector indexes once, on the first writable open. `FIRST`, `LAST` and `MATCH`
+now give null when they have no value, so an index over `DISTINCT`, `UNION` or `EXCEPT` of
+their results can hold outdated keys (#3191). An index over the whole document, such as
+`KEYS($)`, held the keys of empty documents for everything inserted before the index was
+created; files from 5.x and older prereleases get it repaired by the migration above. That
+migration still refuses a file, unchanged, when unique keys collide or a key is invalid, and
+these changes can cause that: drop the index with the version that wrote the file, or change the documents. Files without such an index only get a new
+revision in the header. Until the rebuild has happened, or when it cannot succeed, the file
+opens as usual and queries do not use these indexes; `$database.indexRebuildPending` tells.
+That includes a database opened from a stream other than a `MemoryStream` without a stored log
+stream. [Reasons and remedies](collation-runtime-compatibility.md#files-of-revision-1-60-prereleases).
+Earlier prereleases refuse the file afterwards with "Database index ordering/collation
+differs from this comparer or runtime"; open it with the newer version.
 
 ## Legacy WAL conversion (5.x files)
 
