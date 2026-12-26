@@ -95,6 +95,21 @@ namespace LiteDB.Engine
             (IntentOnly || (ConfirmsLegacyBackup && (Prepared || Position + Size == length))) &&
             new BufferSlice(Header, 0, PAGE_SIZE).ReadInt64(HeaderPage.P_CREATION_TIME) == header.ReadInt64(HeaderPage.P_CREATION_TIME);
 
+        /// <summary>
+        /// The header to write into the data file. The records number and mark their copy of a 5.x header. In the data file
+        /// it is again one that no transaction wrote, which tells it from a damaged header (<see cref="LegacyPrimaryLayout"/>).
+        /// </summary>
+        internal byte[] RestorePrimary()
+        {
+            var bytes = (byte[])Header.Clone();
+            if (!Legacy) return bytes;
+            var page = new BufferSlice(bytes, 0, PAGE_SIZE);
+            page.Write(uint.MaxValue, BasePage.P_TRANSACTION_ID);
+            page.Write(false, BasePage.P_IS_CONFIRMED);
+            page.Clear(P_MAGIC, P_BODY_CRC + 4 - P_MAGIC);
+            return bytes;
+        }
+
         internal static HeaderJournal Read(Stream stream)
         {
             return ReadComplete(stream) ?? ReadPrepared(stream) ?? ReadIntent(stream);

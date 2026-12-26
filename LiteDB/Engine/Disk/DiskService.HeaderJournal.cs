@@ -60,7 +60,7 @@ namespace LiteDB.Engine
 
         private void RecoverHeaderJournal(ref byte[] header, Stream primary)
         {
-            if (!_logFactory.Exists() || _logFactory.GetLength() < PAGE_SIZE) return;
+            if (!_logFactory.Exists() || this.LogLengthToCheck() < PAGE_SIZE) return;
             var reader = this.RentLogToCheck();
             var cut = false;
             try
@@ -99,7 +99,7 @@ namespace LiteDB.Engine
                 // repair it after another crash.
                 if (!published && !journal.IntentOnly)
                 {
-                    header = journal.Header;
+                    header = journal.RestorePrimary();
                     _recoveredHeader = header;
                     LOG("Recovering database header from the durable WAL header journal", "RECOVERY");
                 }

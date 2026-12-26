@@ -77,10 +77,12 @@ namespace LiteDB.Engine
             // Checkpoints beside a reader freed slots, which later transactions used again. The header names the
             // record of it, and the record itself can be damaged.
             var reclaimed = end != null && HoldsRetirementRoot(log, end.Value);
+            var firstIntact = false;
             for (var i = 0L; i < frames; i++)
             {
                 Generation current = null;
                 var intact = ReadFrame(log, i, bytes);
+                if (i == 0) firstIntact = intact;
                 var salt = Salt(bytes);
                 var own = IsOwn(salt);
                 if (intact && !own)
@@ -107,7 +109,9 @@ namespace LiteDB.Engine
                 if (IsRetirementRecord(bytes)) reclaimed = true;
                 else current.Slots.Add(ReadSlot(bytes, i * PAGE_SIZE));
             }
-            if (generations.Count == 0)
+            // No generation starts behind a page of 5.x or the header of a database. Such a page has no checksum with a random
+            // salt, so a document in it can hold a whole frame.
+            if (generations.Count == 0 || (!firstIntact && StartsWithReleasedPage(log)) || (!firstIntact && IsDatabase(log, header)))
                 return footer == null && HoldsUnreadableCommits(log, header) ? Content.UnreadableCommits : Content.Ordinary;
 
             // A slot that was reclaimed and not used again is blank: it held no newest version. In a chain that ends before
@@ -196,13 +200,13 @@ namespace LiteDB.Engine
         /// </summary>
         internal static bool HoldsUnreadableCommits(Stream log, BufferSlice own = null)
         {
-            if (IsEncrypted(log)) return true;
+            // A document in a database can hold the bytes of a trailer.
+            if (IsEncrypted(log) || IsDatabase(log, own)) return true;
             // Torn frames of this engine: read as 5.x pages, a trailer can pass for a commit.
             if (HoldsTrailer(log)) return false;
-            if (IsDatabase(log, own)) return true;
             // A 5.x log starts with a page of its own. If that one is damaged, the others have to prove more:
             // without any trailer, the content of a torn frame can pass for the header of a page.
-            var released = log.Length >= PAGE_SIZE && IsReleasedPage(log, 0);
+            var released = StartsWithReleasedPage(log);
             var bytes = new byte[PAGE_SIZE];
             for (var position = 0L; position + PAGE_SIZE <= log.Length; position += PAGE_SIZE)
             {
@@ -273,6 +277,9 @@ namespace LiteDB.Engine
             var position = frame * WalChecksum.FrameSize + PAGE_SIZE;
             return position % PAGE_SIZE != 0 && IsReleasedPage(log, position / PAGE_SIZE * PAGE_SIZE);
         }
+
+        /// <summary>Whether this is a log of 5.x. The first page in a frame has another format.</summary>
+        internal static bool StartsWithReleasedPage(Stream log) => log.Length >= PAGE_SIZE && IsReleasedPage(log, 0);
 
         private static bool IsReleasedPage(Stream log, long position)
         {

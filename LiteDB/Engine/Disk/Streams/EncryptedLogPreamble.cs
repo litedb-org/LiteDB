@@ -14,17 +14,13 @@ namespace LiteDB.Engine
         private const int SaltEnd = 1 + ENCRYPTION_SALT_SIZE;
         private const int CheckEnd = AesPreamble.CHECK_START + AesPreamble.CHECK_SIZE;
 
-        private static bool IsBlank(Stream stream)
+        /// <summary>Whether a log holds nothing but zeros: a power loss can keep the length of a write without its bytes.</summary>
+        internal static bool IsBlank(Stream stream)
         {
             var bytes = new byte[PAGE_SIZE];
             stream.Position = 0;
-            for (var left = stream.Length; left > 0;)
-            {
-                var count = (int)Math.Min(left, bytes.Length);
-                stream.ReadRequired(bytes, 0, count);
+            for (int count; (count = stream.ReadFully(bytes, 0, bytes.Length)) > 0;)
                 for (var i = 0; i < count; i++) if (bytes[i] != 0) return false;
-                left -= count;
-            }
             return true;
         }
 
@@ -33,7 +29,6 @@ namespace LiteDB.Engine
             void syncFailed() => DiskService.RewriteQuietly(stream, 0, long.MaxValue);
             try
             {
-                // A power loss can keep the length of a write without its bytes.
                 var blank = IsBlank(stream);
                 if (stream.Length >= PAGE_SIZE && !blank)
                 {
@@ -91,6 +86,12 @@ namespace LiteDB.Engine
                     return new MemoryStream(Array.Empty<byte>(), writable: false);
                 }
 
+                if (blank && stream.Length >= PAGE_SIZE)
+                {
+                    // Only a shorter log can be resumed after the next writes are interrupted.
+                    stream.SetLength(0);
+                    stream.FlushToDisk();
+                }
                 if (bytes.Length < SaltEnd)
                 {
                     stream.Position = bytes.Length;

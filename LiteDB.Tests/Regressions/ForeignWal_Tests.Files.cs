@@ -158,11 +158,11 @@ namespace LiteDB.Tests.Regressions
                 return db.GetCollection("docs").FindAll().Select(x => x["value"].AsInt32).ToArray();
             }
 
-            internal void RefusesTwice(string connection)
+            internal void RefusesTwice(string connection, int errorCode = LiteException.INVALID_DATABASE)
             {
                 for (var i = 0; i < 2; i++)
                 {
-                    this.Open(connection).Should().BeAssignableTo<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
+                    this.Open(connection).Should().BeAssignableTo<LiteException>().Which.ErrorCode.Should().Be(errorCode);
                     // An empty data file is refused by a read-only open anyway. INVALID_DATABASE alone has many other reasons.
                     this.Open(connection).Message.Should().Match(x => x.StartsWith("Cannot open this database") ||
                         connection == "read-only" && x.EndsWith("is empty and cannot be initialized in read-only mode."));

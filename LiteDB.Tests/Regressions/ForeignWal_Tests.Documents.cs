@@ -1,0 +1,171 @@
+using System;
+using System.IO;
+using System.Linq;
+using FluentAssertions;
+using LiteDB.Engine;
+using Xunit;
+using static LiteDB.Constants;
+
+namespace LiteDB.Tests.Regressions
+{
+    // Who writes documents controls the bytes in a page, besides its header, and in a page of 5.x nothing is random.
+    public partial class ForeignWal_Tests
+    {
+        private const int ForgedFrame = 5;
+
+        [Theory]
+        [InlineData(null, "direct")]
+        [InlineData("wal-secret", "direct")]
+        [InlineData(null, "shared")]
+        [InlineData(null, "read-only")]
+        public void Document_with_the_bytes_of_a_trailer_does_not_hide_a_database_with_the_name_of_the_log(string password, string connection)
+        {
+            byte[] database;
+            using (var other = new Pair(password))
+            {
+                using (var db = other.Database("direct"))
+                    for (var i = 0; i < 10; i++) db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = i, ["b"] = new byte[7000] });
+                database = ConvertedWalFiles.Rewrite(Pair.Read(other.Filename), password, x =>
+                {
+                    var trailer = new BufferSlice(x, ForgedFrame * WalChecksum.FrameSize + PAGE_SIZE, WalChecksum.MetadataSize);
+                    trailer.Write(WalChecksum.Magic, 0);
+                    trailer.Write((long)ForgedFrame * PAGE_SIZE, 24);
+                    PageChecksum.Write(new BufferSlice(x, trailer.Offset / PAGE_SIZE * PAGE_SIZE, PAGE_SIZE));
+                    WalChecksum.IsTrailer(trailer, ForgedFrame * PAGE_SIZE).Should().BeTrue();
+                });
+            }
+            using var files = new Pair(password);
+            foreach (var data in new[] { null, Crash(password, 1, checkpoint: true).Data })
+            {
+                if (data == null && connection == "read-only") continue;
+                files.Install(data, database);
+                files.RefusesTwice(connection);
+                files.Open(connection).Message.Should().Contain("a database of its own");
+            }
+        }
+
+        /// <summary>Puts a whole valid frame into the content of the pages of this 5.x file.</summary>
+        private static byte[] Forge(byte[] pages, bool confirmed)
+        {
+            var bytes = pages.ToArray();
+            var frame = bytes.Skip(ForgedFrame * WalChecksum.FrameSize).Take(WalChecksum.FrameSize).ToArray();
+            var page = new BufferSlice(frame, 0, PAGE_SIZE);
+            page.Write(confirmed, BasePage.P_IS_CONFIRMED);
+            var checksums = new WalChecksum();
+            checksums.Reset(SaltA);
+            checksums.Prepare(page, new BufferSlice(frame, PAGE_SIZE, WalChecksum.MetadataSize), ForgedFrame * PAGE_SIZE);
+            WalChecksum.IsFrame(frame, ForgedFrame * PAGE_SIZE).Should().BeTrue();
+            Buffer.BlockCopy(frame, 0, bytes, ForgedFrame * WalChecksum.FrameSize, frame.Length);
+            for (var i = 0; i < bytes.Length; i += PAGE_SIZE)
+                bytes.Skip(i).Take(PAGE_HEADER_SIZE).Should().Equal(pages.Skip(i).Take(PAGE_HEADER_SIZE), "documents are no page headers");
+            return bytes;
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Document_with_a_whole_frame_stops_no_open_of_its_5x_database(bool confirmed)
+        {
+            using var files = new Pair(null);
+            files.Install(ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain.db"),
+                Forge(ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain-log.db"), confirmed));
+            // The frame overwrote text, which the index migration behind this check reads.
+            files.Open("direct").Should().BeOfType<System.Text.DecoderFallbackException>();
+        }
+
+        [Theory]
+        [InlineData("plain-log.db", false)]
+        [InlineData("plain-log.db", true)]
+        [InlineData("closed-plain.db", false)]
+        [InlineData("closed-plain.db", true)]
+        public void Document_with_a_whole_frame_does_not_hide_the_5x_file_that_it_is_in(string entry, bool confirmed)
+        {
+            using var files = new Pair(null);
+            foreach (var connection in Connections)
+            {
+                files.Install(Crash(null, 1, checkpoint: true).Data, Forge(ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", entry), confirmed));
+                files.RefusesTwice(connection);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Passwords))]
+        public void Header_that_an_interrupted_conversion_repaired_is_not_replaced_by_another(string password)
+        {
+            // Every state of the conversion of a 5.x file with a log, and of the recovery of each of them.
+            var entry = password == null ? "plain" : "encrypted";
+            var states = new[] { (Data: ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", entry + ".db"), Wal: ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", entry + "-log.db")) }.ToList();
+            for (int round = 0, first = 0; round < 2; round++)
+            {
+                var last = states.Count;
+                for (; first < last; first++)
+                {
+                    using var data = new RecordingStream(states[first].Data);
+                    using var log = new RecordingStream(states[first].Wal);
+                    states.AddRange(Record(data, log, () => new LiteEngine(Settings(data, log, password, 4)).Dispose()).Select(x => (x.Data, x.Wal)));
+                }
+            }
+            using var otherData = new RecordingStream();
+            using var otherLog = new RecordingStream();
+            byte[] foreign;
+            using (var engine = new LiteEngine(Settings(otherData, otherLog, password, 4)))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                db.CheckpointSize = 0;
+                Write(db, 5);
+                foreign = Record(otherData, otherLog, () => db.Checkpoint()).First(x => x.Wal.Length > Preamble(password) &&
+                    HeaderJournal.Read(new MemoryStream(ConvertedWalFiles.Plaintext(x.Wal, password))) != null).Wal;
+            }
+            using var files = new Pair(password);
+            var released = states.Select(x => x.Data).GroupBy(Convert.ToBase64String).Select(x => x.First()).Where(x =>
+                ConvertedWalFiles.Plaintext(x, password)[HeaderPage.P_FILE_VERSION] < HeaderPage.CHECKSUM_FILE_VERSION).ToArray();
+            released.Length.Should().BeGreaterThan(2);
+            foreach (var data in released)
+            {
+                files.Install(data, foreign);
+                files.RefusesTwice("direct");
+            }
+        }
+
+        [Theory]
+        [InlineData(512)]
+        [InlineData(PAGE_SIZE)]
+        public void Encrypted_log_that_begins_with_zeros_is_not_blank(int zeros)
+        {
+            var (data, wal) = Crash("wal-secret", 3);
+            Array.Clear(wal, 0, zeros);
+            using var files = new Pair("wal-secret");
+            foreach (var connection in Connections)
+            {
+                files.Install(data, wal);
+                files.RefusesTwice(connection, LiteException.NOT_ENCRYPTED);
+            }
+        }
+
+        [Theory]
+        [InlineData(PAGE_SIZE + 1)]
+        [InlineData(3 * PAGE_SIZE)]
+        public void Interrupted_start_of_a_log_of_zeros_goes_on(int length)
+        {
+            foreach (var released in new[] { false, true })
+            {
+                var original = released ? ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "encrypted.db") : Crash("wal-secret", 1, checkpoint: true).Data;
+                using var data = new RecordingStream(original);
+                using var log = new RecordingStream(new byte[length]);
+                var images = Record(data, log, () =>
+                {
+                    using var engine = new LiteEngine(Settings(data, log, "wal-secret", 4));
+                    using var db = new LiteDatabase(engine, disposeOnClose: false);
+                    db.GetCollection("new").Insert(new BsonDocument { ["_id"] = 1 });
+                });
+                images.Count.Should().BeGreaterThan(5);
+                using var files = new Pair("wal-secret");
+                foreach (var image in images)
+                {
+                    files.Install(image.Data, image.Wal);
+                    files.Open("direct").Should().BeNull();
+                }
+            }
+        }
+    }
+}

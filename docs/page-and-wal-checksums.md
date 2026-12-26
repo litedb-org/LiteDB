@@ -167,7 +167,10 @@ threat model), so it compares content:
   log never replaces the first page of an encrypted or v4 file. (A log of an interrupted
   conversion in which 5.0.21 then committed is an ordinary 5.x log beside a 5.x file.) A write that
   tore inside an AES block leaves 16 bytes of garbage there; in about one of 400 such cases they
-  look like another copy, and the open is refused although the log is its own.
+  look like another copy, and the open is refused although the log is its own. The same happens
+  when a power loss keeps no trailer of an unconfirmed log, but a document in it that holds
+  the header of a 5.x page at the start of a page.
+- An encrypted log with nothing but zeros is empty.
 
 A log that starts with frames of the own generation is recovered by the rules below;
 stale frames after them were checkpointed before. One such log is refused: its slots

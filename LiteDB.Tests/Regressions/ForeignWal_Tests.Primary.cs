@@ -210,10 +210,11 @@ namespace LiteDB.Tests.Regressions
         [InlineData(null, "one page")]
         [InlineData("wal-secret", "plain")]
         [InlineData("wal-secret", "other password")]
+        [InlineData("wal-secret", "start of an encrypted log")]
         public void Other_kinds_of_log_beside_an_open_database_are_named_and_kept(string password, string kind)
         {
             var wal = kind == "one page" ? ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "plain-log.db").Take(PAGE_SIZE).ToArray() :
-                Crash(kind == "plain" ? null : "another", 7).Wal;
+                Crash(kind == "plain" ? null : "another", 7).Wal.Take(kind.StartsWith("start") ? 100 : int.MaxValue).ToArray();
             using var files = new Pair(password);
             files.Install(Crash(password, 1, checkpoint: true).Data, new byte[0]);
             var data = Pair.Read(files.Filename);
@@ -221,10 +222,15 @@ namespace LiteDB.Tests.Regressions
             {
                 File.WriteAllBytes(files.LogName, wal);
                 FluentActions.Invoking(() => Write(db, 9)).Should().Throw<Exception>().Which.ToString().Should()
-                    .Contain("'test-log.db' was put beside it while it was open");
+                    .Contain("the log file 'test-log.db' " + (password == null ? "was put beside it while it was open" : "cannot be read with its password"));
             }
             Pair.Read(files.LogName).Should().Equal(wal);
             Pair.Read(files.Filename).Should().Equal(data);
+            // One page of 5.x without a commit can go.
+            if (password == null) return;
+            files.Install(data, wal);
+            files.RefusesTwice("direct", kind == "plain" ? LiteException.NOT_ENCRYPTED : LiteException.INVALID_PASSWORD);
+            files.Open("direct").Message.Should().Contain("'test-log.db'");
         }
 
         [Theory]
@@ -239,6 +245,9 @@ namespace LiteDB.Tests.Regressions
             using var files = new Pair("wal-secret");
             foreach (var connection in Connections)
             {
+                // An unconverted file, too.
+                files.Install(ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "encrypted.db"), new byte[length]);
+                files.Open(connection).Should().BeNull();
                 files.Install(data, new byte[length]);
                 files.Open(connection).Should().BeNull();
                 if (connection == "read-only") { files.AssertUnchanged(); continue; }

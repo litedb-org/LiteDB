@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using LiteDB.Utils;
 using static LiteDB.Constants;
@@ -19,9 +20,8 @@ namespace LiteDB.Engine
         /// </summary>
         private LiteException KeepLog(string reason, string advice = null, LiteException unread = null)
         {
-            // Streams of the caller have no file name.
             var stream = !((ChecksummedWalFactory)_logFactory).IsFile;
-            var log = stream ? "the content of the log stream" : "the log file '" + _logFactory.Name + "'";
+            var log = this.LogDisplayName;
             return new LiteException(unread?.ErrorCode ?? LiteException.INVALID_DATABASE, "Cannot open this database: {0} {1} The log was not changed. {2}", reason,
                 // No open would delete it: it cannot be read, or the data file stops the open before that.
                 unread != null ? "This is about " + log + "." :
@@ -31,6 +31,10 @@ namespace LiteDB.Engine
                     // The header of the data file was not compared with a log that cannot be read.
                     (unread != null ? " If that fails with a checksum error in the log, the data file also needs its own log." : ""));
         }
+
+        // Streams of the caller have no file name.
+        private string LogDisplayName => ((ChecksummedWalFactory)_logFactory).IsFile ? "the log file '" + _logFactory.Name + "'" :
+            "the content of the log stream";
 
         private const string PUT_BACK =
             "Keep both files. If the data file was deleted, replaced or restored without its log, put back the one that " +
@@ -115,7 +119,7 @@ namespace LiteDB.Engine
 
         // Raw bytes, not whole frames: a 5.x log can be shorter than one frame.
         private bool HasLogContent() => _logFactory.Exists() &&
-            _logFactory.GetLength() + ((ChecksummedWalFactory)_logFactory).TrailingBytes >= PAGE_SIZE;
+            this.LogLengthToCheck() + ((ChecksummedWalFactory)_logFactory).TrailingBytes >= PAGE_SIZE;
 
         private LiteException LogIsDatabase() => this.KeepLog("its log is a database of its own.",
             ((ChecksummedWalFactory)_logFactory).IsFile ? "Close it if it is in use, and rename one of the two databases together with its own " +
@@ -141,10 +145,13 @@ namespace LiteDB.Engine
         {
             Stream writer;
             try { writer = UninterruptedLock.Finish(() => _writer.Value); }
-            catch (LiteException ex) when (((ChecksummedWalFactory)_logFactory).IsFile &&
-                (ex.ErrorCode == LiteException.NOT_ENCRYPTED || ex.ErrorCode == LiteException.INVALID_PASSWORD))
+            catch (LiteException ex) when (ex.ErrorCode == LiteException.NOT_ENCRYPTED || ex.ErrorCode == LiteException.INVALID_PASSWORD ||
+                ex.ErrorCode == LiteException.INVALID_DATABASE)
             {
-                throw this.LogPutBeside(ex.ErrorCode);
+                // An open reads no log without frames, so this one can also have been there before.
+                throw new LiteException(ex.ErrorCode, "Cannot write to this database: {0} cannot be read with its password. It is " +
+                    "not encrypted, encrypted with another password, or damaged, and writing would overwrite it. It was not changed. " +
+                    "Close the database, move that log away, and open the database again.", this.LogDisplayName);
             }
             // Another thread cannot write before this one looked.
             using (UninterruptedLock.Enter(_walWriterCheck))
@@ -154,23 +161,26 @@ namespace LiteDB.Engine
                     ((ChecksummedWalStream)writer).RawStream.Length >= PAGE_SIZE)
                 {
                     Reachability.Sometimes("refusal:foreign-wal");
-                    _foreignLogFile = this.LogPutBeside(LiteException.INVALID_DATABASE);
+                    _foreignLogFile = new LiteException(LiteException.INVALID_DATABASE, "Cannot write to this database: {0} " +
+                        "was put beside it while it was open, and writing would overwrite that file. It was not changed. " +
+                        "Close the database, move that log file away, and open the database again.", this.LogDisplayName);
                 }
                 _walWriterOpened = true;
             }
             return writer;
         }
 
-        private LiteException LogPutBeside(int errorCode) => new LiteException(errorCode, "Cannot write to this database: the log " +
-            "file '{0}' was put beside it while it was open, and writing would overwrite that file. It was not changed. " +
-            "Close the database, move that log file away, and open the database again.", _logFactory.Name);
-
         private readonly object _walWriterCheck = new object();
         private volatile bool _walWriterOpened;
 
-        private ChecksummedWalStream RentLogToCheck()
+        private ChecksummedWalStream RentLogToCheck() => this.NameUnreadLog(() => (ChecksummedWalStream)_logPool.Rent());
+
+        // The length of a short encrypted log depends on what it holds.
+        private long LogLengthToCheck() => this.NameUnreadLog(_logFactory.GetLength);
+
+        private T NameUnreadLog<T>(Func<T> read)
         {
-            try { return (ChecksummedWalStream)_logPool.Rent(); }
+            try { return read(); }
             catch (LiteException ex) when (ex.ErrorCode == LiteException.NOT_ENCRYPTED)
             {
                 throw this.KeepLog("its log is not encrypted, or its first page is damaged, but " +

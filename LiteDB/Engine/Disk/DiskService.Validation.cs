@@ -138,8 +138,9 @@ namespace LiteDB.Engine
                 // refuse its slot only when its random salt and CRC fail legacy page checks, and
                 // would discard an incomplete one.
                 var converted = (wholeFrame && WalChecksum.IsFrame(frame, 0)) || WalChecksum.HasFirstFrameTrailer(frame);
-                // The first frames can be lost or blank.
-                for (var i = 1L; !converted && (i + 1) * WalChecksum.FrameSize <= length; i++)
+                // The first frames can be lost or blank. Behind a page of 5.x, a frame is content of a document.
+                var released = ForeignWal.StartsWithReleasedPage(log);
+                for (var i = 1L; !converted && !released && (i + 1) * WalChecksum.FrameSize <= length; i++)
                 {
                     log.Position = i * WalChecksum.FrameSize;
                     log.ReadRequired(frame, 0, frame.Length);
