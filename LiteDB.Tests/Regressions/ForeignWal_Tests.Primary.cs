@@ -81,6 +81,57 @@ namespace LiteDB.Tests.Regressions
 
         [Theory]
         [MemberData(nameof(Passwords))]
+        public void Torn_backup_of_a_header_that_an_older_5x_rebuilt_is_no_commit(string password)
+        {
+            var original = ConvertedWalFiles.Rewrite(
+                ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", password == null ? "plain.db" : "encrypted.db"), password, ConfirmHeader);
+            using var data = new RecordingStream(original);
+            using var log = new RecordingStream();
+            // The intent, its redo and the first page of the footer.
+            var length = Preamble(password) + 3 * PAGE_SIZE;
+            var image = Record(data, log, () => new LiteEngine(Settings(data, log, password, 4)).Dispose()).First(x => x.Wal.Length == length);
+            HeaderJournal.Read(new MemoryStream(ConvertedWalFiles.Plaintext(image.Wal, password))).Prepared.Should().BeTrue();
+            using var files = new Pair(password);
+            for (var sectors = 0; sectors < 16; sectors++)
+                foreach (var cut in new[] { false, true })
+                {
+                    var wal = image.Wal.Take(length - PAGE_SIZE + sectors * 512).Concat(new byte[cut ? 0 : PAGE_SIZE - sectors * 512]).ToArray();
+                    files.Install(original, wal);
+                    files.Open("direct").Should().BeNull("{0} sectors are written, cut {1}", sectors, cut);
+                    using var db = files.Database("direct");
+                    db.GetCollectionNames().Should().NotBeEmpty();
+                }
+        }
+
+        [Theory]
+        [InlineData(null, 0, false)]
+        [InlineData("wal-secret", 0, false)]
+        [InlineData(null, 16, false)]
+        [InlineData("wal-secret", 16, false)]
+        [InlineData("wal-secret", 4096, false)]
+        [InlineData(null, 0, true)]
+        [InlineData("wal-secret", 0, true)]
+        public void Automatic_rebuild_reads_the_whole_5x_log(string password, int tail, bool blankPage)
+        {
+            using var files = new Pair(password);
+            var entry = password == null ? "plain" : "encrypted";
+            var data = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", entry + ".db");
+            var wal = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", entry + "-log.db");
+            // The first page of 16 zero bytes on disk reads as a blank page.
+            if (blankPage) wal = wal.Take(Preamble(password)).Concat(new byte[PAGE_SIZE]).Concat(wal.Skip(Preamble(password))).ToArray();
+            wal = wal.Concat(new byte[tail]).ToArray();
+            string Rows(LiteDatabase db) => string.Join(";", db.GetCollectionNames().OrderBy(x => x).Select(x => x + ":" +
+                string.Join(",", db.GetCollection(x).FindAll().Select(y => y.ToString()))));
+            files.Install(data, wal);
+            string expected;
+            using (var db = files.Database("direct")) expected = Rows(db);
+            files.Install(ConvertedWalFiles.Rewrite(data, password, x => x[HeaderPage.P_INVALID_DATAFILE_STATE] = 1), wal);
+            using (var db = new LiteDatabase(new ConnectionString { Filename = files.Filename, Password = password, AutoRebuild = true }))
+                Rows(db).Should().Be(expected);
+        }
+
+        [Theory]
+        [MemberData(nameof(Passwords))]
         public void Older_5x_copy_without_pages_does_not_get_the_header_of_its_converted_file(string password)
         {
             // The creation time is the same, and no page of this copy was written after the conversion.
@@ -152,6 +203,48 @@ namespace LiteDB.Tests.Regressions
                     error.Should().BeOfType<LiteException>().Which.Message.Should().Contain("commits the header of another database");
                     files.AssertUnchanged();
                 }
+            }
+        }
+
+        [Theory]
+        [InlineData(null, "one page")]
+        [InlineData("wal-secret", "plain")]
+        [InlineData("wal-secret", "other password")]
+        public void Other_kinds_of_log_beside_an_open_database_are_named_and_kept(string password, string kind)
+        {
+            var wal = kind == "one page" ? ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "plain-log.db").Take(PAGE_SIZE).ToArray() :
+                Crash(kind == "plain" ? null : "another", 7).Wal;
+            using var files = new Pair(password);
+            files.Install(Crash(password, 1, checkpoint: true).Data, new byte[0]);
+            var data = Pair.Read(files.Filename);
+            using (var db = files.Database("direct"))
+            {
+                File.WriteAllBytes(files.LogName, wal);
+                FluentActions.Invoking(() => Write(db, 9)).Should().Throw<Exception>().Which.ToString().Should()
+                    .Contain("'test-log.db' was put beside it while it was open");
+            }
+            Pair.Read(files.LogName).Should().Equal(wal);
+            Pair.Read(files.Filename).Should().Equal(data);
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(PAGE_SIZE)]
+        [InlineData(PAGE_SIZE + 1)]
+        [InlineData(PAGE_SIZE + 16)]
+        [InlineData(3 * PAGE_SIZE + 100)]
+        public void Encrypted_log_with_nothing_but_zeros_is_empty(int length)
+        {
+            var data = Crash("wal-secret", 1, checkpoint: true).Data;
+            using var files = new Pair("wal-secret");
+            foreach (var connection in Connections)
+            {
+                files.Install(data, new byte[length]);
+                files.Open(connection).Should().BeNull();
+                if (connection == "read-only") { files.AssertUnchanged(); continue; }
+                files.Install(data, new byte[length]);
+                using (var db = files.Database(connection)) Write(db, 3);
+                files.Values("direct").Should().Equal(Enumerable.Repeat(3, Documents));
             }
         }
 

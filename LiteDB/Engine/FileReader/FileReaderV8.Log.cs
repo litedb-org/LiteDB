@@ -19,7 +19,9 @@ namespace LiteDB.Engine
 
             _logStream.Position = 0;
 
-            while (_logStream.Position < _logStream.Length)
+            // Only complete pages: a read past the end of an encrypted stream ends its decryption for good.
+            var length = _logStream.Length;
+            while (currentPosition + PAGE_SIZE <= length)
             {
                 try
                 {
@@ -31,7 +33,6 @@ namespace LiteDB.Engine
                     {
                         // this should not happen, but if it does, it means there's a zeroed page in the file
                         // just skip it
-                        currentPosition += PAGE_SIZE;
                         continue;
                     }
 

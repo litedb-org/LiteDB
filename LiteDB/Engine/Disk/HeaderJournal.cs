@@ -186,7 +186,10 @@ namespace LiteDB.Engine
             return null;
         }
 
-        /// <summary>Whether this is the log of a checkpoint that had no frames to keep. The header copy alone does not tell.</summary>
+        /// <summary>
+        /// Whether this is the log of a checkpoint that had no frames to keep. The header copy alone does not tell, and a
+        /// document can put the magic into page 1 of a database, which has that ID. A descriptor has none.
+        /// </summary>
         internal static bool StartsWithFooter(Stream stream)
         {
             if (stream.Length < Size) return false;
@@ -194,7 +197,8 @@ namespace LiteDB.Engine
             stream.Position = PAGE_SIZE;
             stream.ReadRequired(bytes, 0, bytes.Length);
             var descriptor = new BufferSlice(bytes, 0, PAGE_SIZE);
-            return descriptor.ReadInt64(P_MAGIC) == Magic && descriptor.ReadInt64(P_POSITION) == 0;
+            return descriptor.ReadInt64(P_MAGIC) == Magic && descriptor.ReadInt64(P_POSITION) == 0 &&
+                descriptor.ReadUInt32(BasePage.P_PAGE_ID) == 0 && descriptor.ReadByte(BasePage.P_PAGE_TYPE) == 0;
         }
 
         // The content of a page can look like a footer. A real one is behind the frames of its generation.
@@ -295,7 +299,10 @@ namespace LiteDB.Engine
                 // Use a fresh, unconfirmed ID: legacy checkpoint must never copy
                 // the footer, nor may a future transaction accidentally commit it.
                 transactionID = conversion ? 1 : checked(transactionID + 1);
-                new BufferSlice(bytes, 0, PAGE_SIZE).Write(transactionID, BasePage.P_TRANSACTION_ID);
+                var copy = new BufferSlice(bytes, 0, PAGE_SIZE);
+                copy.Write(transactionID, BasePage.P_TRANSACTION_ID);
+                // The header of a rebuild by 5.0.9 to 5.0.17 is confirmed. Its copy, also a torn one, is no commit.
+                copy.Write(false, BasePage.P_IS_CONFIRMED);
                 descriptor.Write(transactionID, BasePage.P_TRANSACTION_ID);
             }
             descriptor.Write(conversion, BasePage.P_IS_CONFIRMED);

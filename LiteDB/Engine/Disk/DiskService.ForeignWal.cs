@@ -135,11 +135,17 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// The first use of the log's writer. An engine that owns the database alone found no log, or an empty one,
-        /// when it was opened: what is there now was put there since, and would be overwritten.
+        /// when it was opened: what is there now was put there since, and would be overwritten. Later uses do not look again.
         /// </summary>
         private Stream OpenWalWriter()
         {
-            var writer = UninterruptedLock.Finish(() => _writer.Value);
+            Stream writer;
+            try { writer = UninterruptedLock.Finish(() => _writer.Value); }
+            catch (LiteException ex) when (((ChecksummedWalFactory)_logFactory).IsFile &&
+                (ex.ErrorCode == LiteException.NOT_ENCRYPTED || ex.ErrorCode == LiteException.INVALID_PASSWORD))
+            {
+                throw this.LogPutBeside(ex.ErrorCode);
+            }
             // Another thread cannot write before this one looked.
             using (UninterruptedLock.Enter(_walWriterCheck))
             {
@@ -148,14 +154,16 @@ namespace LiteDB.Engine
                     ((ChecksummedWalStream)writer).RawStream.Length >= PAGE_SIZE)
                 {
                     Reachability.Sometimes("refusal:foreign-wal");
-                    _foreignLogFile = new LiteException(LiteException.INVALID_DATABASE, "Cannot write to this database: the log file '{0}' " +
-                        "was put beside it while it was open, and writing would overwrite that file. It was not changed. " +
-                        "Close the database, move that log file away, and open the database again.", _logFactory.Name);
+                    _foreignLogFile = this.LogPutBeside(LiteException.INVALID_DATABASE);
                 }
                 _walWriterOpened = true;
             }
             return writer;
         }
+
+        private LiteException LogPutBeside(int errorCode) => new LiteException(errorCode, "Cannot write to this database: the log " +
+            "file '{0}' was put beside it while it was open, and writing would overwrite that file. It was not changed. " +
+            "Close the database, move that log file away, and open the database again.", _logFactory.Name);
 
         private readonly object _walWriterCheck = new object();
         private volatile bool _walWriterOpened;

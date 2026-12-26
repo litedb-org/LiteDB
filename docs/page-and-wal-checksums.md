@@ -152,7 +152,8 @@ threat model), so it compares content:
 - It is a 5.x log with commits beside a converted data file, or an encrypted log beside a
   data file opened without a password: refused, since nothing in it can be compared.
 - A log is put beside a database that a Direct engine has open without one: the first write
-  is refused and stops that engine, instead of overwriting the file. The next open compares it as above.
+  is refused and stops that engine, instead of overwriting the file. The next open compares it as above. A log that is replaced later,
+  or while the engine still uses its own, is not noticed: never change the files of an open database.
 - It is not a log but a database with that name, such as `app-log.db` beside `app.db`: refused.
   The two names cannot be used together: rename one of the databases.
 - It ends in the footer of a checkpoint, and the data file has the intact header of another

@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -132,6 +133,51 @@ namespace LiteDB.Tests.Regressions
             files.Install(Crash(null, 2).Data, database);
             files.RefusesTwice("direct");
             files.Open("direct").Message.Should().Contain("a database of its own");
+        }
+
+        [Theory]
+        [InlineData(null, "direct")]
+        [InlineData("wal-secret", "direct")]
+        [InlineData(null, "shared")]
+        public void Document_with_the_bytes_of_a_footer_does_not_hide_a_database_with_the_name_of_the_log(string password, string connection)
+        {
+            byte[] database;
+            using (var other = new Pair(password))
+            {
+                using (var db = other.Database("direct"))
+                {
+                    db.GetCollection("dropped").Insert(new BsonDocument { ["_id"] = 1 });
+                    db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 0 });
+                    db.DropCollection("dropped");
+                    db.Checkpoint();
+                    // The magic of a descriptor, and position 0. The page that becomes free is page 1.
+                    var content = new byte[7000];
+                    BitConverter.GetBytes(0x314C4E524A42444CL).CopyTo(content, 73);
+                    for (var i = 1; i < 10; i++) db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = i, ["b"] = content });
+                }
+                database = Pair.Read(other.Filename);
+            }
+            var plain = ConvertedWalFiles.Plaintext(database, password);
+            HeaderJournal.StartsWithFooter(new MemoryStream(plain)).Should().BeFalse();
+            BitConverter.ToInt64(plain, PAGE_SIZE + 132).Should().Be(0x314C4E524A42444CL, "the test must place the bytes there");
+            using var files = new Pair(password);
+            foreach (var data in new[] { null, Crash(password, 1, checkpoint: true).Data })
+            {
+                files.Install(data, database);
+                files.RefusesTwice(connection);
+                files.Open(connection).Message.Should().Contain("a database of its own");
+            }
+        }
+
+        [Fact]
+        public void Database_in_the_log_stream_is_named()
+        {
+            using var data = new MemoryStream();
+            using var log = new MemoryStream(Crash(null, 1, checkpoint: true).Data);
+            var before = log.ToArray();
+            FluentActions.Invoking(() => new LiteEngine(Settings(data, log, null, 4)).Dispose()).Should().Throw<LiteException>()
+                .Which.Message.Should().Contain("a database of its own").And.Contain("a log stream of its own");
+            log.ToArray().Should().Equal(before);
         }
 
         [Fact]

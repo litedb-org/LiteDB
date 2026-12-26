@@ -350,8 +350,9 @@ namespace LiteDB.Engine
             "Nothing was changed. Keep both files: the log can hold committed transactions that the data file does not have. ";
 
         /// <summary>
-        /// A rebuild reads every committed page of a 5.x log. Before an automatic one, refuse a log that the open refuses
-        /// in <see cref="RestoreIndex"/> as that of another database.
+        /// A rebuild reads every committed page of a 5.x log. Before an automatic one, refuse a log that commits the header
+        /// of another database. The other pages that <see cref="RestoreIndex"/> refuses can also be damage of the own
+        /// log, for which a rebuild is; it keeps both files as a backup.
         /// </summary>
         internal static void RefuseForeignLegacyLog(DiskService disk, HeaderPage header)
         {
