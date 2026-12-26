@@ -163,7 +163,15 @@
         {"test": "LiteDB.Tests/Internals/MvccReclamationProcess_Tests.cs#KilledReclaimerCannotInvalidateLiveReaderOrReusedSlotRecovery", "model": "process-death", "proves": "A reclaimer killed mid-reclamation cannot invalidate another process's live reader or the reused-slot recovery."},
         {"fuzz": "threaded-snapshot", "proves": "Holds N and N+1 readers while two writers demonstrably complete, then overlaps checkpoint and slot reuse and checks all three versions."},
         {"fuzz": "transaction-gate", "proves": "Transaction admission overlaps checkpoints and readers under forced interleavings."},
-        {"fuzz": "cursor-handoff", "proves": "Cursor handoffs between threads overlap checkpoint admission and reclamation."}
+        {"fuzz": "cursor-handoff", "proves": "Cursor handoffs between threads overlap checkpoint admission and reclamation."},
+        {
+          "test": "LiteDB.Tests/Issues/Issue3195_Limits_Tests.cs#Every_row_that_still_exists_is_returned_once_in_each_view",
+          "proves": "A loop that deletes and inserts ahead returns each remaining row once without a transaction, on a read snapshot kept from before the first write, on the write snapshot, and with FOR UPDATE."
+        },
+        {
+          "test": "LiteDB.Tests/Issues/Issue3195_Storage_Tests.cs#Failure_while_reading_ahead_changes_nothing_and_ends_the_loop",
+          "proves": "A single read failure of any of five exception types that only the read-ahead of an open query meets aborts the change, never lets the loop look complete, and leaves the committed rows after reopen."
+        }
       ],
       "gaps": [
         {"text": "Shared reader lease files have observer stages only; no registered fault point interrupts lease publication or expiry."}
@@ -301,7 +309,11 @@
         {"fuzz": "vector", "proves": "Seeded upsert/delete churn over six dimensions and three metrics with per-run varying levels: results are live, unique, correctly scored and ordered; a query whose exploration factor covers every live vector returns the exact Top-K; a delete or update hides a neighbour a bounded query found before only when it counted that vector as not re-linked; the index is never flagged; the raw graph is verified every 25 steps. Pinned seeds 661989234, 7700014, 8800031."},
         {"test": "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Registered_attributes_survive_database_persistence", "proves": "Cold Global clones preserve each opt-in ID/ignore attribute registration in real persisted BSON and primary-key lookup after reopen; warm/explicit and native/fluent mappings remain controls."},
         {"test": "LiteDB.Tests/Mapper/RegisteredIdInterface_Tests.cs#Interface_queries_keep_their_contract_after_concrete_mapping", "proves": "Registered interface IDs retain explicit query precedence before and after concrete mapper discovery, through cold/warm Global clones and instance mappers; type/name, DataAnnotations, ignore-only and native/fluent controls preserve query results and persisted documents after reopen."},
-        {"fuzz": "mapper", "proves": "The first serialization is compared with an independently constructed BSON tree."}
+        {"fuzz": "mapper", "proves": "The first serialization is compared with an independently constructed BSON tree."},
+        {
+          "test": "LiteDB.Tests/Issues/Issue3195_Model_Tests.cs#Loop_returns_the_rows_of_its_start",
+          "proves": "Random deletes, inserts and updates inside loops over 29 kinds of query on a write snapshot, with safepoints in between: each row of the start that still exists and matches is returned once. The model decides which rows, for the 4 with a limit only how many and that they match; the order is that of the same query before the loop, except among equal keys of IN. Documents and indexes equal the model after commit and reopen."
+        }
       ],
       "gaps": [
         {"text": "Cached and uncached paths share one translator; CLR evaluation is the independent oracle only where semantics align."}

@@ -70,6 +70,9 @@ namespace LiteDB.Engine
                 throw LiteException.InvalidDataType("_id", id);
             }
 
+            // the new row does not belong to the result of a query that is already open in this transaction
+            snapshot.BeforeInsertOrDropIndex();
+
             // storage in data pages - returns dataBlock address
             var dataBlock = data.Insert(doc);
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using FluentAssertions;
 using LiteDB.Engine;
@@ -225,6 +226,45 @@ namespace LiteDB.Tests.Engine
                 rows.EnsureIndex("index", expression);
                 rows.Query().Where(expression + " = 1").GetPlan()["index"]["name"].AsString.Should().Be("index");
                 rows.DropIndex("index");
+            }
+        }
+
+        /// <summary>A loop asks whether a row that it changes ahead stays in the index. The key comes from the stored date.</summary>
+        [Theory]
+        [InlineData("Europe/Vienna", "HOUR($.t) = 14")]
+        [InlineData("America/New_York", "HOUR($.t) = 8")]
+        [InlineData("Europe/Vienna", "$.last = @0")]
+        [InlineData("America/New_York", "$.last = @0")]
+        [InlineData("Europe/Vienna", "HOUR($.last) = 23")]
+        public void A_loop_returns_the_rows_that_it_changes_ahead(string zone, string condition)
+        {
+            using var local = new LocalZone(zone);
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection("rows");
+            var date = new DateTime(2020, 7, 1, 12, 0, 0, DateTimeKind.Utc);
+            rows.EnsureIndex("x", condition.Substring(0, condition.IndexOf(" =")));
+
+            foreach (var kind in new[] { DateTimeKind.Utc, DateTimeKind.Local })
+            {
+                rows.DeleteAll();
+                BsonDocument Row(int id, int n) => new BsonDocument
+                {
+                    ["_id"] = id, ["n"] = n, ["t"] = kind == DateTimeKind.Utc ? date : date.ToLocalTime(), ["last"] = new DateTime(DateTime.MaxValue.Ticks, kind)
+                };
+                // only a query after a write follows the changes of its own transaction
+                db.BeginTrans();
+                for (var i = 1; i <= 5; i++) rows.Insert(Row(i, 0));
+                var query = rows.Query().Where(BsonExpression.Create(condition, DateTime.MaxValue));
+                query.GetPlan()["index"]["name"].AsString.Should().Be("x");
+                var found = new List<int>();
+                foreach (var row in query.ToEnumerable())
+                {
+                    if (found.Count == 0)
+                        for (var i = 1; i <= 5; i++) rows.Update(Row(i, 1)).Should().BeTrue();
+                    found.Add(row["_id"].AsInt32);
+                }
+                db.Commit();
+                found.Should().BeEquivalentTo(new[] { 1, 2, 3, 4, 5 }, "{0} {1}", condition, kind);
             }
         }
     }

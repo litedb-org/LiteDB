@@ -62,7 +62,7 @@ namespace LiteDB.Engine
                     (_terms.Count == 0 || (_terms.Count == 1 && _terms[0] == consumedTerm)) &&
                     (_query.OrderBy.Count == 0 || _vectorOrderConsumed) ? _query.Limit : (int?)null;
 
-                index = new VectorIndexQuery(candidate.Name, _snapshot, candidate, metadata, target, maxDistance, limit, _collation,
+                index = new VectorIndexQuery(candidate.Name, _snapshot, candidate, metadata, (float[])target.Clone(), maxDistance, limit, _collation,
                     holdsField ? null : field);
                 _vectorOrderConsumed &= limit.HasValue;
 
