@@ -158,15 +158,15 @@ threat model), so it compares content:
   The two names cannot be used together: rename one of the databases.
 - It ends in the footer of a checkpoint, and the data file has the intact header of another
   database or of an older 5.x copy: refused, also when the footer itself is valid.
-- A log that is not encrypted, or whose first page is damaged, is refused with
-  `NOT_ENCRYPTED` when the database is opened with a password; a log with another password
-  with `INVALID_PASSWORD`. Both messages name the log.
+- A log that is not encrypted is refused with `NOT_ENCRYPTED` when the database is opened with a
+  password, and a log with another password with `INVALID_PASSWORD`. A damaged first page of an
+  encrypted log gives one of the two, unless the damage is in its unused part. Both messages name the log.
 - It holds the header of a 5.x file, as an interrupted conversion or checkpoint of this
   engine leaves it, and the header in the data file is neither that one nor one that the log
   commits, also not a converted or torn form of them: the header is of another file or copy, and the open is refused. The header in the
   log never replaces the first page of an encrypted or v4 file. (A log of an interrupted
   conversion in which 5.0.21 then committed is an ordinary 5.x log beside a 5.x file.) A write that
-  tore inside an AES block leaves 16 bytes of garbage there; in about one of 400 such cases they
+  tore inside an AES block leaves 16 bytes of garbage there; in about one of 200 such cases they
   look like another copy, and the open is refused although the log is its own. The same happens
   when a power loss keeps no trailer of an unconfirmed log, but a document in it that holds
   the header of a 5.x page at the start of a page.
@@ -203,7 +203,10 @@ bytes again behind the point where a file was cut and grew.
 What this can still delete beside a wrong data file:
 
 - a log with such a footer or frames in which no more of the readable changed pages differ
-  than it has torn or overwritten (in a copied chain, also blank) frames;
+  than it has torn or overwritten (in a copied chain, also blank) frames. This includes a copied
+  chain (only the experimental two- and one-sync checkpoints make one) with reclaimed, blank slots
+  whose only record of them was cut off or overwritten as a whole: nothing then tells these slots
+  from writes that a failed sync lost;
 - any log in which damage hit the only confirmations of the commits that are missing, while
   the pages of all other commits match;
 - a log without one intact confirmation, which is garbage to this check.

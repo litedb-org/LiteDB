@@ -51,6 +51,36 @@ namespace LiteDB.Tests.Regressions
             log.Beside(more == "footer" ? log.Footer(previous) : null, 100, out _, 0, 0).Should().Be(more == "" ? Obsoleted : Missing);
         }
 
+        [Theory]
+        [InlineData(500)]
+        [InlineData(WalRetirement.PageMarkerPosition)]
+        [InlineData(PAGE_SIZE)]
+        [InlineData(PAGE_SIZE + 8)]
+        [InlineData(PAGE_SIZE + WalRetirement.RecordMarkerPosition)]
+        public void Damaged_record_still_shows_that_blank_slots_were_reclaimed(int damaged)
+        {
+            var previous = WalGeneration.Predecessor(OwnSalt);
+            var log = new Frames();
+            for (var page = 1u; page <= 5; page++) log.Add(previous, page, page, 5);
+            Array.Clear(log.Log.GetBuffer(), WalChecksum.FrameSize, 2 * WalChecksum.FrameSize);
+            AddRetirementRecord(log, previous);
+            log.Log.GetBuffer()[5 * WalChecksum.FrameSize + damaged] ^= 1;
+            // One frame is damaged, so one page can differ.
+            log.Beside(null, 100, out _, 5, 0, 0, 5, 0).Should().Be(Obsoleted);
+            log.Beside(null, 100, out _, 5, 0, 0, 0, 0).Should().Be(Missing);
+        }
+
+        [Fact]
+        public void Damaged_salt_that_looks_like_the_own_one_makes_blank_slots_no_damage()
+        {
+            // The header names a sequence, but this log is not the chain that it copied.
+            var log = new Frames();
+            for (var page = 1u; page <= 4; page++) log.Add(SaltA, page, page, 5);
+            Array.Clear(log.Log.GetBuffer(), WalChecksum.FrameSize, 2 * WalChecksum.FrameSize);
+            log.Add(OwnSalt, 5, 5, 5).Tear(4);
+            log.Beside(null, 100, out _, 0, 0, 0, 0).Should().Be(Missing);
+        }
+
         [Fact]
         public void Blank_frame_hides_nothing_in_a_log_that_the_header_did_not_copy()
         {

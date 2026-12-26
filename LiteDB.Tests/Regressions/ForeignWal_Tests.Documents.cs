@@ -73,6 +73,38 @@ namespace LiteDB.Tests.Regressions
             files.Open("direct").Should().BeOfType<System.Text.DecoderFallbackException>();
         }
 
+        [Fact]
+        public void Footer_shows_that_the_commits_of_a_5x_log_were_copied()
+        {
+            // A 5.x log with a frame in a document, which the conversion of its own file sealed.
+            var log = new Frames().Add(SaltA, 1, 1, 1).Add(SaltA, 2, 2, 1);
+            Buffer.BlockCopy(ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain-log.db"), 0, log.Log.GetBuffer(), 0, WalChecksum.FrameSize);
+            log.Log.GetBuffer()[BasePage.P_IS_CONFIRMED] = 1;
+            ForeignWal.HoldsUnreadableCommits(log.Log).Should().BeTrue();
+            log.Beside(log.Footer(SaltA), 1, 1).Should().Be(Obsoleted);
+        }
+
+        [Fact]
+        public void Document_with_a_trailer_in_a_damaged_page_stops_no_open_of_its_5x_database()
+        {
+            var original = ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain-log.db");
+            var wal = original.ToArray();
+            var trailer = new BufferSlice(wal, 11 * WalChecksum.FrameSize + PAGE_SIZE, WalChecksum.MetadataSize);
+            trailer.Write(WalChecksum.Magic, 0);
+            trailer.Write(11L * PAGE_SIZE, 24);
+            // The page that holds it lost its header, as a torn write leaves it.
+            Array.Clear(wal, trailer.Offset / PAGE_SIZE * PAGE_SIZE, PAGE_HEADER_SIZE);
+            var damaged = original.ToArray();
+            Array.Clear(damaged, trailer.Offset / PAGE_SIZE * PAGE_SIZE, PAGE_HEADER_SIZE);
+            using var files = new Pair(null);
+            var data = ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain.db");
+            files.Install(data, damaged);
+            var expected = files.Open("direct");
+            files.Install(data, wal);
+            files.Open("direct")?.Message.Should().Be(expected?.Message, "the bytes of a trailer in a document change nothing");
+            (expected?.Message ?? "").Should().NotContain("converted");
+        }
+
         [Theory]
         [InlineData("plain-log.db", false)]
         [InlineData("plain-log.db", true)]

@@ -77,15 +77,13 @@ namespace LiteDB.Engine
             // Checkpoints beside a reader freed slots, which later transactions used again. The header names the
             // record of it, and the record itself can be damaged.
             var reclaimed = end != null && HoldsRetirementRoot(log, end.Value);
+            var damagedRecord = false;
             var firstIntact = false;
-            // Whether an intact frame is outside the pages of 5.x.
-            var framed = false;
             for (var i = 0L; i < frames; i++)
             {
                 Generation current = null;
                 var intact = ReadFrame(log, i, bytes);
                 if (i == 0) firstIntact = intact;
-                framed |= intact && !IsInReleasedPage(log, i);
                 var salt = Salt(bytes);
                 var own = IsOwn(salt);
                 if (intact && !own)
@@ -105,7 +103,13 @@ namespace LiteDB.Engine
                         continue;
                     }
                     if (intact) otherFrames++;
-                    else damagedFrames++;
+                    else
+                    {
+                        damagedFrames++;
+                        // A record has its mark in the trailer and in the page: one can survive.
+                        damagedRecord |= IsRetirementRecord(bytes) ||
+                            new BufferSlice(bytes, 0, PAGE_SIZE).ReadUInt32(WalRetirement.PageMarkerPosition) == WalRetirement.Magic;
+                    }
                     lastHit = i * PAGE_SIZE;
                     continue;
                 }
@@ -116,13 +120,13 @@ namespace LiteDB.Engine
                 return footer == null && HoldsUnreadableCommits(log, header) ? Content.UnreadableCommits : Content.Ordinary;
             // Nothing in a page of 5.x or in a database is random, so a document there can hold a whole frame. The content
             // of a frame can also look like a page of 5.x: without such commits, the frames are compared.
-            if (footer == null && !firstIntact && (IsDatabase(log, header) || (!framed && HoldsUnreadableCommits(log, header))))
+            if (footer == null && !firstIntact && HoldsUnreadableCommits(log, header))
                 return Content.UnreadableCommits;
 
             // A slot that was reclaimed and not used again is blank: it held no newest version. In a chain that ends before
             // the sequence which the header copied, and without such slots, a blank frame is a write that a failed sync
             // lost: the checkpoint of a later open copied the frame from what was still cached.
-            if (previous != null && footer == null && !reclaimed)
+            if (footer == null && !reclaimed && !damagedRecord && generations.Any(x => IsPrevious(x.Salt)))
             {
                 damagedFrames += blankFrames;
                 lastHit = Math.Max(lastHit, lastBlank);

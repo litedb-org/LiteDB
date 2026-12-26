@@ -18,6 +18,7 @@ namespace LiteDB.Tests.Regressions
             var bytes = new byte[WalChecksum.FrameSize];
             var metadata = new BufferSlice(bytes, PAGE_SIZE, WalChecksum.MetadataSize);
             bytes[BasePage.P_PAGE_FORMAT] = PageChecksum.Checksummed;
+            new BufferSlice(bytes, 0, PAGE_SIZE).Write(WalRetirement.Magic, WalRetirement.PageMarkerPosition);
             metadata.Write(WalChecksum.Magic, 0);
             Buffer.BlockCopy(salt, 0, bytes, PAGE_SIZE + 8, salt.Length);
             metadata.Write(position, 24);

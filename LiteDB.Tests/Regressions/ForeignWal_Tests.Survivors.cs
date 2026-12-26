@@ -64,6 +64,23 @@ namespace LiteDB.Tests.Regressions
             files.Open("direct").Should().BeNull();
         }
 
+        // The salt of the file is random, and one of 200 torn blocks looks like another copy. That is documented.
+        private static void TearBlock(byte[] data, string password, int position)
+        {
+            var block = position / 16 * 16;
+            var before = ConvertedWalFiles.Plaintext(data, password).Skip(block).Take(16).ToArray();
+            for (var value = 1; value < 256; value++)
+            {
+                data[PAGE_SIZE + position] ^= (byte)value;
+                var torn = ConvertedWalFiles.Plaintext(data, password).Skip(block).Take(16).ToArray();
+                var year = block == HeaderPage.P_CREATION_TIME / 16 * 16
+                    ? BitConverter.ToInt64(torn, HeaderPage.P_CREATION_TIME - block) / new DateTime(2, 1, 1).Ticks : 0;
+                if ((year < 1990 || year > 2210) && torn.Count(x => x >= 0x80) >= 3 && torn.Where((x, i) => x != before[i]).Count() >= 12) return;
+                data[PAGE_SIZE + position] ^= (byte)value;
+            }
+            throw new InvalidOperationException("No garbage found.");
+        }
+
         [Fact]
         public void Garbage_in_the_time_does_not_excuse_other_differences()
         {
@@ -75,7 +92,7 @@ namespace LiteDB.Tests.Regressions
                 var data = ConvertedWalFiles.Plaintext(before.Data, password);
                 data[HeaderPage.P_COLLECTIONS + 32] += (byte)difference;
                 data = Encrypted(data, password);
-                data[PAGE_SIZE + HeaderPage.P_CREATION_TIME] ^= 1;
+                TearBlock(data, password, HeaderPage.P_CREATION_TIME);
                 files.Install(data, before.Wal);
                 if (difference == 0) files.Open("direct").Should().BeNull("one torn block");
                 else files.RefusesTwice("direct");
@@ -91,8 +108,8 @@ namespace LiteDB.Tests.Regressions
             foreach (var first in new[] { HeaderPage.P_CREATION_TIME, HeaderPage.P_COLLECTIONS })
             {
                 var data = (byte[])before.Data.Clone();
-                data[PAGE_SIZE + first] ^= 1;
-                data[PAGE_SIZE + HeaderPage.P_COLLECTIONS + 32] ^= 1;
+                TearBlock(data, password, first);
+                TearBlock(data, password, HeaderPage.P_COLLECTIONS + 32);
                 files.Install(data, before.Wal);
                 files.Open("direct").Should().BeNull();
             }
