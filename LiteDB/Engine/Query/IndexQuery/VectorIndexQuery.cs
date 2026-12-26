@@ -80,7 +80,9 @@ namespace LiteDB.Engine
         internal void ConfigureLookup(DataService data, bool utcDate, HashSet<string> fields)
         {
             var required = new HashSet<string>(fields, StringComparer.OrdinalIgnoreCase);
-            if (required.Count > 0) required.UnionWith(this.Field.Fields);
+            // An empty set reads the whole document.
+            if (this.Field.FieldsToRead == null) required.Clear();
+            else if (required.Count > 0) required.UnionWith(this.Field.Fields);
             _lookup = new DatafileLookup(data, utcDate, required);
         }
 
@@ -156,10 +158,14 @@ namespace LiteDB.Engine
 
         internal BsonValue GetScore(PageAddress rawId) => this.TryGetScore(rawId, out var score) ? score : BsonValue.Null;
 
+        /// <summary>The stored vectors may be outdated, so the documents answer.</summary>
+        internal bool OutdatedKeys { get; set; }
+
         internal LiteDB.Vector.VectorDistanceMetric Metric => _metadata.Metric;
 
         public override string ToString()
         {
+            if (this.OutdatedKeys) return "VECTOR EXACT SCAN (INDEX REBUILD PENDING)";
             if (_otherForm != null) return "VECTOR EXACT SCAN (INDEX ON OTHER FORM)";
             return _index.VectorRepairDeferred ? "VECTOR EXACT SCAN (REPAIR DEFERRED)" : "VECTOR INDEX SEARCH";
         }
