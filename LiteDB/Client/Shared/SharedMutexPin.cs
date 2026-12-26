@@ -51,6 +51,7 @@ namespace LiteDB.Client.Shared
         private bool _accepting = true;
         private bool _requested;
         private bool _forced;
+        internal bool Forced => Volatile.Read(ref _forced);
         // Another process queued at the turnstile; probed by the holder at most every Poll.
         private bool _waiterSeen;
         private TimeSpan _lastProbe;

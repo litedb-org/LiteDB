@@ -97,6 +97,8 @@ namespace LiteDB.Tests.Internals
                 {
                     if (path != log) return 0;
                     if (Thread.CurrentThread == waiter) { if (syncing && holdAt == null) Hold(); return 0; }
+                    // It waits for the sync that runs beside it, before it builds on the log.
+                    if (syncing && commit.IsSet && !failure.EndsWith("log-sync")) release.Set();
                     if (!failure.EndsWith("log-sync") || !commit.IsSet) return 0;
                     if (failure == "overlapping-log-sync")
                     {
@@ -211,7 +213,10 @@ namespace LiteDB.Tests.Internals
                     if (path != log) return 0;
                     if (Thread.CurrentThread != waiter)
                     {
-                        if (held.IsSet) Interlocked.Increment(ref covered);
+                        if (!held.IsSet) return 0;
+                        Interlocked.Increment(ref covered);
+                        // It waits for the one beside it, to know what its own success is worth.
+                        if (beside) release.Set();
                         return 0;
                     }
                     failed++;
@@ -297,9 +302,13 @@ namespace LiteDB.Tests.Internals
                     SpinWait.SpinUntil(Noted, Bound).Should().BeTrue();
                     return 0;
                 }
+                return 5;
+            };
+            engine.SimulateCrashPoint = point =>
+            {
+                if (point != "wal-before-durable-flush" || Thread.CurrentThread != waiter) return;
                 held.Set();
                 release.Wait(Bound).Should().BeTrue();
-                return 5;
             };
             engine.SimulateDataWriteFail = page => writes++;
             try
@@ -312,7 +321,9 @@ namespace LiteDB.Tests.Internals
                 held.Wait(Bound).Should().BeTrue();
                 var checkpointing = GroupCommitBarrierGate.Run(() => engine.Checkpoint());
                 (await Ends(checkpointing)).Should().BeAssignableTo<IOException>().Which.Message.Should().Contain("Device sync of");
-                (await Ends(waiting)).Should().BeAssignableTo<IOException>();
+                var commit = await Ends(waiting);
+                if (sync > 1) commit.Should().BeNull("the checkpoint's first sync covered it");
+                else commit.Should().BeAssignableTo<IOException>();
                 Action next = () => db.GetCollection("rows").Count();
                 next.Should().Throw<IOException>("every later call names the cause").WithMessage("*Device sync of*");
                 writes.Should().Be(0);
@@ -354,6 +365,8 @@ namespace LiteDB.Tests.Internals
             using (var held = new ManualResetEventSlim())
             using (var release = new ManualResetEventSlim())
             using (var ended = new ManualResetEventSlim())
+            using (var beside = new ManualResetEventSlim())
+            using (var stopped = new ManualResetEventSlim())
             {
                 Thread waiter = null;
                 var covered = 0;
@@ -367,20 +380,21 @@ namespace LiteDB.Tests.Internals
                     if (Thread.CurrentThread != waiter)
                     {
                         Interlocked.Increment(ref covered);
-                        if (failing == "later")
+                        if (failing != null)
                         {
                             release.Set();
-                            ended.Wait(Bound).Should().BeTrue();
+                            (failing == "later" ? ended : beside).Wait(Bound).Should().BeTrue();
                         }
                         return failing == "checkpoint" || failing == "later" ? 5 : 0;
                     }
-                    Hold();
+                    beside.Set();
+                    if (failing == "checkpoint") stopped.Wait(Bound).Should().BeTrue();
                     return ownFails ? 5 : 0;
                 };
                 engine.SimulateCrashPoint = point =>
                 {
                     if (Thread.CurrentThread != waiter) return;
-                    if (failing == null && point == "wal-before-durable-flush") Hold();
+                    if (point == "wal-before-durable-flush") Hold();
                     if (point == "wal-after-durable-flush") ended.Set();
                 };
                 void Hold()
@@ -399,6 +413,7 @@ namespace LiteDB.Tests.Internals
                     var checkpointing = GroupCommitBarrierGate.Run(() => engine.Checkpoint());
                     SpinWait.SpinUntil(() => engine.StorageUncertain, Bound).Should().BeTrue();
                     covered.Should().BeGreaterThan(0, "the checkpoint synced the log and its name");
+                    stopped.Set();
                     release.Set();
                     (await Ends(checkpointing)).Should().BeAssignableTo<IOException>();
                     var commit = await Ends(waiting);
@@ -407,6 +422,7 @@ namespace LiteDB.Tests.Internals
                 }
                 finally
                 {
+                    stopped.Set();
                     release.Set();
                     NativeFileSync.SimulateErrno = null;
                     NativeFileSync.SimulateDirectoryErrno = null;

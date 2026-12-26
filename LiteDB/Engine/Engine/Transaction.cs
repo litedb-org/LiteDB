@@ -312,8 +312,10 @@ namespace LiteDB.Engine
                 {
                     Reachability.Sometimes("maintenance:commit-saved-checkpoint-failed");
                     LOG($"checkpoint after a commit failed: {ex.Message}", "CHECKPOINT");
-                    // The stop wraps the cause in advice for the next call on this engine.
-                    SharedDiagnostics.CheckpointFailed(_settings.Filename, ReferenceEquals(ex, state.Failure) ? ex.InnerException ?? ex : ex);
+                    // The stop wraps the cause in advice for the next call on this engine. Another thread's failure
+                    // took a file or lock away from this checkpoint: name that failure.
+                    var cause = ex is ObjectDisposedException ? state.Failure ?? ex : ex;
+                    SharedDiagnostics.CheckpointFailed(_settings.Filename, ReferenceEquals(cause, state.Failure) ? cause.InnerException ?? cause : cause);
                 }
                 UninterruptedLock.HandBack(ex);
             }
@@ -321,10 +323,10 @@ namespace LiteDB.Engine
 
         private void CheckpointAfterCommit(EngineState state, bool changed, long unsaved)
         {
-            // After another thread's failure stopped the engine, or recorded a failure whose stop is
-            // still in progress, nothing more may be written or synced on its handles.
+            // After another thread's failure stopped the engine, or recorded a failure (also one of a log sync) whose
+            // stop is still in progress, nothing more may be written or synced on its handles.
             // A close that began meanwhile does its own checkpoint.
-            if (state.Stopped || state.WriteFailure != null || state.Disposed)
+            if (state.Stopped || state.WriteFailure != null || state.Disposed || state.Disk?.LogSyncFailed == true)
             {
                 // That failure, or one of the close's checkpoint, can also have taken this commit with it.
                 if (changed && state.CommitInDoubt(state.Failure, changed, unsaved)) state.ThrowCommitInDoubt();
@@ -341,6 +343,8 @@ namespace LiteDB.Engine
                  _disk.GetFileLength(FileOrigin.Log) > ((long)checkpointPages * PAGE_SIZE)))
             {
                 _walIndex.TryAutoCheckpoint();
+                // It can do nothing, for a close or a failure that began meanwhile.
+                if (changed && state.CommitInDoubt(state.Failure, changed, unsaved)) state.ThrowCommitInDoubt();
             }
         }
 

@@ -75,7 +75,7 @@ namespace LiteDB.Engine
             try
             {
                 _dataFactory = settings.CreateDataFactory();
-                _logFactory = new ChecksummedWalFactory(settings.CreateLogFactory(), _checksums, this.NoteLogSyncFailure);
+                _logFactory = new ChecksummedWalFactory(settings.CreateLogFactory(), _checksums);
                 _logDirectorySynced = !((ChecksummedWalFactory)_logFactory).IsFile;
 
                 _dataPool = new StreamPool(_dataFactory, false);
@@ -266,7 +266,7 @@ namespace LiteDB.Engine
                     this.MarkHeaderInvalid(new BufferSlice(buffer, 0, PAGE_SIZE));
                     stream.Position = 0;
                     stream.Write(buffer, 0, PAGE_SIZE);
-                    stream.FlushToDisk();
+                    SyncPublishedHeader(stream);
                 }
                 finally
                 {
@@ -366,7 +366,7 @@ namespace LiteDB.Engine
                 else this.WriteDataPages(stream, pages);
 
                 this.CrashPoint("checkpoint-before-data-flush");
-                stream.FlushToDisk();
+                SyncPublishedHeader(stream);
                 this.CrashPoint("checkpoint-after-data-flush");
                 this.CheckpointStage("data-flushed");
             }

@@ -62,7 +62,7 @@ namespace LiteDB
             if (!this.UsesMappedTenure && pin != null && ReferenceEquals(pin.Owner, owner))
             {
                 pin.RequestRelease(force: false);
-                if (!pin.CanWaitFrom(Thread.CurrentThread))
+                if (!this.CanWaitFor(pin))
                 {
                     this.NoteReaderCleanup("pin-left-to-holder");
                     return;
@@ -133,6 +133,7 @@ namespace LiteDB
         /// </summary>
         private SharedMutexPin StartPin()
         {
+            this.RefuseBesideStoppedRead(_pin);
             this.ThrowIfForeignLocalTransaction();
             this.ThrowIfCallerRetainsOwnership();
             this.RetireCoordinatedReads();
@@ -211,7 +212,7 @@ namespace LiteDB
                         // ReadTransform may run in a retained result after Query has
                         // returned. Its admission must drain before forced/owner-exit
                         // close, just like operations counted inside the pin itself.
-                        while (_retainedReads != 0) UninterruptedLock.WaitOn(_useLock);
+                        while (_retainedReads.Count != 0) UninterruptedLock.WaitOn(_useLock);
                         this.ClosePinEngine(pin, abandoned);
                     }
                 });

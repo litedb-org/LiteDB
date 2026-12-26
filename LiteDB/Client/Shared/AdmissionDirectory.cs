@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -39,6 +40,29 @@ namespace LiteDB.Client.Shared
             if (!Directory.Exists(directory)) Create(directory);
             if ((File.GetAttributes(directory) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
                 throw new IOException("Database admission lock directory '" + directory + "' must be a real directory.");
+            AwaitRights(directory);
+        }
+
+        /// <summary>
+        /// As <see cref="DatabaseFileRights.AwaitRights"/>, for a directory that another account created just now and that
+        /// this one may not even search yet, for example because the umask of its creator is 077.
+        /// </summary>
+        private static void AwaitRights(string path)
+        {
+            var directory = new DirectoryInfo(path);
+            for (var attempt = 0; attempt < 100 && directory.Exists && DatabaseFileRights.IsNew(directory); attempt++)
+            {
+                if (MaySearch(path)) return;
+                System.Threading.Thread.Sleep(5);
+                directory.Refresh();
+            }
+        }
+
+        // Asks for a name that is not there. A listing would read every entry, and needs a right that nobody needs here.
+        private static bool MaySearch(string directory)
+        {
+            using var none = Open(Path.Combine(directory, ".none"));
+            return !none.IsInvalid || Marshal.GetLastWin32Error() != EACCES; // any other failure is for the caller's next step
         }
 
         private static void Create(string directory)
@@ -80,19 +104,38 @@ namespace LiteDB.Client.Shared
         {
             // Another account can have created the directory just now, and it has its rights only a moment later.
             var parent = new DirectoryInfo(Path.GetDirectoryName(path));
-            for (var attempt = 0; !TryCreateLockFile(path, mayRetry: attempt < 100 && IsNewAndEmpty(parent)); attempt++) System.Threading.Thread.Sleep(5);
+            var attempt = 0;
+            var last = false;
+            for (; !TryCreateLockFile(path, MayRetry); attempt++)
+                if (!last) System.Threading.Thread.Sleep(5);
+
+            // An entry in the directory shows that it has its rights by now, but not that it had them when this was refused.
+            bool MayRetry()
+            {
+#if DEBUG || TESTING
+                Refused?.Invoke(path);
+#endif
+                if (last) return false;
+                last = attempt >= 100 || !IsNewAndEmpty(parent);
+                return true;
+            }
         }
+
+#if DEBUG || TESTING
+        /// <summary>Observer: this account may not create the lock file (path).</summary>
+        [ThreadStatic] internal static Action<string> Refused;
+#endif
 
         private static bool IsNewAndEmpty(DirectoryInfo directory)
         {
             directory.Refresh();
             if (!directory.Exists || !DatabaseFileRights.IsNew(directory)) return false;
-            try { return directory.GetFileSystemInfos().Length == 0; }
+            try { return !directory.EnumerateFileSystemInfos().Any(); }
             catch (UnauthorizedAccessException) { return true; }
         }
 
         // False: access was denied, and mayRetry.
-        private static bool TryCreateLockFile(string path, bool mayRetry)
+        private static bool TryCreateLockFile(string path, Func<bool> mayRetry)
         {
             var directoryMode = 0x1ed; // 0755
             byte[] acl = null;
@@ -107,7 +150,7 @@ namespace LiteDB.Client.Shared
             if (file.IsInvalid)
             {
                 var errno = Marshal.GetLastWin32Error();
-                if (errno == EACCES && mayRetry) return false;
+                if (errno == EACCES && mayRetry()) return false;
                 if (errno == EACCES || errno == EPERM) throw new UnauthorizedAccessException("Access to the path '" + path + "' is denied.");
                 if (errno == (Darwin ? 62 : 40)) throw new IOException("Database admission lock file '" + path + "' must not be a symbolic link.");
                 throw new IOException("Creating '" + path + "' failed with errno " + errno + ".", errno == EROFS ? EROFS : -1);

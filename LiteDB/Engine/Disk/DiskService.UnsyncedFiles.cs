@@ -28,8 +28,11 @@ namespace LiteDB.Engine
         private long _groupConfirmation = -PAGE_SIZE;
         private HashSet<long> _groupSlots;
 
-        // The grouped sync has begun since its capture; it succeeded with no other one beside it.
-        private volatile bool _groupSyncBegan;
+        // The device call of the grouped sync, which runs without the WAL writer lock; that it ended is pulsed.
+        private readonly object _groupCall = new object();
+        private volatile bool _groupCallRunning;
+
+        // It succeeded with no other sync beside it.
         private volatile bool _groupSyncStoodAlone;
 
         private bool _dataHeaderUnproven;
@@ -37,6 +40,9 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
         /// <summary>Test hook: a failed sync writes this frame, or everything from it on (true), again.</summary>
         internal Action<long, bool> LogRewritten;
+
+        /// <summary>Observer: a file, and the position and count of bytes that were written to it again.</summary>
+        internal static Action<string, long, int> WrittenAgain;
 #endif
 
         internal void SlotWritten(long position)
@@ -47,27 +53,24 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// A sync by the log's writer succeeded. The system reports lost writes to one sync only: while a grouped
-        /// sync runs beside it, that one may get the failure, so its end decides about both. One that has not begun,
-        /// or that succeeded before this one began, takes nothing away.
-        /// Returns whether this one stands alone.
+        /// A sync by the log's writer succeeded. The system reports lost writes to one sync only: a grouped one that ran
+        /// beside this one may get the failure, so its result decides about both. A checkpoint may not build on lost
+        /// frames, so this waits for that result. The device call needs no lock, and it waits for blocks that this sync
+        /// has waited for too, so it ends soon. A call that begins later takes nothing away.
         /// </summary>
-        internal bool LogSynced()
+        private void RequireNoFailureBesideSync()
         {
-            this.ConfirmGroupSync();
-            var alone = !_groupSyncBegan || _groupSlots == null;
-            if (!alone)
-            {
-                _groupConfirmation = _checksums.LastConfirmedPosition;
-                _groupSlots.UnionWith(_unsyncedSlots);
-            }
-            else
-            {
-                _syncedConfirmation = _checksums.LastConfirmedPosition;
-                _groupSlots?.Clear();
-            }
+            if (_groupCallRunning)
+                using (UninterruptedLock.Enter(_groupCall)) UninterruptedLock.WaitUntil(_groupCall, () => !_groupCallRunning);
+            this.RequireNoLogSyncFailure();
+        }
+
+        /// <summary>A sync by the log's writer succeeded, and so did a grouped one beside it: they cover the whole log.</summary>
+        internal void LogSynced()
+        {
+            _syncedConfirmation = _checksums.LastConfirmedPosition;
+            _groupSlots?.Clear();
             _unsyncedSlots.Clear();
-            return alone;
         }
 
         /// <summary>
@@ -90,7 +93,6 @@ namespace LiteDB.Engine
         internal void GroupSyncStarts()
         {
             _groupConfirmation = _checksums.LastConfirmedPosition;
-            _groupSyncBegan = false;
             _groupSyncStoodAlone = false;
             // Left over when a stop or a Dispose came between the capture and the sync.
             if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
@@ -120,10 +122,11 @@ namespace LiteDB.Engine
             this.ConfirmGroupSync();
             try
             {
+                // A grouped sync beside this one can have succeeded only because this one got the error.
+                if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
                 var log = ((ChecksummedWalStream)this.WalWriter).RawStream;
                 var hidden = log is AesStream ? PAGE_SIZE : 0;
                 var frame = ChecksumsEnabled ? WalChecksum.FrameSize : PAGE_SIZE;
-                if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
                 foreach (var position in _unsyncedSlots)
                 {
                     var start = hidden + position / PAGE_SIZE * frame;
@@ -193,9 +196,12 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// A header that was written over the old one under its journal. The next open trusts a published header that it
-        /// can read and removes the journal, so after a failed sync the header is written again.
+        /// can read and removes the journal, so after a failed sync the header is written again. The other pages of a
+        /// checkpoint are still in the log, and the next checkpoint writes them. RecoverHeaderJournal does the same for a
+        /// process that was killed before it could. A log in memory goes with the engine: then nothing else has the pages,
+        /// and the whole file is written again.
         /// </summary>
-        private static void SyncPublishedHeader(Stream data)
+        private void SyncPublishedHeader(Stream data)
         {
             try
             {
@@ -204,7 +210,8 @@ namespace LiteDB.Engine
             catch (Exception)
             {
                 var hidden = data is AesStream ? PAGE_SIZE : 0;
-                RewriteQuietly(data, hidden, hidden + PAGE_SIZE);
+                if (LogIsVolatile) RewriteQuietly(data, 0, long.MaxValue);
+                else RewriteQuietly(data, hidden, hidden + PAGE_SIZE);
                 throw;
             }
         }
@@ -218,8 +225,8 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Opening an encrypted data file for writing syncs it. When that fails, its header is written again: one that
-        /// a killed process created or published can be in the cache only. The log restores every other page.
+        /// Opening an encrypted data file syncs it when the hidden page was not complete before. When that fails, the
+        /// page is written again, with the header behind it.
         /// </summary>
         internal static Stream OpenEncryptedData(string password, Stream stream) => new AesStream(password, stream,
             allowRecovery: false, syncFailed: () => RewriteQuietly(stream, 0, 2 * PAGE_SIZE));
@@ -252,6 +259,9 @@ namespace LiteDB.Engine
                     if (count == 0) break;
                     stored.Position = start;
                     stored.Write(buffer, 0, count);
+#if DEBUG || TESTING
+                    if (stored is FileStream file) WrittenAgain?.Invoke(file.Name, start, count);
+#endif
                     start += count;
                 }
             }

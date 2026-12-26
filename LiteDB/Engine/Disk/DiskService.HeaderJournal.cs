@@ -116,14 +116,21 @@ namespace LiteDB.Engine
                 // Repair and sync the header before removing its recovery copy.
                 // Legacy redo stays until checkpoint also repairs converted pages.
                 var data = _dataPool.Writer.Value;
-                if (_recoveredHeader != null)
+                if (_recoveredHeader != null || published)
                 {
                     // Make an OS-cached recovery copy durable before repairing its primary.
                     SyncLogBarrier(((ChecksummedWalStream)this.WalWriter).RawStream);
                     SyncLogDirectory();
                     this.CrashPoint("promotion-recovery-before-header-write");
                     data.Position = 0;
-                    data.Write(header, 0, header.Length);
+                    if (_recoveredHeader != null) data.Write(header, 0, header.Length);
+                    else
+                    {
+                        // A published header can be a page that only the cache still has: a process that was
+                        // killed right after a failed sync had no time to write it again.
+                        var hidden = data is AesStream ? PAGE_SIZE : 0;
+                        Rewrite(data, hidden, hidden + PAGE_SIZE);
+                    }
                     this.CrashPoint("promotion-recovery-after-header-write");
                 }
                 SyncPublishedHeader(data);

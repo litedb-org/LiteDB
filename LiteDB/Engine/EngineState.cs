@@ -69,12 +69,15 @@ namespace LiteDB.Engine
         /// <summary>
         /// A commit returned, and then <paramref name="failure"/> ended the checkpoint after it or stopped the
         /// engine: whether the commit may be lost. It is when the log or the data turned out damaged; and, for a
-        /// transaction that <paramref name="changed"/> something, when a sync failed before any sync covered
-        /// the commit, or when the log goes with the stopped engine and no checkpoint had copied the commit.
+        /// transaction that <paramref name="changed"/> something, when another thread or a Dispose found that damage,
+        /// when a sync failed or the storage may have dropped its cache before any sync covered the commit, or when
+        /// the log goes with the stopped engine and no checkpoint had completed since the commit.
         /// </summary>
         internal bool CommitInDoubt(Exception failure, bool changed, long unsaved) => ShowsDamage(failure) ||
-            (changed && this.Disk != null && this.Disk.MayBeLost(unsaved) && (this.Disk.LogSyncFailed || (this.Disk.LogIsVolatile &&
-                (this.Stopped || this.WriteFailure != null || this.CloseCheckpointFailure != null))));
+            (changed && (ShowsDamage(this.Failure) || ShowsDamage(this.CloseCheckpointFailure) ||
+                (this.Disk != null && this.Disk.MayBeLost(unsaved) && (this.Disk.LogSyncFailed ||
+                    MayDropCache(failure) || MayDropCache(this.Failure) || MayDropCache(this.WriteFailure?.Cause) ||
+                    MayDropCache(this.CloseCheckpointFailure) || (this.Disk.LogIsVolatile && (this.Stopped || this.WriteFailure != null || this.CloseCheckpointFailure != null))))));
 
         /// <summary>For a commit in doubt: throw what put it there, or else <paramref name="seen"/>.</summary>
         internal void ThrowCommitInDoubt(Exception seen = null)
@@ -102,6 +105,30 @@ namespace LiteDB.Engine
             return false;
         }
 
+        /// <summary>
+        /// The storage failed in a way that can cost what it had not stored: a system that stops a file system after an
+        /// error, or loses its device, drops the cache, and then answers with one of many codes. So each I/O error counts,
+        /// except those that refuse one operation: no space, quota, size or file handle left, a file that others hold,
+        /// denied access, or a file that cannot be synced (<see cref="DiskService.IsDurableFlushUnsupported"/>). A
+        /// caller's stream must report it as an IOException. The engine and .NET wrap one failure in another, so the
+        /// whole chain is searched for these.
+        /// </summary>
+        private static bool MayDropCache(Exception failure)
+        {
+            var failed = false;
+            for (var ex = failure; ex != null; ex = ex.InnerException)
+            {
+                if (DiskService.IsDurableFlushUnsupported(ex) || // also any denied access
+                    (ex is IOException && RefusesOneOperation(ex.HResult & 0xffff))) return false;
+                failed |= ex is IOException;
+            }
+            return failed;
+        }
+
+        private static bool RefusesOneOperation(int code) => Environment.OSVersion.Platform == PlatformID.Win32NT
+            ? code is 4 or 32 or 33 or 39 or 112 or 223 or 1295 // open files, sharing, lock, disk full (2), size, quota
+            : code is 11 or 35 or 23 or 24 or 27 or 28 or 69 or 122; // EAGAIN (Linux, macOS), ENFILE, EMFILE, EFBIG, ENOSPC, EDQUOT (macOS, Linux)
+
         private readonly LiteEngine _engine; // can be null for unit tests
         private readonly EngineSettings _settings;
         private readonly long _sharedWriterTenure;
@@ -111,6 +138,9 @@ namespace LiteDB.Engine
         public Action<string> CheckpointStage;
         public Action<string> CheckpointOutcome;
         public int? CheckpointDrainMilliseconds;
+
+        // Test hook: how long a checkpoint waits for running transactions, instead of a few milliseconds.
+        public int? CheckpointReaderWait;
         public Action<PageBuffer> SimulateDiskReadFail = null;
         public Action<PageBuffer> SimulateDiskWriteFail = null;
 

@@ -43,20 +43,20 @@ namespace LiteDB.Tests.Internals
         }
 
         [Fact]
-        public void A_sync_of_the_writer_beside_a_failed_group_sync_confirms_nothing()
+        public void A_failed_group_sync_writes_the_slots_since_its_start_too()
         {
             var first = this.End;
-            this.Locked(() => { _disk.SlotWritten(0); this.GroupSyncBegins(); });
-            this.Locked(() => { _disk.SlotWritten(PAGE_SIZE); _disk.LogSynced(); });
+            this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); });
+            this.Locked(() => _disk.SlotWritten(PAGE_SIZE));
             this.GroupSyncFails();
-            _frames.Should().Equal(0, PAGE_SIZE);
+            _frames.OrderBy(x => x).Should().Equal(0, PAGE_SIZE);
             _rest.Should().Be(first);
         }
 
         [Fact]
-        public void A_sync_of_the_writer_beside_a_group_sync_that_succeeds_is_confirmed_by_its_end()
+        public void A_sync_of_the_writer_beside_a_group_sync_that_succeeds_confirms_both()
         {
-            this.Locked(() => { _disk.SlotWritten(0); this.GroupSyncBegins(); });
+            this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); });
             this.Locked(() => { _disk.SlotWritten(PAGE_SIZE); _disk.LogSynced(); });
             this.Locked(() => _disk.GroupSyncEnded(synced: true));
             this.FailedSync();
@@ -138,19 +138,6 @@ namespace LiteDB.Tests.Internals
         }
 
         [Fact]
-        public void A_sync_of_the_writer_stands_alone_unless_a_group_sync_runs()
-        {
-            var alone = false;
-            this.Locked(() => { this.GroupSyncBegins(); alone = _disk.LogSynced(); });
-            alone.Should().BeFalse();
-            this.Set("_groupSyncStoodAlone", true); // its thread waits for the writer lock
-            this.Locked(() => alone = _disk.LogSynced());
-            alone.Should().BeTrue();
-            this.Locked(() => { this.GroupSyncBegins(); _disk.GroupSyncEnded(synced: true); alone = _disk.LogSynced(); });
-            alone.Should().BeTrue();
-        }
-
-        [Fact]
         public void No_sync_is_tried_as_a_proof_after_one_failed()
         {
             this.Set("_logSyncProven", false);
@@ -174,12 +161,6 @@ namespace LiteDB.Tests.Internals
         private long End => _disk.GetFileLength(FileOrigin.Log);
 
         private void FailedSync() => this.Locked(() => { _rest = long.MaxValue; _disk.RewriteUnsyncedLog(); });
-
-        private void GroupSyncBegins()
-        {
-            _disk.GroupSyncStarts();
-            this.Set("_groupSyncBegan", true);
-        }
 
         private void GroupSyncFails()
         {

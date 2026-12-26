@@ -30,6 +30,7 @@ namespace LiteDB.Engine
         private int _waitingWriters;
         // Counts the times that a writer began to wait while none did. A lease taken during a wait has its number.
         private int _writerWait;
+        private bool _writerWaitRefused;
         private bool _disposed;
 #if DEBUG || TESTING
         // Called under the gate's monitor when an exclusive caller starts waiting for admission.
@@ -118,7 +119,18 @@ namespace LiteDB.Engine
             }
         }
 
-        public bool TryEnterWriteLock(TimeSpan timeout)
+        internal void RefuseWriterWait(bool refuse)
+        {
+            using (UninterruptedLock.Enter(_sync))
+            {
+                _writerWaitRefused = refuse;
+                Monitor.PulseAll(_sync);
+            }
+        }
+
+        /// <param name="timeout">How long to wait for the leases of others.</param>
+        /// <param name="refusable">Whether <see cref="RefuseWriterWait"/> ends the wait.</param>
+        public bool TryEnterWriteLock(TimeSpan timeout, bool refusable = false)
         {
             var elapsed = Stopwatch.StartNew();
             var thread = Thread.CurrentThread;
@@ -138,8 +150,11 @@ namespace LiteDB.Engine
                 {
                     while (_writer != null || _readerCount != 0)
                     {
+                        if (refusable && _writerWaitRefused) throw LiteException.EngineDisposed();
                         if (!Wait(timeout, elapsed)) return false;
                     }
+                    // Also when the last lease was given back before this thread woke up.
+                    if (refusable && _writerWaitRefused) throw LiteException.EngineDisposed();
                     _writer = thread;
                     return true;
                 }

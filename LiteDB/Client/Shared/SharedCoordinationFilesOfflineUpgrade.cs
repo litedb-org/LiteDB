@@ -20,7 +20,7 @@ namespace LiteDB.Client.Shared
             var shm = filename + "-shm";
             if (!FileHelper.ExistsOrThrow(shm)) return false;
             RequireRegular(shm);
-            using var file = OpenMapped(shm);
+            using var file = OpenMapped(shm, filename);
             return SharedCoordinationProtocol.Inspect(file, true, filename) != null;
         }
 
@@ -33,10 +33,14 @@ namespace LiteDB.Client.Shared
                 ? new[] { "-shared-state", "-shared-disabled", "-shared-live" }.Select(s => filename + s)
                 : Enumerable.Empty<string>();
 
-        private static FileStream OpenMapped(string shm)
+        private static FileStream OpenMapped(string shm, string database)
         {
             DatabaseFileRights.AwaitRights(shm);
-            return new FileStream(shm, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            try { return new FileStream(shm, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); }
+            catch (UnauthorizedAccessException error)
+            {
+                throw new UnauthorizedAccessException(error.Message + " " + DatabaseFileRights.Advice(database), error);
+            }
         }
 
         internal static void Run(EngineSettings settings, NativeAdmission admission)
@@ -50,7 +54,7 @@ namespace LiteDB.Client.Shared
             if (FileHelper.ExistsOrThrow(shm))
             {
                 RequireRegular(shm);
-                using var file = OpenMapped(shm);
+                using var file = OpenMapped(shm, filename);
                 abi1 = SharedCoordinationProtocol.Inspect(file, true, filename) != null;
             }
             if (paths.Count == 0 && !hasReaders && !abi1) return;
@@ -58,7 +62,7 @@ namespace LiteDB.Client.Shared
                 throw new IOException("Offline coordination upgrade requires a writable open with all processes closed.");
             if (FileHelper.ExistsOrThrow(shm) && !abi1)
             {
-                using var file = OpenMapped(shm);
+                using var file = OpenMapped(shm, filename);
                 var magic = new byte[8];
                 var count = file.Read(magic, 0, magic.Length);
                 if (count != 0 && !magic.All(b => b == 0) &&

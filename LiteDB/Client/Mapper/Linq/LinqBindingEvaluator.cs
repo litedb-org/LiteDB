@@ -36,11 +36,8 @@ namespace LiteDB
                 // Preserve reflection's null-target and property exception behavior
                 // when the target itself contains a compiled method invocation.
                 var target = Evaluate(member.Expression, position + 1);
-                return member.Member is FieldInfo field ?
-                    Expression.Call(Expression.Constant(field), typeof(FieldInfo).GetMethod("GetValue"), target) :
-                    Expression.Call(Expression.Constant((PropertyInfo)member.Member),
-                        typeof(PropertyInfo).GetMethod("GetValue", new[] { typeof(object), typeof(object[]) }),
-                        target, Expression.Constant(null, typeof(object[])));
+                Func<MemberInfo, object, object> read = LinqExpressionTranslator.ReadMember;
+                return Expression.Invoke(Expression.Constant(read), Expression.Constant(member.Member, typeof(MemberInfo)), target);
             }
             _position = position;
             var value = Expression.Convert(Visit(node), typeof(object));

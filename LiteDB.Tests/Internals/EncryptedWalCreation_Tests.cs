@@ -71,6 +71,35 @@ namespace LiteDB.Internals
             finally { File.Delete(wal); }
         }
 
+        /// <summary>A power loss before the first sync of a new log can keep its length without its bytes.</summary>
+        [Theory]
+        [InlineData(1, false)]
+        [InlineData(17, false)]
+        [InlineData(17, true)]
+        [InlineData(64, false)]
+        [InlineData(PAGE_SIZE, false)]
+        [InlineData(PAGE_SIZE, true)]
+        public void A_log_of_zeros_is_a_new_one(int length, bool shared)
+        {
+            using var file = new TempFile();
+            var wal = FileHelper.GetLogFile(file.Filename);
+            File.WriteAllBytes(file.Filename, LegacyData(legacy: false));
+            File.WriteAllBytes(wal, new byte[length]);
+            var connection = new ConnectionString { Filename = file.Filename, Password = Password, ReadOnly = true };
+            using (var db = new LiteDatabase(connection)) AssertRows(db);
+            File.ReadAllBytes(wal).Should().Equal(new byte[length], "a read-only open changes nothing");
+            connection.ReadOnly = false;
+            connection.Connection = shared ? ConnectionType.Shared : ConnectionType.Direct;
+            for (var i = 0; i < 2; i++)
+            {
+                using var db = new LiteDatabase(connection);
+                db.CheckpointSize = 0;
+                db.GetCollection("added").Insert(new BsonDocument { ["_id"] = i });
+                db.GetCollection("added").Count().Should().Be(i + 1);
+                AssertRows(db);
+            }
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
