@@ -119,7 +119,8 @@ default. Direct lets such a read through at once. Retained process-host or mappe
 does not make an active handle preemptible. Keep transactions short and dispose
 them deterministically.
 
-Disposing an active handle rolls back. Commit/rollback set the outcome; disposal
+Disposing an active handle rolls back. A failure of that rollback is thrown, or attached to the error of this
+thread's last call of this database when that failed and left the handle active ([release notes](release-notes.md#a-failed-rollback-2803)). Commit/rollback set the outcome; disposal
 does not change a known committed outcome into rollback. An uncertain commit can
 report `Indeterminate`; establish the outcome by reading after recovery before
 retrying business operations. Dropping a reference or ending the creator thread

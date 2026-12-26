@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -90,10 +91,11 @@ namespace LiteDB.Engine
             IList<string> headerFields = null;
             FileStream fs = null;
             StreamWriter writer = null;
+            Exception failure = null;
 
             try
             {
-                foreach (var doc in source)
+                source.Consume(SecondaryFailure.QueryRelease, doc =>
                 {
                     if (index++ == 0)
                     {
@@ -131,17 +133,21 @@ namespace LiteDB.Engine
 
                         this.WriteValue(value, writer);
                     }
-                }
+                });
 
                 if (index > 0)
                 {
                     writer.Flush();
                 }
             }
+            catch (Exception ex)
+            {
+                failure = ex;
+                throw;
+            }
             finally
             {
-                if (writer != null) writer.Dispose();
-                if (fs != null) fs.Dispose();
+                CloseOutput(writer, fs, failure);
             }
 
             return index;

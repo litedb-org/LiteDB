@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -31,7 +32,16 @@ namespace LiteDB.Engine
             _drainOnDispose = drainOnDispose;
         }
 
-        public void Dispose()
+        public void Dispose() => this.Dispose(_drainOnDispose);
+
+        /// <summary>End after <paramref name="failure"/>, which the caller throws: nothing more is read (#2803).</summary>
+        public void Abandon(Exception failure)
+        {
+            try { this.Dispose(false); }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.QueryRelease, cleanup); }
+        }
+
+        private void Dispose(bool drain)
         {
             var enumerator = _enumerator;
             _enumerator = null;
@@ -44,7 +54,7 @@ namespace LiteDB.Engine
             {
                 // Group replay must advance to the next group. An aggregate
                 // owns the entire source and can instead stop immediately.
-                if (_drainOnDispose)
+                if (drain)
                 {
                     while (enumerator.MoveNext()) { }
                 }

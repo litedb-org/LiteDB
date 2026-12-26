@@ -767,6 +767,68 @@ transaction's own WAL slots no longer fails the next safepoint or commit (which 
 the engine and mark the data file invalid): the new version is appended and the pinned slot
 stays readable.
 
+### A failed rollback (#2803)
+
+A failed statement rolls its transaction back. In 5.x, when that rollback failed too, for example on a full disk, the
+caller got only the rollback's error and never learned why the statement had failed. The first error is now the one that
+is thrown, also from `Commit`, a query, a failed write of a FileStorage upload and the index migration of an old file:
+
+- The rollback's error is in `Exception.Data["LiteDB.StatementRollback"]`: the exception itself, or its text where .NET
+  Framework refuses the exception because its type is not serializable, as for a `LiteException`. An exception type of
+  your own that refuses data is thrown without it. When a query fails in a transaction handle, or your code fails there outside a
+  write, the handle rolls back, and the key is `LiteDB.TransactionCleanupError`. A failed write of a handle, also one
+  that your document sequence fails, uses `LiteDB.StatementRollback`.
+- When several cleanups fail, the first stays attached, and the second one is in its own `Data`.
+- An exception object that your code throws more than once, such as a static one, keeps what an earlier failure
+  attached to it. So does the error of a stopped engine, which every later call throws.
+- `Exception.ToString()` does not print `Data`. An application that logs only that text no longer sees the failed disk
+  after such a statement: log the entries of `Data` too.
+- `Rollback()` in your `catch` block is a next call: when it fails, it throws its own error, which then replaces the
+  first one, unless you guard it. On a Shared connection and in a transaction handle it has nothing left to do when the failed
+  statement already rolled back. It has when the transaction is still active, as after a refused `Commit` or a document that
+  could not be mapped before its statement.
+- When a query fails, or a document of it cannot be mapped to your class, and its end fails too, that error is in
+  `Exception.Data["LiteDB.QueryRelease"]`, or in `LiteDB.SharedRelease` for the end of a result of a Shared connection. The end of the sequence that you passed to a failed `Insert`, `Update`,
+  `Upsert` or `Delete` is in `Exception.Data["LiteDB.InputRelease"]`, the end of a failed checkpoint in
+  `Exception.Data["LiteDB.CheckpointRelease"]`, and the close of the file of a `SELECT ... INTO $file`, for example on
+  a full disk, in `Exception.Data["LiteDB.OutputFile"]`.
+- A failed `Checkpoint()` of a Shared connection throws the failure itself, as a Direct one does, not a later "Engine
+  closed after ..." around it.
+- When a Shared connection also fails to give the database back after a failed call, that error is in
+  `Exception.Data["LiteDB.SharedRelease"]`; it used to replace the first error. The same holds for a result that is
+  disposed after a call, a read of another result or a transaction handle failed on this thread, for example by the end
+  of a loop around that call. LiteDB cannot see
+  whether your code handled the error in between: only when a later call or read succeeded (a `Rollback()` does not
+  count) does the `Dispose` throw its own error again. On a Direct database the key for a result is `LiteDB.QueryRelease`.
+- The same holds for a transaction handle that is still active when a call fails, such as a refused `Commit` with an open
+  reader, or a statement of the database beside the handle: when the rollback of its `Dispose` fails too, that error is in `Exception.Data["LiteDB.TransactionCleanupError"]` of the
+  first one, unless a later call succeeded. A document that cannot be mapped and SQL text that cannot be parsed count as a
+  failed call. What your code or LiteDB throws outside of a statement does not: a `BsonExpression` that cannot be parsed, a LINQ
+  expression that cannot be translated,
+  a file that `FileStorage` does not have, or a source stream that fails. When a stream from `FileStorage.OpenWrite` ends in
+  between and saves its file, that is a later call that succeeded. That is also so when the `Dispose` of the database ends the
+  handle. Two errors of a `Dispose` are always thrown, because they say more than the first one: a handle that another
+  thread still uses stays open, and a Shared connection could not be closed.
+- An upload whose source stream fails still throws a `LiteException` that names both errors when the rollback fails too,
+  with both inside an `AggregateException`.
+- A stream from `FileStorage.OpenWrite` whose write failed takes no more: `Write` and `Flush` throw the first error
+  again, and `Dispose` no longer writes. Before, the `Dispose` of a `using` block tried again: its error replaced the
+  first one, or it saved a file with a missing chunk.
+- `OpenWrite` on an existing file removes the old content when it opens, as before. Until the stream is flushed or
+  disposed, and after a write that failed, a file that had content keeps its old name and metadata, but `OpenRead`
+  throws; before, the old record could describe a mix of old and new chunks. Write the file again from the start, or
+  delete it. (A `BsonMapper` that stores `int` as another type, or renames `Chunks` or `Length`, keeps the old behaviour
+  here.) What an earlier `Flush` saved stays readable up to there; a `BufferedStream` around the stream flushes on its own.
+  In a transaction, a failed write rolls back and brings the old file back. `Upload` keeps the old file when it fails.
+- The stream does not see that another statement in its `using` block failed: its `Dispose` still saves what was
+  written, as before. When that statement stopped the engine, the `Dispose` throws the "Engine closed after ..." error in
+  its place; when it rolled your transaction back, chunks written before the rollback are missing. Do not mix other
+  statements into the block, or use `Upload`.
+- The failed rollback still stops the engine, and nothing of the statement is there after a reopen. The next call on a
+  Direct database throws the rollback's error as described above; a Shared connection starts its next call from the log.
+- An error that may rest on an earlier commit whose sync failed is still replaced by that failure, which now carries it
+  in `Exception.Data["LiteDB.StatementError"]`.
+
 ## Caller streams: stored settings and non-writable streams
 
 `new LiteDatabase(stream)` without a log stream keeps its WAL in memory, so every

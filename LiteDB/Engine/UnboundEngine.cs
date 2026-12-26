@@ -1,5 +1,7 @@
+using LiteDB.Utils;
 using System;
 using System.Collections.Generic;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
 using LiteDB.Vector;
 
@@ -9,15 +11,34 @@ namespace LiteDB
     /// The engine seen by ordinary database objects. A mapper or input callback running inside a
     /// transaction handle's operation must not inherit that handle: each call clears the binding.
     /// </summary>
-    internal sealed class UnboundEngine : ILiteEngine
+    internal sealed class UnboundEngine : ILiteEngine, ICallReports
     {
         private readonly ILiteEngine _inner;
         private readonly TransactionHandles _handles;
-        internal UnboundEngine(ILiteEngine inner, TransactionHandles handles = null) { _inner = inner; _handles = handles; }
+        // A Shared connection keeps its own.
+        private readonly SharedCallFailure _failures;
+        internal UnboundEngine(ILiteEngine inner, TransactionHandles handles = null)
+        {
+            _inner = inner;
+            _handles = handles;
+            _failures = (inner as LiteEngine)?.CallFailure;
+        }
+        public void Failed(Exception error) => _inner.Report(error);
         private T Call<T>(Func<T> action)
         {
-            if (_handles?.IsClosed == true) throw LiteException.EngineDisposed();
-            return TransactionContext.Unbound(action);
+            // A transaction handle whose end fails has to know whether an error is on its way (#2803).
+            if (_handles?.IsClosed == true)
+            {
+                // The connection does not see this one.
+                var closed = LiteException.EngineDisposed();
+                _inner.Report(closed);
+                throw closed;
+            }
+            T result;
+            try { result = TransactionContext.Unbound(action); }
+            catch (Exception error) { _failures?.Failed(error); throw; }
+            _failures?.Succeeded();
+            return result;
         }
         public int Checkpoint()
         { return Call(() => _inner.Checkpoint()); }
@@ -28,9 +49,14 @@ namespace LiteDB
         public bool Commit()
         { return Call(() => _inner.Commit()); }
         public bool Rollback()
-        { return Call(() => _inner.Rollback()); }
+        {
+            // A call of a catch block, which often throws again: it leaves the last error as it is.
+            if (_handles?.IsClosed == true) throw LiteException.EngineDisposed();
+            try { return TransactionContext.Unbound(() => _inner.Rollback()); }
+            catch (Exception error) { _failures?.Failed(error); throw; }
+        }
         public IBsonDataReader Query(string collection, Query query)
-        { return new Reader(Call(() => _inner.Query(collection, query))); }
+        { return new Reader(Call(() => _inner.Query(collection, query)), _failures); }
         public int Insert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId)
         { return Call(() => _inner.Insert(collection, docs, autoId)); }
         public int Update(string collection, IEnumerable<BsonDocument> docs)
@@ -59,16 +85,47 @@ namespace LiteDB
         { return Call(() => _inner.Pragma(name, value)); }
         public void Dispose() => TransactionContext.Unbound(() => { _inner.Dispose(); return true; });
 
-        private sealed class Reader : IBsonDataReader
+        private sealed class Reader : IBsonDataReader, IEndedReader, ICallReports
         {
             private readonly IBsonDataReader _inner;
-            internal Reader(IBsonDataReader inner) { _inner = inner; }
+            private readonly SharedCallFailure _failures;
+            internal Reader(IBsonDataReader inner, SharedCallFailure failures) { _inner = inner; _failures = failures; }
             public BsonValue this[string field] { get { using (TransactionContext.MaskBinding()) return _inner[field]; } }
             public string Collection { get { using (TransactionContext.MaskBinding()) return _inner.Collection; } }
             public BsonValue Current { get { using (TransactionContext.MaskBinding()) return _inner.Current; } }
             public bool HasValues { get { using (TransactionContext.MaskBinding()) return _inner.HasValues; } }
-            public bool Read() { using (TransactionContext.MaskBinding()) return _inner.Read(); }
-            public void Dispose() { using (TransactionContext.MaskBinding()) _inner.Dispose(); }
+            public bool Read()
+            {
+                using (TransactionContext.MaskBinding())
+                {
+                    bool read;
+                    try { read = _inner.Read(); }
+                    catch (Exception error) { _failures?.Failed(error); throw; }
+                    _failures?.Succeeded();
+                    return read;
+                }
+            }
+            public void Dispose()
+            {
+                using (TransactionContext.MaskBinding())
+                {
+                    try { _inner.Dispose(); }
+                    // As for a result of a Shared connection: the caller has the error of the call that ended the reading.
+                    catch (Exception cleanup) when (_failures?.Current is Exception failed)
+                    {
+                        failed.Attach(SecondaryFailure.QueryRelease, cleanup);
+                        this.StopOnDamage(cleanup);
+                    }
+                    // This is the first error, for the ends around this one.
+                    catch (Exception error) { _failures?.Failed(error); throw; }
+                }
+            }
+            public void Failed(Exception error)
+            {
+                if (_failures != null) _failures.Failed(error);
+                else (_inner as ICallReports)?.Failed(error);
+            }
+            public void StopOnDamage(Exception cleanup) => (_inner as IEndedReader)?.StopOnDamage(cleanup);
         }
     }
 }

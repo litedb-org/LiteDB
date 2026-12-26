@@ -1,6 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -14,7 +14,7 @@ namespace LiteDB
         {
             if (entity == null) throw new ArgumentNullException(nameof(entity));
 
-            var doc = _mapper.ToDocument(entity);
+            var doc = this.ToDocument(entity);
 
             _engine.Insert(_collection, CollectionOperations.WithGeneratedId(entity, doc, _id, _autoId), _autoId);
 
@@ -29,7 +29,7 @@ namespace LiteDB
             if (entity == null) throw new ArgumentNullException(nameof(entity));
             if (id == null || id.IsNull) throw new ArgumentNullException(nameof(id));
 
-            var doc = _mapper.ToDocument(entity);
+            var doc = this.ToDocument(entity);
 
             doc["_id"] = id;
 
@@ -57,18 +57,19 @@ namespace LiteDB
             return _engine.Insert(_collection, this.GetBsonDocs(entities), _autoId);
         }
 
-        /// <summary>
-        /// Convert each T document in a BsonDocument, setting autoId for each one
-        /// </summary>
-        private IEnumerable<BsonDocument> GetBsonDocs(IEnumerable<T> documents)
+        /// <summary>The document of a single entity, made before the statement. A failure is still one of this call (#2803).</summary>
+        private BsonDocument ToDocument(T entity)
         {
-            foreach (var document in documents)
-            {
-                foreach (var doc in CollectionOperations.WithGeneratedId(document, _mapper.ToDocument(document), _id, _autoId))
-                {
-                    yield return doc;
-                }
-            }
+            try { return _mapper.ToDocument(entity); }
+            catch (Exception error) { _engine.Report(error); throw; }
         }
+
+        /// <summary>
+        /// Convert each T document in a BsonDocument, setting autoId for each one. The end of the documents is left
+        /// to the statement, so that it does not hide why one could not be converted (#2803).
+        /// </summary>
+        private IEnumerable<BsonDocument> GetBsonDocs(IEnumerable<T> documents) =>
+            new ConvertedInput<T, BsonDocument>(documents, document =>
+                CollectionOperations.WithGeneratedId(document, _mapper.ToDocument(document), _id, _autoId));
     }
 }

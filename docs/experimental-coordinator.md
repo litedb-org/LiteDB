@@ -49,7 +49,18 @@ thread, so its commits are durable before the reply returns, as in direct mode.
   pulling the next document, the coordinator returns the previous document's final `_id`, so the
   Mapper's generated-ID handoff (the entity's `Id` property) behaves exactly as with a local
   engine. This costs one round trip per document.
-- **Closed sessions:** a closed session rolls back its transaction on the coordinator.
+- **Nested calls:** documents that call the engine while they are enumerated, as the file storage does to
+  write a file atomically, send that request where the coordinator waits for a document. It runs inside the statement,
+  under its locks and in its transaction, as with a local engine. Queries go the same way, so the coordinator reads
+  their whole result before the documents go on. Outside an explicit transaction, a vector query and `$file` are read by the client itself when it can open a
+  snapshot: they do not see what the statement has written. In a transaction the coordinator reads `$file`, so use an
+  absolute name, and a vector query is refused. When the statement failed or is cut off, for example because the coordinator is lost, the calls its
+  documents still make, also from their `Dispose` or `finally`, are refused. After a statement that worked, calls from
+  that end run on their own, not in the statement.
+- **Failed input:** when the caller's documents fail, that error is what the caller gets, also when the coordinator is
+  lost, or the thread interrupted, before it has answered. A null document fails the statement.
+- **Closed sessions:** a client that is lost while it sends documents fails that statement only; the coordinator goes
+  on for the others. A closed session rolls back its transaction on the coordinator.
 
 ## Reads
 
@@ -279,4 +290,6 @@ All of these are fixed, but that rate says more remain. Promotion needs at least
 - **A way to survive a hung coordinator,** or at least to detect and report it.
 - **A benchmark that counts coordinator plus client CPU,** so that work moved across the pipe is
   not hidden.
+- **Complete errors:** a reply carries the type, code and message of an error, not its inner exceptions or `Data`, so a
+  client does not see that the rollback after its failed statement failed too (#2803).
 - **A review round that finds no new High-severity issue.**

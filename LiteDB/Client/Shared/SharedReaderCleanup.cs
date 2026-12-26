@@ -147,8 +147,10 @@ namespace LiteDB.Client.Shared
 
         private void Close()
         {
-            try { _reader.Dispose(); }
-            finally { _release(); }
+            var ends = new CleanupSteps();
+            ends.Run(_reader.Dispose);
+            ends.Run(_release);
+            ends.ThrowFirst();
         }
     }
 }
