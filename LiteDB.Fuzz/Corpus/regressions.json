@@ -118,8 +118,8 @@
       "seed": 4058733,
       "count": 111,
       "reason": "Second crash during recovery of an unsealed conversion intent must not tear an unprotected header rewrite. Replayed with the additional v11 index-migration I/O stages. Replayed with journal durability barriers and split compact publication writes. Replayed with v13 retirement and aligned WAL/header-journal padding; original hashes retained in previousHashes. Replayed after synchronizing padding before footer publication. Revalidated against truthful legacy ordering metadata on the final integrated stack; full-model runs and recorded-byte replays agree on .NET 8 and .NET 10. Re-pinned after equal-length padding stopped issuing redundant SetLength calls; modeled crash-event sampling changed. See docs/wal-padding-corpus-disposition.md.",
-      "inputHash": "048B4E9714353B452CC2786B7CE2A5EE3489FBC123C670A9FE61299F1642CDFF",
-      "traceHash": "60673EEB30ECF6BD3D651C30B3297095D8803B8EDD1A66056FC0F597C634D352",
+      "inputHash": "A532C5366C0C332A0D21AF9D94B3774AED280EF89C1D7FC5F91A63B48FFC3C8A",
+      "traceHash": "92EE529CA30BBBD8931317A44791A48233A6AFBA1518FEDF3F1CB4EAEF64EF57",
       "previousHashes": [
         {
           "inputHash": "C04738E2544CCBD56F44A46AD610BC9CC08ACB5A45D31C6C10BB1F89C85DB352",
@@ -150,6 +150,11 @@
           "inputHash": "0530C40379A2A21E5FB4C49B8EB705CDC9ABFBE57D702C5732E1F5D4BB6130B9",
           "traceHash": "7D8C607DA6CAA9CCF56EAB76E43E941635E8D0FE13486230A79F0D074879F44C",
           "reason": "An open no longer syncs an encrypted file that it did not write to, and a published header is written again when its journal is recovered (PR 3232); the sampled device events changed. Every oracle passed before the hash comparison. See docs/failed-sync-corpus-disposition.md."
+        },
+        {
+          "inputHash": "048B4E9714353B452CC2786B7CE2A5EE3489FBC123C670A9FE61299F1642CDFF",
+          "traceHash": "60673EEB30ECF6BD3D651C30B3297095D8803B8EDD1A66056FC0F597C634D352",
+          "reason": "Before a finished checkpoint cut its obsolete log in one step and the readers of a cut log were closed. See docs/log-of-another-generation-corpus-disposition.md."
         }
       ]
     },
@@ -158,8 +163,8 @@
       "seed": 3163459,
       "count": 201,
       "reason": "Second crash during recovery of an unsealed conversion intent must not tear an unprotected header rewrite. Replayed with the additional v11 index-migration I/O stages. Replayed with journal durability barriers and split compact publication writes. Replayed with v13 retirement and aligned WAL/header-journal padding; original hashes retained in previousHashes. Replayed after synchronizing padding before footer publication. Revalidated against truthful legacy ordering metadata on the final integrated stack; full-model runs and recorded-byte replays agree on .NET 8 and .NET 10. Re-pinned after equal-length padding stopped issuing redundant SetLength calls; modeled crash-event sampling changed. See docs/wal-padding-corpus-disposition.md.",
-      "inputHash": "AE071CBBFC25A90C633BFF4C8EB9258F0BA0ABCE2D624A9090928E3B62A38B06",
-      "traceHash": "1F3ED54BC853286AC09FD45B6B29DA687D81CFC125576B25A8C6D487892D10C9",
+      "inputHash": "3EBD2BB5EB4A1E94D2F826BA3555E35D792BDB17D1C27479885D313B0780F983",
+      "traceHash": "237DB3764994FF191B277DC7AEEB30CB830C2AE634DB7D6D4A39E26A406EEB75",
       "previousHashes": [
         {
           "inputHash": "1FAD764125FB05B8C92315BF60ADC2D3B0AC7543EADEC8BAB3E3461508E48E98",
@@ -190,6 +195,11 @@
           "inputHash": "5B7286BB4816D39C5B3FD7177B95D21819513F9F25569CA8DD0629288FF5B083",
           "traceHash": "748A958FA18BDB3FB6E96E583511E7D8AC5513FBDDAD368D55B73CCD119CF07F",
           "reason": "An open no longer syncs an encrypted file that it did not write to, and a published header is written again when its journal is recovered (PR 3232); the sampled device events changed. Every oracle passed before the hash comparison. See docs/failed-sync-corpus-disposition.md."
+        },
+        {
+          "inputHash": "AE071CBBFC25A90C633BFF4C8EB9258F0BA0ABCE2D624A9090928E3B62A38B06",
+          "traceHash": "1F3ED54BC853286AC09FD45B6B29DA687D81CFC125576B25A8C6D487892D10C9",
+          "reason": "Before a finished checkpoint cut its obsolete log in one step and the readers of a cut log were closed. See docs/log-of-another-generation-corpus-disposition.md."
         }
       ]
     },

@@ -206,6 +206,8 @@ namespace LiteDB.Engine
                     using var structural = new StructuralScope(_settings.CoordinationSignals);
                     if (_settings.AutoRebuildAllowed?.Invoke() ?? true)
                     {
+                        WalIndexService.RefuseForeignLegacyLog(_disk, _header);
+
                         // dispose disk access to rebuild process
                         _disk.Dispose();
                         _disk = null;

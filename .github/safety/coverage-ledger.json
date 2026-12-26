@@ -2616,6 +2616,21 @@
       ]
     },
     {
+      "id": "issue2785-5x-layout-without-three-page-kinds",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Regressions.PrimaryFormatEvidence_Tests.Legacy_layout_identification_requires_all_three_page_kinds_and_restores_position"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-44, review of #3252 (orchestrating agent, 2026-12-25)",
+      "invariant": "The header of a checkpoint is never written over the data file of a 5.x database that the checkpoint does not belong to.",
+      "reason": "The test was renamed to Legacy_layout_identification_requires_that_no_page_is_modern_and_restores_position. It pinned that a 5.x file counts as one only with a data, a collection and an index page. A 5.x file can have blank or free pages or only its header, and such a file got the header of another database from a foreign log. Now a page in the new format decides, or the creation time.",
+      "coveredBy": [
+        "LiteDB.Tests/Regressions/PrimaryFormatEvidence_Tests.cs#Legacy_layout_identification_requires_that_no_page_is_modern_and_restores_position",
+        "LiteDB.Tests/Regressions/ForeignWal_Tests.Primary.cs#Header_of_another_database_does_not_replace_that_of_a_5x_file"
+      ]
+    },
+    {
       "id": "ci-linux-default-tier",
       "kind": "ci-test-config-changed",
       "subjects": [
@@ -2673,6 +2688,28 @@
       "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; compact interruption exposes only whole original/new transactions with stable membership through checkpoint.",
       "reason": "AesStream syncs only what its constructor wrote, and the recovery of a header journal syncs the journal and writes a published header again. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With both changes undone the former hashes come back.",
       "decision": "docs/failed-sync-corpus-disposition.md"
+    },
+    {
+      "id": "issue2785-checksum-crash-4058733",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "checksum-crash:4058733:111"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
+      "reason": "A finished checkpoint cuts its obsolete log in one step, and the readers of a cut log are closed. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With these changes undone the former hashes come back.",
+      "decision": "docs/log-of-another-generation-corpus-disposition.md"
+    },
+    {
+      "id": "issue2785-checksum-crash-3163459",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "checksum-crash:3163459:201"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
+      "reason": "A finished checkpoint cuts its obsolete log in one step, and the readers of a cut log are closed. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With these changes undone the former hashes come back.",
+      "decision": "docs/log-of-another-generation-corpus-disposition.md"
     }
   ]
 }

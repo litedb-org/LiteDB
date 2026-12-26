@@ -21,6 +21,8 @@ namespace LiteDB.Internals
         {
             private readonly List<(long Position, int Count)> _dirty = new List<(long, int)>();
             private byte[] _durable = Array.Empty<byte>();
+            // A file system does not show old bytes behind the point where the file was cut and grew again.
+            private long _cut = long.MaxValue;
             internal Func<bool> Fail = () => false;
             /// <summary>The process is gone: nothing it still does reaches the file.</summary>
             internal bool Killed;
@@ -34,7 +36,8 @@ namespace LiteDB.Internals
                 if (Killed) throw new IOException("The process was killed.");
                 var fail = this.Fail();
                 var image = new byte[this.Length];
-                Buffer.BlockCopy(_durable, 0, image, 0, (int)Math.Min(_durable.Length, image.Length));
+                Buffer.BlockCopy(_durable, 0, image, 0, (int)Math.Min(_cut, Math.Min(_durable.Length, image.Length)));
+                _cut = long.MaxValue;
                 if (!fail)
                 {
                     foreach (var (position, count) in _dirty.Where(x => x.Position < image.Length))
@@ -61,6 +64,7 @@ namespace LiteDB.Internals
             public override void SetLength(long value)
             {
                 if (Killed) throw new IOException("The process was killed.");
+                _cut = Math.Min(_cut, value);
                 base.SetLength(value);
             }
 

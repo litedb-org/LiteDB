@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -59,15 +60,21 @@ namespace LiteDB.Engine
 
         private void RecoverHeaderJournal(ref byte[] header, Stream primary)
         {
-            if (!_logFactory.Exists() || _logFactory.GetLength() < PAGE_SIZE) return;
-            var reader = (ChecksummedWalStream)_logPool.Rent();
+            if (!_logFactory.Exists() || this.LogLengthToCheck() < PAGE_SIZE) return;
+            var reader = this.RentLogToCheck();
+            var cut = false;
             try
             {
                 var journal = HeaderJournal.Read(reader.RawStream);
                 if (journal == null) return;
                 // Reuse the opening readers: constructing an encrypted stream
                 // derives its key again, and validation must not write or sync.
-                journal.ValidatePrimary(reader.RawStream, primary, header);
+                try { journal.ValidatePrimary(reader.RawStream, primary, header); }
+                catch (HeaderJournal.PrimaryRefusedException ex)
+                {
+                    Reachability.Sometimes("refusal:foreign-wal");
+                    throw this.KeepLog(ex.Message, unread: ex);
+                }
                 var published = journal.IsPublished(header);
                 // Unsealed conversion records followed by legacy commits: recover
                 // the whole WAL by legacy rules; conversion restarts after checkpoint.
@@ -81,17 +88,18 @@ namespace LiteDB.Engine
                 // intent-only redo and published modern headers keep their own recovery rules.
                 if (journal.Legacy && !published && !journal.IntentOnly)
                 {
-                    this.RejectConvertedWal(reader.RawStream.Length - journal.FooterBytes, reader);
+                    this.RejectConvertedWal(null, reader.RawStream.Length - journal.FooterBytes, reader);
                     if (journal.Prepared)
                         this.RejectPreparedForeignTail(reader.RawStream, journal.Position + PAGE_SIZE);
                 }
+                var obsolete = this.RefuseForeignWal(journal, published ? header : journal.Header, header, published, reader.RawStream, primary);
                 // An intent-only journal proves the primary still matches the
                 // legacy header. Keep those exact bytes: rewriting the intent
                 // metadata here can tear an AES block without sealed redo to
                 // repair it after another crash.
                 if (!published && !journal.IntentOnly)
                 {
-                    header = journal.Header;
+                    header = journal.RestorePrimary();
                     _recoveredHeader = header;
                     LOG("Recovering database header from the durable WAL header journal", "RECOVERY");
                 }
@@ -137,12 +145,20 @@ namespace LiteDB.Engine
                 this.CrashPoint("promotion-recovery-after-header-flush");
                 if (journal.Legacy && !published) return;
                 var writer = ((ChecksummedWalStream)this.WalWriter).RawStream;
-                writer.SetLength(journal.Legacy ? 0 : WalPadding.AlignedLength(journal.Position));
+                // The frames of an obsolete generation go with the footer that proves they were copied.
+                if (obsolete) RecoveryReport = new WalRecoveryReport(journal.Position / WalChecksum.FrameSize * WalChecksum.FrameSize, true);
+                cut = true;
+                writer.SetLength(journal.Legacy || obsolete ? 0 : WalPadding.AlignedLength(journal.Position));
                 SyncLogBarrier(writer);
                 _checksums.JournalBytes = 0;
                 _recoveredHeader = null;
             }
-            finally { _logPool.Return(reader); }
+            finally
+            {
+                // Its buffer can still have what the log held before it was cut.
+                if (cut) _logPool.Close(reader);
+                else _logPool.Return(reader);
+            }
         }
 
         private void ReadRecoveredHeader(byte[] bytes, long position, FileOrigin origin)

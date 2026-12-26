@@ -14,19 +14,34 @@ namespace LiteDB.Engine
         private const int SaltEnd = 1 + ENCRYPTION_SALT_SIZE;
         private const int CheckEnd = AesPreamble.CHECK_START + AesPreamble.CHECK_SIZE;
 
+        /// <summary>Whether a log holds nothing but zeros: a power loss can keep the length of a write without its bytes.</summary>
+        internal static bool IsBlank(Stream stream)
+        {
+            var bytes = new byte[PAGE_SIZE];
+            stream.Position = 0;
+            for (int count; (count = stream.ReadFully(bytes, 0, bytes.Length)) > 0;)
+                for (var i = 0; i < count; i++) if (bytes[i] != 0) return false;
+            return true;
+        }
+
         internal static Stream Open(string password, Stream stream)
         {
             void syncFailed() => DiskService.RewriteQuietly(stream, 0, long.MaxValue);
             try
             {
-                if (stream.Length > PAGE_SIZE) return new AesStream(password, stream, allowRecovery: false, syncFailed);
+                var blank = IsBlank(stream);
+                if (stream.Length >= PAGE_SIZE && !blank)
+                {
+                    // A plain page can start with the byte that marks an encrypted file, as page 1 or 257 does. The
+                    // password decides first: damage to the unused bytes of the preamble does not matter.
+                    var plain = HeaderJournal.HoldsPlainPage(stream);
+                    try { return new AesStream(password, stream, allowRecovery: false, syncFailed); }
+                    catch (LiteException) when (plain) { throw LiteException.FileNotEncrypted(); }
+                }
 
-                var bytes = new byte[(int)stream.Length];
+                var bytes = new byte[blank ? 0 : (int)stream.Length];
                 stream.Position = 0;
                 stream.ReadRequired(bytes, 0, bytes.Length);
-                // A power loss can keep the length of the first write without its bytes.
-                if (Array.TrueForAll(bytes, x => x == 0)) bytes = Array.Empty<byte>();
-                if (bytes.Length == PAGE_SIZE) return new AesStream(password, stream, allowRecovery: false, syncFailed);
                 if (bytes.Length != 0 && bytes[0] != 1)
                 {
                     Reachability.Sometimes("refusal:encrypted-wal-foreign-preamble");
@@ -71,6 +86,12 @@ namespace LiteDB.Engine
                     return new MemoryStream(Array.Empty<byte>(), writable: false);
                 }
 
+                if (blank && stream.Length >= PAGE_SIZE)
+                {
+                    // Only a shorter log can be resumed after the next writes are interrupted.
+                    stream.SetLength(0);
+                    stream.FlushToDisk();
+                }
                 if (bytes.Length < SaltEnd)
                 {
                     stream.Position = bytes.Length;

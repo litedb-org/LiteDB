@@ -131,16 +131,16 @@ namespace LiteDB.Engine
             var actual = ~Crc32C.Update(pageCrc, metadata.Array, metadata.Offset, MetadataSize);
             metadata.Write(expected, 4);
             if (expected != actual) throw new PageChecksumException(FileOrigin.Log, position);
-            if (metadata.ReadUInt32(52) != 0 && metadata.ReadUInt32(52) != WalRetirement.Magic)
+            if (metadata.ReadUInt32(WalRetirement.RecordMarkerPosition) != 0 && metadata.ReadUInt32(WalRetirement.RecordMarkerPosition) != WalRetirement.Magic)
                 throw new PageChecksumException(FileOrigin.Log, position);
-            if (metadata.ReadUInt32(52) == WalRetirement.Magic &&
+            if (metadata.ReadUInt32(WalRetirement.RecordMarkerPosition) == WalRetirement.Magic &&
                 (metadata.ReadUInt32(32) != 0 || metadata.ReadInt64(36) != 0 || metadata.ReadInt64(44) != 0 ||
                  page.ReadUInt32(BasePage.P_PAGE_ID) != 0 || page.ReadUInt32(BasePage.P_TRANSACTION_ID) != 0 ||
                  page[BasePage.P_PAGE_TYPE] != 0 || page[BasePage.P_IS_CONFIRMED] != 0))
                 throw new PageChecksumException(FileOrigin.Log, position);
             return new Frame
             {
-                RetirementRecord = metadata.ReadUInt32(52) == WalRetirement.Magic,
+                RetirementRecord = metadata.ReadUInt32(WalRetirement.RecordMarkerPosition) == WalRetirement.Magic,
                 Contribution = Contribution(pageCrc, metadata, position),
                 Count = metadata.ReadUInt32(32), Digest = unchecked((ulong)metadata.ReadInt64(36)), Sequence = metadata.ReadInt64(44)
             };
@@ -172,11 +172,11 @@ namespace LiteDB.Engine
         /// is page ID 0x314C4157 with NextFreePosition 0, which no legacy page has (an empty page
         /// starts at PAGE_HEADER_SIZE), so it identifies a converted WAL whose first page was damaged.
         /// </summary>
-        internal static bool HasFirstFrameTrailer(byte[] frame)
-        {
-            var metadata = new BufferSlice(frame, PAGE_SIZE, MetadataSize);
-            return metadata.ReadUInt32(0) == Magic && metadata.ReadInt64(24) == 0;
-        }
+        internal static bool HasFirstFrameTrailer(byte[] frame) => IsTrailer(new BufferSlice(frame, PAGE_SIZE, MetadataSize), 0);
+
+        /// <summary>Whether these bytes start the trailer of a frame written at this logical position.</summary>
+        internal static bool IsTrailer(BufferSlice metadata, long position) =>
+            metadata.ReadUInt32(0) == Magic && metadata.ReadInt64(24) == position;
 
         private static ulong Contribution(uint pageCrc, BufferSlice metadata, long position)
         {

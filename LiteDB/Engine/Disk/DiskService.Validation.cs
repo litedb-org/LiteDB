@@ -41,13 +41,13 @@ namespace LiteDB.Engine
                     throw new LiteException(LiteException.INVALID_PASSWORD, "This data file is encrypted and needs a password to open");
 
                 // Validate identity and the complete header before permitting any repair.
-                this.LoadChecksums(new BufferSlice(bytes, 0, PAGE_SIZE));
+                this.LoadChecksums(new BufferSlice(bytes, 0, PAGE_SIZE), stream);
                 // Read-only journal recovery retains an immutable redo image for
                 // disk reads. WAL replay may mutate the engine header in place.
                 var opening = ReferenceEquals(bytes, _recoveredHeader) ? (byte[])bytes.Clone() : bytes;
                 _openingHeader = new HeaderPage(new PageBuffer(opening, 0, 0) { Position = 0, Origin = FileOrigin.Data, ShareCounter = 0 });
                 // Only a valid legacy header can meet the WAL of its own conversion.
-                if (!ChecksumsEnabled) this.RejectConvertedWal();
+                if (!ChecksumsEnabled) this.RejectConvertedWal(new BufferSlice(bytes, 0, PAGE_SIZE));
                 return _openingHeader;
             }
             finally
@@ -62,10 +62,12 @@ namespace LiteDB.Engine
         /// an ordinary crash on storage honoring sync. Legacy rules would replay frames as pages at
         /// positions read from their trailers, so refuse the open; it changes neither file. A converted
         /// WAL starts over at its first frame, whose trailer lands on a legacy page's page ID, which
-        /// no document controls. Journal recovery also preflights every complete legacy slot before
-        /// its validated journal records, plus any tail after a confirmed footer.
+        /// no document controls. A later trailer counts only outside the pages of 5.x, or with its
+        /// whole frame. Behind a first page of 5.x both are needed: an intact frame outside those pages. Journal
+        /// recovery also preflights every complete legacy slot before its validated journal
+        /// records, plus any tail after a confirmed footer.
         /// </summary>
-        private void RejectConvertedWal(long? legacyLength = null, ChecksummedWalStream existingReader = null)
+        private void RejectConvertedWal(BufferSlice header, long? legacyLength = null, ChecksummedWalStream existingReader = null)
         {
             // GetLength is plaintext length: an incomplete encrypted preamble has no content
             // and must stay untouched. A page-format marker needs only the first 32 bytes,
@@ -91,6 +93,7 @@ namespace LiteDB.Engine
             try
             {
                 var log = reader.RawStream;
+                if (!legacyLength.HasValue && ForeignWal.IsDatabase(log, header)) throw this.UnreadableForeignLog(log);
                 var prefix = new byte[BasePage.P_PAGE_FORMAT + 1];
                 // Ordinary replay checks later complete pages in RestoreIndex. Header
                 // repair runs earlier, so it must preflight the whole replayable range.
@@ -135,7 +138,19 @@ namespace LiteDB.Engine
                 // The trailer survives a cleared marker, even cut short. Legacy replay alone would
                 // refuse its slot only when its random salt and CRC fail legacy page checks, and
                 // would discard an incomplete one.
-                if ((wholeFrame && WalChecksum.IsFrame(frame, 0)) || WalChecksum.HasFirstFrameTrailer(frame))
+                var converted = (wholeFrame && WalChecksum.IsFrame(frame, 0)) || WalChecksum.HasFirstFrameTrailer(frame);
+                // The first frames can be lost or blank. In a log that starts with a page of 5.x, also a whole frame can be
+                // content of a document.
+                var released = ForeignWal.StartsWithReleasedPage(log);
+                for (var i = 1L; !converted && (i + 1) * WalChecksum.FrameSize <= length; i++)
+                {
+                    log.Position = i * WalChecksum.FrameSize;
+                    log.ReadRequired(frame, 0, frame.Length);
+                    var intact = WalChecksum.IsFrame(frame, i * PAGE_SIZE);
+                    var trailer = WalChecksum.IsTrailer(new BufferSlice(frame, PAGE_SIZE, WalChecksum.MetadataSize), i * PAGE_SIZE);
+                    converted = (intact && !released) || ((released ? intact : trailer) && !ForeignWal.IsInReleasedPage(log, i));
+                }
+                if (converted)
                     throw new LiteException(LiteException.INVALID_DATABASE, "Cannot open this database: its log file holds " +
                         "WAL frames of a converted database while its data file still has the legacy (v5) header, so the " +
                         "conversion's header never reached the device, or the data file was restored without its log. " +
@@ -170,7 +185,7 @@ namespace LiteDB.Engine
             ex is FileNotFoundException || ex is DirectoryNotFoundException ||
             (ex is LiteException lite && lite.ErrorCode == LiteException.FILE_NOT_FOUND);
 
-        private static bool IsWalPagePrefix(BufferSlice page)
+        internal static bool IsWalPagePrefix(BufferSlice page)
         {
             if (page.ReadInt64(0) == 0 && page.ReadInt64(8) == 0) return true;
             var type = page.ReadByte(BasePage.P_PAGE_TYPE);

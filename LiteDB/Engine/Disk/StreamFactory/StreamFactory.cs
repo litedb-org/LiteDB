@@ -98,6 +98,19 @@ namespace LiteDB.Engine
                     }
                 }
 
+                // A log of zeros is empty. A plain log of one page or frame is not an encrypted one without frames:
+                // opening it tells.
+                if (_isLog && length >= PAGE_SIZE && _stream.CanRead && _stream.CanSeek)
+                {
+                    var position = _stream.Position;
+                    try
+                    {
+                        if (EncryptedLogPreamble.IsBlank(_stream)) return 0;
+                        return length < 2 * PAGE_SIZE && HeaderJournal.HoldsPlainPage(_stream) ? length : length - PAGE_SIZE;
+                    }
+                    finally { _stream.Position = position; }
+                }
+
                 // Encrypted streams reserve the first physical page for their salt.
                 return length >= PAGE_SIZE ? length - PAGE_SIZE : length;
             }

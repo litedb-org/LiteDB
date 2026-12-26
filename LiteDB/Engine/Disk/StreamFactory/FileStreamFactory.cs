@@ -25,8 +25,11 @@ namespace LiteDB.Engine
         private readonly string _database;
         private readonly Action<string> _setHiddenAttribute;
         private readonly SharedFileHandles _handles;
+        // The first page shows that the log is encrypted. One open asks for its length several times.
+        private volatile bool _encryptedLogSeen;
 #if DEBUG || TESTING
         internal Action BeforeReadLength;
+        internal Action BeforeReadFirstPage;
         internal Action BeforeValidationOpen;
 
         // Test hook for the sharing rules of another platform: called before an open (it may throw as the
@@ -207,6 +210,32 @@ namespace LiteDB.Engine
                     }
                     return stream.ReadByte() == 1 ? 0 : length;
                 }
+            }
+
+            // A log of zeros is empty. A plain log of one page or frame is not an encrypted one without frames: opening
+            // it tells.
+            if (_isLog && !_encryptedLogSeen)
+            {
+                try
+                {
+#if DEBUG || TESTING
+                    BeforeReadFirstPage?.Invoke();
+#endif
+                    using (var stream = new FileStream(_filename, System.IO.FileMode.Open, FileAccess.Read,
+                        FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan))
+                    {
+                        if (EncryptedLogPreamble.IsBlank(stream)) return 0;
+                        if (length < 2 * PAGE_SIZE && HeaderJournal.HoldsPlainPage(stream)) return length;
+                    }
+                }
+                // Another process removed the empty log.
+                catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException) { return 0; }
+                // A reader without the right to read the log, which is empty unless it is a plain one. A writer
+                // must know, because it deletes an empty log.
+                catch (UnauthorizedAccessException) when (_readonly && length == PAGE_SIZE) { return 0; }
+                // Opening it tells.
+                catch (UnauthorizedAccessException) when (length >= 2 * PAGE_SIZE) { }
+                _encryptedLogSeen = true;
             }
 
             // Encrypted files reserve the first physical page for their salt.
