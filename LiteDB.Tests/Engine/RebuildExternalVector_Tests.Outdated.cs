@@ -64,6 +64,36 @@ namespace LiteDB.Tests.Engine
             File.ReadAllBytes(Filename).Should().Equal(bytes);
         }
 
+        [Theory]
+        [InlineData((byte)PageType.Index, "no highest slot")]
+        [InlineData((byte)PageType.Index, "no items")]
+        [InlineData((byte)PageType.Index, "lower highest slot")]
+        [InlineData((byte)PageType.Index, "cleared slot")]
+        [InlineData((byte)PageType.VectorIndex, "no highest slot")]
+        [InlineData((byte)PageType.VectorIndex, "no items")]
+        [InlineData((byte)PageType.VectorIndex, "lower highest slot")]
+        [InlineData((byte)PageType.VectorIndex, "cleared slot")]
+        public void Page_whose_item_count_contradicts_its_slots_is_reported_and_hides_no_document(byte type, string damage)
+        {
+            ReplaceTwoVectors(External * sizeof(float), outdatedIndex: true);
+            var bytes = File.ReadAllBytes(Filename);
+            var id = PagesOf((PageType)type).Last();
+            var page = new BufferSlice(bytes, (int)id * PAGE_SIZE, PAGE_SIZE);
+            var highest = page.ReadByte(BasePage.P_HIGHEST_INDEX);
+            page.ReadByte(BasePage.P_ITEMS_COUNT).Should().BeGreaterThan(0);
+
+            if (damage == "no highest slot") page.Write(byte.MaxValue, BasePage.P_HIGHEST_INDEX);
+            else if (damage == "no items") page.Write((byte)0, BasePage.P_ITEMS_COUNT);
+            else if (damage == "lower highest slot") page.Write((byte)(highest == 0 ? byte.MaxValue : highest - 1), BasePage.P_HIGHEST_INDEX);
+            else page.Write((ushort)0, BasePage.CalcPositionAddr(highest));
+
+            PageChecksum.Write(page);
+            File.WriteAllBytes(Filename, bytes);
+
+            Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 });
+            errors.Should().ContainSingle(x => x.PageID == id).Which.Message.Should().Contain("slots in use");
+        }
+
         [Fact]
         public void Shortest_nodes_are_no_damage()
         {

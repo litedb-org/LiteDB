@@ -235,13 +235,13 @@ namespace LiteDB.Engine
                     continue;
                 }
 
-                if (page.Value.ItemsCount == 0 || page.Value.HighestIndex == byte.MaxValue) continue;
-
+                var highest = page.Value.HighestIndex == byte.MaxValue ? -1 : page.Value.HighestIndex; // -1: no slots
+                var used = 0;
                 var buffer = page.Value.Buffer;
                 Exception first = null;
                 var count = 0;
 
-                for (var i = 0; i <= page.Value.HighestIndex; i++)
+                for (var i = 0; i <= highest; i++)
                 {
                     try
                     {
@@ -250,6 +250,7 @@ namespace LiteDB.Engine
 
                         if (position == 0) continue; // empty slot
 
+                        used++;
                         ENSURE(length > 0 && position + length < PAGE_SIZE, "Invalid footer ref position {0} with length {1}", position, length);
 
                         read(buffer.Slice(position, length));
@@ -266,6 +267,12 @@ namespace LiteDB.Engine
                 {
                     owners.SetIncomplete();
                     this.HandleError($"{count} entries of the page could not be read. First: {first.Message}", pageInfo);
+                }
+                else if (used != page.Value.ItemsCount)
+                {
+                    // the engine always changes both together, so entries are missing or do not belong here
+                    owners.SetIncomplete();
+                    this.HandleError($"The page counts {page.Value.ItemsCount} items but has {used} slots in use.", pageInfo);
                 }
             }
         }

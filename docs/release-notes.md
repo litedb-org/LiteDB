@@ -438,7 +438,8 @@ with a `BsonVector`. This includes members with a serializer of their own, and l
 `Query.EQ`, `Query.Not`, `Query.In` and the other `Query` and `Query.Any()` helpers now compare with a vector that is
 passed to them, as a parameter; before, they compared with an array of its rounded values and selected wrong documents.
 A `float[]` that is passed to them becomes a vector. A mapped `float[]` member is stored as an array, so
-pass a `BsonArray` for it, or use LINQ.
+pass a `BsonArray` for it, or use LINQ. `EnsureIndex` refuses such an expression with a `float[]` or a vector,
+also if the index exists, because an index expression cannot have parameters: pass a `BsonArray` there as well.
 
 ## Shared mode on Unix: long and non-ASCII database paths
 
