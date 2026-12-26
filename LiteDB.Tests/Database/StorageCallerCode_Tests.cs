@@ -85,17 +85,28 @@ namespace LiteDB.Tests.Database
         /// the transaction. The file must then be the old one with an error, or the new one without.
         /// </summary>
         [Theory]
-        [InlineData("direct", false)]
-        [InlineData("direct", true)]
-        [InlineData("shared", false)]
-        [InlineData("shared", true)]
+        [InlineData("direct", false, "serializer")]
+        [InlineData("direct", false, "deserializer")]
+        [InlineData("direct", false, "transform")]
+        [InlineData("direct", true, "serializer")]
+        [InlineData("direct", true, "deserializer")]
+        [InlineData("direct", true, "transform")]
+        [InlineData("shared", false, "serializer")]
+        [InlineData("shared", false, "deserializer")]
+        [InlineData("shared", false, "transform")]
+        [InlineData("shared", true, "serializer")]
+        [InlineData("shared", true, "deserializer")]
+        [InlineData("shared", true, "transform")]
 #if !NETFRAMEWORK
-        [InlineData("coordinated", false)]
-        [InlineData("coordinated", true)]
+        [InlineData("coordinated", false, "serializer")]
+        [InlineData("coordinated", false, "deserializer")]
+        [InlineData("coordinated", false, "transform")]
+        [InlineData("coordinated", true, "serializer")]
+        [InlineData("coordinated", true, "deserializer")]
+        [InlineData("coordinated", true, "transform")]
 #endif
-        public void A_replacement_is_whole_whatever_the_code_of_the_caller_does(string mode, bool inSource)
+        public void A_replacement_is_whole_whatever_the_code_of_the_caller_does(string mode, bool inSource, string hook)
         {
-            foreach (var hook in new[] { "serializer", "deserializer", "transform" })
             foreach (var action in new[] { "commit", "rollback", "throw" })
             foreach (var upload in new[] { true, false })
             foreach (var length in new[] { 10, Chunk + 5 })
