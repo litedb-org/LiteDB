@@ -68,7 +68,7 @@ namespace LiteDB
                 _file.UploadDate = uploadDate;
                 _file.Length = _streamPosition;
 
-                _files.Upsert(_file);
+                _file.Publish();
             }
 
             _buffer = new MemoryStream();
