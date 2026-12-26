@@ -112,10 +112,10 @@ namespace LiteDB.Engine
 
                             var docBytes = mem.ToArray();
 
-                            // read all data array in bson document
-                            using (var r = new BufferReader(docBytes, false))
+                            // read all data array in bson document. Dates stay in UTC: local time cannot name every instant
+                            using (var r = new BufferReader(docBytes, true))
                             {
-                                var docResult = DocumentStorageCodec.Read(r, null, () => ReadSchemas(colID), false, collection, new PageAddress(dataPage, (byte)i));
+                                var docResult = DocumentStorageCodec.Read(r, null, () => ReadSchemas(colID), true, collection, new PageAddress(dataPage, (byte)i));
 
                                 if (docResult.Fail)
                                 {

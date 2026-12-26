@@ -193,13 +193,13 @@ namespace LiteDB
                     return buffer.ReadString(offset, len);
 
                 case BsonType.Document:
-                    using (var r = new BufferReader(buffer))
+                    using (var r = new BufferReader(buffer, true))
                     {
                         r.Skip(offset); // skip first byte for value.Type
                         return r.ReadDocument().GetValue();
                     }
                 case BsonType.Array:
-                    using (var r = new BufferReader(buffer))
+                    using (var r = new BufferReader(buffer, true))
                     {
                         r.Skip(offset); // skip first byte for value.Type
                         return r.ReadArray().GetValue();
