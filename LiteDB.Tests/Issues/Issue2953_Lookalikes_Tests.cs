@@ -78,14 +78,48 @@ namespace LiteDB.Tests.Issues
             using var file = new TempFile();
             using var backup = new Issue2953_Tests.BackupFile(file.Filename);
             after[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+            Buffer.BlockCopy(before[half].Array, before[half].Offset, after, before[half].Offset, PAGE_SIZE);
             File.WriteAllBytes(file.Filename, after);
             File.WriteAllBytes(FileHelper.GetLogFile(file.Filename), log);
 
             using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
 
             db.GetCollection("a").FindAll().Select(x => x["v"].AsString[0]).Should().Equal(Enumerable.Repeat('a', 40));
-            db.GetCollection("b").FindAll().Count(x => x["_id"] != 3).Should().Be(39);
+            db.GetCollection("b").FindAll().Select(x => x["_id"].AsInt32).OrderBy(x => x).Should().Equal(Enumerable.Range(1, 40).Where(x => x != 3));
             db.GetCollection("_rebuild_errors").Count().Should().BeGreaterThan(0);
+        }
+
+        [Theory]
+        [InlineData(1, false, false)]
+        [InlineData(1, true, false)]
+        [InlineData(3, false, false)]
+        [InlineData(3, true, false)]
+        [InlineData(3, true, true)]
+        [InlineData(12, false, true)]
+        public void A_page_moves_back_when_the_other_collection_has_some_of_its_ids(int count, bool updated, bool later)
+        {
+            byte[] Create(bool more) => Issue2953_Reports_Tests.Legacy(db =>
+            {
+                db.GetCollection("a").Insert(Enumerable.Range(1, 5).Select(x => Issue2953_Versions_Tests.Document(x, 'a', 600)));
+                db.GetCollection("b").Insert(Enumerable.Range(1, count).Select(x => Issue2953_Versions_Tests.Document(x, 'b', 600)));
+                if (!more) return;
+                db.GetCollection("a").Insert(Enumerable.Range(6, 5).Select(x => Issue2953_Versions_Tests.Document(x, 'a', 600)));
+                if (updated) db.GetCollection("a").Update(Enumerable.Range(1, 10).Select(x => Issue2953_Versions_Tests.Document(x, 'z', 600)));
+            }, Collation.Default);
+
+            // The data file has the state after the commit, except for the old version of the page
+            var bytes = Create(true);
+            var pages = Issue2953_Reports_Tests.DataPages(bytes);
+            var log = Issue2953_Versions_Tests.Commit(pages[0].ToArray());
+            new BufferSlice(log, 0, PAGE_SIZE).Write(pages.Select(x => x.ReadUInt32(BasePage.P_COL_ID)).First(x => x != pages[0].ReadUInt32(BasePage.P_COL_ID)), BasePage.P_COL_ID);
+            // A later commit on the page of the other collection could have deleted documents
+            if (later) log = log.Concat(Issue2953_Versions_Tests.Commit(pages[1].ToArray())).ToArray();
+            var old = Issue2953_Reports_Tests.DataPages(Create(false))[0];
+
+            Issue2953_Versions_Tests.RebuildAll(bytes, log, out var rows, damage: x => Buffer.BlockCopy(old.Array, old.Offset, x, pages[0].Offset, PAGE_SIZE))
+                .Should().Contain(x => x.StartsWith("Data page " + pages[0].ReadUInt32(BasePage.P_PAGE_ID) + " belongs to collection page"));
+
+            rows.Should().HaveCount(10 + count);
         }
 
         [Fact]

@@ -146,6 +146,7 @@ namespace LiteDB.Engine
                     return null;
                 }
 
+                ENSURE(!_strayDocuments.Contains(address), "Document {0} is not kept: its page belongs to another collection or was replaced, and the primary key does not have it", id);
                 ENSURE(this.AddID(scan, id, isConfirmed), "Duplicated _id value: {0}", id);
 
                 this.UseBlocks(scan, id, address);
