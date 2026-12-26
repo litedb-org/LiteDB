@@ -140,7 +140,13 @@ namespace LiteDB.Engine
                     name = name.Substring(0, INDEX_NAME_MAX_LENGTH);
                 }
 
-                if (_indexCheck.TryCheck(name, index, out var error) == false)
+                // v3 allows any field. Some names are another expression in v5.
+                var isField = index.Expression == "$." + index.Name;
+                string error = null;
+
+                if (isField && Regex.IsMatch(index.Name, @"^[\w$-]+(\[(\*|\d+)\])*(\.[\w$-]+(\[(\*|\d+)\])*)*$") == false) error = "its field is not valid as an expression";
+
+                if (error != null || _indexCheck.TryCheck(name, index, out error) == false)
                 {
                     _report.Add(collection, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` of collection `{collection}` was not created: {error}");
                     continue;
@@ -162,8 +168,7 @@ namespace LiteDB.Engine
                     _report.Add(collection, page.PageID, PageType.Collection, $"Index `{name}` of collection `{collection}` was created without a check for unique keys, because the mark for it is damaged: it is {index.UniqueFlag} instead of 0 or 1");
                 }
 
-                // v3 allows any name, but writes no expression: then both are the same
-                if (index.Expression != "$." + index.Name && Regex.IsMatch(index.Name, @"^[\w.$-]+$") == false)
+                if (isField == false && Regex.IsMatch(index.Name, @"^[\w.$-]+$") == false)
                 {
                     _report.Add(collection, page.PageID, PageType.Collection, $"Index `{name}` of collection `{collection}` can have another name, because v4 does not allow the one in the file: `{ReportV7.Shorten(index.Name)}`");
                 }

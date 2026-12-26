@@ -270,6 +270,43 @@ namespace LiteDB.Tests.Issues
             Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").Should().Contain(2);
         }
 
+        /// <summary>
+        /// The end of the name "count", its zero and a number have the form of a block that names an extend page
+        /// </summary>
+        [Theory]
+        [InlineData(8)]
+        [InlineData(16)]
+        public void Number_in_a_damaged_document_is_not_a_block(int length)
+        {
+            var builder = new V7Builder();
+            List<V7Builder.Entry> rows = null;
+            var number = 0L;
+
+            // the first run tells the number of the extend page
+            for (var i = 0; i < 2; i++)
+            {
+                builder = new V7Builder();
+                var large = builder.Add("large", Docs(1, 5000));
+                rows = builder.Add("rows", Docs(2).Select(x => { x["count"] = number; return x; }).ToArray());
+                builder.Build();
+                number = large[0].Extend;
+            }
+
+            for (var i = 0; i < length; i++) builder[rows[1].Page][rows[1].BlockOffset + i] ^= 0x5a;
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("large").Should().Equal(1);
+            result.Messages().Should().NotContain(x => x.Contains("has the same extend page"));
+        }
+
+        [Theory]
+        [InlineData("First Name")]
+        [InlineData("price/unit")]
+        [InlineData("a*b")]
+        public void Index_of_v3_on_a_field_that_is_no_path_is_reported(string field) =>
+            UpgradeWith((field, true)).Messages().Should().ContainSingle(x => x.Contains("its field is not valid"));
+
         [Theory]
         [InlineData("text")]
         [InlineData(double.NaN)]

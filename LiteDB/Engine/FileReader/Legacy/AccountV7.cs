@@ -179,7 +179,7 @@ namespace LiteDB.Engine
 
             foreach (var block in page.Blocks.Where(x => x.IsExtended)) _named.Add(block.ExtendPageID);
 
-            foreach (var part in LossV7.Split(page.Blocks.Where(x => this.Blocks.Add(x.Place))))
+            foreach (var part in LossV7.Split(page.Blocks.Where(x => this.Blocks.Add(x.Place) && this.IsReadCopy(x) == false)))
             {
                 this.HasGaps = true;
 
@@ -198,6 +198,11 @@ namespace LiteDB.Engine
                 _report.Add(null, page.PageID, PageType.Data, $"{part.Count} document(s) on page {page.PageID} were not copied, because no index of a known collection leads to them: {string.Join(", ", names)}");
             }
         }
+
+        /// <summary>
+        /// An old copy of a part of the page can have the same block again, with the same number and the same extend pages
+        /// </summary>
+        private bool IsReadCopy(DataBlockV7 block) => block.IsExtended && this.Chains.TryGetValue(block.ExtendPageID, out var read) && read.Equals(block.Position);
 
         /// <summary>
         /// A returned document has the extend pages of a block that was not returned. Nothing tells which block has the

@@ -315,10 +315,23 @@ namespace LiteDB.Engine
             return position + 8 + length;
         }
 
+        /// <summary>
+        /// The last character of a field name, the zero behind it and an Int64 look like a block that names an extend page. Its index
+        /// is the character, and v4 seldom has such an index in a page with few blocks, because it uses free ones again.
+        /// </summary>
+        private static bool IsNumber(byte[] buffer, int position)
+        {
+            var index = BitConverter.ToUInt16(buffer, position);
+            var count = BitConverter.ToUInt16(buffer, COUNT_POSITION);
+
+            return index >= '0' && index <= byte.MaxValue && buffer[TYPE_POSITION] == PageV7.TYPE_DATA && count > 0 && index > 2 * count;
+        }
+
         private static bool IsExtendBlock(byte[] buffer, int position, Func<uint, bool> isExtendStart) =>
             GetNextBlock(buffer, position, -1, 0, 0) == position + 8 &&
             BitConverter.ToUInt16(buffer, position) <= MAX_BLOCK_INDEX &&
             BitConverter.ToUInt32(buffer, position + 2) != uint.MaxValue &&
+            IsNumber(buffer, position) == false &&
             isExtendStart(BitConverter.ToUInt32(buffer, position + 2));
 
         /// <summary>
@@ -354,7 +367,7 @@ namespace LiteDB.Engine
 
                 var extend = BitConverter.ToUInt32(buffer, position + 2);
 
-                if (extend != uint.MaxValue && isExtendStart(extend) == false) continue;
+                if (extend != uint.MaxValue && (isExtendStart(extend) == false || IsNumber(buffer, position))) continue;
 
                 next[position] = behind;
                 counts[position] = 1 + (behind < end ? counts[behind] : 0);
@@ -368,7 +381,12 @@ namespace LiteDB.Engine
             if (first < 0 && isStartLost == false)
             {
                 var last = items[items.Count - 1];
-                var single = Enumerable.Range(last + 1, Math.Max(0, end - last - 1)).Where(x => IsExtendBlock(buffer, x, isExtendStart)).Take(2).ToList();
+                var reached = Math.Max(last, GetNextBlock(buffer, last, -1, 0, 0));
+
+                // a number in a document can look like such a block, and a real one is near the damage
+                var single = Enumerable.Range(last + 1, Math.Max(0, Math.Min(end, reached + 40) - last - 1))
+                    .Where(x => IsExtendBlock(buffer, x, isExtendStart))
+                    .Take(2).ToList();
 
                 if (single.Count == 1) return single;
             }

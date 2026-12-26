@@ -126,7 +126,7 @@ namespace LiteDB.Engine
                         query.Limit = 1;
                         var last = engine.Query("_rebuild_errors", query).ToEnumerable().FirstOrDefault()?["_id"];
 
-                        engine.Insert("_rebuild_errors", report, last == null || last.IsInt32 || last.IsInt64 ? BsonAutoId.Int32 : BsonAutoId.ObjectId);
+                        engine.Insert("_rebuild_errors", report, last == null || last.IsInt32 ? BsonAutoId.Int32 : BsonAutoId.ObjectId);
                     }
 
                     // update pragmas

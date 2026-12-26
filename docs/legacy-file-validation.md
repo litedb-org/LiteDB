@@ -138,6 +138,8 @@ Some losses cannot be avoided:
   as a value, more than 3 arrays or documents inside each other, more than 10 paths, and
   the operators `&&` and `||`. The same applies if a file has very many different expressions
   with many operators. Create such an index again in the syntax of this version.
+- An index of v3 on a field whose name has a space or an operator, such as
+  `First Name`, is reported and not created.
 - The name of an index keeps only the letters a to z and digits. An index of whose name nothing
   stays, or whose name then starts with a digit or is that of another index of the collection, is
   not created, and a row names it.
@@ -151,10 +153,10 @@ Some losses cannot be avoided:
 - One changed bit in the number of writes in the header, together with a write that
   stopped before it got to the header, can look like a complete write.
 - v7 has no checksums. Changed bytes inside a document that is still valid, or in the
-  name, the field or the unique mark of an index, cannot be found. The same is true if only the case of a
-  letter changes in a field name inside an `_id`. Neither can the upgrade find two
-  exchanged links of the same kind. A unique index with a changed field can get the same
-  key for all documents, and then the upgrade fails as described below.
+  name, the field or the unique mark of an index, cannot be found. The same is true if
+  only the case of a letter changes in a field name inside an `_id`. Neither can the
+  upgrade find two exchanged links of the same kind. A unique index with a changed field
+  can get the same key for all documents, and then the upgrade fails as described below.
 
 These cases still fail the upgrade. The source is then unchanged, the temporary
 file is removed, and the upgrade can be repeated:

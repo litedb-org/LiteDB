@@ -29,7 +29,7 @@ namespace LiteDB.Engine
             // unconfirmed links on level 0: page of the entry and page of the link => number of links
             public Dictionary<(uint From, uint To), int> ForeignLinks = new Dictionary<(uint, uint), int>();
 
-            // broken links on level 0: page and message
+            // broken links on level 0 and damaged pages: page and message
             public List<KeyValuePair<uint, string>> Problems = new List<KeyValuePair<uint, string>>();
 
             public HashSet<Index> Claims = new HashSet<Index>();
