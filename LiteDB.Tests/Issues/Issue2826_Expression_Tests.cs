@@ -38,8 +38,8 @@ namespace LiteDB.Tests.Issues
         [InlineData("JOIN($.a[*])", true)]
         [InlineData("JOIN($.a[*], $.b)", false)]
         [InlineData("LENGTH(JSON($.a))", false)]
-        [InlineData("$.a LIKE $.b", false)]
-        [InlineData("$.a[*] ALL IN $.a", false)]
+        [InlineData("$.a + (1 LIKE $.b)", false)]
+        [InlineData("COUNT($.a[*] ALL IN $.a)", false)]
         [InlineData("$.like", true)]
         [InlineData("$.a[*].in", true)]
         [InlineData("ALL($.a[*])", true)]
@@ -71,7 +71,27 @@ namespace LiteDB.Tests.Issues
         [InlineData("STRING(ARRAY(STRING({ a: STRING([STRING(EXTEND($.a, $.b))]) })))", false)]
         [InlineData("[[1, 2], [3, $.a]]", true)]
         [InlineData("FORMAT($.a, 'D1} {0:D9999')", false)]
-        public void Expressions_that_can_take_too_long_are_refused(string expression, bool isAllowed) =>
-            (ExpressionGuardV7.FindReasonAgainst(expression) == null).Should().Be(isAllowed);
+        [InlineData("$.a[@.b[*] ALL = 1]", false)]
+        [InlineData("$.a[@.b = 1 && @.c > 2]", true)]
+        [InlineData("$.a[*].first-name", true)]
+        [InlineData("$.a[0].first-name.last-name", true)]
+        [InlineData("$.a[-1].b[-1].c[-1]", true)]
+        [InlineData("[$.a = 1 && [$.b = 1 && [$.c = 1 && [$.d]] = 1] = 1]", false)]
+        public void Expressions_that_can_take_too_long_are_refused(string expression, bool isAllowed)
+        {
+            string reason;
+
+            // the operators of v5 are found while the expression is translated
+            try
+            {
+                reason = ExpressionGuardV7.FindReasonAgainst(ExpressionV7.Translate(expression));
+            }
+            catch (LiteException ex)
+            {
+                reason = ex.Message;
+            }
+
+            (reason == null).Should().Be(isAllowed, reason ?? "");
+        }
     }
 }

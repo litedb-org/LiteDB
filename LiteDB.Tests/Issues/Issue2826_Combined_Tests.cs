@@ -357,7 +357,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("tags=$.tags[*]", "tags", "$.tags[*]", null)]
         [InlineData("data", "data", "$.data", null)]
         [InlineData("x=1", null, null, "cannot be indexed")]
-        [InlineData("é=$.data", null, null, "its name is not valid")]
+        [InlineData("é=$.data", "index", "$.data", "Index `é` of collection `rows` has the name `index`")]
         [InlineData("x=IS_MATCH($.from, 'a')", null, null, "v4 does not have its function")]
         [InlineData("x=LPAD($.from, 1900000000, 'b')", null, null, "is not a plain number")]
         [InlineData("x=LPAD($.from, 9*999*999*99, 'b')", null, null, "is not a plain number")]

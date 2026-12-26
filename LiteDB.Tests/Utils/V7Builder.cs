@@ -258,6 +258,7 @@ namespace LiteDB.Tests
                 case BsonType.Double: return BitConverter.GetBytes(key.AsDouble);
                 case BsonType.Document: return BsonSerializer.Serialize(key.AsDocument);
                 case BsonType.String: return Encoding.UTF8.GetBytes(key.AsString);
+                case BsonType.DateTime: return BitConverter.GetBytes(key.AsDateTime.ToUniversalTime().Ticks);
                 default: throw new NotSupportedException(key.Type.ToString());
             }
         }

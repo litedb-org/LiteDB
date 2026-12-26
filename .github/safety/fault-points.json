@@ -1697,6 +1697,22 @@
       ]
     },
     {
+      "name": "SimulateBuildFailure",
+      "protocol": "rebuild replacement",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Issues/Issue2823_Tests.cs#Failed_upgrade_keeps_the_source_and_can_be_repeated",
+          "model": "exception",
+          "proves": "An upgrade that fails after all content and report rows were written leaves only the unchanged source, and the next attempt is complete."
+        },
+        {
+          "test": "LiteDB.Tests/Issues/Issue2826_Tests.cs#Failed_upgrade_leaves_the_source_alone_and_can_be_repeated",
+          "model": "exception",
+          "proves": "A failed upgrade of a damaged v4 file, plain and encrypted, leaves only the unchanged source, and the upgrade works again afterwards."
+        }
+      ]
+    },
+    {
       "name": "SimulateDataWriteFail",
       "protocol": "data-file page writes",
       "evidence": [

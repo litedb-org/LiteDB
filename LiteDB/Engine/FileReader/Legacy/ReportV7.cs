@@ -16,10 +16,26 @@ namespace LiteDB.Engine
         private readonly IList<FileReaderError> _errors;
         private readonly List<KeyValuePair<string, string>> _counts = new List<KeyValuePair<string, string>>();
 
+        // new names of the collections by their v4 names
+        private Dictionary<string, string> _names;
+
         public ReportV7(IList<FileReaderError> errors)
         {
             _errors = errors;
         }
+
+        /// <summary>
+        /// Name the collections in the reports as they are named in the new file
+        /// </summary>
+        public void Rename(Dictionary<string, string> names)
+        {
+            _names = names;
+
+            foreach (var error in _errors) error.Collection = this.GetName(error.Collection);
+        }
+
+        private string GetName(string collection) =>
+            collection != null && _names != null && _names.TryGetValue(collection, out var name) ? name : collection;
 
         public void Add(string collection, uint pageID, PageType pageType, string message, Exception exception = null)
         {
@@ -29,11 +45,25 @@ namespace LiteDB.Engine
                 Position = (long)pageID * PageV7.PAGE_SIZE,
                 PageID = pageID,
                 PageType = pageType,
-                Collection = collection,
+                Collection = this.GetName(collection),
                 Message = message,
                 Exception = exception
             });
         }
+
+        public void AddWarnings(string collection, DataBlockV7 block, ContentV7 content)
+        {
+            foreach (var warning in content.Bytes.Warnings)
+            {
+                this.Add(collection, block.Position.PageID, PageType.Data, $"The document at {block.Position} (_id {Shorten(content.Id)}) was read, but {warning}");
+            }
+        }
+
+        /// <summary>
+        /// The document of an _id index entry was found at another place than the entry names
+        /// </summary>
+        public void AddFound(string collection, IndexNodeV7 node, DataBlockV7 block, string reason) =>
+            this.Add(collection, node.Position.PageID, PageType.Index, $"The document of {LossV7.Describe(node, true)} was read at {block.Position} (number {block.Place.Index + 1} of the page), because it was not found at {node.DataBlock}: {reason}");
 
         /// <summary>
         /// Fewer documents were read than v4 counted

@@ -37,6 +37,9 @@ namespace LiteDB.Engine
         /// <summary>Blocks that lead to the extend pages of a document with another _id</summary>
         public HashSet<AddressV7> Mismatched { get; } = new HashSet<AddressV7>();
 
+        /// <summary>Blocks that lead to another document. The one of an entry with such a block was read from its first extend page</summary>
+        public BlockSetV7 Replaced { get; } = new BlockSetV7();
+
         /// <summary>A collection is lost, or has fewer documents than v4 counted</summary>
         public bool HasGaps { get; set; }
 
@@ -51,13 +54,33 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The link of this block is damaged, and it was found out where its document starts. Returns false if another block has it.
+        /// Read a document, unless it is known that it is not the wanted one or that its extend pages belong to another one
         /// </summary>
-        public bool AddStart(DataBlockV7 block)
+        public ContentV7 ReadContent(CollectionStateV7 state, DataBlockV7 block, BsonValue wanted) =>
+            _contents.GetKnown(block, wanted) ?? this.FindTaken(state, block) ?? _contents.Read(block, wanted);
+
+        /// <summary>
+        /// Read a late document, unless it is known that it is not a chunk: many entries can lead to the same large one
+        /// </summary>
+        public ContentV7 ReadLate(CollectionStateV7 state, LateDocumentV7 late, DataBlockV7 block)
+        {
+            var known = _contents.GetKnown(block);
+
+            return state.IsChunks && known?.Id is object && ContentReaderV7.TryConvertChunkId(known.Id, out _) == false ? known : this.ReadContent(state, block, late.Key);
+        }
+
+        /// <summary>
+        /// The link of this block or of its entry is damaged, and it was found out where the document of the entry starts. Returns false
+        /// if another block has it.
+        /// </summary>
+        public bool AddStart(DataBlockV7 start, DataBlockV7 block)
         {
             this.Mismatched.Add(block.Place);
 
-            return _named.Add(block.ExtendPageID);
+            if (_named.Add(start.ExtendPageID) == false) return false;
+            if (start.Place.Equals(block.Place) == false) this.Replaced.Add(block.Place);
+
+            return true;
         }
 
         /// <summary>
@@ -200,9 +223,10 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// An old copy of a part of the page can have the same block again, with the same number and the same extend pages
+        /// An old copy of a part of the page can have the same block again, with the same number and the same extend pages. A block with a
+        /// wrong link can lead to a document that was read, and a row names it already.
         /// </summary>
-        private bool IsReadCopy(DataBlockV7 block) => block.IsExtended && this.Chains.TryGetValue(block.ExtendPageID, out var read) && read.Equals(block.Position);
+        private bool IsReadCopy(DataBlockV7 block) => block.IsExtended && this.Chains.TryGetValue(block.ExtendPageID, out var read) && (read.Equals(block.Position) || this.Replaced.Contains(block.Place));
 
         /// <summary>
         /// A returned document has the extend pages of a block that was not returned. Nothing tells which block has the

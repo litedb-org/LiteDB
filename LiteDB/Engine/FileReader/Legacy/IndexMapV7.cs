@@ -62,6 +62,12 @@ namespace LiteDB.Engine
         public IEnumerable<uint> GetPrimaryPages(string collection) => GetPages(_primary, collection);
 
         /// <summary>
+        /// First entry of the _id index of a collection. It is empty if the collection page has lost this index.
+        /// </summary>
+        public AddressV7 GetPrimaryHead(string collection) =>
+            _primary.FirstOrDefault(x => x.Name == collection)?.Info.Head ?? new AddressV7(uint.MaxValue, ushort.MaxValue);
+
+        /// <summary>
         /// Pages of all other indexes of a collection. They lead to documents that the _id index lost.
         /// </summary>
         public IEnumerable<uint> GetSecondaryPages(string collection)

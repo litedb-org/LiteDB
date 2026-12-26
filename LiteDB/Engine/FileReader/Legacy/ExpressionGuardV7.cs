@@ -34,7 +34,9 @@ namespace LiteDB.Engine
             "COUNT MIN MAX FIRST LAST AVG SUM ALL JOIN EXTEND ITEMS MINVALUE INT32 INT64 DOUBLE DECIMAL STRING ARRAY OBJECTID " +
             "GUID DATETIME MAXVALUE IS_MINVALUE IS_NULL IS_INT32 IS_INT64 IS_DOUBLE IS_DECIMAL IS_NUMBER IS_STRING IS_DOCUMENT " +
             "IS_ARRAY IS_BINARY IS_OBJECTID IS_GUID IS_BOOLEAN IS_DATETIME IS_MAXVALUE INT LONG DATE IS_INT IS_LONG IS_BOOL IS_DATE " +
-            "YEAR MONTH DAY HOUR MINUTE SECOND DATEADD DATEDIFF KEYS IIF LENGTH LOWER UPPER SUBSTRING LPAD RPAD FORMAT").Split(' '), StringComparer.OrdinalIgnoreCase);
+            "YEAR MONTH DAY HOUR MINUTE SECOND DATEADD DATEDIFF KEYS IIF LENGTH LOWER UPPER SUBSTRING LPAD RPAD FORMAT " +
+            // a translated expression can have these operators before a bracket
+            "AND OR").Split(' '), StringComparer.OrdinalIgnoreCase);
 
         // functions that read a list without keeping its values
         private static readonly HashSet<string> _aggregates = new HashSet<string>("COUNT MIN MAX FIRST LAST AVG SUM ALL".Split(' '), StringComparer.OrdinalIgnoreCase);
@@ -49,7 +51,7 @@ namespace LiteDB.Engine
         private static readonly HashSet<TokenType> _pathEnds = new HashSet<TokenType> { TokenType.Word, TokenType.CloseBracket, TokenType.At, TokenType.Dollar, TokenType.Period, TokenType.CloseParenthesis };
 
         /// <summary>
-        /// Get the reason why an expression in the current syntax must not run, or null
+        /// Get the reason why an expression that <see cref="ExpressionV7"/> translated must not run, or null
         /// </summary>
         public static string FindReasonAgainst(string expression)
         {
@@ -61,16 +63,6 @@ namespace LiteDB.Engine
             var reason = FindReasonAgainstBrackets(tokens);
 
             if (reason != null) return reason;
-
-            // these words are operators since v5
-            for (var i = 0; i < tokens.Count; i++)
-            {
-                if (tokens[i].Type == TokenType.Word && _operators.Contains(tokens[i].Value) && (i == 0 || tokens[i - 1].Type != TokenType.Period) &&
-                    (i == tokens.Count - 1 || tokens[i + 1].Type != TokenType.Colon) && IsFunction(tokens, i) == false)
-                {
-                    return "v4 does not have its operator " + tokens[i].Value.ToUpperInvariant();
-                }
-            }
 
             if (Enumerable.Range(0, tokens.Count).Count(x => IsPathStart(tokens, x)) > MAX_PATHS) return $"it reads more than {MAX_PATHS} values of the document";
 
@@ -127,7 +119,7 @@ namespace LiteDB.Engine
                 switch (tokens[i].Type)
                 {
                     case TokenType.OpenBrace: brackets.Push(true); break;
-                    case TokenType.OpenBracket: brackets.Push(i == 0 || _pathEnds.Contains(tokens[i - 1].Type) == false); break;
+                    case TokenType.OpenBracket: brackets.Push(IsPathEnd(tokens, i - 1) == false); break;
                     case TokenType.OpenParenthesis: brackets.Push(i > 0 && _builders.Contains(tokens[i - 1].Value ?? "")); break;
                     case TokenType.CloseBrace: case TokenType.CloseBracket: case TokenType.CloseParenthesis:
                         if (brackets.Count > 0) brackets.Pop();
@@ -164,11 +156,11 @@ namespace LiteDB.Engine
             {
                 if (tokens[i].Type == TokenType.OpenBracket)
                 {
-                    // [0], [*] and ["name"] are no filters, and a bracket that follows no path starts an array
+                    // [0], [-1], [*] and ["name"] are no filters, and a bracket that follows no path starts an array
                     var isSimple = i + 2 < tokens.Count && tokens[i + 2].Type == TokenType.CloseBracket && tokens[i + 1].Type != TokenType.Word;
-                    var isPath = i > 0 && _pathEnds.Contains(tokens[i - 1].Type);
+                    var isFromEnd = i + 3 < tokens.Count && tokens[i + 1].Type == TokenType.Minus && tokens[i + 2].Type == TokenType.Int && tokens[i + 3].Type == TokenType.CloseBracket;
 
-                    brackets.Push(isPath && isSimple == false ? i + 1 : -1);
+                    brackets.Push(IsPathEnd(tokens, i - 1) && isSimple == false && isFromEnd == false ? i + 1 : -1);
 
                     if (brackets.Count(x => x >= 0) > MAX_DEPTH) return "its filters are nested too deeply";
                 }
@@ -183,10 +175,13 @@ namespace LiteDB.Engine
                 }
                 else if (tokens[i].Type == TokenType.Period && i > 0 && tokens[i - 1].Type == TokenType.CloseBracket)
                 {
-                    // v4 has only a field name there, and v5 any expression, which runs for each item
-                    var isField = i + 1 < tokens.Count && tokens[i + 1].Type == TokenType.Word && (i + 2 == tokens.Count || tokens[i + 2].Type != TokenType.OpenParenthesis);
+                    // v4 has only a field name there, and v5 any expression, which runs for each item. The translation writes some names
+                    // as ["name"], and @ before them.
+                    var next = i + 1 < tokens.Count ? tokens[i + 1].Type : TokenType.EOF;
+                    var isField = next == TokenType.Word && (i + 2 == tokens.Count || tokens[i + 2].Type != TokenType.OpenParenthesis);
+                    var isName = next == TokenType.OpenBracket && i + 3 < tokens.Count && tokens[i + 2].Type == TokenType.String && tokens[i + 3].Type == TokenType.CloseBracket;
 
-                    if (isField == false) return "what follows the brackets of an array is not the name of a field";
+                    if (isField == false && isName == false && next != TokenType.At) return "what follows the brackets of an array is not the name of a field";
                 }
             }
 
@@ -214,15 +209,17 @@ namespace LiteDB.Engine
             return result.Skip(1).ToList();
         }
 
-        private static bool IsFunction(List<Token> tokens, int position) =>
-            position < tokens.Count - 1 && tokens[position + 1].Type == TokenType.OpenParenthesis && _functions.Contains(tokens[position].Value);
+        // the words AND and OR are operators there
+        private static bool IsPathEnd(List<Token> tokens, int position) => position >= 0 && _pathEnds.Contains(tokens[position].Type) &&
+            (tokens[position].Type != TokenType.Word || (position > 0 && tokens[position - 1].Type == TokenType.Period) || _operators.Contains(tokens[position].Value) == false);
 
         // a word that is no function, no operator, no constant and no field of another value is a field of the document
         private static bool IsPathStart(List<Token> tokens, int position)
         {
             var token = tokens[position];
 
-            if (token.Type == TokenType.Dollar || token.Type == TokenType.At) return true;
+            if (token.Type == TokenType.Dollar) return true;
+            if (token.Type == TokenType.At) return position == 0 || tokens[position - 1].Type != TokenType.Period;
             if (token.Type != TokenType.Word || _constants.Contains(token.Value) || _operators.Contains(token.Value)) return false;
 
             var next = position + 1 < tokens.Count ? tokens[position + 1].Type : TokenType.EOF;

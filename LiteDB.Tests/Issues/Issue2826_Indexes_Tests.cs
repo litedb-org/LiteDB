@@ -60,15 +60,26 @@ namespace LiteDB.Tests.Issues
         /// </summary>
         [Fact]
         public void Second_index_on_the_id_does_not_take_a_name() =>
-            UpgradeWith(("id=$._id", false), ("i_d=$.n", false)).Messages().Should().NotContain(x => x.Contains("another one has the name"));
+            UpgradeWith(("id=$._id", false), ("i_d=$.n", false)).Messages().Should().NotContain(x => x.Contains("has the name"));
 
         [Theory]
-        [InlineData(false, true, true)]
-        [InlineData(true, false, false)]
-        [InlineData(true, true, false)]
-        [InlineData(false, false, false)]
-        public void Lost_unique_rule_is_reported(bool isFirstUnique, bool isSecondUnique, bool isReported) =>
-            UpgradeWith(("ab=$.n", isFirstUnique), ("a_b=$.n", isSecondUnique)).Messages().Any(x => x.Contains("another one has the name")).Should().Be(isReported);
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        [InlineData(false, false)]
+        public void Two_indexes_with_one_new_name_are_both_created(bool isFirstUnique, bool isSecondUnique)
+        {
+            var builder = new V7Builder();
+            builder.Add("rows", Docs(1));
+            builder.Build();
+            SetIndexes(builder[builder.CollectionPage(0)], ("ab=$.n", isFirstUnique), ("a_b=$.n", isSecondUnique));
+
+            using (var reader = new TempReader(builder.ToArray()))
+            {
+                reader.Reader.GetIndexes("rows").Select(x => (x.Name, x.Unique)).Should().Equal(("ab", isFirstUnique), ("ab_2", isSecondUnique));
+                reader.Errors.Should().ContainSingle(x => x.Message == "Index `a_b` of collection `rows` has the name `ab_2` in this version");
+            }
+        }
 
         /// <summary>
         /// Compiling expressions of this size would take a minute. These have a wrong end, which is found much faster.
@@ -97,10 +108,10 @@ namespace LiteDB.Tests.Issues
         public void Refused_expression_is_checked_once()
         {
             var check = new IndexCheckV7();
-            var index = new CollectionIndexV7 { Name = "n", Expression = "$.a+1)" };
+            var index = new CollectionIndexV7 { Name = "n", Expression = "$.a + (1 LIKE 2)" };
 
-            check.TryCheck("n", index, out var first).Should().BeFalse();
-            check.TryCheck("n", index, out var second).Should().BeFalse();
+            check.TryCheck("n", index, out _, out var first).Should().BeFalse();
+            check.TryCheck("n", index, out _, out var second).Should().BeFalse();
             second.Should().NotBeNullOrEmpty().And.BeSameAs(first);
         }
 

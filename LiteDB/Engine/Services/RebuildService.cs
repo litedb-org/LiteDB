@@ -39,6 +39,9 @@ namespace LiteDB.Engine
 
 #if DEBUG || TESTING
         internal static Action<string> SimulateInstallFailure;
+
+        /// <summary>All content is in the replacement, which is not checkpointed yet.</summary>
+        internal static Action SimulateBuildFailure;
 #endif
         private readonly EngineSettings _settings;
         private readonly int _fileVersion;
@@ -113,22 +116,36 @@ namespace LiteDB.Engine
                     // copy all database to new Log file with NO checkpoint during all rebuild
                     engine.Pragma(Pragmas.CHECKPOINT, 0);
 
+                    var reportId = BsonAutoId.Int32;
+
                     // rebuild all content from reader into new engine
-                    engine.RebuildContent(reader);
+                    if (_fileVersion == 7)
+                    {
+                        reportId = RebuildDuplicates.GetReportId(reader);
+
+                        // v4 files can hold duplicate keys. Report rows are written at once: a rejected file can be large.
+                        engine.RebuildContent(reader, error => engine.Insert(RebuildOptions.ERRORS_COLLECTION,
+                            new[] { options.CreateReport(error) }, reportId));
+                    }
+                    else
+                    {
+                        engine.RebuildContent(reader);
+
+                        reportId = RebuildDuplicates.GetReportId(engine);
+                    }
 
                     // insert error report
                     if (options.IncludeErrorReport && options.Errors.Count > 0)
                     {
                         var report = options.GetErrorReport();
 
-                        // a collection of the source can have this name, and an _id that no number can follow
-                        var query = Query.All(Query.Descending);
-                        query.Limit = 1;
-                        var last = engine.Query("_rebuild_errors", query).ToEnumerable().FirstOrDefault()?["_id"];
-
-                        engine.Insert("_rebuild_errors", report, last == null || last.IsInt32 ? BsonAutoId.Int32 : BsonAutoId.ObjectId);
+                        engine.Insert(RebuildOptions.ERRORS_COLLECTION, report, reportId);
                     }
 
+#if DEBUG || TESTING
+                    Reachability.FaultPoint("SimulateBuildFailure");
+                    SimulateBuildFailure?.Invoke();
+#endif
                     // update pragmas
                     var pragmas = reader.GetPragmas();
 

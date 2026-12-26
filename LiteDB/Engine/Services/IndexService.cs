@@ -97,9 +97,9 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Insert a new node index inside an collection index. Flip coin to know level
+        /// Throw if an index cannot hold this key
         /// </summary>
-        public IndexNode AddNode(CollectionIndex index, BsonValue key, PageAddress dataBlock, IndexNode last)
+        public static void CheckKey(BsonValue key, int keyLength)
         {
             // do not accept Min/Max value as index key (only head/tail can have this value)
             if (key.IsMaxValue || key.IsMinValue)
@@ -107,6 +107,15 @@ namespace LiteDB.Engine
                 throw LiteException.InvalidIndexKey($"BsonValue MaxValue/MinValue are not supported as index key");
             }
 
+            // test for index key maxlength
+            if (keyLength > MAX_INDEX_KEY_LENGTH) throw LiteException.InvalidIndexKey($"Index key must be less than {MAX_INDEX_KEY_LENGTH} bytes.");
+        }
+
+        /// <summary>
+        /// Insert a new node index inside an collection index. Flip coin to know level
+        /// </summary>
+        public IndexNode AddNode(CollectionIndex index, BsonValue key, PageAddress dataBlock, IndexNode last)
+        {
             _snapshot.CheckVectorVersion(key);
 
             // random level (flip coin mode) - return number between 1-32
@@ -129,8 +138,7 @@ namespace LiteDB.Engine
             // get a free index page for head note
             var bytesLength = IndexNode.GetNodeLength(insertLevels, key, out var keyLength);
 
-            // test for index key maxlength
-            if (keyLength > MAX_INDEX_KEY_LENGTH) throw LiteException.InvalidIndexKey($"Index key must be less than {MAX_INDEX_KEY_LENGTH} bytes.");
+            CheckKey(key, keyLength);
 
             var indexPage = _snapshot.GetFreeIndexPage(bytesLength, ref index.FreeIndexPageList);
 

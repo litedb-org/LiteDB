@@ -481,6 +481,43 @@
         "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
         "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#File_of_a_prerelease_takes_inserts_again"
       ]
+    },
+    {
+      "id": "issue2823-duplicate-key-fixtures",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every fixture a test names resolves to its pinned, hash-verified file.",
+      "reason": "Adds DuplicateKeys_4_1_4.zip and Names_4_1_4.zip. The pinned revision e9ceb50f has both and does not change. All existing paths and hashes are unchanged."
+    },
+    {
+      "id": "issue2823-indexes-with-one-new-name",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Issues.Issue2826_Indexes_Tests.Lost_unique_rule_is_reported"
+      ],
+      "disposition": "replaced",
+      "invariant": "No unique rule of a v4 index is lost without a row in the report.",
+      "reason": "The test pinned that the second of two indexes whose new names are equal is left out and reported. Now it gets a name of its own (#2823), so both indexes and their unique options are kept.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue2826_Indexes_Tests.cs#Two_indexes_with_one_new_name_are_both_created"
+      ]
+    },
+    {
+      "id": "issue2823-indexes-with-one-new-name-evidence",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "historical-input"
+      ],
+      "disposition": "replaced",
+      "invariant": "No unique rule of a v4 index is lost without a row in the report.",
+      "reason": "The evidence of Lost_unique_rule_is_reported moves to the test that replaces it.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue2826_Indexes_Tests.cs#Two_indexes_with_one_new_name_are_both_created"
+      ]
     }
   ]
 }

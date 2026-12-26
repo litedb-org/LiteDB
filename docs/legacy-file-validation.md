@@ -59,10 +59,12 @@ the manifest. Before generating a corpus, confirm the checkout with
 source as `<name>-backup`, byte for byte. Broken page links, lost pages and
 unreadable documents do not stop the copy. After an upgrade, check the
 `_rebuild_errors` collection. It exists only if there is something to report: a
-document that was not copied, an index that was not created, or damage that lost
-nothing. If fewer documents of a collection were read than v4 counted, a row
-gives both numbers. For a document that lost both its data page and its index
-entry, these numbers are the only sign.
+document that was not copied, an index that was not created, damage that lost
+nothing, or a change to an intact file, see [duplicate keys](v4-upgrade-duplicates.md)
+and [names](v4-upgrade-names.md). If fewer documents of a collection were read
+than v4 counted, a row gives both numbers. Duplicates count as read. For a
+document that lost both its data page and its index entry, these numbers are the
+only sign.
 
 - v7 pages do not name their collection, and v4 never checks a page. The reader
   therefore uses what two places of the file confirm: a document must have the
@@ -135,16 +137,14 @@ Some losses cannot be avoided:
   separators that are not short texts, `ITEMS` unless it is the whole expression or
   directly inside a function such as `MAX`, widths in `LPAD`, `RPAD` or `FORMAT` that are
   not numbers or give 1000 or more together, filters with a path from the root (`$`), `*`
-  as a value, more than 3 arrays or documents inside each other, more than 10 paths, and
-  the operators `&&` and `||`. The same applies if a file has very many different expressions
-  with many operators. Create such an index again in the syntax of this version.
+  as a value, more than 3 arrays or documents inside each other, and more than 10 paths.
+  The same applies if a file has very many different expressions with many operators. Create
+  such an index again in the syntax of this version.
 - An index of v3 on a field whose name has a space or an operator, such as
   `First Name`, is reported and not created. An index of v3 on a field inside the documents
   of an array, such as `items.name`, found them, and in this version it does not. Create it
-  again as `$.items[*].name`.
-- The name of an index keeps only the letters a to z and digits. An index of whose name nothing
-  stays, or whose name then starts with a digit or is that of another index of the collection, is
-  not created, and a row names it.
+  again as `$.items[*].name`. For a list, drop the index and create it as `$.Tags[*]`: v3
+  stores `EnsureIndex(x => x.Tags)` as `$.Tags`, and the same call then fails.
 - A document with more than 100,000 nested documents and arrays is reported, not copied. v4
   itself could only write one on a thread with a very large stack.
 - If the header is an old copy, the collections created later are not read, because an
@@ -158,7 +158,7 @@ Some losses cannot be avoided:
   name, the field or the unique mark of an index, cannot be found. The same is true if
   only the case of a letter changes in a field name inside an `_id`. Neither can the
   upgrade find two exchanged links of the same kind. A unique index with a changed field
-  can get the same key for all documents, and then the upgrade fails as described below.
+  can get the same key for all documents, and then it becomes an ordinary index.
 
 These cases still fail the upgrade. The source is then unchanged, the temporary
 file is removed, and the upgrade can be repeated:
@@ -168,8 +168,7 @@ file is removed, and the upgrade can be repeated:
   write, and only v3 can undo it: open the database once with v3. Another file with
   this name, such as a database, is ignored;
 - an intact document larger than the limit of v5 (about 16.7 MB; v4 has
-  no limit);
-- a collection name that v5 refuses, and duplicate keys in a unique index.
+  no limit).
 
 See [Issue2826_Tests](../LiteDB.Tests/Issues/Issue2826_Tests.cs) and the other
 `Issue2826` tests next to it.

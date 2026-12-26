@@ -1,6 +1,14 @@
 {
   "revision": "e9ceb50fd293670ab03208bbc0baa13d32840ce0",
   "files": {
+    "DuplicateKeys_4_1_4.zip": {
+      "path": "compatibility/fixtures/DuplicateKeys_4_1_4.zip",
+      "sha256": "a67961b710c54e8e40a9e35032833c9d704a6f85004fd7f5a0de5949e57126bf"
+    },
+    "Names_4_1_4.zip": {
+      "path": "compatibility/fixtures/Names_4_1_4.zip",
+      "sha256": "5c01d14e8bdf36224c181ac7ba8a06d8d7cdfeddc13aa1efabeb358e55cc9f0b"
+    },
     "DamagedDocument_5_0_21.zip": {
       "path": "compatibility/fixtures/DamagedDocument_5_0_21.zip",
       "sha256": "939cbf90a733d4b9b8ab268aa579d61e3a68463500a3f45d7f5c36303b60a999"

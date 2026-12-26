@@ -17,6 +17,12 @@ namespace LiteDB.Engine
         // another index led to the document
         public bool IsFound;
 
+        // the block that the reason is about. If the loss stays, its report covers the block too.
+        public DataBlockV7 Block;
+
+        // the document of the entry, if its link is wrong and another entry leads to it
+        public LateDocumentV7 Match;
+
         // the reason is the same for all entries that lead to the data page
         public bool IsPageLoss;
 

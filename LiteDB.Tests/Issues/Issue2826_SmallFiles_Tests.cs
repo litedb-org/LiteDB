@@ -66,6 +66,7 @@ namespace LiteDB.Tests.Issues
                 var found = new HashSet<Row>();
                 var mixed = new List<Row>();
                 var moved = new List<(Row Row, string Name, BsonValue Id)>();
+                var repeated = new List<BsonValue>();
 
                 try
                 {
@@ -85,12 +86,20 @@ namespace LiteDB.Tests.Issues
                                 var isRepeated = rows.Any(x => damages.Contains($"key {x.Collection}/{x.Number} = {doc["_id"]}") &&
                                     damages.Any(d => (d.StartsWith($"entry {x.Collection}/{x.Number} leads to ") || d.StartsWith($"extend link {x.Collection}/{x.Number} leads to ")) && d.EndsWith($"/{doc["_id"]}")));
 
-                                (ids.Add(doc["_id"]) || isRepeated).Should().BeTrue("a second _id {0} in {1} would end the upgrade ({2})", doc["_id"], name, context);
+                                var isSecond = ids.Add(doc["_id"]) == false && isRepeated == false;
 
                                 var row = rows.Single(x => x.Collection == doc["from"].AsString && x.Number == doc["number"].AsInt32);
 
                                 // two damaged links that confirm each other: only the document that lost its pages can tell
                                 if (doc["data"].AsBinary.Any(x => x != Fill(row.Collection, row.Number))) mixed.Add(row);
+
+                                if (isSecond)
+                                {
+                                    repeated.Add(doc["_id"]);
+
+                                    // the upgrade keeps the first document. If the key of its entry is damaged too, nothing tells which one is right.
+                                    if (damages.Any(d => d.StartsWith($"key {name}/{row.Number} = ")) == false) (name == row.Collection && doc["_id"] == row.Number).Should().BeFalse("{0}/{1} must come before a damaged document with its _id ({2})", name, row.Number, context);
+                                }
 
                                 // found under another name or _id, it must be in a report
                                 if (source != row.Collection || doc["_id"] != row.Number)
@@ -106,6 +115,11 @@ namespace LiteDB.Tests.Issues
                 catch (Exception ex) when (ex is Xunit.Sdk.XunitException == false)
                 {
                     throw new InvalidOperationException(context, ex);
+                }
+
+                foreach (var id in repeated)
+                {
+                    errors.Should().Contain(x => x.Message.Contains($"_id is {id}, which another document or index entry has as well"), context);
                 }
 
                 // some reports need the whole file, so they come last

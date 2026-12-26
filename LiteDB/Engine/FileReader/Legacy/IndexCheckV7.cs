@@ -21,10 +21,13 @@ namespace LiteDB.Engine
         private int _expressionParts;
 
         /// <summary>
-        /// Tells why the upgrade cannot create an index, or creating it could take too long
+        /// Get the expression of an index in the current syntax, or tell why the upgrade cannot create the index, or creating it
+        /// could take too long
         /// </summary>
-        public bool TryCheck(string name, CollectionIndexV7 index, out string error)
+        public bool TryCheck(string name, CollectionIndexV7 index, out BsonExpression expression, out string error)
         {
+            expression = null;
+
             // the engine does not keep an expression that throws
             if (_refused.TryGetValue(index.Expression, out error)) return false;
 
@@ -64,7 +67,9 @@ namespace LiteDB.Engine
             try
             {
                 // a hostile file could make these run for minutes or fill the memory
-                error = ExpressionGuardV7.FindReasonAgainst(index.Expression);
+                var translated = ExpressionV7.Translate(index.Expression);
+
+                error = ExpressionGuardV7.FindReasonAgainst(translated);
 
                 if (error != null)
                 {
@@ -72,11 +77,10 @@ namespace LiteDB.Engine
                     return false;
                 }
 
-                var expression = BsonExpression.Create(index.Expression);
+                expression = BsonExpression.Create(translated);
 
                 if (name.IsWord() == false) error = "its name is not valid";
                 else if (expression.IsIndexable == false) error = $"`{ReportV7.Shorten(index.Expression)}` cannot be indexed";
-                else if (expression.IsScalar == false && index.IsUnique) error = "an index with many keys for each document cannot be unique";
             }
             catch (Exception ex) when (ex is OutOfMemoryException == false)
             {
