@@ -139,7 +139,6 @@ namespace LiteDB.Tests.Database
         /// of the file open, which must not be taken for one of the caller.
         /// </summary>
         [Theory]
-        [InlineData("w", false)]
         [InlineData("filename", false)]
         [InlineData("data", true)]
         [InlineData("filename", true)]

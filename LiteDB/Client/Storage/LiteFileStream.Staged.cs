@@ -81,6 +81,13 @@ namespace LiteDB
         private static BsonDocument FindStored(ILiteCollection<BsonDocument> collection, BsonValue id) =>
             FindStored(collection, "_id = @0", id);
 
+        private bool HasChunk(int number)
+        {
+            var query = _chunks.QueryCurrent().Where("_id = @0", this.NewChunkId(number));
+            (query as LiteQueryable<BsonDocument>)?.SkipReadTransform();
+            return query.Exists();
+        }
+
         /// <summary>
         /// The stored record without a lock: a writer that holds only the chunks must not wait for the files.
         /// </summary>
@@ -106,7 +113,18 @@ namespace LiteDB
             return marker != null && marker["w"] == _writer && marker["p"] == _publications;
         }
 
-        private BsonDocument Marker(int publications) => new BsonDocument { ["_id"] = this.ChunkId(MARKER), ["w"] = _writer, ["p"] = publications };
+        private void StoreMarker(int publications) =>
+            this.StoreAsIs(new BsonDocument { ["_id"] = this.ChunkId(MARKER), ["w"] = _writer, ["p"] = publications });
+
+        /// <summary>
+        /// Store a marker, or a chunk from <see cref="FindStored(ILiteCollection{BsonDocument}, BsonValue)"/>, without the
+        /// mapper. It could change what a marker is compared by, has converted the chunk before, and could end the transaction.
+        /// </summary>
+        private void StoreAsIs(BsonDocument document)
+        {
+            if (_chunks is LiteCollection<BsonDocument> chunks) chunks.UpsertStored(document);
+            else _guard.Write(() => _chunks.Upsert(new[] { document }));
+        }
 
         /// <summary>
         /// Whether no other writer or deletion has taken the file over, and nothing published was rolled back. Runs no code of the caller.
@@ -150,7 +168,7 @@ namespace LiteDB
 
         private void Mark()
         {
-            _guard.Write(() => _chunks.Insert(new[] { this.Marker(_publications) }));
+            this.StoreMarker(_publications);
             _marked = true;
         }
 
@@ -164,8 +182,15 @@ namespace LiteDB
                 this.IsUnchanged(_unread != null || _published == null && (_replaces || _exclusive) ? null : _files.FindCurrent(_fileId)));
             if (!unchanged) throw this.NotReplaced();
             if (!_marked) this.Mark();
-            foreach (var data in this.TakeBuffer()) this.InsertChunk(this.NewChunkId(_chunkCount), data);
-            if (!this.OwnsMarker()) throw this.NotReplaced();
+            foreach (var data in this.TakeBuffer())
+            {
+                var id = this.NewChunkId(_chunkCount);
+                this.InsertChunk(id, data);
+                if (this.OwnsMarker()) continue;
+                // The mapper has taken the file over before the chunk was stored. The transaction can be the caller's.
+                _chunks.Delete(id);
+                throw this.NotReplaced();
+            }
         }, chunksOnly: true);
 
         /// <summary>
@@ -279,7 +304,7 @@ namespace LiteDB
             // A rollback of the caller can have removed some.
             for (var number = _publishedChunks; number < _chunkCount; number++)
             {
-                if (!_chunks.ExistsCurrent("_id = @0", this.NewChunkId(number))) throw this.NotReplaced();
+                if (!this.HasChunk(number)) throw this.NotReplaced();
             }
 
             _file.UploadDate = NextUploadDate(current);
@@ -315,7 +340,7 @@ namespace LiteDB
                     var chunk = FindStored(_chunks, stagedId) ?? throw this.NotReplaced();
                     _chunks.Delete(stagedId);
                     chunk["_id"] = this.ChunkId(number);
-                    _guard.Write(() => _chunks.Insert(new[] { chunk }));
+                    this.StoreAsIs(chunk);
                 }
             }
 
@@ -323,12 +348,7 @@ namespace LiteDB
 
             _guard.Write(() => _records.Upsert(new[] { record }));
             if (_marked ? !this.OwnsPublished() : FindStored(_chunks, CHUNK_RANGE, _fileId, FIRST, int.MaxValue) != null) throw this.NotReplaced();
-            if (_marked && !_disposed)
-            {
-                var written = this.PeekRecord();
-                _guard.Write(() => _chunks.Update(new[] { this.Marker(_publications + 1) }));
-                if (!this.OwnsMarker() || !IsSameRecord(this.PeekRecord(), written)) throw this.NotReplaced();
-            }
+            if (_marked && !_disposed) this.StoreMarker(_publications + 1);
 
             // As a reader gets them. The name must not replace the given one, which the next flush stores again.
             _unread = null;
