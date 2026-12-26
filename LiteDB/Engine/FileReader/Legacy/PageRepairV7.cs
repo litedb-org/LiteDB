@@ -17,8 +17,26 @@ namespace LiteDB.Engine
         private const int TYPE_POSITION = 4;
         private const int COUNT_POSITION = 13;
 
+        // types of fields in a document that can have a small number, or the length of an empty value, and zeros
+        private const byte BSON_DOCUMENT = 0x03;
+        private const byte BSON_ARRAY = 0x04;
+        private const byte BSON_BINARY = 0x05;
+        private const byte BSON_DATE = 0x09;
+        private const byte BSON_INT32 = 0x10;
+        private const byte BSON_INT64 = 0x12;
+        private const byte BSON_DECIMAL = 0x13;
+
+        // a block has at least 8 bytes
+        private const int MAX_BLOCKS = PageV7.EXTEND_DATA_SIZE / 8;
+
+        // v4 searches a free index for a new block from the number of blocks upwards
+        private const int MAX_BLOCK_INDEX = 2 * MAX_BLOCKS;
+
+        // an index entry with an empty key and one level
+        private const int MAX_NODES = PageV7.EXTEND_DATA_SIZE / 37;
+
         private readonly int _position;
-        private readonly int _value;
+        private readonly long _value;
         private readonly int _size;
 
         public string Message { get; }
@@ -29,7 +47,15 @@ namespace LiteDB.Engine
         /// </summary>
         public int Items { get; private set; } = -1;
 
-        public PageRepairV7(int position, int value, int size, string message)
+        // number of items if the header is lost
+        private ushort _count;
+
+        /// <summary>
+        /// The whole page header is lost
+        /// </summary>
+        public bool IsStart => _position == 0;
+
+        public PageRepairV7(int position, long value, int size, string message)
         {
             _position = position;
             _value = value;
@@ -44,12 +70,23 @@ namespace LiteDB.Engine
             return new PageRepairV7(COUNT_POSITION, count, 2, "only zeros follow") { Items = found };
         }
 
+        public static PageRepairV7 Type(byte type, byte expected) =>
+            new PageRepairV7(TYPE_POSITION, expected, 1, $"its type is {type}, but its content is that of type {expected}");
+
+        private static PageRepairV7 Start(uint pageID, byte type, int count = 1, int items = -1) =>
+            new PageRepairV7(0, pageID | ((long)type << 32), 5, "its start is lost") { _count = (ushort)(items < 0 ? count : 0), Items = items };
+
         /// <summary>
         /// Write the repaired value into a copy of the page
         /// </summary>
         public void Apply(byte[] buffer)
         {
+            // the page id is in front of all others, so nothing in the header is right
+            if (this.IsStart) Array.Clear(buffer, 0, PageV7.PAGE_HEADER_SIZE);
+
             for (var i = 0; i < _size; i++) buffer[_position + i] = (byte)(_value >> (8 * i));
+
+            if (this.IsStart) BitConverter.GetBytes(_count).CopyTo(buffer, COUNT_POSITION);
         }
 
         /// <summary>
@@ -61,10 +98,7 @@ namespace LiteDB.Engine
         {
             var type = buffer[TYPE_POSITION];
             var count = BitConverter.ToUInt16(buffer, COUNT_POSITION);
-            var end = buffer.Length;
-
-            // behind the last byte that is not zero
-            while (end > PageV7.PAGE_HEADER_SIZE && buffer[end - 1] == 0) end--;
+            var end = GetEnd(buffer);
 
             if (type == PageV7.TYPE_HEADER && BitConverter.ToUInt32(buffer, 0) == 0) return null;
             if (IsIntact(buffer, type, count, end, pages)) return null;
@@ -84,18 +118,103 @@ namespace LiteDB.Engine
                 if (other != PageV7.TYPE_EXTEND && (count == 0 || end == PageV7.PAGE_HEADER_SIZE)) continue;
                 if (IsIntact(buffer, other, count, end, pages) == false) continue;
 
-                return new PageRepairV7(TYPE_POSITION, other, 1, $"its type is {type}, but its content is that of type {other}");
+                return Type(type, other);
             }
 
             return null;
         }
 
         /// <summary>
-        /// The bytes of a document follow no rule. A full page can only be an extend page, and pages of an unknown type must
-        /// have zeros behind their content.
+        /// Find a page whose start is lost: neither the type nor the page id is right, but its content is that of a collection or an
+        /// index, or blocks reach its end
         /// </summary>
-        private static bool CanBeExtend(byte type, int count) =>
-            count == PageV7.EXTEND_DATA_SIZE || (type != PageV7.TYPE_DATA && type != PageV7.TYPE_INDEX && type != PageV7.TYPE_COLLECTION && count > 0);
+        public static PageRepairV7 FindStart(byte[] buffer, uint pageID, long pages, bool isCollection, Lazy<PageRepairV7> repair, Func<uint, bool> isExtendStart, Func<uint, byte[]> read)
+        {
+            var type = buffer[TYPE_POSITION];
+
+            // in a small file, a number that lost only its last bytes is still right
+            var isLost = type == 0 && BitConverter.ToUInt16(buffer, COUNT_POSITION) == 0;
+
+            // The damage can start behind the number. No page but the first has such a type, and nothing else tells the right one.
+            var isTypeLost = (type < PageV7.TYPE_COLLECTION || type > PageV7.TYPE_EXTEND) && IsIntact(buffer, pages) == false && repair.Value == null;
+
+            if (BitConverter.ToUInt32(buffer, 0) == pageID && isLost == false && isTypeLost == false) return FindOther(buffer, pageID, pages, isCollection, repair, isExtendStart, read);
+
+            // the type can be any number, and the list of indexes follows strict rules
+            if (type != PageV7.TYPE_COLLECTION && IsCollection(buffer, false)) return Start(pageID, PageV7.TYPE_COLLECTION);
+            if (type > 0 && type <= PageV7.TYPE_EXTEND && IsIntact(buffer, pages)) return null;
+            if (type != PageV7.TYPE_COLLECTION && isCollection && IsCollection(buffer, true)) return Start(pageID, PageV7.TYPE_COLLECTION);
+
+            // the last link of an index page can look like a block, so this comes first
+            var index = new IndexPageRepairV7(buffer, GetEnd(buffer), pages, pageID, read);
+            var count = index.CountWithoutHeader();
+
+            if (count > 0) return Start(pageID, PageV7.TYPE_INDEX, count);
+            if (index.FindLast(out _) > 0) return Start(pageID, PageV7.TYPE_INDEX, items: 0);
+            if (type != PageV7.TYPE_DATA && FindLastBlocks(buffer, isExtendStart).Count > 0) return Start(pageID, PageV7.TYPE_DATA, items: 0);
+
+            return null;
+        }
+
+        /// <summary>
+        /// The page has the list of indexes of a collection, or its end if the header names this page
+        /// </summary>
+        private static bool IsCollection(byte[] buffer, bool isNamed) =>
+            new CollectionPageRepairV7(buffer).FindIndexes(out var slot, isNamed) >= 0 && slot < PageV7.COLLECTION_INDEXES - 2;
+
+        /// <summary>
+        /// By chance, a damaged type can be that of another kind of page. The own one must not match: then the page still has the items
+        /// in front of the damage.
+        /// </summary>
+        private static PageRepairV7 FindOther(byte[] buffer, uint pageID, long pages, bool isCollection, Lazy<PageRepairV7> repair, Func<uint, bool> isExtendStart, Func<uint, byte[]> read)
+        {
+            var type = buffer[TYPE_POSITION];
+
+            // the bytes of an extend page follow no rule, so its type alone proves nothing
+            if (isCollection && type == PageV7.TYPE_EXTEND && repair.Value == null && IsCollection(buffer, false)) return Start(pageID, PageV7.TYPE_COLLECTION);
+            if (type > PageV7.TYPE_DATA || IsIntact(buffer, pages) || repair.Value != null) return null;
+            if (type == PageV7.TYPE_COLLECTION && new CollectionPageRepairV7(buffer).HasStart()) return null;
+            if (type == PageV7.TYPE_INDEX && new IndexPageRepairV7(buffer, GetEnd(buffer), pages, pageID).HasStart()) return null;
+            if (type != PageV7.TYPE_COLLECTION && IsCollection(buffer, isCollection)) return Start(pageID, PageV7.TYPE_COLLECTION);
+
+            if (type != PageV7.TYPE_INDEX)
+            {
+                var index = new IndexPageRepairV7(buffer, GetEnd(buffer), pages, pageID, read);
+                var count = index.CountWithoutHeader();
+
+                if (count > 0) return Start(pageID, PageV7.TYPE_INDEX, count);
+                if (index.FindLast(out _) > 0) return Start(pageID, PageV7.TYPE_INDEX, items: 0);
+            }
+
+            // the last bytes of an index entry can look like a block
+            return type != PageV7.TYPE_DATA && FindLastBlocks(buffer, isExtendStart).Count > 2 ? Start(pageID, PageV7.TYPE_DATA, items: 0) : null;
+        }
+
+        /// <summary>
+        /// The page follows all rules of v4
+        /// </summary>
+        public static bool IsIntact(byte[] buffer, long pages) =>
+            IsIntact(buffer, buffer[TYPE_POSITION], BitConverter.ToUInt16(buffer, COUNT_POSITION), GetEnd(buffer), pages);
+
+        /// <summary>
+        /// Position behind the last byte that is not zero
+        /// </summary>
+        public static int GetEnd(byte[] buffer)
+        {
+            var end = buffer.Length;
+
+            while (end > PageV7.PAGE_HEADER_SIZE && buffer[end - 1] == 0) end--;
+
+            return end;
+        }
+
+        /// <summary>
+        /// The bytes of a document follow no rule. So the page must count more items than one of its type can have.
+        /// </summary>
+        private static bool CanBeExtend(byte type, int count) => count > (
+            type == PageV7.TYPE_DATA ? MAX_BLOCKS :
+            type == PageV7.TYPE_INDEX ? MAX_NODES :
+            type == PageV7.TYPE_COLLECTION ? 1 : 0);
 
         private static bool IsIntact(byte[] buffer, byte type, int count, int end, long pages)
         {
@@ -133,10 +252,29 @@ namespace LiteDB.Engine
 
             var expected = isExtended ? 0 : named;
 
-            if (expected < 0 || expected > ushort.MaxValue || expected == length) return null;
-            if (ReadBlocks(buffer, end, position, 6, expected, out items) == false || items.Count != count) return null;
+            if (expected == length) return null;
 
-            return new PageRepairV7(position + 6, expected, 2, $"the length of document {items.IndexOf(position) + 1} of {count} is {length} instead of {expected}");
+            var number = items.Count;
+            var isBlockWrong = expected >= 0 && expected <= ushort.MaxValue && ReadBlocks(buffer, end, position, 6, expected, out items) && items.Count == count;
+
+            // the document has its length as well, and that one can be damaged
+            if (isExtended == false && position + 8 + length <= buffer.Length)
+            {
+                var copy = (byte[])buffer.Clone();
+                var repair = new PageRepairV7(position + 8, length, 4, $"document {number} of {count} names {named} instead of {length} bytes as its length");
+
+                repair.Apply(copy);
+
+                if (ReadBlocks(copy, end, -1, 0, 0, out items) && items.Count == count)
+                {
+                    // behind the last document of a page are zeros, so both lengths can fit
+                    if (isBlockWrong == false || DataReaderV7.IsDocument(copy.Skip(position + 8).Take(length).ToArray())) return repair;
+                }
+            }
+
+            if (isBlockWrong == false) return null;
+
+            return new PageRepairV7(position + 6, expected, 2, $"the length of document {number} of {count} is {length} instead of {expected}");
         }
 
         /// <summary>
@@ -162,22 +300,120 @@ namespace LiteDB.Engine
 
                 if (position + 8 > buffer.Length || indexes.Add(BitConverter.ToUInt16(buffer, position)) == false) return false;
 
-                var extend = position == changed && field == 2 ? uint.MaxValue : BitConverter.ToUInt32(buffer, position + 2);
-                var length = position == changed && field == 6 ? value : BitConverter.ToUInt16(buffer, position + 6);
+                position = GetNextBlock(buffer, position, changed, field, value);
 
-                if (extend != uint.MaxValue)
-                {
-                    if (length != 0 || extend < 2) return false;
-                }
-                else if (length < 5 || position + 8 + length > buffer.Length || BitConverter.ToInt32(buffer, position + 8) != length)
-                {
-                    return false;
-                }
-
-                position += 8 + length;
+                if (position < 0) return false;
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Get the position behind a block, or -1 if it breaks a rule
+        /// </summary>
+        private static int GetNextBlock(byte[] buffer, int position, int changed, int field, int value)
+        {
+            if (position + 8 > buffer.Length) return -1;
+
+            var extend = position == changed && field == 2 ? uint.MaxValue : BitConverter.ToUInt32(buffer, position + 2);
+            var length = position == changed && field == 6 ? value : BitConverter.ToUInt16(buffer, position + 6);
+
+            if (extend != uint.MaxValue) return length == 0 && extend > 1 ? position + 8 : -1;
+            if (length < 5 || position + 8 + length > buffer.Length || BitConverter.ToInt32(buffer, position + 8) != length) return -1;
+
+            return position + 8 + length;
+        }
+
+        /// <summary>
+        /// The last character of the name of a field, the zero behind it and a small number look like a block that names an extend
+        /// page. An Int32 needs two more zeros: the ends of the documents around it. In front of a real block is the end of another one.
+        /// </summary>
+        private static bool IsNumber(byte[] buffer, int position)
+        {
+            if (buffer[position] < ' ' || buffer[position + 1] != 0) return false;
+
+            while (position > PageV7.PAGE_HEADER_SIZE && buffer[position] >= ' ') position--;
+
+            return buffer[position] is BSON_DOCUMENT or BSON_ARRAY or BSON_BINARY or BSON_DATE or BSON_INT32 or BSON_INT64 or BSON_DECIMAL;
+        }
+
+        private static bool IsExtendBlock(byte[] buffer, int position, Func<uint, bool> isExtendStart) =>
+            GetNextBlock(buffer, position, -1, 0, 0) == position + 8 &&
+            BitConverter.ToUInt16(buffer, position) <= MAX_BLOCK_INDEX &&
+            BitConverter.ToUInt32(buffer, position + 2) != uint.MaxValue &&
+            IsNumber(buffer, position) == false &&
+            isExtendStart(BitConverter.ToUInt32(buffer, position + 2));
+
+        /// <summary>
+        /// Find the blocks behind a damaged part of a data page: the longest row of blocks that follows the rules up to the end of
+        /// the content. Returns their positions.
+        /// </summary>
+        /// <param name="buffer">Content of the page</param>
+        /// <param name="isExtendStart">Tells if a document starts at an extend page. The last bytes of a document can look like a
+        /// block that names one.</param>
+        public static List<int> FindLastBlocks(byte[] buffer, Func<uint, bool> isExtendStart)
+        {
+            var result = new List<int>();
+            var end = GetEnd(buffer);
+
+            if (ReadBlocks(buffer, end, -1, 0, 0, out var items)) return buffer[4] != PageV7.TYPE_DATA || BitConverter.ToUInt16(buffer, COUNT_POSITION) == 0 ? items : result;
+
+            // position => position behind this block, if the blocks from there reach the end
+            var next = new int[buffer.Length + 1];
+            var counts = new int[buffer.Length + 1];
+            var first = -1;
+
+            // without the page header, the first block can be the damaged one, and have the index of another one
+            var isStartLost = buffer[TYPE_POSITION] != PageV7.TYPE_DATA || BitConverter.ToUInt16(buffer, COUNT_POSITION) == 0;
+            // blocks that were written over a part of the page can hide an intact one
+            var start = isStartLost ? items[0] - 1 : items[0];
+
+            for (var position = end - 1; position > start; position--)
+            {
+                var behind = GetNextBlock(buffer, position, -1, 0, 0);
+
+                if (behind < 0 || (behind < end && next[behind] == 0)) continue;
+                if (BitConverter.ToUInt16(buffer, position) > MAX_BLOCK_INDEX) continue;
+
+                var extend = BitConverter.ToUInt32(buffer, position + 2);
+
+                if (extend != uint.MaxValue && isExtendStart(extend) == false) continue;
+
+                next[position] = behind;
+                counts[position] = 1 + (behind < end ? counts[behind] : 0);
+
+                // a block from another page can also end where the content ends
+                // The last bytes of a document can look like a block as well, so the first one counts if both rows are as long.
+                if (first < 0 || counts[position] >= counts[first]) first = position;
+            }
+
+            // Only a number at the end of a damaged document can be such a block, and nothing in front of it is one. Blocks with
+            // indexes that follow each other are real.
+            if (first >= 0 && BitConverter.ToUInt32(buffer, first + 2) != uint.MaxValue && IsNumber(buffer, first))
+            {
+                var behind = next[first] < end ? next[first] : -1;
+
+                if (behind < 0 || BitConverter.ToUInt16(buffer, behind) != BitConverter.ToUInt16(buffer, first) + 1) first = behind;
+            }
+
+            // the damage reaches the end, or the zeros behind it have a changed bit
+            if (first < 0 && isStartLost == false)
+            {
+                var last = items[items.Count - 1];
+                var single = Enumerable.Range(last + 1, Math.Max(0, end - last - 1))
+                    .Where(x => IsExtendBlock(buffer, x, isExtendStart))
+                    .Take(2).ToList();
+
+                if (single.Count == 1) return single;
+            }
+
+            // In an encrypted page, one changed bit damages 16 bytes, and one bit in the 16 behind them. If all documents are in extend
+            // pages, an intact block can be between the two, in front of one damaged block.
+            if (isStartLost == false && first > start + 16 && IsExtendBlock(buffer, first - 16, isExtendStart)) result.Add(first - 16);
+
+            for (var position = first; position > 0 && position < end; position = next[position]) result.Add(position);
+
+            return result;
         }
     }
 }

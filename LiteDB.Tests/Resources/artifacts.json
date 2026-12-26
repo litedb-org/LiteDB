@@ -1,5 +1,5 @@
 {
-  "revision": "51d4fb21fd1487849c981142b60b3a02d59f02c6",
+  "revision": "e9ceb50fd293670ab03208bbc0baa13d32840ce0",
   "files": {
     "DuplicateKeys_4_1_4.zip": {
       "path": "compatibility/fixtures/DuplicateKeys_4_1_4.zip",
@@ -13,9 +13,17 @@
       "path": "compatibility/fixtures/DamagedDocument_5_0_21.zip",
       "sha256": "939cbf90a733d4b9b8ab268aa579d61e3a68463500a3f45d7f5c36303b60a999"
     },
+    "DeepDocuments.zip": {
+      "path": "compatibility/fixtures/DeepDocuments.zip",
+      "sha256": "6446c54b54cde8d37553ae48b8e7e08ea6c80bc7237ad341ac403cfcd673f75b"
+    },
     "DropIndex_5_0_21.zip": {
       "path": "compatibility/fixtures/DropIndex_5_0_21.zip",
       "sha256": "ea5cf8ae44699ad3f153066f9210fc260126d060a20337afa56a54fd51b4b029"
+    },
+    "VectorFreePages_6_0_0_prerelease_355.zip": {
+      "path": "compatibility/fixtures/VectorFreePages_6_0_0_prerelease_355.zip",
+      "sha256": "25870d4b7c54b8585dc1fea0fe231c5d947f41af36b46f26f422ed21c8f17a8f"
     },
     "Vectors_6_0_0_prerelease_114.zip": {
       "path": "compatibility/fixtures/Vectors_6_0_0_prerelease_114.zip",

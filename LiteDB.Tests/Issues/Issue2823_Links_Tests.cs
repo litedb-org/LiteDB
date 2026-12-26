@@ -18,7 +18,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("1 2 2", 900, "1>x 0>2", "1 r0, 2 r2, 2 r1", "(_id 1) was read at r0", "(_id 2) was read at r1")]
         [InlineData("1 1 3 3", 900, "3>x 2>temp 0>2 1>2", "3 r2, 3 r3, 1 r0, 1 r1", ":3 (_id 3) was read at r2", ":4 (_id 3) was read at r3", ":1 (_id 1) was read at r0", ":2 (_id 1) was read at r1", "(_id 11) was read, but")]
         [InlineData("1 2 3 4", 900, "id2=2 0>1 1>page1", "1 r0, 4 r3, 2 r1, 2 r2", "(_id 1) was read at r0", "(_id 2) was read at r1", "at r2 was read last: its _id is 2")]
-        [InlineData("1 2 3 3 5", 900, "key0=5 2>0 3>x 0>3", "2 r1, 5 r4, 3 r3, 1 r0, 3 r2", ":4 (_id 3) was read at r3", ":3 (_id 3) has _id 1", "at r2 was read last: its _id is 3", ":1 (_id 5) was not found")]
+        [InlineData("1 2 3 3 5", 900, "key0=5 2>0 3>x 0>3", "2 r1, 5 r4, 3 r3, 1 r0, 3 r2", ":4 (_id 3) was read at r3", ":3 (_id 3) has _id 1", "at r2 was read last: its _id is 3", ":1 (_id 5) and another entry with the same key was not found")]
         [InlineData("1 2 2", 900, "1>0 0>x", "2 r2, 1 r0, 2 r1", "(_id 1) was read at r0", ":2 (_id 2) was read at r1")]
         [InlineData("1 2 3", 3900, "1>2 2>none", "1 r0, 2 r1", "(_id 2) was read at r1", "1 document(s) on page 4 were not copied", "The first is at r0 (_id 1)", "v4 counted 3 documents")]
         [InlineData("1 2 3 4", 20, "size2 index2=1", "1 r0, 3 r2, 4 r3", "(_id 3) was read at r1 (number 3", "(_id 2) at r1 cannot be read", "v4 counted 4 documents")]
@@ -27,8 +27,8 @@ namespace LiteDB.Tests.Issues
         [InlineData("1 2 3 4 4", 20, "3>2 4>0", "1 r0, 2 r1, 3 r2, 4 r3, 4 r4", ":4 (_id 4) was read at r3", ":5 (_id 4) was read at r4")]
         [InlineData("1 2 3 4", 900, "0>x 1>0 2>1 3>2", "4 r3, 1 r0, 2 r1, 3 r2", "(_id 1) was read at r0", "(_id 2) was read at r1", "(_id 3) was read at r2", "(_id 4) was read at r3")]
         [InlineData("1 2 2 2 3", 20, "key1=2 id3=2 1>3 0>1 3>0 2>4 4>2", "2 r3, 1 r0, 2 r1, 2 r2, 3 r4", ":1 (_id 1) was read at r0", ":3 (_id 2) was read at r1", ":4 (_id 2) was read at r2", ":5 (_id 3) was read at r4")]
-        [InlineData("1 1 1 2", 9000, "extend0=2 1>0 3>2", "1 r2, 2 r3, 1 r1", "(_id 2) was read at r3", "(_id 1) was read at r1", "their collection is unknown: r2 (_id 1)", "No data block leads to the extend pages of 1 document(s)", "v4 counted 4 documents")]
-        [InlineData("1 1 1", 9000, "extend2=0", "1 r0, 1 r1", "(_id 1) at r2 cannot be read: its extend page", "One of them has the content of the other", "No data block leads to the extend pages of 1 document(s)", "v4 counted 3 documents")]
+        [InlineData("1 1 1 2", 9000, "extend0=2 1>0 3>2", "1 r2, 2 r3, 1 r1", "(_id 2) was read at r3", "(_id 1) was read at r1", "no index of a known collection leads to them: r2 (_id 1)", "No data block leads to the extend pages of 1 document(s)", "v4 counted 4 documents")]
+        [InlineData("1 1 1", 9000, "extend2=0", "1 r0, 1 r1", "(_id 1) and another entry with the same key at r2 cannot be read: its extend page", "One of them has the content of the other", "No data block leads to the extend pages of 1 document(s)", "v4 counted 3 documents")]
         public void Documents_arrive_once_and_the_report_names_the_right_entries(string ids, int size, string damages, string documents, params string[] rows)
         {
             var builder = new V7Builder();

@@ -16,8 +16,6 @@ namespace LiteDB.Engine
     /// </summary>
     internal class FileReaderV7 : IFileReader
     {
-        private const int MAX_EXPRESSION_SYMBOLS = 300;
-
         // of v4, for the names and pages of all collections in the header
         private const int MAX_COLLECTIONS_SIZE = 3000;
 
@@ -29,7 +27,7 @@ namespace LiteDB.Engine
 
         // collections with a readable page, by their v4 name
         private readonly Dictionary<string, PageV7> _collections = new Dictionary<string, PageV7>(StringComparer.OrdinalIgnoreCase);
-        private HashSet<string> _pageNames;
+        private ILookup<string, KeyValuePair<uint, string>> _intactPages;
 
         // v4 names of all collections, also of those that lost their page
         private readonly List<string> _names = new List<string>();
@@ -38,6 +36,8 @@ namespace LiteDB.Engine
         private readonly Dictionary<string, string> _sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         private readonly HashSet<string> _finished = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private readonly IndexCheckV7 _indexCheck = new IndexCheckV7();
 
         private bool _isComplete;
         private bool _disposedValue;
@@ -118,7 +118,21 @@ namespace LiteDB.Engine
         {
             if (_sources.TryGetValue(collection, out var source) == false || _collections.TryGetValue(source, out var page) == false) yield break;
 
-            var indexes = page.Indexes.Where(x => x.Slot > 0).ToList();
+            var indexes = new List<CollectionIndexV7>();
+
+            foreach (var index in page.Indexes.Where(x => x.Slot > 0))
+            {
+                // v4 has each name once
+                if (index.Name == "_id" || indexes.Exists(x => x.Name == index.Name))
+                {
+                    _report.Add(source, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` is more than once in the list of collection `{collection}`, so a part of the list was overwritten and other indexes can be lost");
+                    continue;
+                }
+
+                // the upgrade creates no second index on the _id
+                if (index.Expression != "$._id") indexes.Add(index);
+            }
+
             var names = NamesV7.GetIndexes(indexes.Select(x => x.Name).ToList());
 
             for (var i = 0; i < indexes.Count; i++)
@@ -126,13 +140,29 @@ namespace LiteDB.Engine
                 var index = indexes[i];
                 var name = names[i];
 
-                if (TryTranslate(index.Expression, out var expression, out var error) == false)
+                // v3 allows any field. Some names are another expression in v5.
+                var isField = index.Expression == "$." + index.Name;
+                BsonExpression expression = null;
+                string error = null;
+
+                if (isField && Regex.IsMatch(index.Name, @"^[\w$-]+(\[\*\])*(\.[\w$-]+(\[\*\])*)*\z") == false) error = "its field is not valid as an expression";
+
+                if (error != null || _indexCheck.TryCheck(name, index, out expression, out error) == false)
                 {
                     _report.Add(source, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` of collection `{collection}` was not created: {error}");
                     continue;
                 }
 
-                if (name != index.Name && name != NamesV7.CleanIndex(index.Name))
+                if (index.UniqueFlag > 1)
+                {
+                    _report.Add(source, page.PageID, PageType.Collection, $"Index `{name}` of collection `{collection}` was created without a check for unique keys, because the mark for it is damaged: it is {index.UniqueFlag} instead of 0 or 1");
+                }
+
+                if (isField == false && Regex.IsMatch(index.Name, @"^[\w.$-]+\z") == false)
+                {
+                    _report.Add(source, page.PageID, PageType.Collection, $"Index `{name}` of collection `{collection}` can have another name, because v4 does not allow the one in the file: `{ReportV7.Shorten(index.Name)}`");
+                }
+                else if (name != index.Name && name != NamesV7.CleanIndex(index.Name))
                 {
                     _report.Add(source, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` of collection `{collection}` has the name `{name}` in this version",
                         LiteException.InvalidIndexName(ReportV7.Shorten(index.Name), collection, "it is not valid or belongs to another index in this version"));
@@ -142,8 +172,8 @@ namespace LiteDB.Engine
                 {
                     Collection = collection,
                     Name = name,
-                    Expression = expression,
-                    Unique = index.Unique
+                    Expression = expression.ExactSource,
+                    Unique = index.IsUnique
                 };
             }
         }
@@ -225,6 +255,13 @@ namespace LiteDB.Engine
                 _report.Add(null, 0, PageType.Header, $"Page 0 was repaired: its type is {_reader.HeaderType}, but its content is that of type {PageV7.TYPE_HEADER}");
             }
 
+            foreach (var problem in _reader.JournalProblems) _report.Add(null, 0, PageType.Header, problem);
+
+            if (_reader.IsSaltDamaged)
+            {
+                _report.Add(null, 0, PageType.Header, "The header has only a part of the values of an encrypted file. The file was read without a password");
+            }
+
             if (header.Damage != null)
             {
                 _report.Add(null, 0, PageType.Header, $"The list of collections is damaged behind entry {header.Collections.Count}: {header.Damage}");
@@ -237,14 +274,16 @@ namespace LiteDB.Engine
 
             var failed = new List<KeyValuePair<string, uint>>();
 
-            foreach (var entry in header.Collections)
+            // a wrong number of collections makes hundreds of empty entries
+            foreach (var group in header.Collections.GroupBy(x => x))
             {
+                var entry = group.Key;
                 var page = _reader.ReadPage(entry.Value, PageV7.TYPE_COLLECTION, out var error);
                 var name = page == null ? null : this.GetName(entry, page, ref error);
 
                 if (name == null)
                 {
-                    _report.Add(entry.Key, entry.Value, PageType.Collection, $"Collection `{ReportV7.Shorten(entry.Key)}` cannot be read: {error}");
+                    _report.Add(entry.Key, entry.Value, PageType.Collection, $"Collection `{ReportV7.Shorten(entry.Key)}` cannot be read: {error}" + (group.Count() > 1 ? $". The header has {group.Count()} entries like this" : ""));
                     failed.Add(entry);
                     continue;
                 }
@@ -255,12 +294,18 @@ namespace LiteDB.Engine
                     allReadable = false;
                 }
 
+                if (page.StartDamage != null)
+                {
+                    _report.Add(name, page.PageID, PageType.Collection, $"The page of collection `{name}` is damaged: {page.StartDamage}. Indexes read: {page.Indexes.Count}");
+                }
+
                 this.AddCollection(name, page);
             }
 
-            if (failed.Count > 0 || header.Damage != null) this.FindLostCollections(failed);
+            // a file without any collection is rare, and its collection pages were overwritten when they were dropped
+            if (failed.Count > 0 || header.Damage != null || header.Collections.Count == 0) this.FindLostCollections(failed);
 
-            if (failed.Count > 0) allReadable = false;
+            if (failed.Count > 0 || (header.Collections.Count == 0 && _collections.Count > 0)) allReadable = false;
 
             // an entry with a damaged name is no reason to create a collection
             foreach (var name in failed.Select(x => x.Key).Where(IsValidName))
@@ -295,16 +340,12 @@ namespace LiteDB.Engine
             // the header of v4 has room for less, but the names in it can be damaged
             var space = MAX_COLLECTIONS_SIZE - _names.Sum(GetHeaderSize);
 
-            // page 1 is reserved for the file locks of v4
-            for (uint pageID = 2; pageID < _reader.UsedPages; pageID++)
+            foreach (var item in this.GetIntactPages().SelectMany(x => x).OrderBy(x => x.Key))
             {
-                var page = _reader.ReadPage(pageID, out _);
+                var pageID = item.Key;
+                var name = item.Value;
 
-                if (page.PageType != PageV7.TYPE_COLLECTION || page.IsMisnamed || page.Damage != null || used.Contains(pageID)) continue;
-
-                var name = page.CollectionName;
-
-                if (IsValidName(name) == false || _collections.ContainsKey(name)) continue;
+                if (used.Contains(pageID) || IsValidName(name) == false || _collections.ContainsKey(name)) continue;
 
                 space -= GetHeaderSize(name);
 
@@ -317,12 +358,12 @@ namespace LiteDB.Engine
                 var entry = failed.FindIndex(x => IsSameName(x.Key, name));
 
                 // the name in the entry can be damaged as well
-                if (entry < 0 && failed.Count == 0 && _reader.Header.Damage == null) return;
+                if (entry < 0 && failed.Count == 0 && _reader.Header.Damage == null && _reader.Header.Collections.Count > 0) return;
                 if (entry >= 0) failed.RemoveAt(entry);
 
                 _report.Add(name, pageID, PageType.Collection, $"Collection `{name}` was read, because its page {pageID} was found, although no intact entry of the header leads to it");
 
-                this.AddCollection(name, page);
+                this.AddCollection(name, _reader.ReadPage(pageID, out _));
             }
         }
 
@@ -356,9 +397,13 @@ namespace LiteDB.Engine
         {
             var entries = _reader.Header.Collections;
 
-            if (IsSameName(entry.Key, page.CollectionName)) return entry.Key;
+            if (entry.Key == page.CollectionName) return entry.Key;
 
-            if (entries.Count(x => x.Value == entry.Value) > 1 || entries.Any(x => IsSameName(x.Key, page.CollectionName)))
+            // another entry leads to a page with this name, so the name on this page is damaged, not the link
+            var isPageNameWrong = entries.Any(x => x.Value != entry.Value && IsSameName(x.Key, page.CollectionName) &&
+                _reader.ReadPage(x.Value, out _) is PageV7 other && IsIntact(other) && IsSameName(other.CollectionName, x.Key));
+
+            if (entries.Count(x => x.Value == entry.Value) > 1 || (isPageNameWrong == false && entries.Any(x => x.Value != entry.Value && IsSameName(x.Key, page.CollectionName))))
             {
                 error = $"page {page.PageID} belongs to collection `{ReportV7.Shorten(page.CollectionName ?? "")}`";
                 return null;
@@ -368,14 +413,14 @@ namespace LiteDB.Engine
             var isAmbiguous = entries.Count(x => IsSameName(x.Key, entry.Key)) > 1;
 
             // the collection of this name has its own page, so the link between them is damaged
-            if (isAmbiguous == false && this.GetPageNames().Contains(entry.Key))
+            if (isAmbiguous == false && this.GetIntactPages()[entry.Key].Any(x => x.Key != entry.Value))
             {
                 error = $"page {page.PageID} belongs to collection `{ReportV7.Shorten(page.CollectionName ?? "")}`";
                 return null;
             }
 
             // of two names, a damaged one is more likely to break the rules of this version
-            var isUsable = IsValidName(entry.Key) && isAmbiguous == false && (entry.Key.IsWord() || IsValidName(page.CollectionName) == false || page.CollectionName.IsWord() == false);
+            var isUsable = IsValidName(entry.Key) && isAmbiguous == false && (isPageNameWrong || entry.Key.IsWord() || IsValidName(page.CollectionName) == false || page.CollectionName.IsWord() == false);
             var name = isUsable ? entry.Key : page.CollectionName;
 
             if (IsValidName(name) == false || _collections.ContainsKey(name))
@@ -384,29 +429,32 @@ namespace LiteDB.Engine
                 return null;
             }
 
-            _report.Add(name, page.PageID, PageType.Collection, $"The header names a collection `{ReportV7.Shorten(entry.Key)}`, but its page {page.PageID} names it `{ReportV7.Shorten(page.CollectionName ?? "")}`. It was copied as `{name}`");
+            if (page.CollectionName != null) _report.Add(name, page.PageID, PageType.Collection, $"The header names a collection `{ReportV7.Shorten(entry.Key)}`, but its page {page.PageID} names it `{ReportV7.Shorten(page.CollectionName ?? "")}`. It was copied as `{name}`");
 
             return name;
         }
 
         /// <summary>
-        /// Get the names of all collection pages of the file. Needed only if the header is damaged.
+        /// Get all intact collection pages of the file with their names. Needed only if the header is damaged.
         /// </summary>
-        private HashSet<string> GetPageNames()
+        private ILookup<string, KeyValuePair<uint, string>> GetIntactPages()
         {
-            if (_pageNames != null) return _pageNames;
+            if (_intactPages != null) return _intactPages;
 
-            _pageNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var pages = new List<KeyValuePair<uint, string>>();
 
+            // page 1 is reserved for the file locks of v4
             for (uint pageID = 2; pageID < _reader.UsedPages; pageID++)
             {
                 var page = _reader.ReadPage(pageID, out _);
 
-                if (page.PageType == PageV7.TYPE_COLLECTION && page.IsMisnamed == false && page.Damage == null) _pageNames.Add(page.CollectionName);
+                if (IsIntact(page)) pages.Add(new KeyValuePair<uint, string>(pageID, page.CollectionName));
             }
 
-            return _pageNames;
+            return _intactPages = pages.ToLookup(x => x.Value, StringComparer.OrdinalIgnoreCase);
         }
+
+        private static bool IsIntact(PageV7 page) => page.PageType == PageV7.TYPE_COLLECTION && page.IsMisnamed == false && page.Damage == null && page.StartDamage == null;
 
         // the current version has no extend pages
         private static PageType GetPageType(PageV7 page) => page.PageType == PageV7.TYPE_EXTEND ? PageType.Data : (PageType)page.PageType;
@@ -415,44 +463,7 @@ namespace LiteDB.Engine
 
         private static bool IsSameName(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>
-        /// Names that v4 accepts
-        /// </summary>
-        private static bool IsValidName(string name) => name != null && Regex.IsMatch(name, @"^[\w-]{1,60}\z");
-
-        private static bool TryTranslate(string source, out string expression, out string error)
-        {
-            expression = null;
-            error = null;
-
-            // parsing a long damaged expression would take the time or the stack
-            if (source.Count(x => char.IsLetterOrDigit(x) == false) > MAX_EXPRESSION_SYMBOLS)
-            {
-                error = "its expression is too complex";
-                return false;
-            }
-
-            try
-            {
-                expression = ExpressionV7.Translate(source);
-
-                // a hostile file could make these run for minutes or fill the memory
-                error = ExpressionGuardV7.FindReasonAgainst(expression);
-
-                if (error != null) return false;
-
-                var created = BsonExpression.Create(expression);
-
-                // the file stores the formatted source, which loses the meaning of a few expressions (`$.a - -1`)
-                if (created.IsIndexable == false || BsonExpression.Create(created.Source).Source != created.Source) error = $"`{ReportV7.Shorten(source)}` cannot be indexed";
-            }
-            catch (Exception ex)
-            {
-                error = ReportV7.Shorten(ex.Message);
-            }
-
-            return error == null;
-        }
+        private static bool IsValidName(string name) => CollectionPageRepairV7.IsValidName(name);
 
         protected virtual void Dispose(bool disposing)
         {

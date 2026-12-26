@@ -1,0 +1,93 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace LiteDB.Engine
+{
+    /// <summary>
+    /// The documents that come after those with a right index entry
+    /// </summary>
+    internal sealed partial class DocumentReaderV7
+    {
+        /// <summary>
+        /// Read the documents of entries with a wrong link that other entries lead to, in the order of the index
+        /// </summary>
+        private IEnumerable<BsonDocument> ReadMatches(CollectionStateV7 state)
+        {
+            foreach (var loss in _matcher.Match(state))
+            {
+                var block = loss.Match.Block;
+                var content = _account.ReadContent(state, block, null);
+
+                if (content.Error != null)
+                {
+                    loss.Match.IsMatched = false;
+                    continue;
+                }
+
+                loss.IsFound = true;
+                _report.AddFound(state.Collection, loss.Node, block, loss.Reason);
+
+                var doc = this.Return(state, loss.Node, true, block, content);
+
+                if (doc != null) yield return doc;
+            }
+
+            // the document of these entries was not found, and the one they lead to belongs to another entry
+            state.Losses.AddRange(state.Late.Where(x => x.IsMatched && x.Loss.IsFound == false).Select(x => x.Loss));
+        }
+
+        private BsonDocument AddLate(CollectionStateV7 state, LateDocumentV7 late)
+        {
+            // an entry of another collection must not take it for one that nobody asked for
+            _account.Blocks.Add(late.Block.Place);
+            state.LatePlaces.Add(late.Block.Place);
+            state.Late.Add(late);
+            return null;
+        }
+
+        /// <summary>
+        /// Read a document that can have the _id of another one. Then the upgrade reports it with its content.
+        /// </summary>
+        private BsonDocument ReadLate(CollectionStateV7 state, LateDocumentV7 late)
+        {
+            var node = late.Node;
+            var block = late.Block;
+
+            if (state.Returned.Contains(block.Place)) return null;
+
+            var content = _account.ReadLate(state, late);
+
+            if (content.Error != null)
+            {
+                if (node != null) state.AddLoss(node, late.Primary, content.Error.Message, content.Error);
+                return null;
+            }
+
+            if (state.IsChunks && ContentReaderV7.TryConvertChunkId(content.Id, out _) == false)
+            {
+                if (node != null) state.AddLoss(node, late.Primary, $"its _id is {ReportV7.Shorten(content.Id)}, which is not the id of a file chunk");
+                return null;
+            }
+
+            var id = ReportV7.Shorten(content.Id);
+
+            if (state.ExtraIds.Contains(content.Id) == false && state.Recovery.CountEntries(content.Id) == 0)
+            {
+                state.ExtraIds.Add(content.Id);
+
+                _report.Add(state.Collection, block.Position.PageID, PageType.Data, $"The document of {LossV7.Describe(node, true)} has _id {id}: one of them is damaged. It was read with _id {id}");
+
+                return this.Return(state, node, late.Primary, block, content);
+            }
+
+            var source = node == null ? "no index leads to it" : $"{LossV7.Describe(node, late.Primary)} leads to it";
+
+            if (_indexes.GetOwner(state.Collection, block.Position.PageID, true) == DataOwnerV7.Unknown) source += ". Entries of several collections lead to its page, so it can belong to another one";
+
+            _report.Add(state.Collection, block.Position.PageID, PageType.Data, $"The document at {block.Position} was read last: its _id is {id}, which another document or index entry has as well, and {source}");
+
+            return this.Return(state, node, late.Primary, block, content);
+        }
+    }
+}

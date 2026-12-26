@@ -301,8 +301,11 @@ namespace LiteDB.Tests.Issues
             var journal = new byte[V7Image.PageSize];
             BitConverter.GetBytes(page).CopyTo(journal, 0);
             journal[4] = 4;
+            var header = image[0].ToArray();
+            // each write raises this number
+            image.Set(0, 53, (ushort)(image.UInt16(0, 53) + 1));
 
-            var result = Issue2826_Fixture.Upgrade(image, bytes: image.ToArray(journal));
+            var result = Issue2826_Fixture.Upgrade(image, bytes: image.ToArray(journal, header));
 
             result.Lost.Should().BeEmpty();
             result.Errors.Should().BeEmpty();

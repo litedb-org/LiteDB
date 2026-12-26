@@ -39,12 +39,17 @@ namespace LiteDB.Tests.Issues
         private static int IndexOffset(string collection) => 25 + 4 + collection.Length + 8 + 4 + 4 + 3 + 1;
 
         [Theory]
-        [InlineData("middle of another document")]
-        [InlineData("middle of another document that is cut")]
-        [InlineData("middle of another document that lost its start")]
-        [InlineData("start of another document")]
-        [InlineData("start of another document that lost its data page")]
-        public void Extend_link_never_mixes_documents_of_equal_length(string damage)
+        [InlineData("middle of another document", true)]
+        [InlineData("middle of another document that is cut", true)]
+        [InlineData("middle of another document that lost its start", true)]
+        [InlineData("start of another document", true)]
+        [InlineData("start of another document that lost its data page", true)]
+        [InlineData("middle of another document", false)]
+        [InlineData("middle of another document that is cut", false)]
+        [InlineData("middle of another document that lost its start", false)]
+        [InlineData("start of another document", false)]
+        [InlineData("start of another document that lost its data page", false)]
+        public void Extend_link_never_mixes_documents_of_equal_length(string damage, bool hasBackLink)
         {
             var builder = new V7Builder();
             var rows = builder.Add("rows", Filled(3, 9000, 0));
@@ -53,6 +58,8 @@ namespace LiteDB.Tests.Issues
             builder.Build();
             var target = damage.StartsWith("start") ? others[1].Extend : others[1].Extend + 1;
             builder.Set(rows[0].Extend, V7Image.NextPage, target);
+            // the right page still names the page before it, or not
+            if (hasBackLink == false) builder.Set(rows[0].Extend + 1, V7Image.PrevPage, 2u);
             if (damage.EndsWith("cut")) builder.Set(others[1].Extend, V7Image.NextPage, V7Image.None);
             if (damage.EndsWith("lost its start")) Array.Clear(builder[others[1].Extend], 0, V7Image.PageSize);
             if (damage.EndsWith("data page")) Array.Clear(builder[others[1].Page], 0, V7Image.PageSize);
@@ -60,8 +67,8 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
             AssertOwnBytes(result["rows"], 0);
-            result.Ids("rows").Should().Equal(2, 3);
-            result.Messages().Should().Contain(x => x.Contains("(_id 1)") && x.Contains($"extend page {target} "));
+            result.Ids("rows").Should().Equal(hasBackLink ? new[] { 1, 2, 3 } : new[] { 2, 3 });
+            result.Messages().Should().Contain(x => x.Contains("(_id 1)") && x.Contains(hasBackLink ? $"wrong link to page {target} instead of {rows[0].Extend + 1}" : $"extend page {target} "));
         }
 
         [Fact]
@@ -168,6 +175,29 @@ namespace LiteDB.Tests.Issues
             result["first"].All(x => x["from"] == "first").Should().BeTrue();
             result["second"].All(x => x["from"] == "second").Should().BeTrue();
             foreach (var row in second.Skip(result["second"].Count)) result.Messages().Should().Contain(x => x.Contains($" {row.Address} "));
+        }
+
+        /// <summary>
+        /// The start of one collection page is written over that of another one. The other one still has the right number and name.
+        /// </summary>
+        [Theory]
+        [InlineData(0, 1)]
+        [InlineData(1, 0)]
+        public void Copied_start_of_a_collection_page_does_not_move_documents(int source, int target)
+        {
+            var names = new[] { "one", "two" };
+            var builder = new V7Builder();
+            var entries = names.Select(x => builder.Add(x, Documents(x, 10))).ToList();
+            builder.Build();
+            Array.Copy(builder[builder.CollectionPage(source)], 0, builder[builder.CollectionPage(target)], 0, 256);
+            // the rest of the page is different, so it is not a copy of the other one
+            builder[builder.CollectionPage(target)][379] ^= 1;
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result[names[source]].Select(x => x["from"].AsString).Should().HaveCount(10).And.OnlyContain(x => x == names[source]);
+            result[names[target]].Should().BeEmpty();
+            foreach (var row in entries[target]) result.Messages().Should().Contain(x => x.Contains($" {row.Address} "));
         }
 
         [Fact]

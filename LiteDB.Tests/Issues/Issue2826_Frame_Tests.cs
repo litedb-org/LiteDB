@@ -113,7 +113,10 @@ namespace LiteDB.Tests.Issues
             var last = rows.Last(x => x.NodePage == rows[0].NodePage);
             builder.Set(last.NodePage, last.LinkOffset + 6, V7Image.None);
 
-            Issue2826_Fixture.UpgradeAny(builder.ToArray())["rows"].Should().HaveCount(200);
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result["rows"].Should().HaveCount(200);
+            result.Messages().Should().NotContain(x => x.Contains("was repaired"));
         }
 
         [Fact]
@@ -150,6 +153,72 @@ namespace LiteDB.Tests.Issues
 
                 // 0.1 ms each, and much more on a busy computer
                 watch.ElapsedMilliseconds.Should().BeLessThan(600);
+            }
+        }
+
+        /// <summary>Every bit of every length on real collection and data pages</summary>
+        [Fact]
+        public void Wrong_length_of_a_name_or_a_document_is_repaired()
+        {
+            var image = new V7Image(false);
+            var missed = new List<string>();
+
+            void Check(uint page, int offset, int size)
+            {
+                for (var bit = 0; bit < size * 8; bit++)
+                {
+                    var damaged = (byte[])image[page].Clone();
+                    damaged[offset + bit / 8] ^= (byte)(1 << (bit % 8));
+
+                    var repair = PageRepairV7.Find(damaged, image.PageCount);
+                    if (repair != null && repair.Items < 0) repair.Apply(damaged);
+                    if (damaged.SequenceEqual(image[page]) == false) missed.Add($"bit {bit} at {page}+{offset}: {repair?.Message}");
+                }
+            }
+
+            foreach (var name in Corpus.Collections)
+            {
+                foreach (var index in image.Indexes(name)) Check(image.CollectionPage(name), index.NameOffset - 4, 4);
+                foreach (var block in image.Documents(name).Values.Where(x => x.Extend == V7Image.None)) Check(block.Page, block.DataOffset - 2, 6);
+            }
+
+            missed.Should().BeEmpty();
+        }
+
+        [Fact]
+        public void Wrong_link_in_the_last_entry_of_a_page_is_no_wrong_length()
+        {
+            var image = new V7Image(false);
+
+            foreach (var page in Enumerable.Range(2, image.PageCount - 2).Select(x => (uint)x).Where(x => image[x][4] == 3))
+            {
+                var node = image.Nodes(page).Last();
+
+                for (var offset = node.DataBlockOffset; offset < node.NextOffset(node.Levels - 1) + 6; offset++)
+                {
+                    foreach (var value in new byte[] { 5, 200 })
+                    {
+                        var damaged = (byte[])image[page].Clone();
+                        damaged[offset] = value;
+                        PageRepairV7.Find(damaged, image.PageCount)?.Message.Should().BeNull("page {0}, offset {1} = {2}", page, offset, value);
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void Lost_entries_are_no_wrong_count()
+        {
+            var image = new V7Image(false);
+
+            foreach (var index in Corpus.Collections.SelectMany(x => image.Indexes(x)))
+            {
+                var nodes = image.Nodes(index.HeadPage);
+                var damaged = (byte[])image[index.HeadPage].Clone();
+                var first = nodes[nodes.Count - 4].Offset;
+                Array.Clear(damaged, first, damaged.Length - first);
+
+                PageRepairV7.Find(damaged, image.PageCount).Items.Should().Be(nodes.Count - 4);
             }
         }
 
@@ -386,52 +455,6 @@ namespace LiteDB.Tests.Issues
             var row = Issue2826_Fixture.UpgradeAny(b.Build().ToArray())["rows"].Should().ContainSingle().Subject;
             row.Keys.Should().Equal("_id");
             row["_id"].AsInt32.Should().Be(1);
-        }
-
-        [Theory]
-        [InlineData("COUNT($.a[@.b[@.c[@.d = 1] = 1] = 1])", false)]
-        [InlineData("COUNT($.a[@.b = 1]) + COUNT($.a[@.b = 1]) + COUNT($.a[@.b = 1])", true)]
-        [InlineData("$.a[0].b[*].c[1].d[2]", true)]
-        [InlineData("[$.a,[$.b]]", true)]
-        [InlineData("[$.a,[$.b,[$.c,[$.d]]]]", false)]
-        [InlineData("$.a[@.price > $.max].name", true)]
-        [InlineData("$.a[COUNT($.a[*]) = @]", false)]
-        [InlineData("$.a[@ = $.b + $.b]", false)]
-        [InlineData("RPAD($.a, 1900000000, 'b')", false)]
-        [InlineData("RPAD($.a, 10, 'b')", true)]
-        [InlineData("LPAD(SUBSTRING($.a, 0, 5), 10, 'b')", true)]
-        [InlineData("LPAD(SUBSTRING($.a, 0, 5), 10000, 'b')", false)]
-        [InlineData("FORMAT($.a, 'D1000000')", false)]
-        [InlineData("FORMAT($.a, 'D001000')", false)]
-        [InlineData("FORMAT($.a, $.b)", false)]
-        [InlineData("FORMAT($.a, 'yyyyMMdd')", true)]
-        [InlineData("FORMAT($.a, '0000000000.00')", true)]
-        [InlineData("FORMAT($.a, 'D' + '9999999')", false)]
-        [InlineData("JOIN($.a[*], ',')", true)]
-        [InlineData("JOIN($.a[*])", true)]
-        [InlineData("JOIN($.a[*], $.b)", false)]
-        [InlineData("LENGTH(JSON($.a))", false)]
-        [InlineData("$.a[@.b LIKE 'x']", false)]
-        [InlineData("$.a[@.b[*] ALL = 1]", false)]
-        [InlineData("$.a[@.b = 1 && @.c > 2]", true)]
-        [InlineData("$.like", true)]
-        [InlineData("$.a[*].in", true)]
-        [InlineData("ALL($.a[*])", true)]
-        public void Expressions_that_can_take_too_long_are_refused(string expression, bool isAllowed)
-        {
-            string reason;
-
-            // the operators of v5 are found while the expression is translated
-            try
-            {
-                reason = ExpressionGuardV7.FindReasonAgainst(ExpressionV7.Translate(expression));
-            }
-            catch (LiteException ex)
-            {
-                reason = ex.Message;
-            }
-
-            (reason == null).Should().Be(isAllowed);
         }
     }
 }

@@ -9,8 +9,14 @@ namespace LiteDB.Engine
     /// </summary>
     internal sealed class CollectionStateV7
     {
+        // number of documents that one row names
+        private const int MAX_UNLISTED = 100;
+
+        private readonly List<string> _unlisted = new List<string>();
+        private long _unlistedCount;
+
         // entries of the _id index whose document can still arrive through other indexes or without one, by their key
-        private readonly Dictionary<BsonValue, Queue<LossV7>> _missing = new Dictionary<BsonValue, Queue<LossV7>>();
+        private readonly Dictionary<BsonValue, Queue<LossV7>> _missing = new Dictionary<BsonValue, Queue<LossV7>>(IdComparerV7.Instance);
 
         public string Collection;
         public long Count;
@@ -20,11 +26,17 @@ namespace LiteDB.Engine
         public BlockSetV7 LostAddresses = new BlockSetV7();
         public List<LossV7> Losses = new List<LossV7>();
 
+        // content that was read and refused, and the reason. Many entries can lead to it.
+        public Dictionary<AddressV7, string> RefusedContents = new Dictionary<AddressV7, string>();
+
         // documents that are in the file and in the right place, but not in the result
         public long Refused;
 
         // ids of returned documents that have no _id index entry with this key
-        public HashSet<BsonValue> ExtraIds = new HashSet<BsonValue>();
+        public HashSet<BsonValue> ExtraIds = new HashSet<BsonValue>(IdComparerV7.Instance);
+
+        // keys that several entries have, and that were read
+        public HashSet<BsonValue> Repeated = new HashSet<BsonValue>(IdComparerV7.Instance);
 
         // entries of the _id index that do not lead to their document, in the order of the index
         public List<LossV7> Misses = new List<LossV7>();
@@ -53,17 +65,13 @@ namespace LiteDB.Engine
             this.Unproven++;
         }
 
+        /// <summary>
+        /// A field of the document is left out, because the name of another one differs only in case
+        /// </summary>
         public void AddLostField(DataBlockV7 block, ContentV7 content)
         {
             this.FirstLostField = this.FirstLostField ?? $"the one at {block.Position} (_id {ReportV7.Shorten(content.Id)}) with `{ReportV7.Shorten(content.LostField)}`";
             this.LostFields++;
-        }
-
-        public void ReportLostFields(ReportV7 report)
-        {
-            if (this.LostFields == 0) return;
-
-            report.Add(this.Collection, 0, PageType.Data, $"{this.LostFields} document(s) of collection `{this.Collection}` have fields whose names differ only in case. This version keeps one of them. The first is {this.FirstLostField}");
         }
 
         public void AddLoss(IndexNodeV7 node, bool primary, string reason, Exception error = null, bool isPageLoss = false)
@@ -112,6 +120,32 @@ namespace LiteDB.Engine
             loss.IsFound = true;
 
             return loss;
+        }
+
+        /// <summary>
+        /// A document was read through another index, and no entry of the _id index is known to be lost
+        /// </summary>
+        public void AddUnlisted(DataBlockV7 block, ContentV7 content)
+        {
+            if (_unlisted.Count < MAX_UNLISTED) _unlisted.Add($"{block.Position} (_id {ReportV7.Shorten(content.Id)})");
+
+            _unlistedCount++;
+        }
+
+        /// <summary>
+        /// Report what is known about several documents together
+        /// </summary>
+        public void Report(ReportV7 report)
+        {
+            if (this.LostFields > 0)
+            {
+                report.Add(this.Collection, 0, PageType.Data, $"{this.LostFields} document(s) of collection `{this.Collection}` have fields whose names differ only in case. This version keeps one of them. The first is {this.FirstLostField}");
+            }
+
+            if (_unlistedCount > 0)
+            {
+                report.Add(this.Collection, 0, PageType.Index, $"{_unlistedCount} document(s) of collection `{this.Collection}` were read through another index, but the _id index does not have them. Its entries are lost, or v4 did not finish deleting the documents: {string.Join(", ", _unlisted)}{(_unlistedCount > _unlisted.Count ? " and others" : "")}");
+            }
         }
     }
 }

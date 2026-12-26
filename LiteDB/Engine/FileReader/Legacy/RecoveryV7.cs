@@ -38,7 +38,7 @@ namespace LiteDB.Engine
         {
             if (_keys == null)
             {
-                _keys = new Dictionary<BsonValue, int>();
+                _keys = new Dictionary<BsonValue, int>(IdComparerV7.Instance);
 
                 foreach (var node in _readEntries())
                 {
@@ -82,7 +82,7 @@ namespace LiteDB.Engine
         {
             if (_unnamed != null) return;
 
-            _unnamed = new Dictionary<BsonValue, DataBlockV7>();
+            _unnamed = new Dictionary<BsonValue, DataBlockV7>(IdComparerV7.Instance);
 
             var pages = new HashSet<uint>(_readEntries().Select(x => x.DataBlock.PageID));
 

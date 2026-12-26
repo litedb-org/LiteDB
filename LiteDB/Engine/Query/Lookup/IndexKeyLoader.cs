@@ -26,13 +26,12 @@ namespace LiteDB.Engine
         {
             ENSURE(node.DataBlock.IsEmpty == false, "Never should be empty rawid");
 
-            // Index keys use legacy date decoding for comparisons. Read date-bearing
+            // Index keys decode dates as UTC, for comparisons only. Read date-bearing
             // projections from the document to honor UtcDate and preserve the stored
             // value without changing the interpretation/order of existing indexes.
             if (ContainsDate(node.Key))
             {
-                var document = _documentLookup.Load(node.DataBlock);
-                document = _utcDate ? document : ConvertDates(document).AsDocument;
+                var document = this.LoadDocument(node.DataBlock);
                 document.RawId = node.Position;
                 return document;
             }
@@ -67,7 +66,37 @@ namespace LiteDB.Engine
 
         public BsonDocument Load(PageAddress rawId)
         {
-            return this.Load(_indexer.GetNode(rawId));
+            return this.Load(this.GetNode(rawId));
+        }
+
+        /// <summary>
+        /// Get the address of the document behind a RawId of this lookup. An index node can go with a change of its row.
+        /// </summary>
+        internal PageAddress GetDataBlock(PageAddress rawId) => this.GetNode(rawId).DataBlock;
+
+        private IndexNode GetNode(PageAddress rawId)
+        {
+            try
+            {
+                return _indexer.GetNode(rawId);
+            }
+            catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
+        }
+
+        /// <summary>
+        /// Load the same content as from the index, but from the document
+        /// </summary>
+        internal BsonDocument LoadKey(PageAddress dataBlock)
+        {
+            // a missing field has the key null
+            return new BsonDocument { [_name] = this.LoadDocument(dataBlock)[_name] };
+        }
+
+        private BsonDocument LoadDocument(PageAddress dataBlock)
+        {
+            var document = _documentLookup.Load(dataBlock);
+
+            return _utcDate ? document : ConvertDates(document).AsDocument;
         }
 
         private static BsonValue ConvertDates(BsonValue value)

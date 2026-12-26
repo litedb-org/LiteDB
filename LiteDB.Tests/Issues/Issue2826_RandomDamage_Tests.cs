@@ -78,7 +78,7 @@ namespace LiteDB.Tests.Issues
 
                 var damage = Damage(image, new Random(seed));
                 var page = uint.Parse(damage.Split(' ')[1]);
-                var isLink = damage.Contains(" link at ") || damage.Contains(" names itself ") || damage.Contains(" byte ");
+                var isLink = damage.Contains(" link at ") || damage.Contains(" names itself ") || damage.Contains(" byte ") || (types[page] == 2 && damage.Contains(" has type "));
 
                 var allowed =
                     types[page] == 3 || (types[page] == 2 && isLink) ? new List<string>() :

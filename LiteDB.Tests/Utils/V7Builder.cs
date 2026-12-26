@@ -40,6 +40,10 @@ namespace LiteDB.Tests
         /// <summary>Entries that a refused insert left behind: no links and no document</summary>
         public BsonValue Leftover;
 
+        /// <summary>Entries of an index are next to each other in the order of the keys. Otherwise, neighbours are on different pages, as if
+        /// the documents were inserted in another order.</summary>
+        public bool IsOrdered = true;
+
         public List<Entry> Add(string collection, params BsonDocument[] docs) =>
             this.Add(collection, docs.Select(x => new Entry { Key = x["_id"], Document = BsonSerializer.Serialize(x) }).ToArray());
 
@@ -166,15 +170,18 @@ namespace LiteDB.Tests
         private List<(uint, ushort)> WriteNodes(List<Entry> entries)
         {
             var keys = new[] { BsonValue.MinValue }.Concat(entries.Select(x => x.Key)).Concat(new[] { BsonValue.MaxValue }).ToList();
-            var links = new List<int>();
-            var result = new List<(uint, ushort)>();
             uint page = 0;
             var offset = V7Image.PageSize;
             ushort index = 0;
 
             if (Leftover is object) keys.Add(Leftover);
 
-            for (var i = 0; i < keys.Count; i++)
+            var links = new int[keys.Count];
+            var result = new (uint, ushort)[keys.Count];
+            // the first and the last entry come first in v4 as well
+            var order = Enumerable.Range(0, keys.Count).OrderBy(x => IsOrdered || x == 0 || x > entries.Count ? 0 : x * 37 % 101 + 1);
+
+            foreach (var i in order)
             {
                 var ticks = i > 0 && i <= entries.Count ? entries[i - 1].DateTicks : 0;
                 var key = ticks != 0 ? BitConverter.GetBytes(ticks) : GetKey(keys[i]);
@@ -198,17 +205,17 @@ namespace LiteDB.Tests
                     entry.LinkOffset = link;
                     this.SetAddress(page, link, (entry.Page, entry.Index));
                 }
-                if (i > 0 && i <= entries.Count + 1)
-                {
-                    this.SetAddress(page, link + 6, result[i - 1]);
-                    this.SetAddress(result[i - 1].Item1, links[i - 1] + 12, (page, index));
-                }
-                if (i <= entries.Count + 1) result.Add((page, index));
-                links.Add(link);
+                result[i] = (page, index);
+                links[i] = link;
                 this.Set(page, V7Image.ItemCount, ++index);
                 offset = link + 18;
             }
-            return result;
+            for (var i = 1; i <= entries.Count + 1; i++)
+            {
+                this.SetAddress(result[i].Item1, links[i] + 6, result[i - 1]);
+                this.SetAddress(result[i - 1].Item1, links[i - 1] + 12, result[i]);
+            }
+            return result.Take(entries.Count + 2).ToList();
         }
 
         private void SetAddress(uint page, int offset, (uint, ushort) address)
@@ -249,8 +256,8 @@ namespace LiteDB.Tests
                 case BsonType.MinValue: case BsonType.MaxValue: return new byte[0];
                 case BsonType.Int32: return BitConverter.GetBytes(key.AsInt32);
                 case BsonType.Double: return BitConverter.GetBytes(key.AsDouble);
-                case BsonType.String: return Encoding.UTF8.GetBytes(key.AsString);
                 case BsonType.Document: return BsonSerializer.Serialize(key.AsDocument);
+                case BsonType.String: return Encoding.UTF8.GetBytes(key.AsString);
                 case BsonType.DateTime: return BitConverter.GetBytes(key.AsDateTime.ToUniversalTime().Ticks);
                 default: throw new NotSupportedException(key.Type.ToString());
             }

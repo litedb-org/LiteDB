@@ -74,17 +74,28 @@ only sign.
   documents into another collection.
 - If one value in the frame of a page is damaged (its type, its number of items, or
   the length of one item), the rest of the page or the length of the document shows
-  the right value. The value is repaired in memory and a row says so. The same is
-  true for two pages that were written to each other's place.
+  the right value. The value is repaired in memory and a row says so. Pages at a
+  wrong place are found by the number in their header, for example if two pages were
+  exchanged or a part of the file was moved, and a row says so.
 - If a page is an exact copy of another one, its own content is lost, and a row says
   so. If it names another page and differs from it, it can be an old copy of that
   page or only have a wrong number. It is read where an index confirms it, and a row
   names both pages.
 - Extend chains are read up to the length that the document declares. A repeated,
-  missing, foreign or incomplete page ends the document, not the upgrade.
+  missing, foreign or incomplete page ends the document, not the upgrade. If a link
+  to the next page is damaged, the only page that names this one as the page before
+  it is used. If the link of a data block is damaged, the document is found by its
+  `_id` among those that no data block leads to. A row says so in both cases.
 - If the `_id` index does not lead to all documents that the collection page
   counts, the other indexes of the collection are read too, and then the documents
-  without an entry on data pages that certainly belong to the collection.
+  without an entry on data pages that certainly belong to the collection. A row names
+  the documents that only another index has, because v4 can have stopped while it
+  deleted them.
+- If the start of a data, index or collection page is damaged, what follows is still read.
+  A row names the page. If the name of a collection is lost there, so is the number
+  of its documents, and a row says that too.
+- An extend page whose links to both sides are wrong is not used, because v4 can have
+  used the page again for another document.
 - A collection whose header entry is damaged is found by its page. If two parts
   of the file disagree and nothing decides which one is right, the document is
   copied and a row says what is doubtful, or it is not copied and a row says so.
@@ -94,22 +105,59 @@ only sign.
   that no data block leads to are listed as well.
 - v4 writes in place and keeps the original pages behind the last page until the
   write is complete. If the header still has the recovery flag, the reader uses
-  these originals, as v4 does on its next open.
+  these originals, as v4 does on its next open. It also uses them if the write stopped
+  before it got to the header, which v4 does not notice. In this case a row names the
+  pages, because an original can be too old if an earlier write was interrupted as well.
+  A row also says if some of the originals are damaged or missing. If the copy of the
+  header is damaged, nothing tells whether the write is complete. Then the pages are read
+  as they are, and a row names those that differ from their originals.
 
 Some losses cannot be avoided:
 
+- If the first sector of a collection page is lost, the indexes in it are lost too. If the whole page is
+  lost, or almost all of its list of indexes, its documents are often only listed, because nothing else
+  tells where the lists of its indexes start.
+- A data page whose type became by chance that of an extend page, with a possible count, is read as one.
+  Its documents are listed, not copied.
 - v4 tells field names apart that differ only in case, and v5 does not. One of the
   two fields is kept, and a row counts these documents. The `_id` in exactly this
   spelling is always kept.
 - If a page of the `_id` index is destroyed, and the collection has no other index,
   its documents are copied only if their data page has another document of the
-  collection. The others are listed with their address.
+  collection whose index entry is still readable. The others are listed with their
+  address. The same is true for the whole collection if both ends of the index are lost.
+- If a part of a data or index page is damaged, the entries behind it are still read if
+  their links or lengths prove them, but the damaged ones are lost. In an encrypted file, one changed bit makes 16 bytes
+  unreadable and changes one bit of the next 16, so it can damage two of them. An extend
+  page without its header loses its document.
+- If the first part of a page was replaced by that of a page of another type, the rest is
+  not always recognized. Then its documents are listed, or a row says that they are missing.
 - An index on an expression that v4 did not have, or that could take unlimited time
-  or memory, is not created, and a row names it. This includes `JSON`, a `JOIN` with
-  a separator that is not a short text, a width in `LPAD`, `RPAD` or `FORMAT` that is
-  not a small number, and filters that do more than compare with a path.
-- v7 has no checksums. Changed bytes inside a document that is still valid cannot be
-  found, and neither can two exchanged links of the same kind.
+  or memory, is not created, and a row names it. This includes `JSON`, `JOIN` with
+  separators that are not short texts, `ITEMS` unless it is the whole expression or
+  directly inside a function such as `MAX`, widths in `LPAD`, `RPAD` or `FORMAT` that are
+  not numbers or give 1000 or more together, filters with a path from the root (`$`), `*`
+  as a value, more than 3 arrays or documents inside each other, and more than 10 paths.
+  The same applies if a file has very many different expressions with many operators. Create
+  such an index again in the syntax of this version.
+- An index of v3 on a field whose name has a space or an operator, such as
+  `First Name`, is reported and not created. An index of v3 on a field inside the documents
+  of an array, such as `items.name`, found them, and in this version it does not. Create it
+  again as `$.items[*].name`.
+- A document with more than 100,000 nested documents and arrays is reported, not copied. v4
+  itself could only write one on a thread with a very large stack.
+- If the header is an old copy, the collections created later are not read, because an
+  interrupted write looks the same. A row names each of them.
+- If v4 stopped while it wrote, and the first originals behind the last page are empty,
+  they look like new pages that it had not written yet. Two pages that were exchanged in
+  such a file are found only if both are in front of the old end.
+- One changed bit in the number of writes in the header, together with a write that
+  stopped before it got to the header, can look like a complete write.
+- v7 has no checksums. Changed bytes inside a document that is still valid, or in the
+  name, the field or the unique mark of an index, cannot be found. The same is true if
+  only the case of a letter changes in a field name inside an `_id`. Neither can the
+  upgrade find two exchanged links of the same kind. A unique index with a changed field
+  can get the same key for all documents, and then it becomes an ordinary index.
 
 These cases still fail the upgrade. The source is then unchanged, the temporary
 file is removed, and the upgrade can be repeated:

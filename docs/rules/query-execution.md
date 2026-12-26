@@ -23,6 +23,30 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
 - `CollectionIndex.BsonExpr` is lazy for persisted indexes: ordinary reads use
   canonical text and existing keys. Keep new-index validation eager; maintain
   keys and execute vector expressions through the property.
+- The stored text of an index decides its keys, for the first build as for later writes.
+  It is the `ExactSource`.
+- Both forms of an `ANY` predicate search an index on `Tags[*]` or `MAP(Tags[*] => ...)`, so
+  where the path is no array an indexed `Tags ANY = 5` misses a row that a scan finds. An index
+  on `MAP(Tags => ...)` has the keys of both forms; for the `[*]` form the predicate stays a
+  filter. Every other expression may use only an index with its exact text. `ORDER BY` on a
+  sequence works only through an index that serves it, and returns the documents that have a
+  key there: an index on `MAP(Tags[*] => ...)` leaves out those where the path is no array, one
+  on `MAP(Tags => ...)` returns them for either form.
+- Earlier versions always stored the ambiguous `Source`, and the keys may belong to either
+  form. `EnsureIndex` still recognizes such an index, but an expression with a hidden
+  conversion elsewhere, such as `COUNT(MAP(Tags => @))`, no longer uses it. Drop the index
+  and create it again. `Rebuild` gives it the keys of its text, the `[*]` form; on a unique
+  index those can collide, and then writes and `Rebuild` fail until the index is dropped.
+  An old index on `a - -1` was stored as `a--1`, which reads as `a` and a comment: after a
+  `Rebuild` it is an index on `a`, and ensuring it by name fails.
+- `EnsureIndex` accepts an existing index on the other form, unless the call asks for a
+  unique one and the index has a new, exact text: that index guarantees nothing about the
+  other form. An index with the text of the `[*]` form is accepted even then, because it may
+  come from an earlier version. To have both guarantees, name both indexes yourself.
+- A vector index on the other form gives a query only its metric, not its entries: the
+  query measures every document. (The entries of an index that an earlier version stored
+  count as those of its text, right or wrong, until `Rebuild`.) A query without any index would
+  measure cosine distance.
 - Set `Index.SingleKeyPerDocument` only after matching a scalar IR expression
   or a canonically escaped scalar root-field path to the stored definition.
   Raw member names may resemble multikey or computed expressions; use the
@@ -50,6 +74,20 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   Look no further than the end of the scan, or a query that seeks many values gets
   quadratic. A loop guard on such a scan must use the current page count and allow
   for both the old and the new entries of the changed documents.
+- Any other change under an open query goes through `OpenRows`. Before a write call changes, deletes or
+  inserts a row, or drops an index, it calls `Snapshot.BeforeUpdate`, `BeforeDelete` or
+  `BeforeInsertOrDropIndex`, before it holds a page. Unless only the returned row changes, each open query
+  of that write snapshot then reads the rest of its result as data-block addresses, after its filters,
+  offset and limit (a sorted one has them already). So membership, order and window are those of the start.
+  Groups and aggregates are computed to the end instead. A new way to change rows or indexes needs this
+  call; a new query stage that keeps addresses or loads rows late needs `OpenRows`.
+- A row read ahead is left out if it was deleted (its address may belong to a new row) and tested again
+  if it was updated. The conditions of the index are tested at the update, with the document that its keys
+  are made from (the stored one can have dates of another kind), the filters when the row is reached. Both
+  use a copy of the parameters. If an included collection changed, every later row is tested again, for a sorted query
+  also when its own collection is on a read snapshot. See `Issue3195_Model_Tests`.
+- Errors of the query wait for the loop; storage failures prevent the change. Exception types do not tell
+  them apart: code that reads or decodes a file marks what it throws with `ReadFailure`.
 - Deduplication and range rewinding must agree with the active collation.
   Distinct source values can still seek the same collation-equivalent key.
 
@@ -63,7 +101,8 @@ necessary, so retain the original OR filter if it still reads resolved reference
 Resolve parent references before nested children and preserve these semantics in
 projections, scored queries, and aggregate replay.
 
-Replay addresses are loader-specific: `IndexLookup` uses an index-node position;
+Replay addresses are loader-specific: `IndexLookup` uses an index-node position, which `OpenRows`
+turns into a data-block address before another row changes, because index nodes can go;
 `DatafileLookup` uses a data-block address. Keep `RawId` consistent with the loader
 that receives it during sort/aggregate replay.
 

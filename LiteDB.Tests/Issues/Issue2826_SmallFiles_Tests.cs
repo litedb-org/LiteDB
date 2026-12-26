@@ -24,6 +24,9 @@ namespace LiteDB.Tests.Issues
 
         [Theory]
         [InlineData(1, 2000)]
+        [InlineData(43007418, 1)]
+        [InlineData(74002660, 1)]
+        [InlineData(93014828, 1)]
         public void No_document_changes_its_place_or_content_without_a_report(int firstSeed, int count)
         {
             var lostDocuments = 0;
@@ -51,6 +54,9 @@ namespace LiteDB.Tests.Issues
 
                 // a key and an _id that are damaged in the same way are no longer damage that anyone can see
                 if (rows.Any(x => damages.Any(d => d.StartsWith($"key {x.Collection}/{x.Number} = ") && damages.Contains("_id in " + d.Substring(4))))) continue;
+
+                // the same if an entry leads to a document whose _id is changed to the key of this entry
+                if (rows.Any(x => rows.Any(y => damages.Contains($"_id in {x.Collection}/{x.Number} = {y.Number}") && damages.Contains($"entry {x.Collection}/{y.Number} leads to {x.Collection}/{x.Number}")))) continue;
 
                 // the same if links of the same kind are exchanged
                 if (IsExchange(damages, "entry ") || IsExchange(damages, "extend link ")) continue;
@@ -137,7 +143,7 @@ namespace LiteDB.Tests.Issues
                 }
             }
 
-            lostDocuments.Should().BeGreaterThan(count / 10, "the damage must reach documents");
+            lostDocuments.Should().BeGreaterOrEqualTo(count / 10, "the damage must reach documents");
         }
 
         /// <summary>Two links that are exchanged, or three in a row, look like links that are right</summary>
@@ -155,6 +161,7 @@ namespace LiteDB.Tests.Issues
             error.Message.Contains(" " + row.Entry.Address + " ") || error.Message.Contains(" " + row.Entry.Address + ":") ||
             (string.Equals(error.Collection, collection, StringComparison.OrdinalIgnoreCase) && (error.Message.Contains($"_id {id})") || error.Message.Contains($"_id {id}:"))) ||
             (error.Message.StartsWith("No data block leads to the extend pages of ") && error.Message.Split(' ', ',').Contains(row.Entry.Extend.ToString())) ||
+            error.Message.Contains($" was read from extend page {row.Entry.Extend}, because ") ||
             error.Message.StartsWith($"Page {row.Entry.Page} cannot") || error.Message.StartsWith($"Data page {row.Entry.Page} ");
 
         private static byte Fill(string name, int number) => (byte)(name[0] * 8 + number);

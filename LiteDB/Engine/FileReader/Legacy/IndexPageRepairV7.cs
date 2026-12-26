@@ -11,15 +11,23 @@ namespace LiteDB.Engine
     /// valid, because the bytes of a key follow no rule. The links between the entries of the page tell the right one: in v4,
     /// each entry links back to those that lead to it.
     /// </summary>
-    internal sealed class IndexPageRepairV7
+    internal sealed partial class IndexPageRepairV7
     {
         private const int MAX_KEY_LENGTH = 512; // of v4
         private const int MAX_LEVELS = 32;
-        private const int INDEXES = 16;
 
         // index, levels, slot, two links, key length and key type
         private const int FRAME_SIZE = 2 + 1 + 1 + 6 + 6 + 2 + 1;
         private const int ADDRESS_SIZE = 6;
+
+        // false entries in front of a row of right ones
+        private const int MAX_CHANCES = 3;
+
+        // Wrong lengths that make a damaged page valid are rare. A page of empty keys can have thousands.
+        private const int MAX_READINGS = 1000;
+
+        // links to other pages that are checked for one page
+        private const int MAX_CHECKS = 8;
 
         // The page id in the last address of an entry is not zero, so only the other bytes of the address can be
         private const int MAX_ZEROS = 5;
@@ -53,6 +61,10 @@ namespace LiteDB.Engine
         private readonly int _end;
         private readonly long _pages;
         private readonly uint _pageID;
+        private readonly Func<uint, byte[]> _read;
+
+        private bool _ignoresUpperLevels;
+        private int _readings;
 
         // position => number of entries from there to the end of the page plus 1, or -1 if they break a rule
         private int[] _rest;
@@ -60,13 +72,21 @@ namespace LiteDB.Engine
         /// <param name="buffer">Content of the page</param>
         /// <param name="end">Position behind the last byte that is not zero</param>
         /// <param name="pages">Number of pages in the file</param>
-        public IndexPageRepairV7(byte[] buffer, int end, long pages)
+        /// <param name="pageID">Number of the page if its header does not tell</param>
+        /// <param name="read">Gets the content of another page</param>
+        public IndexPageRepairV7(byte[] buffer, int end, long pages, uint? pageID = null, Func<uint, byte[]> read = null)
         {
+            _read = read;
             _buffer = buffer;
             _end = end;
             _pages = pages;
-            _pageID = BitConverter.ToUInt32(buffer, 0);
+            _pageID = pageID ?? BitConverter.ToUInt32(buffer, 0);
         }
+
+        /// <summary>
+        /// The first entry follows the rules
+        /// </summary>
+        public bool HasStart() => this.IsRight(this.ReadEntry(PageV7.PAGE_HEADER_SIZE));
 
         public bool IsIntact(int count)
         {
@@ -75,7 +95,113 @@ namespace LiteDB.Engine
             return isComplete && entries.Count == count && this.IsUnique(entries);
         }
 
+        /// <summary>
+        /// Number of entries if the page header is lost, or 0 if nothing proves that this is an index page
+        /// </summary>
+        public int CountWithoutHeader()
+        {
+            var entries = this.ReadEntries(out var isComplete);
+
+            if (isComplete == false || this.IsUnique(entries) == false) return 0;
+
+            return this.IsLinkedHere(entries, isAll: true) ? entries.Count : 0;
+        }
+
+        /// <summary>
+        /// Find the entries behind a damaged part: the longest row that follows the rules up to the end of the content, and whose
+        /// entries link to each other. Returns the position of the first one, or -1.
+        /// </summary>
+        public int FindLast(out int count)
+        {
+            var first = -1;
+
+            count = 0;
+            _rest = new int[PageV7.PAGE_SIZE + 1];
+
+            // the first entry is damaged as well, or the page would have been read from there
+            for (var position = _end - 1; position > PageV7.PAGE_HEADER_SIZE; position--)
+            {
+                var rest = this.CountRest(position);
+
+                if (rest <= count) continue;
+
+                first = position;
+                count = rest;
+            }
+
+            if (first < 0) return -1;
+
+            var entries = new List<Entry>();
+
+            for (var position = first; position < _end; position = entries[entries.Count - 1].End) entries.Add(this.ReadEntry(position));
+
+            // by chance, the end of the damaged part can look like one more entry
+            for (var i = 0; i < MAX_CHANCES && entries.Count > 1 && this.IsUnique(entries) == false; i++)
+            {
+                entries.RemoveAt(0);
+                first = entries[0].Position;
+                count--;
+            }
+
+            if (this.IsUnique(entries) == false) return -1;
+
+            if (this.IsLinkedHere(entries)) return first;
+
+            // the damaged part can end with entries of another page, which nothing here links to
+            entries = entries.SkipWhile(x => this.RateLast(entries, x).Confirmed == 0).ToList();
+            count = entries.Count;
+
+            return count > 0 && this.IsLinkedHere(entries) ? entries[0].Position : -1;
+        }
+
+        /// <summary>
+        /// If a program changed a document in place that is a key, v4 can write the old length into the entry, the document or both. It
+        /// reads such a key element by element, so this is no damage. Write the right key lengths into the page.
+        /// </summary>
+        public static void UseRealLengths(byte[] buffer, long pages)
+        {
+            var count = BitConverter.ToUInt16(buffer, 13);
+            var position = PageV7.PAGE_HEADER_SIZE;
+            byte[] copy = null;
+
+            for (var i = 0; i < count; i++)
+            {
+                if (position + FRAME_SIZE > buffer.Length) return;
+
+                var type = (BsonType)buffer[position + 18];
+                int length = BitConverter.ToUInt16(buffer, position + 16);
+
+                if (type == BsonType.Document || type == BsonType.Array)
+                {
+                    if (IndexNodeV7.ReadContainer(buffer, position + FRAME_SIZE - 1, MAX_KEY_LENGTH, out var real) is null) return;
+
+                    if (real != length)
+                    {
+                        copy = copy ?? (byte[])buffer.Clone();
+                        BitConverter.GetBytes((ushort)real).CopyTo(copy, position + 16);
+                        length = real;
+                    }
+                }
+
+                position = new Entry { Position = position, Levels = buffer[position + 2], KeyLength = length }.End;
+            }
+
+            if (copy != null && PageRepairV7.IsIntact(copy, pages)) copy.CopyTo(buffer, 0);
+        }
+
         public PageRepairV7 Find(int count)
+        {
+            var result = this.Find(count, out var isReadable);
+
+            if (result != null || isReadable) return result;
+
+            // a second damage can be in a link of an upper level, which is not needed
+            _ignoresUpperLevels = true;
+
+            return this.Find(count, out _);
+        }
+
+        private PageRepairV7 Find(int count, out bool isReadable)
         {
             var entries = this.ReadEntries(out var isComplete);
             var readings = new List<Reading>();
@@ -95,6 +221,11 @@ namespace LiteDB.Engine
 
             var best = readings.OrderByDescending(x => x.Confirmed).ThenBy(x => x.Broken).ToList();
             var asItIs = this.ReadAsItIs(count);
+
+            isReadable = asItIs != null;
+
+            // another value can be the right one
+            if (_readings == MAX_READINGS) return null;
 
             // A wrong link in an entry moves nothing. The page can be read without a repair.
             if (asItIs != null && (best.Count == 0 || asItIs.Confirmed >= best[0].Confirmed)) return null;
@@ -140,7 +271,7 @@ namespace LiteDB.Engine
 
             var levels = _buffer[entry.Position + 2];
             var length = BitConverter.ToUInt16(_buffer, entry.Position + 16);
-            var fixedLength = GetKeyLength(_buffer[entry.Position + 18]);
+            var fixedLength = IndexNodeV7.GetKeyLength(_buffer[entry.Position + 18]);
             var first = fixedLength >= 0 ? fixedLength : 0;
             var last = fixedLength >= 0 ? fixedLength : MAX_KEY_LENGTH;
 
@@ -163,8 +294,12 @@ namespace LiteDB.Engine
 
         private void AddChange(List<Reading> result, List<Entry> entries, int number, int count, Entry changed, Func<PageRepairV7> create)
         {
+            if (_readings == MAX_READINGS) return;
+
             // the cheapest check comes first, because there are hundreds of values
             if (changed.End > _buffer.Length || number + 1 + this.CountRest(changed.End) != count || this.IsRight(changed) == false) return;
+
+            _readings++;
 
             var all = entries.Take(number).ToList();
 
@@ -256,15 +391,17 @@ namespace LiteDB.Engine
             if (entry.Levels < 1 || entry.Levels > MAX_LEVELS || entry.KeyLength > MAX_KEY_LENGTH || entry.End > _buffer.Length) return false;
 
             var type = _buffer[entry.Position + 18];
-            var fixedLength = GetKeyLength(type);
+            var fixedLength = IndexNodeV7.GetKeyLength(type);
 
-            if (_buffer[entry.Position + 3] >= INDEXES || type > (byte)BsonType.MaxValue) return false;
+            if (_buffer[entry.Position + 3] >= PageV7.COLLECTION_INDEXES || type > (byte)BsonType.MaxValue) return false;
             if (fixedLength >= 0 && fixedLength != entry.KeyLength) return false;
 
             // the data block, and two links for each level
-            for (var position = entry.DataBlock; position < entry.End; position += ADDRESS_SIZE)
+            var end = _ignoresUpperLevels ? entry.DataBlock + 3 * ADDRESS_SIZE : entry.End;
+
+            for (var position = entry.DataBlock; position < end; position += ADDRESS_SIZE)
             {
-                if (IsAddress(_buffer, position, _pages) == false) return false;
+                if (AddressV7.IsValid(_buffer, position, _pages) == false) return false;
             }
 
             return true;
@@ -277,14 +414,20 @@ namespace LiteDB.Engine
             return entries.All(x => indexes.Add(BitConverter.ToUInt16(_buffer, x.Position)));
         }
 
-        private Reading Rate(List<Entry> entries, PageRepairV7 repair)
+        /// <param name="entries">Entries of the page</param>
+        /// <param name="repair">What makes the page have these entries</param>
+        /// <param name="last">Rate only the links of these entries, which are behind a damaged part. Links to entries in that part
+        /// tell nothing, and those between the others do not either.</param>
+        private Reading Rate(List<Entry> entries, PageRepairV7 repair, Entry[] last = null)
         {
             var result = new Reading { Entries = entries, Repair = repair };
             var byIndex = entries.ToDictionary(x => BitConverter.ToUInt16(_buffer, x.Position));
 
-            foreach (var entry in entries)
+            var isMissing = last == null ? false : (bool?)null;
+
+            foreach (var entry in last ?? entries.AsEnumerable())
             {
-                foreach (var isLinked in new[] { this.IsLinked(byIndex, entry, entry.Next, false), this.IsLinked(byIndex, entry, entry.Prev, true) })
+                foreach (var isLinked in new[] { this.IsLinked(byIndex, entry, entry.Next, false, isMissing), this.IsLinked(byIndex, entry, entry.Prev, true, isMissing) })
                 {
                     if (isLinked == true) result.Confirmed++;
                     if (isLinked == false) result.Broken++;
@@ -292,48 +435,6 @@ namespace LiteDB.Engine
             }
 
             return result;
-        }
-
-        /// <summary>
-        /// Tell if the other entry of a link on the lowest level links back. Returns null if it is on another page.
-        /// </summary>
-        private bool? IsLinked(Dictionary<ushort, Entry> byIndex, Entry entry, int link, bool isPrev)
-        {
-            if (BitConverter.ToUInt32(_buffer, link) != _pageID) return null;
-            if (byIndex.TryGetValue(BitConverter.ToUInt16(_buffer, link + 4), out var other) == false) return false;
-
-            var back = isPrev ? other.Next : other.Prev;
-
-            return BitConverter.ToUInt32(_buffer, back) == _pageID && BitConverter.ToUInt16(_buffer, back + 4) == BitConverter.ToUInt16(_buffer, entry.Position);
-        }
-
-        public static bool IsAddress(byte[] buffer, int position, long pages)
-        {
-            var pageID = BitConverter.ToUInt32(buffer, position);
-
-            return pageID == uint.MaxValue ? BitConverter.ToUInt16(buffer, position + 4) == ushort.MaxValue : pageID > 1 && pageID < pages;
-        }
-
-        /// <summary>
-        /// Number of bytes that every key of this type has, or -1
-        /// </summary>
-        private static int GetKeyLength(byte type)
-        {
-            switch ((BsonType)type)
-            {
-                case BsonType.MinValue:
-                case BsonType.Null:
-                case BsonType.MaxValue: return 0;
-                case BsonType.Boolean: return 1;
-                case BsonType.Int32: return 4;
-                case BsonType.Int64:
-                case BsonType.Double:
-                case BsonType.DateTime: return 8;
-                case BsonType.ObjectId: return 12;
-                case BsonType.Decimal:
-                case BsonType.Guid: return 16;
-                default: return -1;
-            }
         }
     }
 }

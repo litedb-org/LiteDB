@@ -154,7 +154,8 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
             result.Ids("bb").Should().Equal(1, 2, 3);
-            result.Messages().Should().ContainSingle(x => x.StartsWith($"Data page {lost.Page} is named by index page {lost.NodePage}, whose collection is unknown"));
+            result.Messages().Should().ContainSingle(x => x.StartsWith($"3 document(s) of a collection that is unknown were not found on page {lost.Page}"))
+                .Which.Should().Contain($"{lost.Address} for index entry").And.Contain("(_id 1)").And.Contain("(_id 3)");
         }
 
         [Fact]
@@ -169,7 +170,7 @@ namespace LiteDB.Tests.Issues
 
             var messages = Issue2826_Fixture.UpgradeAny(builder.ToArray()).Messages();
 
-            messages.Should().ContainSingle(x => x.StartsWith("No data block leads to the extend pages of 1 document(s)") && x.EndsWith($": {row.Extend}"));
+            messages.Should().ContainSingle(x => x.StartsWith("No data block leads to the extend pages of 1 document(s)") && x.EndsWith($": {row.Extend} (_id 1)"));
             messages.Should().ContainSingle(x => x.StartsWith("1 document(s) of collection `bb` were read, but nothing but their own index entry confirms it"));
         }
 
@@ -274,13 +275,14 @@ namespace LiteDB.Tests.Issues
         {
             // v4 has local time in the index, so an hour that repeats is ambiguous
             var date = new DateTime(2020, 10, 25, 1, 30, 0, DateTimeKind.Utc);
-            var ids = new BsonValue[] { 0.1m, 2.5m, date, date.AddDays(400) };
+            var ids = new BsonValue[] { 0.1m, 2.5m, date, date.AddDays(400), date.AddDays(800) };
             var entries = new[]
             {
                 new V7Builder.Entry { Key = 0.1 },
                 new V7Builder.Entry { Key = 2.5 },
                 new V7Builder.Entry { Key = date, DateTicks = date.AddMinutes(60).Ticks },
-                new V7Builder.Entry { Key = date, DateTicks = date.AddDays(400).AddMinutes(-30).Ticks }
+                new V7Builder.Entry { Key = date, DateTicks = date.AddDays(400).AddMinutes(-30).Ticks },
+                new V7Builder.Entry { Key = date, DateTicks = date.AddDays(800).AddMinutes(120).Ticks }
             };
             for (var i = 0; i < ids.Length; i++) entries[i].Document = BsonSerializer.Serialize(new BsonDocument { ["_id"] = ids[i] });
             var builder = new V7Builder();

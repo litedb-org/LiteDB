@@ -34,13 +34,15 @@ namespace LiteDB.Engine
     /// </summary>
     internal sealed class ContentReaderV7
     {
-        // how far clocks go back at the end of daylight saving time
-        private static readonly TimeSpan[] _repeatedTimes = { TimeSpan.FromMinutes(60), TimeSpan.FromMinutes(30) };
+        private static readonly TimeSpan _millisecond = TimeSpan.FromMilliseconds(1);
 
         private readonly DataReaderV7 _data;
 
         // ids of blocks that can be asked for again, so that no document is decoded for each entry that leads to it
         private readonly Dictionary<AddressV7, ContentV7> _known = new Dictionary<AddressV7, ContentV7>();
+
+        // _id => first extend page of a document that no data block leads to, or 0 if there are several
+        private Dictionary<BsonValue, uint> _lostStarts;
 
         public ContentReaderV7(DataReaderV7 data)
         {
@@ -64,7 +66,7 @@ namespace LiteDB.Engine
                     return content;
                 }
 
-                content.Document = BsonSerializer.Deserialize(content.Bytes.Data, utcDate: true);
+                content.Document = BsonSerializer.DeserializeStored(content.Bytes.Data, utcDate: true);
 
                 content.LostField = FieldNamesV7.FindLost(content.Bytes.Data, content.Document, out var exactId);
 
@@ -104,14 +106,17 @@ namespace LiteDB.Engine
             {
                 content.Document = null;
 
-                // The original exception of a deeply nested document has a stack trace of 100 KB, for each document
+                // the original exception of nested content can have a long stack trace, for each document
                 content.Error = PageV7.Damaged(ReportV7.Shorten(ex.Message, 300));
             }
 
             return content;
         }
 
-        private static AddressV7 GetContentKey(DataBlockV7 block) =>
+        /// <summary>
+        /// All blocks with this key have the same bytes
+        /// </summary>
+        public static AddressV7 GetContentKey(DataBlockV7 block) =>
             block.IsExtended ? new AddressV7(block.ExtendPageID, ushort.MaxValue) : block.Place;
 
         public ContentV7 GetKnown(DataBlockV7 block) => _known.TryGetValue(GetContentKey(block), out var content) ? content : null;
@@ -128,6 +133,45 @@ namespace LiteDB.Engine
 
             return wanted is null || IsSameKey(wanted, known.Id) ? null : known;
         }
+
+        /// <summary>
+        /// The link of a data block to its extend pages can be damaged. Find the document with this _id among those that no data
+        /// block leads to. Returns null if there is none, or more than one.
+        /// </summary>
+        public DataBlockV7 FindLostStart(DataBlockV7 block, BsonValue id)
+        {
+            // a document has at least five bytes, so a block without a link and without bytes lost its link
+            if ((block.IsExtended == false && block.Data.Length > 0) || id is null) return null;
+
+            if (_lostStarts == null)
+            {
+                _lostStarts = new Dictionary<BsonValue, uint>(IdComparerV7.Instance);
+
+                foreach (var pageID in _data.GetLostStarts())
+                {
+                    var found = this.ReadStart(pageID);
+
+                    if (found is object) _lostStarts[found] = _lostStarts.ContainsKey(found) ? 0 : pageID;
+                }
+            }
+
+            return _lostStarts.TryGetValue(id, out var start) && start > 0 ? new DataBlockV7 { Position = block.Position, Place = block.Place, ExtendPageID = start, Data = block.Data } : null;
+        }
+
+        /// <summary>
+        /// Get the _id of the document that starts at an extend page, or null if it cannot be read
+        /// </summary>
+        public BsonValue ReadStart(uint pageID)
+        {
+            var content = this.Read(new DataBlockV7 { ExtendPageID = pageID, Data = new byte[0] }, null);
+
+            return content.Error == null ? content.Id : null;
+        }
+
+        /// <summary>
+        /// The extend page was read as part of a document, although its header does not say so
+        /// </summary>
+        public bool IsJoined(uint pageID) => _data.IsJoined(pageID);
 
         public void Remember(DataBlockV7 block, ContentV7 content)
         {
@@ -175,6 +219,18 @@ namespace LiteDB.Engine
             return (key.Type == id.Type || (key.IsNumber && id.IsNumber)) && key.CompareTo(id, Collation.Binary) == 0;
         }
 
+        /// <summary>
+        /// v3 keeps parts of a millisecond in the key and rounds the _id. When v4 writes the index page of a v3 file again, it cuts
+        /// them off, so the key can be a millisecond lower than the _id.
+        /// </summary>
+        public static bool IsCutDate(BsonValue key, BsonValue id) => key is object && key.IsDateTime && id.IsDateTime && id.AsDateTime.ToUniversalTime() - key.AsDateTime.ToUniversalTime() == _millisecond;
+
+        /// <summary>
+        /// Clocks go back by one hour at the end of daylight saving time. Some time zones had other changes, of up to three hours.
+        /// </summary>
+        private static bool IsRepeatedTime(TimeSpan difference) =>
+            difference != TimeSpan.Zero && difference.Duration() <= TimeSpan.FromHours(3) && difference.Ticks % TimeSpan.FromMinutes(15).Ticks == 0;
+
         private static bool IsEqualDecimal(BsonValue key, BsonValue id)
         {
             try
@@ -214,7 +270,16 @@ namespace LiteDB.Engine
 
             // v4 keeps a date in the index as local time. In the hour that daylight saving time repeats, it is ambiguous, and
             // moves when v4 writes the page again.
-            if (key.IsDateTime && _repeatedTimes.Contains((key.AsDateTime - id.AsDateTime).Duration())) return true;
+            if (key.IsDateTime)
+            {
+                // a date in a document or an array comes from the index as local time
+                var difference = id.AsDateTime.ToUniversalTime() - key.AsDateTime.ToUniversalTime();
+
+                // v3 keeps parts of a millisecond in the key, which are rounded here, and v4 can write the document with a lower _id
+                if (difference == -_millisecond) return true;
+
+                if (IsRepeatedTime(difference) || IsRepeatedTime(difference - _millisecond)) return true;
+            }
 
             // the first and the last date are stored without time zone in the document only
             if (key.IsDateTime && (id.AsDateTime.Date == DateTime.MinValue.Date || id.AsDateTime.Date == DateTime.MaxValue.Date))

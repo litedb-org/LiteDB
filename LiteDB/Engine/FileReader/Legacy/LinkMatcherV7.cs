@@ -28,19 +28,20 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// The key and the _id differ. If nothing else can own the document, the link is right, and one of the two ids is
-        /// damaged.
+        /// damaged. isExplained: the difference is one that v4 makes, so damage of other parts of the file is no doubt.
         /// </summary>
-        public bool IsLinkRight(CollectionStateV7 state, PageV7 page, DataBlockV7 block, ContentV7 content)
+        public bool IsLinkRight(CollectionStateV7 state, PageV7 page, DataBlockV7 block, ContentV7 content, bool isExplained)
         {
             if (page.IsMisnamed || content.Bytes.IsDoubtful) return false;
+            if (isExplained == false && page.IsBehindDamage(block)) return false;
             if (_indexes.IsContested(block.Position) || state.Returned.Contains(block.Place)) return false;
 
             // a wrong link in the block itself leads to a document whose own block can be unreadable
-            if (_data.IsShared(block, true)) return false;
+            if (_data.IsShared(block, isExplained == false)) return false;
 
             var owner = _indexes.GetOwner(state.Collection, page.PageID, true);
 
-            return owner == DataOwnerV7.Same || (owner == DataOwnerV7.Likely && _indexes.IsIntact);
+            return owner == DataOwnerV7.Same || (owner == DataOwnerV7.Likely && (isExplained || _indexes.IsIntact));
         }
 
         /// <summary>
@@ -102,7 +103,7 @@ namespace LiteDB.Engine
 
             if (state.Misses.Count == 0) return result;
 
-            var keys = new HashSet<BsonValue>(state.Misses.Select(x => x.Node.ReadKey()).Where(x => x is object));
+            var keys = new HashSet<BsonValue>(state.Misses.Select(x => x.Node.ReadKey()).Where(x => x is object), IdComparerV7.Instance);
             var places = new BlockSetV7();
             var lates = new Candidates(state.Misled.Where(x => x.Loss != null));
             var misled = new Candidates(state.Misled.Where(x => x.Loss == null && keys.Contains(x.Id) && this.IsMisled(state, x.Block, true) && places.Add(x.Block.Place)));
@@ -130,7 +131,7 @@ namespace LiteDB.Engine
             // of several documents with the same _id, the first one belongs to the first entry
             result.AddRange(state.Misses.Where(x => x.Match != null));
 
-            foreach (var group in result.GroupBy(x => x.Match.Id).Where(x => x.Skip(1).Any()).ToList())
+            foreach (var group in result.GroupBy(x => x.Match.Id, IdComparerV7.Instance).Where(x => x.Skip(1).Any()).ToList())
             {
                 var documents = new Queue<LateDocumentV7>(group.Select(x => x.Match).OrderBy(x => x.Order).ToList());
 
@@ -145,7 +146,7 @@ namespace LiteDB.Engine
         /// </summary>
         private HashSet<BsonValue> GetIdsOfOtherIndexes(CollectionStateV7 state, HashSet<BsonValue> ids)
         {
-            var result = new HashSet<BsonValue>();
+            var result = new HashSet<BsonValue>(IdComparerV7.Instance);
             var done = new BlockSetV7();
 
             foreach (var document in state.Misled) done.Add(document.Block.Place);
@@ -249,7 +250,7 @@ namespace LiteDB.Engine
 
             public Candidates(IEnumerable<LateDocumentV7> documents)
             {
-                _documents = documents.GroupBy(x => x.Id).ToDictionary(x => x.Key, x => new Queue<LateDocumentV7>(x));
+                _documents = documents.GroupBy(x => x.Id, IdComparerV7.Instance).ToDictionary(x => x.Key, x => new Queue<LateDocumentV7>(x), IdComparerV7.Instance);
             }
 
             /// <summary>

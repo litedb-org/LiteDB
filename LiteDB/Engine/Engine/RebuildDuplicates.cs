@@ -80,7 +80,7 @@ namespace LiteDB.Engine
             foreach (var index in _indexes)
             {
                 // an expression can be longer than in v4
-                if (_snapshot.CollectionPage.HasSpaceForIndex(index.Key.Name, index.Value.Source))
+                if (_snapshot.CollectionPage.HasSpaceForIndex(index.Key.Name, index.Value.ExactSource))
                 {
                     yield return index.Key;
                 }
@@ -142,15 +142,17 @@ namespace LiteDB.Engine
         {
             if (_indexes.Count == 0) return;
 
-            // the index will read the stored document, which gives dates in local time
+            // the index will read the stored document, with dates in UTC or in local time
             var bytes = BsonSerializer.Serialize(doc);
-            var stored = BsonSerializer.Deserialize(bytes);
+            var stored = new BsonDocument[2];
 
             for (var i = _indexes.Count - 1; i >= 0; i--)
             {
-                // it reads the fields of the expression only, and none for the whole document
-                var fields = _indexes[i].Value.Fields;
-                var error = this.FindReasonAgainstIndex(_indexes[i].Value, fields.Contains("$") ? BsonSerializer.Deserialize(bytes, fields: fields) : stored);
+                var kind = IndexDateKind.IsIrrelevant(_indexes[i].Value) ? 1 : 0;
+
+                stored[kind] = stored[kind] ?? BsonSerializer.DeserializeStored(bytes, utcDate: kind == 1);
+
+                var error = this.FindReasonAgainstIndex(_indexes[i].Value, stored[kind]);
 
                 if (error == null) continue;
 

@@ -31,22 +31,21 @@ Valid names never change. The same file always gives the same names. Change the 
   condition of `IIF` is only a field, the index is left out, because it would refuse documents without that field.
 - **Keys:** if an imported document has a key that an index cannot hold any more (`MinValue`, `MaxValue`, or a function
   fails), the index is left out. The documents are complete.
-- **Expression:** an index is left out if its expression is not valid any more (for example `ALL(...)`), or if the file
-  could not store it as it is. The same applies if the indexes of a collection need more space than its page has, which
+- **Expression:** an index is left out if its expression is not valid any more (for example `ALL(...)`), or if it belongs
+  to v3 and its field is no valid path, such as `First Name`. The same applies if the indexes of a collection need more space than its page has, which
   takes many long expressions.
 - **Limits:** a damaged file could hold an expression that runs for minutes or fills the memory. An index is therefore left
   out, and the report names the reason, if its expression has
   - more than 300 symbols;
-  - loops nested more than two levels deep: a filter, `[*]` and `ITEMS` in a filter are loops;
-  - a filter that uses the root (`$`) together with a function, a loop, a document or array, or a calculation other than a
-    subtraction (`$.a[COUNT($.b[*]) > 0]`; `$.a[@.x > $.max]` is kept);
-  - documents or arrays (`{...}`, `[...]`, `ARRAY(...)`) nested more than two levels deep;
-  - the function `JSON`, a separator in `JOIN` that is not a plain text of up to 100 characters, a length in `LPAD` or
-    `RPAD` that is not a plain number below 1000, or a format in `FORMAT` that is not a plain text or starts with a letter
-    and a number above 999 (`D9999`).
+  - filters nested more than two levels deep;
+  - a filter that uses the root (`$.a[@.x > $.max]`), because its value could be as large as the document;
+  - more than ten paths, or documents or arrays (`{...}`, `[...]`, `ARRAY(...)`) nested more than three levels deep;
+  - `*` as a value, or `ITEMS` unless it is the whole expression or directly inside a function such as `MAX` or `COUNT`;
+  - the function `JSON`, separators in `JOIN` that are not plain texts of up to 100 characters together, or lengths in `LPAD`,
+    `RPAD` and `FORMAT` that are not plain numbers or not below 1000 together.
 
-  Create such an index again if you need it. These limits cover the known cases. Another expression that v4 could hardly run
-  itself, such as a comparison of each element with a very large document of the root, can still take minutes or gigabytes.
+  The same applies to the last indexes of a file with very many different long expressions. Create such an index again if you
+  need it.
 - **Words:** in a filter, v4 ignores the rest behind `AND`, `OR`, `IN`, `LIKE`, `BETWEEN`, `ANY` or `ALL`, which are operators
   now. An index with such a word in brackets is left out and reported.
 - **Not reported:**

@@ -38,8 +38,6 @@ namespace LiteDB.Engine
         /// </summary>
         public bool HasConflict { get; private set; }
 
-        public bool IsEmpty => _votes.Count == 0;
-
         public void Add(int collection, AddressV7 block, bool primary)
         {
             if (primary && _referenced.Add(block) == false) _contested.Add(block);

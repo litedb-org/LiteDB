@@ -27,7 +27,7 @@ namespace LiteDB.Engine
             {
                 foreach (var node in _reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _).Nodes)
                 {
-                    if (node.DataBlock.IsEmpty == false) yield return node;
+                    if (node.HasDocument) yield return node;
                 }
             }
         }
@@ -52,7 +52,7 @@ namespace LiteDB.Engine
                 var node = page.FindNode(address.Index);
 
                 if (node == null || visited.Add(address) == false) break;
-                if (node.DataBlock.IsEmpty == false) yield return node;
+                if (node.HasDocument) yield return node;
 
                 address = node.Next[0];
             }
@@ -66,7 +66,7 @@ namespace LiteDB.Engine
                     // on a damaged page two entries can have the same address: only the first was visited
                     var done = visited.Contains(node.Position) && page.FindNode(node.Position.Index) == node;
 
-                    if (done == false && node.DataBlock.IsEmpty == false) yield return node;
+                    if (done == false && node.HasDocument) yield return node;
                 }
             }
         }

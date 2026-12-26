@@ -12,10 +12,22 @@ namespace LiteDB.Engine
     /// </summary>
     internal static class ExpressionGuardV7
     {
-        private const int MAX_LENGTH = 1000;
         private const int MAX_DEPTH = 2;
 
+        // all widths of an expression together: LPAD, RPAD and the precision in FORMAT
+        private const int MAX_WIDTH = 1000;
+
+        // all separators of an expression together
         private const int MAX_SEPARATOR = 100;
+
+        // higher than all limits
+        private const int NOT_CONSTANT = 1000000;
+
+        // arrays and documents that an expression makes inside each other
+        private const int MAX_VALUE_DEPTH = 3;
+
+        // each path can lead to a value as large as the document
+        private const int MAX_PATHS = 10;
 
         // the functions of 4.1.4 without JSON, whose parser has no limit for nested values
         private static readonly HashSet<string> _functions = new HashSet<string>((
@@ -26,14 +38,20 @@ namespace LiteDB.Engine
             // a translated expression can have these operators before a bracket
             "AND OR").Split(' '), StringComparer.OrdinalIgnoreCase);
 
-        private static readonly HashSet<TokenType> _comparisons = new HashSet<TokenType>
-        {
-            TokenType.Dollar, TokenType.At, TokenType.Period, TokenType.Word, TokenType.String, TokenType.Int, TokenType.Double, TokenType.Minus,
-            TokenType.Equals, TokenType.NotEquals, TokenType.Greater, TokenType.GreaterOrEquals, TokenType.Less, TokenType.LessOrEquals
-        };
+        // functions that read a list without keeping its values
+        private static readonly HashSet<string> _aggregates = new HashSet<string>("COUNT MIN MAX FIRST LAST AVG SUM ALL".Split(' '), StringComparer.OrdinalIgnoreCase);
+
+        // functions that make an array or a document
+        private static readonly HashSet<string> _builders = new HashSet<string>(new[] { "ARRAY", "EXTEND" }, StringComparer.OrdinalIgnoreCase);
+
+        private static readonly HashSet<string> _constants = new HashSet<string>(new[] { "true", "false", "null" }, StringComparer.OrdinalIgnoreCase);
+
+        private static readonly HashSet<string> _operators = new HashSet<string>("AND OR IN LIKE BETWEEN ANY ALL".Split(' '), StringComparer.OrdinalIgnoreCase);
+
+        private static readonly HashSet<TokenType> _pathEnds = new HashSet<TokenType> { TokenType.Word, TokenType.CloseBracket, TokenType.At, TokenType.Dollar, TokenType.Period, TokenType.CloseParenthesis };
 
         /// <summary>
-        /// Get the reason why an expression in the current syntax must not run, or null
+        /// Get the reason why an expression that <see cref="ExpressionV7"/> translated must not run, or null
         /// </summary>
         public static string FindReasonAgainst(string expression)
         {
@@ -42,11 +60,19 @@ namespace LiteDB.Engine
 
             while (tokenizer.LookAhead().Type != TokenType.EOF) tokens.Add(tokenizer.ReadToken());
 
-            GetDepth(tokens, out var loops, out var values);
+            var reason = FindReasonAgainstBrackets(tokens);
 
-            if (loops > MAX_DEPTH) return "its filters are nested too deeply";
-            if (values > MAX_DEPTH) return "its documents or arrays are nested too deeply";
-            if (HasLongFilter(tokens)) return "a filter does more than compare with a path from the root";
+            if (reason != null) return reason;
+
+            if (Enumerable.Range(0, tokens.Count).Count(x => IsPathStart(tokens, x)) > MAX_PATHS) return $"it reads more than {MAX_PATHS} values of the document";
+
+            if (HasDeepValues(tokens)) return $"it has more than {MAX_VALUE_DEPTH} arrays or documents inside each other";
+
+            // `*` is the whole document in v5, and v4 has it only in `[*]` and for a multiplication
+            if (Enumerable.Range(0, tokens.Count).Any(x => tokens[x].Type == TokenType.Asterisk && IsAllowedAsterisk(tokens, x) == false)) return "v4 does not have its value *";
+
+            var separators = 0;
+            var width = 0;
 
             for (var i = 0; i < tokens.Count - 1; i++)
             {
@@ -57,19 +83,23 @@ namespace LiteDB.Engine
                 if (name == "JSON") return "its function JSON has no limit for nested values";
                 if (_functions.Contains(name) == false) return "v4 does not have its function " + ReportV7.Shorten(name);
 
-                if ((name == "LPAD" || name == "RPAD") && IsSmallNumber(GetSecondArgument(tokens, i + 2)) == false)
+                // this makes a value of each byte, and v5 collects them in an array where it needs a single value
+                if (name == "ITEMS" && i > 0 && (i < 2 || tokens[i - 1].Type != TokenType.OpenParenthesis || _aggregates.Contains(tokens[i - 2].Value) == false))
                 {
-                    return $"the length in {name} is not a plain number below {MAX_LENGTH}";
+                    return "ITEMS can fill the memory if it is not the whole expression, or inside a function such as COUNT or MAX";
                 }
 
-                if (name == "JOIN" && IsPlainText(GetSecondArgument(tokens, i + 2)) == false)
+                if (name == "LPAD" || name == "RPAD")
                 {
-                    return $"the separator in JOIN is not a plain text of up to {MAX_SEPARATOR} characters";
+                    if ((width += GetNumber(GetSecondArgument(tokens, i + 2))) >= MAX_WIDTH) return $"the length in {name} is not a plain number, or all lengths together are not below {MAX_WIDTH}";
                 }
-
-                if (name == "FORMAT" && IsPlainFormat(GetSecondArgument(tokens, i + 2)) == false)
+                else if (name == "FORMAT")
                 {
-                    return "the format in FORMAT is not a plain text, or has a number of more than three digits";
+                    if ((width += GetPrecision(GetSecondArgument(tokens, i + 2))) >= MAX_WIDTH) return $"the format in FORMAT is not a plain text, or all lengths together are not below {MAX_WIDTH}";
+                }
+                else if (name == "JOIN")
+                {
+                    if ((separators += GetSeparator(GetSecondArgument(tokens, i + 2))) > MAX_SEPARATOR) return $"the separator in JOIN is not a plain text, or all separators together have more than {MAX_SEPARATOR} characters";
                 }
             }
 
@@ -77,116 +107,85 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// A filter runs for each item of its array. A path from the root is the same for each, and can be as long as the
-        /// document.
+        /// v5 turns an array or a document into JSON where it needs a text. That doubles all quotes, for each one around it.
         /// </summary>
-        private static bool HasLongFilter(List<Token> tokens)
+        private static bool HasDeepValues(List<Token> tokens)
         {
-            // positions behind the open brackets
-            var brackets = new Stack<int>();
+            // open brackets of all kinds: does it make an array or a document?
+            var brackets = new Stack<bool>();
 
             for (var i = 0; i < tokens.Count; i++)
             {
-                if (tokens[i].Type == TokenType.OpenBracket) brackets.Push(i + 1);
-                if (tokens[i].Type != TokenType.CloseBracket || brackets.Count == 0) continue;
+                switch (tokens[i].Type)
+                {
+                    case TokenType.OpenBrace: brackets.Push(true); break;
+                    case TokenType.OpenBracket: brackets.Push(IsPathEnd(tokens, i - 1) == false); break;
+                    case TokenType.OpenParenthesis: brackets.Push(i > 0 && _builders.Contains(tokens[i - 1].Value ?? "")); break;
+                    case TokenType.CloseBrace: case TokenType.CloseBracket: case TokenType.CloseParenthesis:
+                        if (brackets.Count > 0) brackets.Pop();
+                        break;
+                }
 
-                var start = brackets.Pop();
-
-                if (GetBracket(tokens, start - 1) != Bracket.Filter) continue;
-
-                var filter = Enumerable.Range(start, i - start).ToList();
-
-                if (filter.Exists(x => tokens[x].Type == TokenType.Dollar) && filter.TrueForAll(x => IsComparison(tokens, x)) == false) return true;
+                if (brackets.Count(x => x) > MAX_VALUE_DEPTH) return true;
             }
 
             return false;
         }
 
-        // .["first-name"] and [0] are steps of a path, and a parenthesis without a function groups comparisons
-        private static bool IsComparison(List<Token> tokens, int position)
+        private static bool IsAllowedAsterisk(List<Token> tokens, int position)
         {
-            switch (tokens[position].Type)
-            {
-                case TokenType.CloseBracket:
-                case TokenType.CloseParenthesis:
-                    return true;
+            if (position == 0 || position == tokens.Count - 1) return false;
 
-                case TokenType.OpenBracket:
-                    return GetBracket(tokens, position) == Bracket.Other;
+            var before = tokens[position - 1].Type;
 
-                case TokenType.OpenParenthesis:
-                    return tokens[position - 1].Type != TokenType.Word || IsCall(tokens, position, "AND") || IsCall(tokens, position, "OR");
+            // the asterisk of a path is between its brackets
+            if (before == TokenType.OpenBracket) return position > 1 && _pathEnds.Contains(tokens[position - 2].Type) && tokens[position + 1].Type == TokenType.CloseBracket;
 
-                default:
-                    return _comparisons.Contains(tokens[position].Type);
-            }
+            return _pathEnds.Contains(before) || before == TokenType.CloseBrace || before == TokenType.String || before == TokenType.Int || before == TokenType.Double;
         }
 
         /// <summary>
-        /// Count the levels of loops inside loops: each one multiplies the time by the length of its array. Count the
-        /// levels of documents and arrays too: as a text, each one doubles the escape characters of the inner ones.
+        /// Check the filters of arrays, as in `$.items[@.price > 5]`, and what follows the brackets. Both run for each item of an array.
         /// </summary>
-        private static void GetDepth(List<Token> tokens, out int loops, out int values)
+        private static string FindReasonAgainstBrackets(List<Token> tokens)
         {
-            var brackets = new Stack<Bracket>();
-
-            loops = values = 0;
+            // positions behind the open brackets of filters, or -1 for other brackets
+            var brackets = new Stack<int>();
 
             for (var i = 0; i < tokens.Count; i++)
             {
-                var bracket = GetBracket(tokens, i);
-
-                if (bracket != Bracket.None) brackets.Push(bracket);
-
-                // [*] and ITEMS are loops that nothing can be nested in
-                var isLoop = bracket == Bracket.All || (bracket == Bracket.Other && IsCall(tokens, i, "ITEMS"));
-
-                loops = Math.Max(loops, brackets.Count(x => x == Bracket.Filter) + (isLoop ? 1 : 0));
-                values = Math.Max(values, brackets.Count(x => x == Bracket.Value));
-
-                if (tokens[i].Type == TokenType.CloseBracket || tokens[i].Type == TokenType.CloseBrace || tokens[i].Type == TokenType.CloseParenthesis)
+                if (tokens[i].Type == TokenType.OpenBracket)
                 {
-                    if (brackets.Count > 0) brackets.Pop();
+                    // [0], [-1], [*] and ["name"] are no filters, and a bracket that follows no path starts an array
+                    var isSimple = i + 2 < tokens.Count && tokens[i + 2].Type == TokenType.CloseBracket && tokens[i + 1].Type != TokenType.Word;
+                    var isFromEnd = i + 3 < tokens.Count && tokens[i + 1].Type == TokenType.Minus && tokens[i + 2].Type == TokenType.Int && tokens[i + 3].Type == TokenType.CloseBracket;
+
+                    brackets.Push(IsPathEnd(tokens, i - 1) && isSimple == false && isFromEnd == false ? i + 1 : -1);
+
+                    if (brackets.Count(x => x >= 0) > MAX_DEPTH) return "its filters are nested too deeply";
+                }
+                else if (tokens[i].Type == TokenType.CloseBracket && brackets.Count > 0)
+                {
+                    var start = brackets.Pop();
+
+                    if (start < 0) continue;
+
+                    // a value from the root can be as long as the document, and it would be read for each item
+                    if (tokens.GetRange(start, i - start).Any(x => x.Type == TokenType.Dollar)) return "a filter has a path that starts at the root ($)";
+                }
+                else if (tokens[i].Type == TokenType.Period && i > 0 && tokens[i - 1].Type == TokenType.CloseBracket)
+                {
+                    // v4 has only a field name there, and v5 any expression, which runs for each item. The translation writes some names
+                    // as ["name"], and @ before them.
+                    var next = i + 1 < tokens.Count ? tokens[i + 1].Type : TokenType.EOF;
+                    var isField = next == TokenType.Word && (i + 2 == tokens.Count || tokens[i + 2].Type != TokenType.OpenParenthesis);
+                    var isName = next == TokenType.OpenBracket && i + 3 < tokens.Count && tokens[i + 2].Type == TokenType.String && tokens[i + 3].Type == TokenType.CloseBracket;
+
+                    if (isField == false && isName == false && next != TokenType.At) return "what follows the brackets of an array is not the name of a field";
                 }
             }
-        }
 
-        // the name of a function stands before its parenthesis
-        private static bool IsCall(List<Token> tokens, int position, string name) => tokens[position].Type == TokenType.OpenParenthesis &&
-            position > 0 && tokens[position - 1].Type == TokenType.Word && string.Equals(tokens[position - 1].Value, name, StringComparison.OrdinalIgnoreCase);
-
-        private enum Bracket { None, Other, All, Filter, Value }
-
-        private static Bracket GetBracket(List<Token> tokens, int position)
-        {
-            var previous = position > 0 ? tokens[position - 1] : null;
-
-            switch (tokens[position].Type)
-            {
-                case TokenType.OpenBrace:
-                    return Bracket.Value;
-
-                case TokenType.OpenParenthesis:
-                    return IsCall(tokens, position, "ARRAY") ? Bracket.Value : Bracket.Other;
-
-                case TokenType.OpenBracket:
-                    // .["name"]
-                    if (previous?.Type == TokenType.Period) return Bracket.Other;
-
-                    var isPath = previous != null && (previous.Type == TokenType.CloseBracket || previous.Type == TokenType.CloseParenthesis || previous.Type == TokenType.Dollar || previous.Type == TokenType.At ||
-                        (previous.Type == TokenType.Word && position > 1 && tokens[position - 2].Type == TokenType.Period));
-
-                    if (isPath == false) return Bracket.Value;
-
-                    var content = tokens.Skip(position + 1).TakeWhile(x => x.Type != TokenType.CloseBracket).Take(3).Select(x => x.Type).ToList();
-
-                    if (content.Count == 1 && content[0] == TokenType.Asterisk) return Bracket.All;
-
-                    return content.LastOrDefault() == TokenType.Int && (content.Count == 1 || (content.Count == 2 && content[0] == TokenType.Minus)) ? Bracket.Other : Bracket.Filter;
-
-                default:
-                    return Bracket.None;
-            }
+            return null;
         }
 
         private static List<Token> GetSecondArgument(List<Token> tokens, int position)
@@ -210,15 +209,45 @@ namespace LiteDB.Engine
             return result.Skip(1).ToList();
         }
 
-        // the separator can be left out
-        private static bool IsPlainText(List<Token> argument) => argument.Count == 0 ||
-            (argument.Count == 1 && argument[0].Type == TokenType.String && argument[0].Value.Length <= MAX_SEPARATOR);
+        // the words AND and OR are operators there
+        private static bool IsPathEnd(List<Token> tokens, int position) => position >= 0 && _pathEnds.Contains(tokens[position].Type) &&
+            (tokens[position].Type != TokenType.Word || (position > 0 && tokens[position - 1].Type == TokenType.Period) || _operators.Contains(tokens[position].Value) == false);
 
-        private static bool IsSmallNumber(List<Token> argument) => argument.Count == 1 && argument[0].Type == TokenType.Int &&
-            int.TryParse(argument[0].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var length) && length < MAX_LENGTH;
+        // a word that is no function, no operator, no constant and no field of another value is a field of the document
+        private static bool IsPathStart(List<Token> tokens, int position)
+        {
+            var token = tokens[position];
+
+            if (token.Type == TokenType.Dollar) return true;
+            if (token.Type == TokenType.At) return position == 0 || tokens[position - 1].Type != TokenType.Period;
+            if (token.Type != TokenType.Word || _constants.Contains(token.Value) || _operators.Contains(token.Value)) return false;
+
+            var next = position + 1 < tokens.Count ? tokens[position + 1].Type : TokenType.EOF;
+
+            return next != TokenType.OpenParenthesis && next != TokenType.Colon && (position == 0 || tokens[position - 1].Type != TokenType.Period);
+        }
+
+        // The following return the highest number if the argument is not a constant. The sums stay below the limit of an int,
+        // because the first one over its own limit ends the check.
+
+        // the separator can be left out
+        private static int GetSeparator(List<Token> argument) =>
+            argument.Count == 0 ? 0 :
+            argument.Count == 1 && argument[0].Type == TokenType.String ? argument[0].Value.Length : NOT_CONSTANT;
+
+        private static int GetNumber(List<Token> argument) => argument.Count == 1 && argument[0].Type == TokenType.Int ? ParseLimited(argument[0].Value) : NOT_CONSTANT;
 
         // only the precision of a standard format makes a text that is longer than the format
-        private static bool IsPlainFormat(List<Token> argument) => argument.Count == 1 && argument[0].Type == TokenType.String &&
-            Regex.IsMatch(argument[0].Value, @"[{}]|^\s*[A-Za-z]\s*0*[1-9]\d{3}") == false;
+        private static int GetPrecision(List<Token> argument)
+        {
+            if (argument.Count != 1 || argument[0].Type != TokenType.String || argument[0].Value.IndexOfAny(new[] { '{', '}' }) >= 0) return NOT_CONSTANT;
+
+            var match = Regex.Match(argument[0].Value, @"^\s*[A-Za-z]\s*([0-9]+)");
+
+            return match.Success ? ParseLimited(match.Groups[1].Value) : 0;
+        }
+
+        private static int ParseLimited(string digits) =>
+            int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? Math.Min(number, NOT_CONSTANT) : NOT_CONSTANT;
     }
 }

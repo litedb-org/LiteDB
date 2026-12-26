@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using LiteDB.Vector;
 
@@ -87,6 +88,7 @@ namespace LiteDB.Engine
         {
             // begin transaction and get TransactionID
             var transaction = _monitor.GetTransaction(true, false, out _);
+            ExceptionDispatchInfo failure = null;
 
             try
             {
@@ -150,9 +152,15 @@ namespace LiteDB.Engine
             }
             catch (Exception ex)
             {
-                this.Close(ex);
+                // The stack is still in use here, and a deeply nested value can leave too little of it to close the engine
+                failure = ExceptionDispatchInfo.Capture(ex);
+            }
 
-                throw;
+            if (failure != null)
+            {
+                this.Close(failure.SourceException);
+
+                failure.Throw();
             }
         }
     }

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using LiteDB.Engine;
 using LiteDB.Vector;
 using static LiteDB.Constants;
 
@@ -52,7 +53,7 @@ namespace LiteDB
             if (expression == null) throw new ArgumentNullException(nameof(expression));
 
             var name = GenerateIndexName(expression);
-            var existing = this.FindIndexes(expression, SCALAR_INDEX_TYPE);
+            var existing = this.FindIndexes(expression, SCALAR_INDEX_TYPE, unique);
 
             // read-only lookup: an index that already gives the requested guarantee must not open a write transaction
             if (existing.Any(x => unique == false || x["unique"].AsBoolean)) return false;
@@ -69,10 +70,13 @@ namespace LiteDB
             if (options == null) throw new ArgumentNullException(nameof(options));
 
             var name = GenerateIndexName(expression);
-            var existing = this.FindIndexes(expression, VECTOR_INDEX_TYPE).Select(x => x["name"].AsString).ToArray();
+            // the index with the generated name comes first, then one on the written form
+            var existing = this.FindIndexes(expression, VECTOR_INDEX_TYPE, false)
+                .OrderByDescending(x => x["name"].AsString == name)
+                .ThenByDescending(x => x["expression"].AsString == expression.ExactSource).ToArray();
 
             // the engine still validates the vector options against the persisted index
-            if (existing.Length > 0 && !existing.Contains(name)) name = existing[0];
+            if (existing.Length > 0) name = existing[0]["name"].AsString;
 
             return this.EnsureVectorIndex(name, expression, options);
         }
@@ -147,12 +151,12 @@ namespace LiteDB
         /// `$indexes` rows of the indexes of this collection that already cover the expression. Generated names changed between
         /// versions and cultures (`$.Größe` was `Gre`), so auto-named overloads must match by expression, not by name.
         /// </summary>
-        private BsonDocument[] FindIndexes(BsonExpression expression, int indexType)
+        private BsonDocument[] FindIndexes(BsonExpression expression, int indexType, bool unique)
         {
             return new LiteQueryable<BsonDocument>(_context, "$indexes", new Query())
                 .ToDocuments()
                 .Where(x => x["collection"].AsString.Equals(_collection, StringComparison.OrdinalIgnoreCase))
-                .Where(x => x["expression"].AsString == expression.Source && x["indexType"].AsInt32 == indexType)
+                .Where(x => x["indexType"].AsInt32 == indexType && IndexExpressionIdentity.WasStoredFor(x["expression"].AsString, expression, unique))
                 .ToArray();
         }
 

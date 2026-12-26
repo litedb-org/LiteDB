@@ -326,6 +326,9 @@ namespace LiteDB.Tests.Issues
         [Theory]
         [InlineData("chain of three collections")]
         [InlineData("page of two collections")]
+        [InlineData("refused chunk")]
+        [InlineData("repeated key")]
+        [InlineData("many collections")]
         public void Entries_with_one_key_read_one_large_document_a_few_times(string kind)
         {
             const int count = 300;
@@ -338,6 +341,26 @@ namespace LiteDB.Tests.Issues
                 var two = b.Add("bb", small);
                 b.Build();
                 foreach (var x in one.Skip(1).Concat(two)) b.Relink(x, one[0]);
+            }
+            else if (kind == "refused chunk")
+            {
+                var chunks = b.Add("_chunks", new[] { large }.Concat(small).ToArray());
+                b.Build();
+                foreach (var x in chunks.Skip(1)) b.Relink(x, chunks[0]);
+            }
+            else if (kind == "many collections")
+            {
+                var target = b.Add("aa", large)[0];
+                var others = Enumerable.Range(0, 59).Select(i => b.Add("c" + i, small[0], new BsonDocument { ["_id"] = 6 }, new BsonDocument { ["_id"] = 7 })[0]).ToList();
+                b.Build();
+                foreach (var x in others) b.Relink(x, target);
+            }
+            else if (kind == "repeated key")
+            {
+                var rows = b.Add("rows", new[] { small[0], large }.Concat(small).ToArray());
+                b.Build();
+                foreach (var x in rows.Skip(2)) b.Relink(x, rows[1]);
+                b.Set(rows[100].NodePage, rows[100].LinkOffset + 6, Nowhere);
             }
             else
             {

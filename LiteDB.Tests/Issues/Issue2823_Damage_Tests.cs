@@ -134,9 +134,10 @@ namespace LiteDB.Tests.Issues
             builder.Build();
             SetId(builder, rows[1], 3);
 
-            // the length of the document, and that of the block: one of them alone would be repaired
+            // the lengths of the document and of the block, or the type of the first field: one wrong length alone would be repaired
             if (isPageDamaged) builder.Set(rows[2].Page, rows[2].BlockOffset + 6, (ushort)60000);
-            builder.Set(rows[2].Page, rows[2].BlockOffset + 8, 2147483647u);
+            if (isPageDamaged) builder.Set(rows[2].Page, rows[2].BlockOffset + 8, 2147483647u);
+            else builder[rows[2].Page][rows[2].BlockOffset + 12] = 200;
 
             var (docs, errors) = Read(builder);
 
@@ -338,7 +339,7 @@ namespace LiteDB.Tests.Issues
             var (docs, errors) = Read(builder);
 
             docs["rows"].Should().Equal("1 doc1", "2 doc2", "3 doc3");
-            errors.Should().Contain(x => x.Contains("no readable index leads to them") && x.Contains(rows[3].Address))
+            errors.Should().Contain(x => x.Contains("no index of a known collection leads to them") && x.Contains(rows[3].Address))
                 .And.Contain("v4 counted 4 documents in collection `rows`, and 3 were read");
         }
 

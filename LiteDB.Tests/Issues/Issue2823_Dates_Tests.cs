@@ -145,15 +145,15 @@ namespace LiteDB.Tests.Issues
             {
                 var first = new DateTime(2020, 10, 25, 0, 30, 0, DateTimeKind.Utc);
                 var reader = new Issue2823_Rebuild_Tests.FakeReader();
-                reader.Collections["rows"] = new[] { first, first.AddHours(1) }.Select(x => new BsonDocument { ["_id"] = new BsonDocument { ["t"] = x } }).ToList();
+                reader.Collections["rows"] = new[] { "a", "A" }.Select(x => new BsonDocument { ["_id"] = new BsonDocument { ["t"] = first, ["n"] = x } }).ToList();
 
                 Issue2823_Rebuild_Tests.Rebuild(reader, db =>
                 {
                     db.UtcDate = true;
                     var row = db.GetCollection("_rebuild_errors").FindAll().Single();
                     row["keptId"]["t"].AsDateTime.Should().Be(first);
-                    row["documentId"]["t"].AsDateTime.Should().Be(first.AddHours(1));
-                    row["message"].AsString.Should().Contain("T00:30:00").And.Contain("T01:30:00");
+                    row["documentId"]["t"].AsDateTime.Should().Be(first);
+                    row["message"].AsString.Should().Contain("T00:30:00").And.NotContain("T01:30:00");
                 });
             });
         }

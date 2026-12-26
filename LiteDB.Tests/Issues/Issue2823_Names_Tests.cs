@@ -227,18 +227,18 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
-        public void Index_whose_stored_expression_would_change_is_left_out_and_reported()
+        public void Index_with_two_minus_signs_keeps_its_meaning()
         {
             using var file = new Issue2823_Tests.V4File("names.db");
 
-            // the formatted source "$.n--1" ends in a comment
+            // "$.n--1" would end in a comment
             var bytes = file.Source.ToArray();
             Encoding.ASCII.GetBytes("$n --1").CopyTo(bytes, Issue2823_Tests.FindAll(bytes, "$.n--1").Single());
             file.Write(bytes);
 
             using var db = file.Open();
-            Indexes(db, "fields").Keys.Should().NotContain("minus").And.Contain("text");
-            Errors(db).Should().ContainSingle(x => x["message"].AsString.Contains("`minus` of collection `fields` was not created"));
+            Indexes(db, "fields").Keys.Should().Contain("minus").And.Contain("text");
+            foreach (var row in db.GetCollection("fields").FindAll().ToList()) Seek(db.GetCollection("fields"), "$.n - -1", row["n"].AsInt32 + 1, "minus").Should().Contain(row["_id"].AsInt32);
             db.GetCollection("fields").Count().Should().Be(3);
         }
 
@@ -261,9 +261,9 @@ namespace LiteDB.Tests.Issues
             Indexes(db, "fields").Keys.Should().Contain("_1x");
             Errors(db).Where(x => x["collection"] == "fields").Should().ContainSingle();
 
-            // the damage loses the documents of this collection only
+            // the documents are found without the list of indexes
             db.GetCollection("my_data").Count().Should().Be(1);
-            db.GetCollection("my_data_2").Count().Should().Be(0);
+            db.GetCollection("my_data_2").Count().Should().Be(1);
             db.GetCollection("indexes").Count().Should().Be(1);
             Errors(db).Should().Contain(x => x["collection"] == "my_data_2" && x["message"].AsString.Contains("The page of collection `my-data` is damaged"));
             Errors(db).Should().OnlyContain(x => x["collection"] != "my-data");
@@ -348,8 +348,8 @@ namespace LiteDB.Tests.Issues
         [InlineData("COUNT($.a[COUNT($.a[COUNT($.a[@>0])>0])>0])", true)]
         [InlineData("$.a[*].[\"x-y\"] IN (1, 2)", true)]
         [InlineData("COUNT($.a[COUNT($.b[*])>0])", true)]
-        [InlineData("$.a[@.[\"x-y\"] = $.[\"the-max\"] AND @.t[0] = $.t[-1]].n", false)]
-        [InlineData("$.a[(@.x = 1 OR @.y = 2) AND (@.z > $.max)].n", false)]
+        [InlineData("$.a[@.[\"x-y\"] = $.[\"the-max\"] AND @.t[0] = $.t[-1]].n", true)]
+        [InlineData("$.a[(@.x = 1 OR @.y = 2) AND (@.z > $.max)].n", true)]
         [InlineData("$.a[(@.x = 1) AND LENGTH(@.y) = $.max].n", true)]
         [InlineData("$.a[@.x = $.b[*]].n", true)]
         [InlineData("$.a[@.x = [$.b]].n", true)]
@@ -362,9 +362,9 @@ namespace LiteDB.Tests.Issues
         [InlineData("JOIN($.a[*], ', ')", false)]
         [InlineData("JOIN($.a[*],JOIN($.a[*],'x'))", true)]
         [InlineData("{a:[$.b, 1]}", false)]
-        [InlineData("[[[$.a]]]", true)]
-        [InlineData("''+{a:''+{a:''+{a:$.a}}}", true)]
-        [InlineData("STRING(ARRAY(STRING(ARRAY(STRING(ARRAY($.a))))))", true)]
+        [InlineData("[[[[$.a]]]]", true)]
+        [InlineData("''+{a:''+{a:''+{a:''+{a:$.a}}}}", true)]
+        [InlineData("STRING(ARRAY(STRING(ARRAY(STRING(ARRAY(STRING(ARRAY($.a))))))))", true)]
         [InlineData("\"\\u\"000\"+STRING(MATCH($.a,\"x\",\"y\"))", true)]
         public void Only_expressions_that_could_run_too_long_are_refused(string expression, bool isRefused)
         {

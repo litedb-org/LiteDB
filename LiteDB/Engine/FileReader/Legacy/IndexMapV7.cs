@@ -9,37 +9,8 @@ namespace LiteDB.Engine
     /// could lead into another collection. Pages are therefore joined only by links that both sides confirm, and a
     /// group of joined pages belongs to an index only if no other index claims it as well.
     /// </summary>
-    internal sealed class IndexMapV7
+    internal sealed partial class IndexMapV7
     {
-        private sealed class Index
-        {
-            public int Collection;
-            public string Name;
-            public CollectionIndexV7 Info;
-            public bool Intact;
-            public List<Group> Groups = new List<Group>();
-        }
-
-        /// <summary>
-        /// Index pages that are joined by confirmed links
-        /// </summary>
-        private sealed class Group
-        {
-            public List<uint> Pages = new List<uint>();
-
-            // pages behind links that the other side does not confirm
-            public HashSet<uint> Unconfirmed = new HashSet<uint>();
-
-            // broken links on level 0: page and message
-            public List<KeyValuePair<uint, string>> Problems = new List<KeyValuePair<uint, string>>();
-
-            public HashSet<Index> Claims = new HashSet<Index>();
-            public Index Owner;
-
-            // a page that was written to a wrong place: its content belongs to another index
-            public bool IsForeign;
-        }
-
         private readonly PageReaderV7 _reader;
         private readonly List<KeyValuePair<string, PageV7>> _collections;
         private readonly Dictionary<string, int> _ordinals;
@@ -49,6 +20,19 @@ namespace LiteDB.Engine
         private readonly Dictionary<uint, Group> _groups = new Dictionary<uint, Group>();
         private readonly List<Index> _primary = new List<Index>();
         private List<Index> _secondary;
+        private bool _isPrimaryLoaded;
+
+        // page whose content is lost => groups with a link to it
+        private ILookup<uint, Group> _lostPages;
+
+        // first or last page of an index => the index
+        private ILookup<uint, (int Collection, int Slot)> _ends;
+
+        // each lost page is searched once for each index
+        private readonly HashSet<(uint, Index)> _searched = new HashSet<(uint, Index)>();
+
+        // data blocks that several entries name => key of one that is linked with its neighbours
+        private Dictionary<AddressV7, BsonValue> _linked;
 
         private readonly DataOwnersV7 _owners = new DataOwnersV7();
 
@@ -104,6 +88,33 @@ namespace LiteDB.Engine
         public bool IsReferenced(AddressV7 block) => _owners.IsReferenced(block);
 
         /// <summary>
+        /// The entries next to this one do not link back, and another entry with the same key and block is linked. Then this one was
+        /// written over a part of its page.
+        /// </summary>
+        public bool IsForeignEntry(IndexNodeV7 node, BsonValue key)
+        {
+            if (this.IsContested(node.DataBlock) == false || this.IsLinked(node)) return false;
+
+            if (_linked == null)
+            {
+                var nodes = _primary.SelectMany(x => x.Groups).SelectMany(x => x.Pages).SelectMany(x => _reader.ReadPage(x, out _).Nodes);
+
+                _linked = new Dictionary<AddressV7, BsonValue>();
+                foreach (var x in nodes.Where(x => this.IsContested(x.DataBlock) && this.IsLinked(x))) _linked[x.DataBlock] = x.ReadKey();
+            }
+
+            return _linked.TryGetValue(node.DataBlock, out var right) && ContentReaderV7.IsSameKey(key, right);
+        }
+
+        private bool IsLinked(IndexNodeV7 node) =>
+            IsConfirmed(node, this.FindNode(node.Next[0]), 0, true) || IsConfirmed(node, this.FindNode(node.Prev[0]), 0, false);
+
+        /// <summary>
+        /// The page is that of a collection that is read
+        /// </summary>
+        public bool HasCollectionPage(uint pageID) => _collections.Exists(x => x.Value.PageID == pageID);
+
+        /// <summary>
         /// The index page is not part of an index of any readable collection
         /// </summary>
         public bool IsUnowned(uint pageID)
@@ -148,7 +159,7 @@ namespace LiteDB.Engine
             this.IsIntact = _allCollectionsReadable && _primary.Count == _collections.Count &&
                 _primary.All(x => x.Intact && x.Groups.All(g => g.Problems.Count == 0));
 
-            if (_primary.Any(x => x.Intact == false || x.Groups.Any(g => g.Unconfirmed.Count > 0)))
+            if (_primary.Any(x => x.Intact == false || x.Groups.Any(g => g.Unconfirmed.Count > 0 || g.LostPages.Count > 0)))
             {
                 // know the claims of all other indexes before a damaged index gets a group
                 this.LoadSecondary();
@@ -156,9 +167,13 @@ namespace LiteDB.Engine
                 this.AddVotes(_secondary, false);
             }
 
+            _isPrimaryLoaded = true;
+
             foreach (var index in _primary)
             {
                 foreach (var problem in index.Groups.SelectMany(x => x.Problems)) _report(index.Name, problem.Key, problem.Value);
+
+                this.ReportForeign(index);
 
                 if (index.Intact == false)
                 {
@@ -169,6 +184,20 @@ namespace LiteDB.Engine
             this.AddVotes(_primary, true);
 
             if (_owners.HasConflict) this.LoadSecondary();
+        }
+
+        /// <summary>
+        /// One wrong link is a damaged link. Several links from one page into an index of another collection show that entries of
+        /// that index were written over a part of the page.
+        /// </summary>
+        private void ReportForeign(Index index)
+        {
+            foreach (var foreign in index.Groups.SelectMany(x => x.ForeignLinks).Where(x => x.Value > 1))
+            {
+                if (_groups.TryGetValue(foreign.Key.To, out var group) == false || group.Owner == null || group.Owner.Collection == index.Collection) continue;
+
+                _report(index.Name, foreign.Key.From, $"Index page {foreign.Key.From} of collection `{index.Name}` has {foreign.Value} links into an index of collection `{group.Owner.Name}`, so it can have entries of that index. Documents of `{group.Owner.Name}` can be in `{index.Name}`");
+            }
         }
 
         private void LoadSecondary()
@@ -186,7 +215,7 @@ namespace LiteDB.Engine
             this.AssignDamaged(_secondary);
 
             // while the _id indexes are loaded, they need the claims only: the votes follow
-            if (_owners.IsEmpty == false) this.AddVotes(_secondary, false);
+            if (_isPrimaryLoaded) this.AddVotes(_secondary, false);
         }
 
         private Index Claim(int collection, CollectionIndexV7 info)
@@ -199,21 +228,53 @@ namespace LiteDB.Engine
             tail?.Claims.Add(index);
 
             // the first node has nothing before it, the last node has nothing behind it
-            index.Intact = head != null && head == tail && head.IsForeign == false &&
+            index.Intact = head != null && head == tail && head.IsMisplaced == false &&
                 this.FindNode(info.Head)?.Prev[0].IsEmpty == true &&
                 this.FindNode(info.Tail)?.Next[0].IsEmpty == true;
 
             return index;
         }
 
+        /// <summary>
+        /// Get the pages of an index if its head or its tail is right, and nothing else leads to other pages or claims these. Otherwise
+        /// returns null.
+        /// </summary>
+        private Group FindByOneEnd(Index index)
+        {
+            var first = this.GetGroup(index.Info.Head.PageID);
+            var last = this.GetGroup(index.Info.Tail.PageID);
+            var group = first ?? last;
+
+            if (group == null || (last != null && group != last) || group.IsMisplaced || group.Owner != null || group.Claims.Count > 1) return null;
+
+            var head = this.FindNode(index.Info.Head);
+            var tail = this.FindNode(index.Info.Tail);
+
+            return (head?.Slot == index.Info.Slot && head.Prev[0].IsEmpty) || (tail?.Slot == index.Info.Slot && tail.Next[0].IsEmpty) ? group : null;
+        }
+
+        /// <summary>
+        /// The page of the collection is at its place and has the name that the header gives it
+        /// </summary>
+        private bool IsNamed(Index index)
+        {
+            var page = _collections[index.Collection].Value;
+            return page.IsMisnamed == false && page.CollectionName == index.Name;
+        }
+
         private void AssignIntact(List<Index> indexes)
         {
-            foreach (var index in indexes.Where(x => x.Intact))
+            var intact = indexes.Where(x => x.Intact).ToList();
+            var twins = new HashSet<Index>(intact.Where(x => _groups[x.Info.Head.PageID].Claims.Count(c => c.Intact) > 1));
+            var rightTwins = twins.Where(this.IsNamed).ToLookup(x => _groups[x.Info.Head.PageID]);
+
+            foreach (var index in intact)
             {
                 var group = _groups[index.Info.Head.PageID];
 
-                // two indexes with the same start and end: nothing tells which one is right
-                index.Intact = group.Owner == null && group.Claims.Count(x => x.Intact) == 1;
+                // Two indexes with the same start and end: a part of one collection page was written over another one. The right one
+                // is the only one whose page has the right number and name.
+                index.Intact = group.Owner == null && (twins.Contains(index) == false || (rightTwins[group].Contains(index) && rightTwins[group].Count() == 1));
 
                 if (index.Intact) Assign(group, index);
             }
@@ -224,8 +285,18 @@ namespace LiteDB.Engine
         /// </summary>
         private void AssignDamaged(List<Index> indexes)
         {
-            // an unclaimed or wrongly claimed group can belong to a collection that is lost
-            if (_allCollectionsReadable == false) return;
+            // an unclaimed or wrongly claimed group can belong to a collection that is lost, unless the index has its start or its end there
+            if (_allCollectionsReadable == false)
+            {
+                foreach (var index in indexes.Where(x => x.Intact == false))
+                {
+                    var group = this.FindByOneEnd(index);
+
+                    if (group != null) Assign(group, index);
+                }
+
+                return;
+            }
 
             foreach (var index in indexes.Where(x => x.Intact == false))
             {
@@ -233,7 +304,8 @@ namespace LiteDB.Engine
                 {
                     var group = this.GetGroup(pageID);
 
-                    if (group != null && group.IsForeign == false && group.Owner == null && group.Claims.Count == 1) Assign(group, index);
+                    if (group == null) this.AssignBehind(pageID, index);
+                    else if (group.IsMisplaced == false && group.Owner == null && group.Claims.Count == 1) Assign(group, index);
                 }
             }
 
@@ -250,9 +322,42 @@ namespace LiteDB.Engine
                     {
                         var group = this.GetGroup(pageID);
 
-                        if (group != null && group.IsForeign == false && group.Owner == null && group.Claims.All(x => x == index)) Assign(group, index);
+                        if (group != null && group.IsMisplaced == false && group.Owner == null && group.Claims.All(x => x == index)) Assign(group, index);
                     }
+
+                    foreach (var pageID in index.Groups[i].LostPages) this.AssignBehind(pageID, index);
                 }
+            }
+        }
+
+        /// <summary>
+        /// The content of an index page is lost. Its neighbours still have links to it, and each page is part of one index only.
+        /// </summary>
+        private void AssignBehind(uint pageID, Index index)
+        {
+            if (pageID < 2 || pageID >= _reader.UsedPages || _searched.Add((pageID, index)) == false) return;
+
+            if (_lostPages == null)
+            {
+                // read the other index pages, because no link leads to them
+                for (uint i = 2; i < _reader.UsedPages; i++)
+                {
+                    if (_reader.ReadPage(i, out _).PageType == PageV7.TYPE_INDEX) this.GetGroup(i);
+                }
+
+                _lostPages = _groups.Values.Distinct().SelectMany(x => x.LostPages.Select(p => (Page: p, Group: x))).ToLookup(x => x.Page, x => x.Group);
+                _ends = _collections.SelectMany((x, i) => x.Value.Indexes.SelectMany(y => new[] { y.Head.PageID, y.Tail.PageID }.Distinct().Select(p => (Page: p, End: (i, y.Slot))))).ToLookup(x => x.Page, x => x.End);
+            }
+
+            var groups = _lostPages[pageID];
+
+            // another index has a link to it, or starts or ends there
+            if (groups.Any(x => (x.Owner != null && x.Owner != index) || x.Claims.Any(c => c != index))) return;
+            if (_ends[pageID].Any(x => x.Collection != index.Collection || x.Slot != index.Info.Slot)) return;
+
+            foreach (var group in groups.Where(x => x.Owner == null && x.IsMisplaced == false && _reader.ReadPage(x.Pages[0], out _).Nodes.All(n => n.Slot == index.Info.Slot)))
+            {
+                Assign(group, index);
             }
         }
 
@@ -298,10 +403,10 @@ namespace LiteDB.Engine
 
                 if (page.Damage != null)
                 {
-                    AddProblem(group, page.PageID, $"Index page {page.PageID} is damaged behind entry {page.Nodes.Count} of {page.ItemCount}: {page.Damage}");
+                    AddProblem(group, page.PageID, $"Index page {page.PageID} is damaged behind entry {page.Nodes.Count - page.LastNodes} of {page.ItemCount}: {page.Damage}" + (page.LastNodes > 0 ? $". The last {page.LastNodes} entries of the page start behind the damage" : ""));
                 }
 
-                if (page.IsMisnamed && this.IsForeign(page)) group.IsForeign = true;
+                if (page.IsMisnamed && this.IsForeign(page)) group.IsMisplaced = true;
 
                 foreach (var node in page.Nodes)
                 {
@@ -322,7 +427,7 @@ namespace LiteDB.Engine
         /// </summary>
         private bool IsForeign(PageV7 page) =>
             page.Nodes.Any(x => x.Next[0].PageID == page.NamedPageID) &&
-            page.Nodes.Any(x => IsConfirmed(x, this.FindNode(x.Next[0]), 0, true) || IsConfirmed(x, this.FindNode(x.Prev[0]), 0, false)) == false;
+            page.Nodes.Any(this.IsLinked) == false;
 
         private void Follow(Group group, IndexNodeV7 node, int level, bool next, Queue<uint> pending)
         {
@@ -360,7 +465,18 @@ namespace LiteDB.Engine
                 return;
             }
 
-            if (page != null) group.Unconfirmed.Add(link.PageID);
+            if (page == null && link.PageID > 1 && link.PageID < _reader.UsedPages) group.LostPages.Add(link.PageID);
+
+            if (page != null)
+            {
+                group.Unconfirmed.Add(link.PageID);
+
+                if (level == 0)
+                {
+                    group.ForeignLinks.TryGetValue((node.Position.PageID, link.PageID), out var count);
+                    group.ForeignLinks[(node.Position.PageID, link.PageID)] = count + 1;
+                }
+            }
 
             // All entries are linked on level 0. The upper levels are shortcuts, and losing one loses nothing.
             if (level == 0)

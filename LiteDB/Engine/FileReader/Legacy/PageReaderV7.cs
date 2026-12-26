@@ -10,24 +10,23 @@ namespace LiteDB.Engine
     /// </summary>
     internal sealed class PageReaderV7 : IDisposable
     {
-        // v4 sets the last byte of the header while it overwrites pages in place
-        private const int RECOVERY_FLAG_POSITION = PageV7.PAGE_SIZE - 1;
-
         private readonly Stream _stream;
         private readonly AesEncryption _aes;
         private readonly long _filePages;
 
         // original content of pages that an interrupted v4 write may have left half written: pageID => stream page
-        private readonly Dictionary<uint, long> _journal = new Dictionary<uint, long>();
+        private readonly Dictionary<uint, long> _journal;
 
         private readonly HashSet<uint> _misnamed = new HashSet<uint>();
 
         // what was found out about pages that do not follow the rules of v4
         private readonly Dictionary<uint, PageRepairV7> _repairs = new Dictionary<uint, PageRepairV7>();
         private readonly HashSet<uint> _checked = new HashSet<uint>();
-        private readonly HashSet<uint> _misplaced = new HashSet<uint>();
+        private readonly LostPartsV7 _lostParts;
+        private readonly PagePlacesV7 _places;
 
-        private PageV7 _last;
+        // links often lead to the same few pages, and a damaged one takes long to read
+        private readonly PageV7[] _last = new PageV7[16];
 
         /// <summary>
         /// Called once for each page whose header does not name its position
@@ -51,20 +50,43 @@ namespace LiteDB.Engine
         /// </summary>
         public byte HeaderType { get; private set; }
 
+        /// <summary>
+        /// The file is not encrypted, but the header has a part of what an encrypted file needs
+        /// </summary>
+        public bool IsSaltDamaged { get; }
+
+        /// <summary>
+        /// Pages that were read from another place, because their headers tell where they belong
+        /// </summary>
+        public IEnumerable<KeyValuePair<uint, uint>> MovedPages => _places.Moved;
+
+        /// <summary>
+        /// Number of pages in the file or in the header, whichever is higher
+        /// </summary>
+        public long MaxPages => Math.Max(this.ExpectedPages, _filePages);
+
         public PageReaderV7(Stream stream, string password)
         {
             _stream = stream;
             _filePages = stream.Length / PageV7.PAGE_SIZE;
 
+            _places = new PagePlacesV7(this);
+            _lostParts = new LostPartsV7(this);
+
             this.Header = ReadHeader(this.ReadBuffer(0));
 
-            if (password == null && !this.Header.Salt.IsFullZero())
+            // an encrypted file has both, so one of them alone is damaged
+            var isEncrypted = this.Header.Salt.IsFullZero() == false && this.Header.Password.IsFullZero() == false;
+
+            this.IsSaltDamaged = isEncrypted == false && this.Header.Salt.IsFullZero() != this.Header.Password.IsFullZero();
+
+            if (password == null && isEncrypted)
             {
                 throw LiteException.InvalidPassword();
             }
             else if (password != null)
             {
-                if (this.Header.Salt.IsFullZero())
+                if (isEncrypted == false)
                 {
                     throw LiteException.FileNotEncrypted();
                 }
@@ -79,7 +101,13 @@ namespace LiteDB.Engine
 
             try
             {
-                this.LoadJournal();
+                var journal = new JournalV7(this.Header, _filePages, this.ReadBuffer, this.ReadContent);
+
+                this.IsInterrupted = journal.IsInterrupted;
+                this.JournalProblems = journal.Problems;
+                _journal = journal.Pages;
+
+                if (_journal.TryGetValue(0, out var header)) this.Header = ReadHeader(this.ReadBuffer(header));
             }
             catch
             {
@@ -98,7 +126,12 @@ namespace LiteDB.Engine
         /// <summary>
         /// A v4 write did not finish, and the original pages follow the last page
         /// </summary>
-        public bool IsInterrupted { get; private set; }
+        public bool IsInterrupted { get; }
+
+        /// <summary>
+        /// What makes the copies of these original pages doubtful
+        /// </summary>
+        public List<string> JournalProblems { get; }
 
         /// <summary>
         /// Number of pages that belong to the database and exist in the file
@@ -112,9 +145,9 @@ namespace LiteDB.Engine
         {
             error = null;
 
-            if (_last != null && _last.PageID == pageID) return _last;
+            if (_last[pageID % _last.Length]?.PageID == pageID) return _last[pageID % _last.Length];
 
-            var buffer = this.ReadContent(pageID);
+            var buffer = this.ReadContent(pageID) ?? _places.FindMissing(pageID);
 
             if (buffer == null)
             {
@@ -124,23 +157,32 @@ namespace LiteDB.Engine
 
             if (pageID >= this.ExpectedPages) this.IsEndExceeded = true;
 
-            return _last = pageID == 0 ? new PageV7(pageID, buffer) : this.CreatePage(pageID, buffer);
+            return _last[pageID % _last.Length] = pageID == 0 ? new PageV7(pageID, buffer) : this.CreatePage(pageID, buffer);
         }
 
         /// <summary>
         /// Get the decrypted bytes of a page, or null if it is not in the file
         /// </summary>
-        private byte[] ReadContent(uint pageID)
+        public byte[] ReadContent(uint pageID)
         {
-            var inJournal = _journal.TryGetValue(pageID, out var position);
+            var position = (long)pageID;
+            var inJournal = _journal != null && _journal.TryGetValue(pageID, out position);
 
-            if (inJournal == false) position = pageID;
-            if (position >= _filePages) return null;
+            // v4 writes its journal without encryption
+            return inJournal ? this.ReadBuffer(position) : this.ReadPlace(pageID);
+        }
 
-            var buffer = this.ReadBuffer(position);
+        /// <summary>
+        /// Get the decrypted bytes at a place of the file, also if there is a copy of the page from before an unfinished write
+        /// </summary>
+        public byte[] ReadPlace(uint pageID)
+        {
+            if (pageID >= _filePages) return null;
 
-            // v4 writes its journal without encryption, and the header is never encrypted
-            if (_aes == null || pageID == 0 || inJournal) return buffer;
+            var buffer = this.ReadBuffer(pageID);
+
+            // the header is never encrypted
+            if (_aes == null || pageID == 0) return buffer;
 
             // v3 leaves pages empty that it did not get to write, and that is not encrypted
             return buffer.IsFullZero() ? buffer : _aes.Decrypt(buffer);
@@ -151,71 +193,36 @@ namespace LiteDB.Engine
         /// </summary>
         private PageV7 CreatePage(uint pageID, byte[] buffer)
         {
-            var named = BitConverter.ToUInt32(buffer, 0);
-
             var isAmbiguous = false;
 
             // the pages behind the end are old copies
-            if (named != pageID && named > 1 && named < this.UsedPages && pageID < this.UsedPages)
+            if (BitConverter.ToUInt32(buffer, 0) != pageID && pageID < this.UsedPages)
             {
-                buffer = this.FindMisplaced(pageID, named, buffer, out isAmbiguous);
+                buffer = _places.Find(pageID, buffer, out isAmbiguous);
             }
+
+            if (buffer[4] == PageV7.TYPE_INDEX) IndexPageRepairV7.UseRealLengths(buffer, this.MaxPages);
 
             var isNew = _checked.Add(pageID);
 
             if (isNew)
             {
-                var found = PageRepairV7.Find(buffer, Math.Max(this.ExpectedPages, _filePages));
+                var repairOfOne = new Lazy<PageRepairV7>(() => PageRepairV7.Find(buffer, this.MaxPages));
+                var isCollection = this.Header.Collections?.Any(x => x.Value == pageID) == true;
+                var found = PageRepairV7.FindStart(buffer, pageID, this.MaxPages, isCollection, repairOfOne, _lostParts.IsExtendStart, this.ReadContent) ?? repairOfOne.Value;
 
                 if (found != null) _repairs[pageID] = found;
             }
 
-            if (_repairs.TryGetValue(pageID, out var repair) == false) return new PageV7(pageID, buffer, null, isAmbiguous);
+            if (_repairs.TryGetValue(pageID, out var repair) == false) return new PageV7(pageID, buffer, null, isAmbiguous, _lostParts);
 
             repair.Apply(buffer);
 
-            var page = new PageV7(pageID, buffer, repair, isAmbiguous);
+            var page = new PageV7(pageID, buffer, repair, isAmbiguous, _lostParts);
 
             if (isNew && pageID < this.ExpectedPages && repair.Items < 0) this.OnRepaired?.Invoke(page, $"Page {pageID} was repaired: {repair.Message}");
 
             return page;
-        }
-
-        /// <summary>
-        /// Get the content of a page that names the place of another page
-        /// </summary>
-        private byte[] FindMisplaced(uint pageID, uint named, byte[] buffer, out bool isAmbiguous)
-        {
-            var other = this.ReadContent(named);
-            var isKnown = _misplaced.Add(pageID) == false;
-
-            isAmbiguous = false;
-
-            // Each of two pages names the place of the other one: they were written to the wrong places
-            if (BitConverter.ToUInt32(other, 0) == pageID)
-            {
-                if (isKnown == false && _misplaced.Contains(named) == false)
-                {
-                    this.OnRepaired?.Invoke(new PageV7(pageID, other), $"Pages {pageID} and {named} were exchanged, as both page headers tell. Each was read from the place of the other");
-                }
-
-                return other;
-            }
-
-            if (BitConverter.ToUInt32(other, 0) != named || other[4] != buffer[4]) return buffer;
-
-            if (other.SequenceEqual(buffer))
-            {
-                if (isKnown == false) this.OnRepaired?.Invoke(new PageV7(named, other), $"Page {pageID} has the content of page {named}, so its own content is lost");
-
-                // an empty page
-                return new byte[PageV7.PAGE_SIZE];
-            }
-
-            // only the page id is wrong, or this is an old copy of the other page
-            isAmbiguous = true;
-
-            return buffer;
         }
 
         /// <summary>
@@ -234,8 +241,43 @@ namespace LiteDB.Engine
                 return page;
             }
 
-            error = $"page {pageID} has type {page.PageType} instead of {pageType}";
+            error = _places.IsLost(pageID) ? $"the content of page {pageID} is lost" : $"page {pageID} has type {page.PageType} instead of {pageType}";
             return null;
+        }
+
+        /// <summary>
+        /// Read an extend page. If only its type is damaged, everything else follows from the page before it and from the number of
+        /// bytes that are missing.
+        /// </summary>
+        /// <param name="pageID">Page to read</param>
+        /// <param name="previous">Page that leads to it</param>
+        /// <param name="missing">Bytes from this page to the end of the document, or -1 for its first page, which has this number</param>
+        /// <param name="error">Reason if the result is null</param>
+        public PageV7 ReadExtendPage(uint pageID, uint previous, long missing, out string error)
+        {
+            var page = this.ReadPage(pageID, PageV7.TYPE_EXTEND, out error);
+
+            if (page != null || pageID < 2 || pageID >= this.UsedPages) return page;
+
+            var buffer = this.ReadContent(pageID);
+            var type = buffer[4];
+
+            buffer[4] = PageV7.TYPE_EXTEND;
+
+            if (BitConverter.ToUInt32(buffer, 0) != pageID || PageRepairV7.IsIntact(buffer, this.MaxPages) == false) return null;
+
+            page = new PageV7(pageID, buffer);
+
+            if (missing < 0) missing = BitConverter.ToInt32(page.Data, 0);
+
+            if (page.PrevPageID != previous || page.ItemCount != Math.Min(missing, PageV7.EXTEND_DATA_SIZE)) return null;
+            if ((page.NextPageID == uint.MaxValue) != (missing <= PageV7.EXTEND_DATA_SIZE)) return null;
+
+            _repairs[pageID] = PageRepairV7.Type(type, PageV7.TYPE_EXTEND);
+            _last[pageID % _last.Length] = null;
+            this.OnRepaired?.Invoke(page, $"Page {pageID} was repaired: {_repairs[pageID].Message}");
+
+            return this.ReadPage(pageID, PageV7.TYPE_EXTEND, out error);
         }
 
         private PageV7 ReadHeader(byte[] buffer)
@@ -248,41 +290,6 @@ namespace LiteDB.Engine
             buffer[4] = PageV7.TYPE_HEADER;
 
             return new PageV7(0, buffer);
-        }
-
-        /// <summary>
-        /// v4 copies the original pages behind the last page before it overwrites them, and restores them on the
-        /// next open if the header has the recovery flag. Read those copies instead of the unfinished pages.
-        /// Without the flag v4 ignores the copies: the write was finished, or did not get to the header.
-        /// </summary>
-        private void LoadJournal()
-        {
-            if (this.ReadBuffer(0)[RECOVERY_FLAG_POSITION] == 0) return;
-
-            this.IsInterrupted = true;
-
-            for (var position = this.ExpectedPages; position < _filePages; position++)
-            {
-                var buffer = this.ReadBuffer(position);
-                var pageID = BitConverter.ToUInt32(buffer, 0);
-
-                if (pageID == 0)
-                {
-                    // only a real header can replace the header
-                    if (buffer[4] != PageV7.TYPE_HEADER || FileReaderV7.IsVersion(buffer) == false) continue;
-
-                    _journal[pageID] = position;
-                }
-                else if (pageID < position)
-                {
-                    _journal[pageID] = position;
-                }
-            }
-
-            if (_journal.TryGetValue(0, out var header))
-            {
-                this.Header = ReadHeader(this.ReadBuffer(header));
-            }
         }
 
         private byte[] ReadBuffer(long position)
