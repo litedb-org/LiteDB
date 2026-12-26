@@ -205,11 +205,11 @@ namespace LiteDB.Tests.Issues
             return page.Select((x, i) => x == 'p' && i > 0 && i < page.Length - 1 && (page[i - 1] == 'p' || page[i + 1] == 'p') ? (byte)'q' : x).ToArray();
         }
 
-        private static BsonDocument Document(int id, char letter, int length) =>
+        internal static BsonDocument Document(int id, char letter, int length) =>
             new BsonDocument { ["_id"] = id, ["name"] = "id-" + id, ["v"] = new string(letter, length) };
 
         /// <summary>Rebuild a file with this log. Every document must be one that the file had, in its collection.</summary>
-        private static string[] RebuildAll(byte[] bytes, byte[] log, out Dictionary<string, string> rows, char updated = 'p')
+        internal static string[] RebuildAll(byte[] bytes, byte[] log, out Dictionary<string, string> rows, char updated = 'p', Action<byte[]> damage = null)
         {
             using var file = new TempFile();
             using var backup = new Issue2953_Tests.BackupFile(file.Filename);
@@ -221,15 +221,16 @@ namespace LiteDB.Tests.Issues
 
             var marked = (byte[])bytes.Clone();
             marked[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+            damage?.Invoke(marked);
             File.WriteAllBytes(file.Filename, marked);
-            File.WriteAllBytes(FileHelper.GetLogFile(file.Filename), log);
+            if (log.Length > 0) File.WriteAllBytes(FileHelper.GetLogFile(file.Filename), log);
             using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
             rows = read(rebuilt);
             foreach (var row in rows) before.Should().Contain(row.Key, row.Value);
             return rebuilt.GetCollection("_rebuild_errors").FindAll().Select(x => x["message"].AsString).ToArray();
         }
 
-        private static byte[] Commit(byte[] page, uint pageID)
+        internal static byte[] Commit(byte[] page, uint pageID)
         {
             new BufferSlice(page, 0, PAGE_SIZE).Write(pageID, BasePage.P_PAGE_ID);
             return Commit(page);
@@ -253,7 +254,7 @@ namespace LiteDB.Tests.Issues
             return db.GetCollection("_rebuild_errors").FindAll().Select(x => x["message"].AsString).ToArray();
         }
 
-        private static byte[] Commit(byte[] page)
+        internal static byte[] Commit(byte[] page)
         {
             var bytes = (byte[])page.Clone();
             new BufferSlice(bytes, 0, PAGE_SIZE).Write(1u, BasePage.P_TRANSACTION_ID);

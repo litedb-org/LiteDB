@@ -1,0 +1,156 @@
+using System;
+using System.IO;
+using System.Linq;
+using FluentAssertions;
+using LiteDB.Engine;
+using LiteDB.Tests.Engine;
+using Xunit;
+using static LiteDB.Constants;
+
+namespace LiteDB.Tests.Issues
+{
+    /// <summary>One damaged field that makes an intact page or document look like another one.</summary>
+    public class Issue2953_Lookalikes_Tests
+    {
+        [Fact]
+        public void A_damaged_key_costs_no_other_document_that_the_log_changed()
+        {
+            // The end of each long document shares a page with others
+            byte[] Create(char letter) => Issue2953_Reports_Tests.Legacy(db => db.GetCollection("a").Insert(Enumerable.Range(1, 16)
+                .Select(x => Issue2953_Versions_Tests.Document(x, letter, x % 2 == 0 ? 8400 : 900))), Collation.Default);
+
+            var bytes = Create('y');
+            // The old version of every page, and then the current one
+            var log = Issue2953_Reports_Tests.DataPages(Create('x')).Concat(Issue2953_Reports_Tests.DataPages(bytes))
+                .SelectMany(x => Issue2953_Versions_Tests.Commit(x.ToArray())).ToArray();
+            var continuations = Issue2953_Reports_Tests.DataPages(bytes).SelectMany(page => Enumerable.Range(0, page[BasePage.P_HIGHEST_INDEX] + 1)
+                .Where(x => page[page.ReadUInt16(BasePage.CalcPositionAddr((byte)x))] == 1)
+                .Select(x => new PageAddress(page.ReadUInt32(BasePage.P_PAGE_ID), (byte)x))).ToArray();
+            continuations.Should().HaveCount(8);
+
+            for (var id = 1; id <= 16; id++)
+            {
+                for (var i = id % 3; i < continuations.Length; i += 3)
+                {
+                    // The address of its document in the node
+                    Issue2953_Versions_Tests.RebuildAll(bytes, log, out var rows, damage: x => PrimaryNode(x, id).Write(continuations[i], 2));
+
+                    rows.Should().HaveCount(16);
+                }
+            }
+        }
+
+        [Fact]
+        public void A_page_in_the_place_of_another_never_moves_to_a_collection_with_the_same_ids()
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+            {
+                foreach (var name in new[] { "a", "b" })
+                {
+                    db.GetCollection(name).Insert(Enumerable.Range(1, 40).Select(x => Issue2953_Versions_Tests.Document(x, name[0], 700)));
+                }
+            }, Collation.Default);
+            var pages = Issue2953_Reports_Tests.DataPages(bytes);
+            var half = pages.Length / 2;
+
+            // Both collections have the same _ids in the same slots
+            for (var i = 0; i < pages.Length; i++)
+            {
+                var target = pages[(i + half) % pages.Length];
+                target[BasePage.P_ITEMS_COUNT].Should().Be(pages[i][BasePage.P_ITEMS_COUNT]);
+
+                var errors = Issue2953_Versions_Tests.RebuildAll(bytes, Issue2953_Versions_Tests.Commit(pages[i].ToArray(), target.ReadUInt32(BasePage.P_PAGE_ID)), out var rows);
+
+                rows.Should().HaveCount(80);
+                errors.Should().Contain(x => x.Contains("is kept from an older version of its page"));
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Small_documents_stay_in_their_collection_when_its_number_on_the_page_is_damaged(bool exists)
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+            {
+                db.GetCollection("a").Insert(Enumerable.Range(1, 260).Select(x => new BsonDocument { ["_id"] = x, ["m"] = x }));
+                db.GetCollection("b").Insert(Enumerable.Range(1, 900).Select(x => new BsonDocument { ["_id"] = x, ["m"] = -x }));
+            }, Collation.Default);
+            var pages = Issue2953_Reports_Tests.DataPages(bytes);
+            var a = pages.First().ReadUInt32(BasePage.P_COL_ID);
+
+            foreach (var page in pages.Where(x => x.ReadUInt32(BasePage.P_COL_ID) != a))
+            {
+                var errors = Issue2953_Versions_Tests.RebuildAll(bytes, new byte[0], out var rows, damage: x =>
+                    new BufferSlice(x, page.Offset, PAGE_SIZE).Write(exists ? a : 255u, BasePage.P_COL_ID));
+
+                rows.Should().HaveCount(1160);
+                errors.Should().ContainSingle(x => x.StartsWith("Data page " + page.ReadUInt32(BasePage.P_PAGE_ID) + " belongs to collection page"));
+            }
+        }
+
+        [Theory]
+        [InlineData(1, ConnectionType.Direct)]
+        [InlineData(5, ConnectionType.Direct)]
+        [InlineData(1, ConnectionType.Shared)]
+        [InlineData(5, ConnectionType.Shared)]
+        public void A_block_shorter_than_its_own_header_is_damage(int length, ConnectionType connection)
+        {
+            var source = new DamagedLegacyFile();
+            var address = source.RowAddress(5);
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+
+            void Damage()
+            {
+                using var stream = new FileStream(file.Filename, FileMode.Open, FileAccess.Write);
+                stream.Position = BasePage.GetPagePosition(address.PageID) + BasePage.CalcLengthAddr(address.Index);
+                stream.Write(BitConverter.GetBytes((ushort)length), 0, 2);
+            }
+
+            void Read(bool readOnly)
+            {
+                using var db = Issue2953_Tests.Open(file.Filename, null, connection, readOnly: readOnly);
+                Issue2953_Tests.AssertDamage(Record.Exception(() => db.GetCollection(DamagedLegacyFile.Rows).FindAll().Count()));
+            }
+
+            // Never converted, and then after the conversion: this page still has no checksum
+            source.Save(file.Filename, null);
+            Damage();
+            Read(true);
+            source.Save(file.Filename, null);
+            using (var db = Issue2953_Tests.Open(file.Filename, null, connection)) db.GetCollection("new").Insert(new BsonDocument());
+            Damage();
+            Read(false);
+
+            using var rebuilt = Issue2953_Tests.Open(file.Filename, null, connection, autoRebuild: true);
+            rebuilt.GetCollection(DamagedLegacyFile.Rows).Count().Should().Be(DamagedLegacyFile.RowCount - 1);
+        }
+
+        /// <summary>The primary key node of a document in collection "a".</summary>
+        private static BufferSlice PrimaryNode(byte[] bytes, int id)
+        {
+            for (var offset = 0; offset < bytes.Length; offset += PAGE_SIZE)
+            {
+                if (bytes[offset + BasePage.P_PAGE_TYPE] != (byte)PageType.Index) continue;
+
+                var content = new byte[PAGE_SIZE];
+                Buffer.BlockCopy(bytes, offset, content, 0, PAGE_SIZE);
+                var page = new IndexPage(new PageBuffer(content, 0, 0));
+
+                foreach (var index in page.GetUsedIndexs())
+                {
+                    var node = page.GetIndexNode(index);
+
+                    if (node.Slot == 0 && node.Key == id)
+                    {
+                        var slice = new BufferSlice(bytes, offset, PAGE_SIZE);
+                        return slice.Slice(slice.ReadUInt16(BasePage.CalcPositionAddr(index)), slice.ReadUInt16(BasePage.CalcLengthAddr(index)));
+                    }
+                }
+            }
+
+            throw new InvalidOperationException("No node for " + id);
+        }
+    }
+}

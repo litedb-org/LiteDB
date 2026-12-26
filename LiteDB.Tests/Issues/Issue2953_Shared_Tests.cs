@@ -419,7 +419,7 @@ namespace LiteDB.Tests.Issues
         }
 
         private static void AssertMarked(string filename) =>
-            File.ReadAllBytes(filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(1);
+            TempFile.ReadAllBytesShared(filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(1);
 
         /// <summary>A file without page checksums, where one row near the end is damaged.</summary>
         private static void Save(string filename)

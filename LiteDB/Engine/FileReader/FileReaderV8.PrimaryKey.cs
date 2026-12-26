@@ -78,6 +78,7 @@ namespace LiteDB.Engine
             var stored = new Dictionary<uint, uint>();
             var confirmed = new HashSet<uint>();
             var claims = new List<(uint ColID, BsonValue ID, PageAddress Address)>();
+            var claimed = new Dictionary<(uint, PageAddress), BsonValue>();
 
             foreach (var pages in _collectionsDataPages)
             {
@@ -106,12 +107,12 @@ namespace LiteDB.Engine
                         }
                     }
 
+                    // A page moves on the word of a trusted index page, but its other keys can be on this one
+                    for (var i = foreign; i < claims.Count; i++) claimed[(claims[i].ColID, claims[i].Address)] = claims[i].ID;
+
                     if (!trusted) claims.RemoveRange(foreign, claims.Count - foreign);
                 }
             }
-
-            var claimed = new Dictionary<(uint, PageAddress), BsonValue>();
-            foreach (var claim in claims) claimed[(claim.ColID, claim.Address)] = claim.ID;
 
             var refused = new HashSet<(uint, uint)>();
 
@@ -126,13 +127,14 @@ namespace LiteDB.Engine
                 this.EnsureAnswer(page, claimedInfo);
 
                 if (page.Fail || GetDocumentStarts(pageID, page.Value).Any(x => !x.ID.IsNull &&
-                    !(claimed.TryGetValue((claim.ColID, x.Address), out var id) && this.WereEqual(x.ID, id))))
+                    !(claimed.TryGetValue((claim.ColID, x.Address), out var id) && this.WereEqual(x.ID, id))) ||
+                    this.IsFromOtherPage(pageID, page.Value, stored[pageID]))
                 {
                     refused.Add((claim.ColID, pageID));
                     continue;
                 }
 
-                if ( !this.IsDocumentAt(claim.ColID, claim.ID, claim.Address, out var pageInfo)) continue;
+                if (!this.IsDocumentAt(claim.ColID, claim.ID, claim.Address, out var pageInfo)) continue;
 
                 confirmed.Add(pageID);
                 _correctedOwners[pageID] = claim.ColID;

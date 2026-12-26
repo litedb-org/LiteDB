@@ -100,11 +100,10 @@ namespace LiteDB
             }
         }
 
-        private void ConfirmDamageOnDispose()
+        private void ConfirmDamageOnDispose(Stopwatch waited)
         {
             if (Volatile.Read(ref _damagedReads) == null) return;
 
-            var waited = Stopwatch.StartNew();
             bool abandoned;
 
             // Another connection can hold the mutex for a moment

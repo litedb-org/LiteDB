@@ -243,10 +243,10 @@ namespace LiteDB
         /// wait is bounded: this thread may itself keep that owner busy (another
         /// connection's operation on the same thread). A WAL another close removed ends it.
         /// </summary>
-        private void CheckpointOnDispose()
+        private void CheckpointOnDispose(Stopwatch waited)
         {
             if (_settings.ReadOnly || !LogHasContent(_settings.Filename)) return;
-            if (!this.TryEnterForDispose(out var abandoned)) return;
+            if (!this.TryEnterForDispose(waited, out var abandoned)) return;
             try
             {
                 if (abandoned || _engine != null || _transactionRunning) return;
@@ -265,9 +265,8 @@ namespace LiteDB
             }
         }
 
-        private bool TryEnterForDispose(out bool abandoned)
+        private bool TryEnterForDispose(Stopwatch waited, out bool abandoned)
         {
-            var waited = Stopwatch.StartNew();
             while (true)
             {
                 if (this.TryEnterForCleanup(out abandoned)) return true;

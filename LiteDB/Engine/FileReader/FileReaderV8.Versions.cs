@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -85,28 +86,31 @@ namespace LiteDB.Engine
             {
                 _scan.KeyHashes ??= new HashSet<int>(_scan.Keys.Values);
 
-                foreach (var start in GetDocumentStarts(pageID, result.Value))
+                var isRight = false;
+
+                foreach (var start in GetDocumentStarts(pageID, result.Value).Where(x => !x.ID.IsNull))
                 {
                     var id = start.ID.GetHashCode();
 
-                    if (start.ID.IsNull || (_scan.Keys.TryGetValue(start.Address, out var key) && key == id)) continue;
-
-                    isReplaced = _scan.KeyHashes.Contains(id);
-
-                    if (isReplaced) break;
+                    // No document of another page is at its own address here. The damage is elsewhere then, maybe in a key.
+                    if (_scan.Keys.TryGetValue(start.Address, out var key) && key == id) isRight = true;
+                    else if (_scan.KeyHashes.Contains(id)) isReplaced = true;
                 }
 
-                for (var i = 0; i <= result.Value.HighestIndex && i < byte.MaxValue && !isReplaced; i++)
+                for (var i = 0; i <= result.Value.HighestIndex && i < byte.MaxValue && !isReplaced && !isRight; i++)
                 {
                     isReplaced = this.IsOtherBlock(result.Value.Buffer, new PageAddress(pageID, (byte)i));
                 }
+
+                isReplaced &= !isRight;
             }
 
             return _replacedPages[(pageID, colID)] = isReplaced;
         }
 
         /// <summary>
-        /// An intact block that continues a document is where the primary key has the start of one.
+        /// An intact block that continues a document is where the primary key has the start of one, and an older version
+        /// has that document. Otherwise the key is the damaged part.
         /// </summary>
         private bool IsOtherBlock(BufferSlice page, PageAddress address)
         {
@@ -117,13 +121,45 @@ namespace LiteDB.Engine
                 var data = ReadBlock(page, address, out var extend, out _);
 
                 // The flag alone can be damaged
-                return extend && IsSoundSlot(page, address) && ReadFirstID(data).GetHashCode() != key;
+                return extend && IsSoundSlot(page, address) && ReadFirstID(data).GetHashCode() != key &&
+                    this.GetReplacedVersions(address.PageID, _scan.ColID).Any(x => GetDocumentStarts(address.PageID, new BasePage(x.Buffer))
+                        .Any(y => y.Address == address && y.ID.GetHashCode() == key));
             }
             catch (LiteException)
             {
                 return false;
             }
         }
+
+        /// <summary>
+        /// The collection that this page names has all of its documents on one other page, in the same slots: then the page
+        /// number can be the damaged part, not the collection number. This happens only in the log. Two collections with
+        /// the same _ids look alike, so no other field tells which one is right.
+        /// </summary>
+        private bool IsFromOtherPage(uint pageID, BasePage page, uint colID)
+        {
+            if (_checksums.Enabled || !_logIndexMap.ContainsKey(pageID) || !_collectionsIndexPages.TryGetValue(colID, out var indexPages)) return false;
+
+            if (!_addresses.TryGetValue(colID, out var addresses))
+            {
+                _addresses[colID] = addresses = new SortedDictionary<BsonValue, PageAddress>(this.SourceCollation);
+
+                foreach (var entry in indexPages.SelectMany(x => this.ReadPrimaryKeys(x))) addresses[entry.Key] = entry.Value;
+            }
+
+            uint? other = null;
+
+            foreach (var start in GetDocumentStarts(pageID, page).Where(x => !x.ID.IsNull))
+            {
+                if (!addresses.TryGetValue(start.ID, out var address) || address.Index != start.Address.Index || address.PageID != (other ?? address.PageID)) return false;
+
+                other = address.PageID;
+            }
+
+            return other.HasValue && other != pageID;
+        }
+
+        private readonly Dictionary<uint, SortedDictionary<BsonValue, PageAddress>> _addresses = new Dictionary<uint, SortedDictionary<BsonValue, PageAddress>>();
 
         private bool IsPrevious(PageInfo version)
         {
