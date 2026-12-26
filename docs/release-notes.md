@@ -74,8 +74,9 @@ upload date of a file in `FileStorage`, which `SetMetadata` writes back.
   document, which only an index can answer, is refused. For a fast search, compare the date itself, for example
   `$.t BETWEEN @0 AND @1`, or name the time you mean: `HOUR(TO_UTC($.t))` and `HOUR(TO_LOCAL($.t))` still use
   their indexes. The same applies to vector indexes on such an expression. An index on a sum such as `$.t + 1` is
-  only left out if the query compares the sum with a date or groups by it, and always if the sum is made into something else, such as
-  `STRING($.t + 1)`. Sorting by such an index can still place a date one hour off around a change of summer time.
+  only left out if the query compares it with a date or groups by it. Around a change of summer time, sorting by
+  such an index can still place a date one hour off, and an index on something made from the sum, such as
+  `STRING($.t + 1)`, can miss a document. `TO_UTC($.t) + 1` has no such limits.
 - Keys of `DateTime.MinValue`, `DateTime.MaxValue` and date parts still belong to the time zone that wrote them.
   After moving a file to a machine in another zone, run `Rebuild()`. In exported JSON, `DateTime.MinValue` and
   `MaxValue` are recognized only by a machine in UTC or in the zone that wrote them, unless they were UTC dates.

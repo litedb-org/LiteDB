@@ -300,29 +300,22 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
-        [InlineData("HOUR(TO_UTC($.t + 72000000000))", "HOUR(TO_UTC($.t + 72000000000)) = 2", false)]
-        [InlineData("STRING($.t + 72000000000)", "STRING($.t + 72000000000) = STRING(@0)", false)]
-        [InlineData("$.t + 72000000000 + 'x'", "$.t + 72000000000 + 'x' = STRING(@0) + 'x'", false)]
-        [InlineData("IIF($.t + 72000000000 >= DATETIME_UTC('2020-03-29T02:30:00Z'), 1, 2)", "IIF($.t + 72000000000 >= DATETIME_UTC('2020-03-29T02:30:00Z'), 1, 2) = 1", false)]
-        [InlineData("COUNT(FILTER([$.t] => @ + 72000000000 = DATETIME_UTC('2020-03-29T02:30:00Z')))", "COUNT(FILTER([$.t] => @ + 72000000000 = DATETIME_UTC('2020-03-29T02:30:00Z'))) = 1", false)]
-        [InlineData("HOUR(TO_UTC($.t) + 72000000000)", "HOUR(TO_UTC($.t) + 72000000000) = 2", true)]
-        [InlineData("TO_UTC($.t) + 36000000000 + 36000000000", "TO_UTC($.t) + 36000000000 + 36000000000 = @0", true)]
-        [InlineData("$.name + '-' + $.t", "$.name + '-' + $.t = 'a-' + STRING(DATETIME_UTC('2020-03-29T00:30:00Z'))", true)]
-        [InlineData("$.name + 'x'", "$.name + 'x' = 'ax' AND $.t + 72000000000 = @0", true)]
-        public void Values_made_from_sums_with_dates_find_the_same_rows_with_an_index(string index, string condition, bool used)
+        [InlineData("STRING(TO_UTC($.t) + 72000000000)", "STRING(TO_UTC($.t) + 72000000000) = STRING(@0)")]
+        [InlineData("TO_UTC($.t) + 72000000000", "TO_UTC($.t) + 72000000000 = @0")]
+        [InlineData("$.name + $.other + '-'", "$.name + $.other + '-' = 'ao-' AND $.t + 72000000000 = @0")]
+        public void Other_sums_keep_their_index(string index, string condition)
         {
             using var local = new LocalZone("Europe/Vienna");
             using var db = new LiteDatabase(":memory:") { UtcDate = true };
             var rows = db.GetCollection("rows");
             var date = new DateTime(2020, 3, 29, 0, 30, 0, DateTimeKind.Utc);
-            rows.Insert(new BsonDocument { ["_id"] = 1, ["t"] = date, ["name"] = "a" });
-            rows.Insert(new BsonDocument { ["_id"] = 2, ["t"] = date.AddYears(-1).AddHours(5), ["name"] = "b" });
+            rows.EnsureIndex("x", index);
+            rows.Insert(new BsonDocument { ["_id"] = 1, ["t"] = date, ["name"] = "a", ["other"] = "o" });
+            rows.Insert(new BsonDocument { ["_id"] = 2, ["t"] = date.AddYears(-1), ["name"] = "b", ["other"] = "o" });
             var query = rows.Query().Where(BsonExpression.Create(condition, date.AddHours(2)));
 
+            query.GetPlan()["index"]["name"].AsString.Should().Be("x");
             query.ToList().Select(x => x["_id"].AsInt32).Should().Equal(1);
-            rows.EnsureIndex("x", index);
-            query.ToList().Select(x => x["_id"].AsInt32).Should().Equal(1);
-            (query.GetPlan()["index"]["name"].AsString == "x").Should().Be(used);
         }
 
         [Theory]

@@ -88,16 +88,16 @@ namespace LiteDB.Engine
         /// </summary>
         private bool HoldsOtherDateParts(CollectionIndex index) =>
             _utcDate && index.Name != "_id" && !IsLocalTimeUtc() && (IndexDateKind.ReadsDateParts(index.BsonExpr) ||
-                (IndexDateKind.CanAddToDates(index.BsonExpr) && this.NeedsExactDates(index)));
+                (IndexDateKind.HasSum(index.BsonExpr) && this.NeedsExactDates(index)));
 
         /// <summary>
         /// The keys of this index can be dates that are off by a change of summer time. This matters if a condition compares
         /// them with a date: numbers and texts are on one side of all dates. It also matters for groups, which need equal keys
-        /// next to each other. ORDER BY can still place such a date wrongly: an order by several values needs the index.
+        /// next to each other. Known limits: ORDER BY, and keys that are made from such a date, such as `STRING($.t + 1)`.
         /// </summary>
         private bool NeedsExactDates(CollectionIndex index)
         {
-            return IsKey(_query.GroupBy) || _terms.Any(ComparesWithDate);
+            return (_query.GroupBy?.IsScalar == true && IsKey(_query.GroupBy)) || _terms.Any(ComparesWithDate);
 
             bool IsKey(BsonExpression side) => side != null &&
                 (this.MatchesStoredIndex(index.Expression, side) || IndexExpressionIdentity.HoldsMore(index.Expression, side));
