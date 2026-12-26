@@ -58,13 +58,13 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Publish a commit after its sync. When a failure stops the engine meanwhile, the commit is
+        /// Publish a commit after its sync. When a failure stops the engine meanwhile, or is recorded and about to, the commit is
         /// saved all the same: only its publication is missing, which the stop leaves to the next opener's recovery.
         /// </summary>
         internal void PublishCompletedCommit(int version)
         {
             try { this.PublishDurableCommit(version); }
-            catch (System.Exception error) when (_state.Stopped)
+            catch (System.Exception error) when (_state.Stopped || _state.WriteFailure != null)
             {
                 LOG($"a saved commit was not published, the engine stopped: {error.Message}", "DISK");
             }

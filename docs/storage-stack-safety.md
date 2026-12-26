@@ -128,8 +128,8 @@ runtimes report every fsync failure as success (dotnet/runtime#124725), so file
 handles are synced natively (`fsync`; `F_FULLFSYNC` with `fsync` fallback on macOS)
 and the raw errno decides between "cannot sync" and a failed sync. "Read-only" (`EROFS`) is a failed
 one: LiteDB syncs what it has just written, so the system switched the storage to read-only after an error and
-drops what it had not written. For a commit that no sync covered yet, any I/O error or denied access but a refused operation (no space,
-quota, size or file handle left, a file that others hold) counts the same way: storage that is gone answers with many
+drops what it had not written. For a commit that no sync covered yet, any I/O error but a refused operation (no space,
+quota, size or file handle left, denied access, a file that others hold or that cannot be synced) counts the same way: storage that is gone answers with many
 codes. Limit: NFS can answer a later write with "no space" for earlier ones that it dropped, so there a commit without a
 sync (`DurableCommits=false`) can be reported as saved and be lost.
 

@@ -315,5 +315,39 @@ namespace LiteDB.Tests.Issues
 
         private static EngineState State(LiteEngine engine) => (EngineState)typeof(LiteEngine)
             .GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+
+        /// <summary>A close that began keeps the engine from recording what ends the checkpoint: only that says what is lost.</summary>
+        [Theory]
+        [InlineData("damage", true)]
+        [InlineData("gone", false)]
+        public void Dispose_begins_and_then_the_checkpoint_of_the_commit_fails(string failure, bool durable)
+        {
+            using var file = new SeededFile(null);
+            file.Seed();
+            using var engine = new LiteEngine(file.Settings(durable));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            using var closing = new ManualResetEventSlim();
+            using var answered = new ManualResetEventSlim();
+            var bound = TimeSpan.FromSeconds(30);
+            State(engine).CloseBegun = () => { closing.Set(); answered.Wait(bound); };
+            Exception injected = failure == "damage"
+                ? new LiteException(LiteException.CHECKSUM_MISMATCH, "injected damage")
+                : Issue2821FailedSync_Tests.CannotWrite("gone");
+            Thread close = null;
+            void Fail()
+            {
+                if (close != null) return;
+                close = new Thread(() => Record.Exception(engine.Dispose));
+                close.Start();
+                closing.Wait(bound).Should().BeTrue();
+                throw injected;
+            }
+            if (failure == "damage") engine.SimulateDataWriteFail = page => Fail();
+            else engine.CheckpointStage = stage => { if (stage == "before-index-lock") Fail(); };
+            var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+            answered.Set();
+            close.Join();
+            insert.Should().BeSameAs(injected);
+        }
     }
 }

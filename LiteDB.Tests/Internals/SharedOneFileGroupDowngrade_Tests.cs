@@ -26,7 +26,8 @@ namespace LiteDB.Internals
         [InlineData(null, true)]
         [InlineData("secret", true)] // no commit group
         [InlineData(null, false)]
-        public void Commit_written_before_a_failure_stops_the_engine_is_reported_as_saved(string password, bool durable)
+        [InlineData(null, true, true)] // another thread recorded it, and is about to stop the engine
+        public void Commit_written_before_a_failure_stops_the_engine_is_reported_as_saved(string password, bool durable, bool recorded = false)
         {
             using var files = new SharedOneFilePublicationFixture(password);
             var settings = files.Settings;
@@ -45,10 +46,14 @@ namespace LiteDB.Internals
                 state.AtCrashPoint = stage =>
                 {
                     if (stage == "wal-after-durable-flush" || stage == "wal-before-index-confirmation" && (password != null || !durable))
-                        stopped |= state.BeginStop(failure);
+                    {
+                        if (recorded) state.Disk.RecordWriteFailure("A write", failure);
+                        stopped |= recorded || state.BeginStop(failure);
+                    }
                 };
                 db.GetCollection("docs").Update(Row(1, 1)).Should().BeTrue();
                 stopped.Should().BeTrue();
+                if (recorded) state.BeginStop(failure);
                 state.CompleteStop(failure, true);
                 try { shared.Rollback(); } catch (IOException) { }
             }

@@ -107,18 +107,20 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// The storage failed in a way that can cost what it had not stored: a system that stops a file system after an
-        /// error, or loses its device, drops the cache, and then answers with one of many codes. So each counts, denied
-        /// access too, except those that refuse one operation: no space, quota, size or file handle left, or a file that
-        /// others hold. The caller's stream must report it as one of these two types. The engine and .NET wrap one failure in another, so the whole chain is searched for these.
+        /// error, or loses its device, drops the cache, and then answers with one of many codes. So each I/O error counts,
+        /// except those that refuse one operation: no space, quota, size or file handle left, a file that others hold,
+        /// denied access, or a file that cannot be synced (<see cref="DiskService.IsDurableFlushUnsupported"/>). A
+        /// caller's stream must report it as an IOException. The engine and .NET wrap one failure in another, so the
+        /// whole chain is searched for these.
         /// </summary>
         private static bool MayDropCache(Exception failure)
         {
             var failed = false;
             for (var ex = failure; ex != null; ex = ex.InnerException)
             {
-                if (ex is IOException && RefusesOneOperation(ex.HResult & 0xffff)) return false;
-                if (ex is FileSyncException { IsUnsupported: true }) return false; // it cannot sync, which costs nothing
-                failed |= ex is IOException || ex is UnauthorizedAccessException;
+                if (DiskService.IsDurableFlushUnsupported(ex) || // also any denied access
+                    (ex is IOException && RefusesOneOperation(ex.HResult & 0xffff))) return false;
+                failed |= ex is IOException;
             }
             return failed;
         }

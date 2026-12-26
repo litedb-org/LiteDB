@@ -173,6 +173,7 @@ namespace LiteDB.Tests.Issues
             "read-only" => ReadOnlyCode,
             "gone" => Windows ? unchecked((int)0x80070651) : EIO, // ERROR_DEVICE_REMOVED
             "handles" => Windows ? unchecked((int)0x80070004) : 24,
+            "cannot sync" => Windows ? unchecked((int)0x80070032) : EINVAL,
             _ => Windows ? unchecked((int)0x80070070) : 28
         });
 
@@ -181,6 +182,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("gone")] // also its cache, and the first to notice is a read
         [InlineData("wrapped")] // a lost connection of a caller's stream
         [InlineData("denied")]
+        [InlineData("cannot sync")] // as a caller's stream or Windows reports it
         [InlineData("full")]
         [InlineData("wrapped full")]
         [InlineData("handles")]
@@ -199,7 +201,7 @@ namespace LiteDB.Tests.Issues
             };
             engine.CheckpointStage = stage => { if (stage == "before-index-lock") throw failure; };
             var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
-            if (storage is not ("full" or "wrapped full" or "handles")) insert.Should().BeSameAs(failure);
+            if (storage is not ("full" or "wrapped full" or "handles" or "denied" or "cannot sync")) insert.Should().BeSameAs(failure);
             else insert.Should().BeNull();
         }
 
