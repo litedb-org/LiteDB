@@ -42,6 +42,9 @@ namespace LiteDB.Engine
 
                     _state.Validate();
 
+                    // open queries of this transaction may still have to read this row or a neighbour
+                    snapshot.BeforeDelete(pkNode.DataBlock);
+
                     foreach (var (_, metadata) in collectionPage.GetVectorIndexes())
                     {
                         vectorService.Delete(metadata, pkNode.DataBlock);
