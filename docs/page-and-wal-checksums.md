@@ -151,6 +151,8 @@ threat model), so it compares content:
 - The log commits nothing: it is cut like any unconfirmed tail.
 - It is a 5.x log with commits beside a converted data file, or an encrypted log beside a
   data file opened without a password: refused, since nothing in it can be compared.
+- A log is put beside a database that a Direct engine has open without one: the first write
+  is refused and stops that engine, instead of overwriting the file. The next open compares it as above.
 - It is not a log but a database with that name, such as `app-log.db` beside `app.db`: refused.
   The two names cannot be used together: rename one of the databases.
 - It ends in the footer of a checkpoint, and the data file has the intact header of another
@@ -186,7 +188,7 @@ log. Such a log contains the footer of its checkpoint (also a half damaged one, 
 the middle of a longer file), or frames or a footer of the data file's own generation, or it is the
 chain that a two- or one-sync checkpoint copied (the header names its last sequence), torn since. Each torn or
 overwritten frame can hide the newest version of one page. In such a copied chain a blank frame counts as
-torn, too, if no slots were reclaimed: a failed sync can keep the length of a log without its bytes, while a
+torn, too, if no slots were reclaimed and the log has no footer: a failed sync can keep the length of a log without its bytes, while a
 later open still copies them from the cache. A commit after the named sequence is in no checkpoint, so nothing excuses it. So as many of the pages that can
 still be read may differ as frames are torn or overwritten, and a page may also match a
 newer intact version whose confirmation was torn. `$database` reports the cut log. More

@@ -33,7 +33,7 @@ namespace LiteDB.Tests.Regressions
             files.Install(Crash(null, 2).Data, database);
             files.RefusesTwice(connection);
             files.Open(connection).Message.Should().Contain(version == "encrypted" ?
-                "or it is encrypted and this data file is not" : "Rename one of the two databases");
+                "or it is encrypted and this data file is not" : "rename one of the two databases together with its own log file");
             files.Install(null, database);
             files.Open(connection).Message.Should().Match(x => connection == "read-only" || x.Contains(version == "encrypted" ?
                 "is encrypted and can hold" : "its log is a database of its own"));
@@ -121,6 +121,17 @@ namespace LiteDB.Tests.Regressions
             files.Open("direct").Message.Should().Contain("records of its conversion").And.NotContain("a database of its own");
             files.Install(null, record);
             files.Open("direct").Should().BeNull("it commits nothing");
+        }
+
+        [Fact]
+        public void Database_with_a_damaged_header_and_the_name_of_the_log_is_kept()
+        {
+            var database = Crash(null, 1, checkpoint: true).Data;
+            database[PAGE_SIZE - 1] ^= 1;
+            using var files = new Pair(null);
+            files.Install(Crash(null, 2).Data, database);
+            files.RefusesTwice("direct");
+            files.Open("direct").Message.Should().Contain("a database of its own");
         }
 
         [Fact]

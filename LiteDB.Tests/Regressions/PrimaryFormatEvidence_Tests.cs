@@ -211,6 +211,10 @@ namespace LiteDB.Tests.Regressions
             Array.Clear(data, 2 * PAGE_SIZE, 2 * PAGE_SIZE);
             LegacyPrimaryLayout.IsIdentified(stream, header, data).Should().BeTrue();
             stream.Position.Should().Be(37);
+            // A rebuild by 5.0.9 to 5.0.17 leaves the confirmation of its last commit in the header.
+            header.Write(1u, BasePage.P_TRANSACTION_ID);
+            header.Write(true, BasePage.P_IS_CONFIRMED);
+            LegacyPrimaryLayout.IsIdentified(stream, header, data).Should().BeTrue();
             // Another database is told by its creation time, whatever its pages are.
             var journal = data.Take(PAGE_SIZE).ToArray();
             journal[HeaderPage.P_CREATION_TIME] ^= 1;

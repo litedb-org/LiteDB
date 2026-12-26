@@ -21,6 +21,8 @@ namespace LiteDB.Tests.Regressions
         [InlineData(null, "blank pages")]
         [InlineData(null, "header only")]
         [InlineData(null, "two pages")]
+        [InlineData(null, "rebuilt")]
+        [InlineData("wal-secret", "rebuilt")]
         [InlineData("wal-secret", "free page")]
         [InlineData("wal-secret", "header only")]
         public void Header_of_another_database_does_not_replace_that_of_a_5x_file(string password, string shape)
@@ -31,6 +33,8 @@ namespace LiteDB.Tests.Regressions
                 ConvertedWalFiles.Rewrite(file, password, x =>
                 {
                     if (shape == "free page") x[2 * PAGE_SIZE + BasePage.P_PAGE_TYPE] = (byte)PageType.Empty;
+                    // As a rebuild by 5.0.9 to 5.0.17 leaves it.
+                    if (shape == "rebuilt") ConfirmHeader(x);
                     if (shape == "blank pages") Array.Clear(x, 2 * PAGE_SIZE, x.Length - 2 * PAGE_SIZE);
                 });
             using var files = new Pair(password);
@@ -40,6 +44,38 @@ namespace LiteDB.Tests.Regressions
                 files.RefusesTwice(connection);
                 files.Open(connection).Message.Should().Contain("its log ends in a checkpoint that does not belong to this data file")
                     .And.Contain(Path.GetFileName(files.LogName)).And.Contain("put back the one that");
+            }
+        }
+
+        private static void ConfirmHeader(byte[] data)
+        {
+            var header = new BufferSlice(data, 0, PAGE_SIZE);
+            header.Write(1u, BasePage.P_TRANSACTION_ID);
+            header.Write(true, BasePage.P_IS_CONFIRMED);
+        }
+
+        [Theory]
+        [MemberData(nameof(Passwords))]
+        public void Killed_conversion_of_a_file_that_an_older_5x_rebuilt_goes_on(string password)
+        {
+            var original = ConvertedWalFiles.Rewrite(
+                ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", password == null ? "plain.db" : "encrypted.db"), password, ConfirmHeader);
+            using var data = new RecordingStream(original);
+            using var log = new RecordingStream();
+            var images = Record(data, log, () => new LiteEngine(Settings(data, log, password, 4)).Dispose());
+            images.Count.Should().BeGreaterThan(10);
+            using var files = new Pair(password);
+            files.Install(original, new byte[0]);
+            string Rows()
+            {
+                using var db = files.Database("direct");
+                return string.Join(";", db.GetCollectionNames().OrderBy(x => x).Select(x => x + db.GetCollection(x).Count()));
+            }
+            var expected = Rows();
+            foreach (var image in images)
+            {
+                files.Install(image.Data, image.Wal);
+                Rows().Should().Be(expected);
             }
         }
 
@@ -64,6 +100,88 @@ namespace LiteDB.Tests.Regressions
             }
             files.Install(original.Take(Preamble(password) + PAGE_SIZE).ToArray(), wal);
             files.RefusesTwice("direct");
+            if (password != null) return;
+            // A partial page behind it is no page.
+            files.Install(original.Take(2 * PAGE_SIZE).Concat(new byte[40]).ToArray(), wal);
+            files.RefusesTwice("direct");
+            files.Open("direct").Message.Should().Contain("its log ends in a checkpoint");
+        }
+
+        [Theory]
+        [MemberData(nameof(Passwords))]
+        public void Footer_of_a_checkpoint_with_an_empty_log_is_no_database(string password)
+        {
+            // The conversion promotes the index format with an empty log.
+            using var data = new RecordingStream(ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", password == null ? "plain.db" : "encrypted.db"));
+            using var log = new RecordingStream();
+            var image = Record(data, log, () => new LiteEngine(Settings(data, log, password, 4)).Dispose()).First(x =>
+                x.Wal.Length == Preamble(password) + 2 * PAGE_SIZE &&
+                ConvertedWalFiles.Plaintext(x.Wal, password)[HeaderPage.P_FILE_VERSION] >= HeaderPage.CHECKSUM_FILE_VERSION);
+            using var files = new Pair(password);
+            files.Install(null, image.Wal);
+            files.Open("direct").Should().BeNull("the log commits nothing");
+            // A power loss can tear the second page of the footer.
+            foreach (var keep in new[] { 0, 512, 4096, PAGE_SIZE })
+                foreach (var cut in new[] { false, true })
+                {
+                    files.Install(image.Data, image.Wal.Take(Preamble(password) + PAGE_SIZE + keep).Concat(new byte[cut ? 0 : PAGE_SIZE - keep]).ToArray());
+                    files.Open("direct").Should().BeNull("{0} bytes of the second page are written, cut {1}", keep, cut);
+                }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Automatic_rebuild_does_not_use_the_5x_log_of_another_database(bool own)
+        {
+            var data = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "plain.db");
+            data[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+            var commit = data.Take(PAGE_SIZE).ToArray();
+            var header = new BufferSlice(commit, 0, PAGE_SIZE);
+            header.Write(7u, BasePage.P_TRANSACTION_ID);
+            header.Write(true, BasePage.P_IS_CONFIRMED);
+            if (!own) commit[HeaderPage.P_CREATION_TIME] ^= 1;
+            using var files = new Pair(null);
+            files.Install(data, commit);
+            for (var i = 0; i < 2; i++)
+            {
+                var error = Xunit.Record.Exception(() => new LiteDatabase($"Filename={files.Filename};Auto-Rebuild=true").Dispose());
+                if (own) error.Should().BeNull();
+                else
+                {
+                    error.Should().BeOfType<LiteException>().Which.Message.Should().Contain("commits the header of another database");
+                    files.AssertUnchanged();
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(null, false)]
+        [InlineData(null, true)]
+        [InlineData("wal-secret", false)]
+        public void Log_that_appears_beside_an_open_database_is_not_overwritten(string password, bool renamed)
+        {
+            var (_, wal) = Crash(password, 7);
+            using var files = new Pair(password);
+            files.Install(Crash(password, 1, checkpoint: true).Data, new byte[0]);
+            using (var db = files.Database("direct"))
+            {
+                db.GetCollection("docs").Count().Should().Be(Documents);
+                if (renamed)
+                {
+                    File.WriteAllBytes(files.Filename + ".tmp", wal);
+                    File.Move(files.Filename + ".tmp", files.LogName);
+                }
+                else File.WriteAllBytes(files.LogName, wal);
+                for (var i = 0; i < 2; i++)
+                    FluentActions.Invoking(() => Write(db, 9)).Should().Throw<Exception>().Which.ToString().Should().Contain("was put beside it while it was open");
+                FluentActions.Invoking(() => db.Checkpoint()).Should().Throw<Exception>();
+            }
+            Pair.Read(files.LogName).Should().Equal(wal);
+            File.Delete(files.LogName);
+            files.Values("direct").Should().Equal(Enumerable.Repeat(1, Documents));
+            using (var db = files.Database("direct")) Write(db, 9);
+            files.Values("direct").Should().Equal(Enumerable.Repeat(9, Documents));
         }
 
         [Theory]

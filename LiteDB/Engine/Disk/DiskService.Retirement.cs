@@ -16,7 +16,14 @@ namespace LiteDB.Engine
         /// The log's writer. Its first use opens it, and a second thread waits for that on a lock of
         /// <see cref="Lazy{T}"/>: a commit must not end there.
         /// </summary>
-        private Stream WalWriter => _writer.IsValueCreated ? _writer.Value : UninterruptedLock.Finish(() => _writer.Value);
+        private Stream WalWriter
+        {
+            get
+            {
+                var writer = _walWriterOpened ? _writer.Value : this.OpenWalWriter();
+                return _foreignLogFile == null ? writer : throw _foreignLogFile;
+            }
+        }
 
         internal WalRetirement Retirement => _checksums.Retirement;
 

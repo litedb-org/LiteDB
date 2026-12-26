@@ -80,7 +80,7 @@ namespace LiteDB.Engine
             if (IntentOnly && !published)
                 for (var i = 0; i < PAGE_SIZE; i++)
                 {
-                    if ((i >= BasePage.P_TRANSACTION_ID && i < BasePage.P_IS_CONFIRMED) || (i >= P_MAGIC && i < P_BODY_CRC + 4)) continue;
+                    if ((i >= BasePage.P_TRANSACTION_ID && i <= BasePage.P_IS_CONFIRMED) || (i >= P_MAGIC && i < P_BODY_CRC + 4)) continue;
                     if (header[i] != Header[i]) throw new PageChecksumException(FileOrigin.Data, 0);
                 }
             return published;
@@ -184,6 +184,17 @@ namespace LiteDB.Engine
             for (var position = stream.Length / PAGE_SIZE * PAGE_SIZE - Size; position >= 0; position -= PAGE_SIZE)
                 if (IsFooter(stream, position, bytes) && !HoldsFrame(stream, position)) return position;
             return null;
+        }
+
+        /// <summary>Whether this is the log of a checkpoint that had no frames to keep. The header copy alone does not tell.</summary>
+        internal static bool StartsWithFooter(Stream stream)
+        {
+            if (stream.Length < Size) return false;
+            var bytes = new byte[PAGE_SIZE];
+            stream.Position = PAGE_SIZE;
+            stream.ReadRequired(bytes, 0, bytes.Length);
+            var descriptor = new BufferSlice(bytes, 0, PAGE_SIZE);
+            return descriptor.ReadInt64(P_MAGIC) == Magic && descriptor.ReadInt64(P_POSITION) == 0;
         }
 
         // The content of a page can look like a footer. A real one is behind the frames of its generation.

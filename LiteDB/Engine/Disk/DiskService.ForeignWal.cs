@@ -87,7 +87,7 @@ namespace LiteDB.Engine
                     "committed version of that page. The data file is damaged or cut off, or the log is from another database " +
                     "or another copy of this one.",
                     "Keep a copy of both. If the data file was replaced or restored without its log, put back the one that " +
-                    "belongs to this log. A copy of the data file alone, in another place, opens without the log and can be " +
+                    "belongs to this log. A copy of the data file alone, in another place, may open without the log and can then be " +
                     "rebuilt, but that loses what was on every damaged or missing page. In a file that was cut off, this can be everything.");
             throw this.KeepLog("its log holds committed transactions that are not in this data file " +
                 $"(page {pageID} differs), and it does not continue this data file. The log is most likely from another " +
@@ -118,7 +118,9 @@ namespace LiteDB.Engine
             _logFactory.GetLength() + ((ChecksummedWalFactory)_logFactory).TrailingBytes >= PAGE_SIZE;
 
         private LiteException LogIsDatabase() => this.KeepLog("its log is a database of its own.",
-            "Rename one of the two databases: LiteDB keeps the log of this one under that name.");
+            ((ChecksummedWalFactory)_logFactory).IsFile ? "Close it if it is in use, and rename one of the two databases together with its own " +
+            "log file, if it has one: LiteDB keeps the log of this one under that name." :
+            "Open this data with a log stream of its own.");
 
         private LiteException UnreadableForeignLog(Stream log)
         {
@@ -127,6 +129,36 @@ namespace LiteDB.Engine
             return this.KeepLog("its log does not belong to this data file. It holds the transactions of a LiteDB 5.x " +
                 "database or records of its conversion, or it is encrypted and this data file is not.");
         }
+
+        // The log file that appeared where this engine was about to create its own.
+        private LiteException _foreignLogFile;
+
+        /// <summary>
+        /// The first use of the log's writer. An engine that owns the database alone found no log, or an empty one,
+        /// when it was opened: what is there now was put there since, and would be overwritten.
+        /// </summary>
+        private Stream OpenWalWriter()
+        {
+            var writer = UninterruptedLock.Finish(() => _writer.Value);
+            // Another thread cannot write before this one looked.
+            using (UninterruptedLock.Enter(_walWriterCheck))
+            {
+                if (_walWriterOpened) return writer;
+                if (!_sharedMode && ((ChecksummedWalFactory)_logFactory).IsFile && _logLength == -PAGE_SIZE && _checksums.JournalBytes == 0 &&
+                    ((ChecksummedWalStream)writer).RawStream.Length >= PAGE_SIZE)
+                {
+                    Reachability.Sometimes("refusal:foreign-wal");
+                    _foreignLogFile = new LiteException(LiteException.INVALID_DATABASE, "Cannot write to this database: the log file '{0}' " +
+                        "was put beside it while it was open, and writing would overwrite that file. It was not changed. " +
+                        "Close the database, move that log file away, and open the database again.", _logFactory.Name);
+                }
+                _walWriterOpened = true;
+            }
+            return writer;
+        }
+
+        private readonly object _walWriterCheck = new object();
+        private volatile bool _walWriterOpened;
 
         private ChecksummedWalStream RentLogToCheck()
         {

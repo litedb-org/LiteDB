@@ -229,11 +229,11 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Whether a database has the name of this log, as "app-log.db" beside "app.db". No engine starts a log with the
-        /// header of a data file: one in a log has the ID of its transaction where that one has a checksum or, from 5.x,
-        /// no transaction. (The footer of a checkpoint with an empty log starts with the header of
-        /// <paramref name="own"/> data file, and can be torn behind it.) Neither does it start one with an unconfirmed header and page 1 behind it: the header comes
-        /// last in a transaction, and confirms it.
+        /// Whether a database has the name of this log, as "app-log.db" beside "app.db". A header in a log has the ID of
+        /// its transaction where that of a data file has a checksum or, from 5.x, no transaction. It also comes last in a
+        /// transaction and confirms it, so no page 1 follows an unconfirmed one.
+        /// The footer of a checkpoint with an empty log is the exception: it starts with the header of the data file, which
+        /// is <paramref name="own"/> if that is known. What follows in the footer can be torn.
         /// </summary>
         internal static bool IsDatabase(Stream log, BufferSlice own = null)
         {
@@ -245,7 +245,7 @@ namespace LiteDB.Engine
             if (FileReaderV7.IsVersion(bytes)) return true;
             var header = new BufferSlice(bytes, 0, PAGE_SIZE);
             if (header.ReadString(HeaderPage.P_HEADER_INFO, HeaderPage.HEADER_INFO.Length) != HeaderPage.HEADER_INFO ||
-                header.ReadBool(BasePage.P_IS_CONFIRMED)) return false;
+                header.ReadBool(BasePage.P_IS_CONFIRMED) || HeaderJournal.StartsWithFooter(log)) return false;
             var transaction = header.ReadUInt32(BasePage.P_TRANSACTION_ID);
             return transaction == uint.MaxValue || (transaction == PageChecksum.Compute(header) &&
                     header.ReadInt64(HeaderPage.P_CREATION_TIME) != own?.ReadInt64(HeaderPage.P_CREATION_TIME)) ||

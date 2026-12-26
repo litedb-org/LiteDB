@@ -88,7 +88,7 @@ namespace LiteDB.Engine
                 // intent-only redo and published modern headers keep their own recovery rules.
                 if (journal.Legacy && !published && !journal.IntentOnly)
                 {
-                    this.RejectConvertedWal(reader.RawStream.Length - journal.FooterBytes, reader);
+                    this.RejectConvertedWal(null, reader.RawStream.Length - journal.FooterBytes, reader);
                     if (journal.Prepared)
                         this.RejectPreparedForeignTail(reader.RawStream, journal.Position + PAGE_SIZE);
                 }

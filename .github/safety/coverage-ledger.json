@@ -2627,6 +2627,21 @@
         "LiteDB.Tests/Issues/Issue3197_Tests.cs#Changing_scans_read_each_entry_once",
         "LiteDB.Tests/Engine/ScanChangesAhead_Tests.cs#A_query_goes_on_when_the_documents_ahead_of_it_change"
       ]
+    },
+    {
+      "id": "issue2785-5x-layout-without-three-page-kinds",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Regressions.PrimaryFormatEvidence_Tests.Legacy_layout_identification_requires_all_three_page_kinds_and_restores_position"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-44, review of #3252 (orchestrating agent, 2026-12-25)",
+      "invariant": "The header of a checkpoint is never written over the data file of a 5.x database that the checkpoint does not belong to.",
+      "reason": "The test was renamed to Legacy_layout_identification_requires_that_no_page_is_modern_and_restores_position. It pinned that a 5.x file counts as one only with a data, a collection and an index page. A 5.x file can have blank or free pages or only its header, and such a file got the header of another database from a foreign log. Now a page in the new format decides, or the creation time.",
+      "coveredBy": [
+        "LiteDB.Tests/Regressions/PrimaryFormatEvidence_Tests.cs#Legacy_layout_identification_requires_that_no_page_is_modern_and_restores_position",
+        "LiteDB.Tests/Regressions/ForeignWal_Tests.Primary.cs#Header_of_another_database_does_not_replace_that_of_a_5x_file"
+      ]
     }
   ]
 }
