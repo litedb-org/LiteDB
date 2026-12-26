@@ -1,15 +1,12 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.ExceptionServices;
 
 namespace LiteDB
 {
     public partial class LiteFileStream<TFileId> : Stream
     {
-        // A write that ran code of the caller has failed in the current storage operation.
-        private bool _guardFailed;
+        private readonly StorageGuard _guard;
 
         /// <summary>
         /// Run storage operations as one: in a transaction of its own, or in that of the caller. A transaction locks
@@ -18,7 +15,7 @@ namespace LiteDB
         /// </summary>
         private void InTransaction(Action work, bool chunksOnly = false)
         {
-            _guardFailed = false;
+            _guard.Begin();
             var owned = false;
             try
             {
@@ -44,75 +41,8 @@ namespace LiteDB
             }
             catch
             {
-                if (owned) this.RollbackOwn();
+                if (owned) _guard.Rollback();
                 throw;
-            }
-        }
-
-        /// <summary>
-        /// Run a write that calls code of the caller. A document goes to the engine as a source, which it reads inside
-        /// the operation: the mapper cannot end the transaction before the document is written, and store it by itself.
-        /// </summary>
-        private T Guard<T>(Func<T> write)
-        {
-            _guardFailed = true;
-            var result = write();
-            _guardFailed = false;
-            return result;
-        }
-
-        /// <summary>
-        /// Undo a failed storage operation. A failed write has ended its transaction, so one that is open after it was
-        /// begun by the code of the caller, which rolled ours back: it stays. The first error is the one to report.
-        /// </summary>
-        private void RollbackOwn()
-        {
-            if (this.IsReplaced()) return;
-            try { _db.Rollback(); }
-            catch (Exception) { }
-        }
-
-        /// <summary>
-        /// Whether the transaction that is open now is not the one of the failed operation.
-        /// </summary>
-        internal bool IsReplaced()
-        {
-            try { return _guardFailed && this.HasTransaction(); }
-            catch (Exception) { return false; }
-        }
-
-        private bool HasTransaction()
-        {
-            try { if (!_db.BeginTrans()) return true; }
-            catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE) { return true; }
-            _db.Rollback();
-            return false;
-        }
-
-        /// <summary>
-        /// The mapper and the ReadTransform run code of the caller, which could end the transaction: each write after
-        /// that would be stored by itself. So they run inside a write operation. It refuses a Commit, and it
-        /// fails when its transaction was rolled back. An error of the caller's code alone leaves the transaction usable.
-        /// </summary>
-        private T RunCallerCode<T>(ILiteCollection<BsonDocument> collection, Func<T> code)
-        {
-            var result = default(T);
-            var ran = false;
-            ExceptionDispatchInfo error = null;
-            // An update would not read its documents while the collection does not exist.
-            try { this.Guard(() => collection.Upsert(Source())); }
-            // An error that ended the transaction too is the one to report.
-            catch (Exception) when (error != null) { }
-            error?.Throw();
-            if (!ran) throw new LiteException(0, "The database did not read the documents of a write operation.");
-            return result;
-
-            IEnumerable<BsonDocument> Source()
-            {
-                ran = true;
-                try { result = code(); }
-                catch (Exception ex) { error = ExceptionDispatchInfo.Capture(ex); }
-                yield break;
             }
         }
 
@@ -121,7 +51,7 @@ namespace LiteDB
         /// </summary>
         private void RequireTransaction()
         {
-            if (this.HasTransaction()) return;
+            if (_guard.HasTransaction()) return;
             throw new LiteException(0, "File '{0}' was not stored: its transaction was ended while its record was read or serialized.", _fileId);
         }
     }

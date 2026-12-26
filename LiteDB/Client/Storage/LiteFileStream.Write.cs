@@ -74,7 +74,7 @@ namespace LiteDB
 
         private void InsertChunk(BsonValue id, byte[] data)
         {
-            this.Guard(() => _chunks.Insert(new[] { new BsonDocument { ["_id"] = id, ["data"] = data } }));
+            _guard.Write(() => _chunks.Insert(new[] { new BsonDocument { ["_id"] = id, ["data"] = data } }));
             _chunkCount++;
         }
     }

@@ -73,7 +73,8 @@ copy. A new file is written once, as before.
 
 Disposing the stream stores what was written so far, also when the code between failed. Use
 `Upload` for a source that can fail: it stores all of it or nothing. The source stream must not
-call `Commit` on the same database, which would store half of the file. While a stream is open,
+call `Commit` or `Rollback` on the same database: a commit there would store half of the file,
+and a failed upload rolls back a transaction that the source began. While a stream is open,
 the chunks collection has a small document that marks its writer, also for an empty file. It,
 and content that an interrupted writer left, are removed by the next write of the file or the
 deletion of a stored one, but not by an older version of LiteDB. An id of nearly 1023 bytes,

@@ -115,10 +115,10 @@ namespace LiteDB
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata = null)
         {
-            return this.OpenWrite(id, filename, metadata, false);
+            return this.OpenWrite(id, filename, metadata, null);
         }
 
-        private LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata, bool exclusive)
+        private LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata, StorageGuard upload)
         {
             if (id == null) throw new ArgumentNullException(nameof(id));
 
@@ -134,7 +134,7 @@ namespace LiteDB
             _files.Update(Enumerable.Empty<LiteFileInfo<TFileId>>());
 
             // checks if file exists
-            var file = this.FindById(id);
+            var file = upload == null ? this.FindById(id) : upload.RunCallerCode(_records, () => this.FindById(id));
 
             if (file == null)
             {
@@ -157,7 +157,7 @@ namespace LiteDB
                 file.Metadata = metadata ?? file.Metadata;
             }
 
-            return file.OpenWrite(exclusive);
+            return file.OpenWrite(upload);
         }
 
         /// <summary>
@@ -179,10 +179,11 @@ namespace LiteDB
 
             // Refused while the caller's transaction has an open query.
             var ownsTransaction = _db.BeginTrans();
+            var guard = new StorageGuard(_db);
             LiteFileStream<TFileId> writer = null;
             try
             {
-                writer = this.OpenWrite(id, filename, metadata, ownsTransaction);
+                writer = this.OpenWrite(id, filename, metadata, ownsTransaction ? guard : null);
                 // Whole chunks per write keep the stored chunk layout independent of how the source delivers.
                 var buffer = new byte[LiteFileStream<TFileId>.MAX_CHUNK_SIZE];
                 int buffered;
@@ -198,7 +199,7 @@ namespace LiteDB
             catch (Exception uploadError)
             {
                 writer?.Abort();
-                if (ownsTransaction && writer?.IsReplaced() != true) this.RollbackUpload(uploadError);
+                if (ownsTransaction && !guard.IsReplaced()) this.RollbackUpload(uploadError);
                 throw;
             }
         }

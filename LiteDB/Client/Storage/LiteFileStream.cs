@@ -28,7 +28,7 @@ namespace LiteDB
         private long _length;
 
         internal LiteFileStream(ILiteDatabase db, ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, ILiteCollection<BsonDocument> records,
-            LiteFileInfo<TFileId> file, BsonValue fileId, FileAccess mode, bool exclusive = false)
+            LiteFileInfo<TFileId> file, BsonValue fileId, FileAccess mode, StorageGuard upload = null)
         {
             _db = db;
             _files = files;
@@ -55,7 +55,8 @@ namespace LiteDB
             else if(mode == FileAccess.Write)
             {
                 _buffer = new MemoryStream(MAX_CHUNK_SIZE);
-                _exclusive = exclusive;
+                _exclusive = upload != null;
+                _guard = upload ?? new StorageGuard(db);
                 this.Open();
             }
         }

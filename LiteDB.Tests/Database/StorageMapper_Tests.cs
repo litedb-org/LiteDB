@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using FluentAssertions;
 using LiteDB.Engine;
 using Xunit;
@@ -15,10 +16,12 @@ namespace LiteDB.Tests.Database
         private sealed class HookedMapper : BsonMapper
         {
             internal Action Hook = () => { };
+            internal Action<object> Converting = _ => { };
 
             public override BsonDocument ToDocument<T>(T entity)
             {
                 this.Hook();
+                this.Converting(entity);
                 return base.ToDocument(entity);
             }
         }
@@ -40,20 +43,33 @@ namespace LiteDB.Tests.Database
         /// transaction that the hook begins instead keeps what it wrote.
         /// </summary>
         [Theory]
-        [InlineData("direct", "mapper", "write", true)]
-        [InlineData("direct", "mapper", "write", false)]
-        [InlineData("direct", "mapper", "upload", true)]
-        [InlineData("direct", "mapper", "upload", false)]
-        [InlineData("direct", "transform", "write", true)]
-        [InlineData("direct", "transform", "write", false)]
-        [InlineData("direct", "transform", "upload", true)]
-        [InlineData("direct", "transform", "upload", false)]
-        [InlineData("shared", "mapper", "write", true)]
-        [InlineData("shared", "mapper", "write", false)]
-        [InlineData("shared", "mapper", "upload", false)]
-        [InlineData("shared", "transform", "write", false)]
-        [InlineData("shared", "transform", "upload", false)]
-        public void A_transaction_that_replaces_the_one_of_a_file_keeps_its_work(string mode, string hook, string action, bool transaction)
+        [InlineData("direct", "mapper", "write", true, false)]
+        [InlineData("direct", "mapper", "write", true, true)]
+        [InlineData("direct", "mapper", "write", false, false)]
+        [InlineData("direct", "mapper", "write", false, true)]
+        [InlineData("direct", "mapper", "upload", true, false)]
+        [InlineData("direct", "mapper", "upload", true, true)]
+        [InlineData("direct", "mapper", "upload", false, false)]
+        [InlineData("direct", "mapper", "upload", false, true)]
+        [InlineData("direct", "transform", "write", true, false)]
+        [InlineData("direct", "transform", "write", true, true)]
+        [InlineData("direct", "transform", "write", false, false)]
+        [InlineData("direct", "transform", "write", false, true)]
+        [InlineData("direct", "transform", "upload", true, false)]
+        [InlineData("direct", "transform", "upload", true, true)]
+        [InlineData("direct", "transform", "upload", false, false)]
+        [InlineData("direct", "transform", "upload", false, true)]
+        [InlineData("shared", "mapper", "write", true, false)]
+        [InlineData("shared", "mapper", "write", true, true)]
+        [InlineData("shared", "mapper", "write", false, false)]
+        [InlineData("shared", "mapper", "write", false, true)]
+        [InlineData("shared", "mapper", "upload", false, false)]
+        [InlineData("shared", "mapper", "upload", false, true)]
+        [InlineData("shared", "transform", "write", false, false)]
+        [InlineData("shared", "transform", "write", false, true)]
+        [InlineData("shared", "transform", "upload", false, false)]
+        [InlineData("shared", "transform", "upload", false, true)]
+        public void A_transaction_that_replaces_the_one_of_a_file_keeps_its_work(string mode, string hook, string action, bool transaction, bool fails)
         {
             var old = Bytes(Chunk + 7, 1);
             var content = Bytes(2 * Chunk + 9, 2);
@@ -70,6 +86,7 @@ namespace LiteDB.Tests.Database
                     db.Rollback();
                     begun = db.BeginTrans();
                     if (begun) db.GetCollection("log").Insert(new BsonDocument { ["_id"] = call });
+                    if (fails) throw new IOException("of the caller");
                 }
 
                 var mapper = new HookedMapper();
@@ -98,8 +115,7 @@ namespace LiteDB.Tests.Database
                     var because = $"call {call} ended with {error}";
                     if (begun)
                     {
-                        // A successful upload that began before the hook has stored it with the file.
-                        (db.Commit() || error == null).Should().BeTrue(because);
+                        db.Commit().Should().BeTrue(because);
                         db.GetCollection("log").Exists(x => x["_id"] == call).Should().BeTrue(because);
                     }
                     else db.Commit();
@@ -116,6 +132,77 @@ namespace LiteDB.Tests.Database
                 }
                 if (calls < call) break;
             }
+        }
+
+        /// <summary>
+        /// This engine reads the documents before its operation begins. A mapper that fails then leaves the transaction
+        /// of the file open, which must not be taken for one of the caller.
+        /// </summary>
+        [Theory]
+        [InlineData("w", false)]
+        [InlineData("filename", false)]
+        [InlineData("data", true)]
+        [InlineData("filename", true)]
+        public void A_failure_before_the_write_of_another_engine_leaves_no_transaction(string field, bool upload)
+        {
+            var mapper = new HookedMapper();
+            using var db = new LiteDatabase(new StorageWriters_Tests.BufferingEngine(), mapper);
+            db.FileStorage.Upload("file", "old", new MemoryStream(Bytes(5, 1)));
+            mapper.Converting = entity =>
+            {
+                if (entity is BsonDocument document && document.ContainsKey(field)) throw new IOException("of the caller");
+            };
+            var error = Record.Exception(() =>
+            {
+                if (upload) db.FileStorage.Upload("file", "new", new MemoryStream(Bytes(Chunk + 1, 2)));
+                else
+                {
+                    using var writer = db.FileStorage.OpenWrite("file", "new");
+                    writer.Write(new byte[10], 0, 10);
+                }
+            });
+            mapper.Converting = _ => { };
+            error.Should().BeOfType<IOException>();
+            db.BeginTrans().Should().BeTrue();
+            db.Rollback();
+            Read(db).Should().Equal(Bytes(5, 1));
+        }
+
+        [Fact]
+        public void A_failed_writer_does_not_wait_for_a_lock_inside_the_transaction_of_the_caller()
+        {
+            var mapper = new HookedMapper();
+            using var db = new LiteDatabase(new MemoryStream(), mapper);
+            db.Pragma("TIMEOUT", 1);
+            db.FileStorage.Upload("file", "old", new MemoryStream(Bytes(5, 1)));
+            var writer = db.FileStorage.OpenWrite("file", "new");
+            writer.WriteByte(1);
+            using var held = new ManualResetEventSlim();
+            using var done = new ManualResetEventSlim();
+            var other = new Thread(() =>
+            {
+                db.BeginTrans();
+                db.GetCollection("_files").Insert(new BsonDocument { ["_id"] = "other" });
+                held.Set();
+                done.Wait();
+                db.Rollback();
+            });
+            mapper.Hook = () =>
+            {
+                mapper.Hook = () => { };
+                db.Rollback().Should().BeTrue();
+                db.BeginTrans().Should().BeTrue();
+                db.GetCollection("log").Insert(new BsonDocument { ["_id"] = 1 });
+                other.Start();
+                held.Wait();
+            };
+            Action flush = () => writer.Flush();
+            flush.Should().Throw<LiteException>();
+            done.Set();
+            other.Join();
+            db.Commit().Should().BeTrue();
+            db.GetCollection("log").Count().Should().Be(1);
+            Read(db).Should().Equal(Bytes(5, 1));
         }
 
         /// <summary>

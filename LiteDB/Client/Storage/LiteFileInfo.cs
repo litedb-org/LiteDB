@@ -74,10 +74,10 @@ namespace LiteDB
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite()
         {
-            return this.OpenWrite(false);
+            return this.OpenWrite(null);
         }
 
-        internal LiteFileStream<TFileId> OpenWrite(bool exclusive)
+        internal LiteFileStream<TFileId> OpenWrite(StorageGuard upload)
         {
             // The file record is written last. Refuse one that cannot be stored before the caller writes the content.
             // A registered serializer or a custom mapping decides what the record holds. It expects one call for each
@@ -91,7 +91,7 @@ namespace LiteDB
                 if (record.GetBytesCount(true) > MAX_RECORD_SIZE) throw LiteException.DocumentSizeExceeded(MAX_RECORD_SIZE);
             }
 
-            return new LiteFileStream<TFileId>(_db, _files, _chunks, _records, this, _fileId, FileAccess.Write, exclusive);
+            return new LiteFileStream<TFileId>(_db, _files, _chunks, _records, this, _fileId, FileAccess.Write, upload);
         }
 
         /// <summary>

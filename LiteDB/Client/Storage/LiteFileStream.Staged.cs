@@ -150,7 +150,7 @@ namespace LiteDB
 
         private void Mark()
         {
-            this.Guard(() => _chunks.Insert(new[] { this.Marker(_publications) }));
+            _guard.Write(() => _chunks.Insert(new[] { this.Marker(_publications) }));
             _marked = true;
         }
 
@@ -160,7 +160,7 @@ namespace LiteDB
         private void Append() => this.InTransaction(() =>
         {
             // Locks the chunks, so no other writer can take the file over before the end of this transaction.
-            var unchanged = RunCallerCode(_chunks, () =>
+            var unchanged = _guard.RunCallerCode(_chunks, () =>
                 this.IsUnchanged(_unread != null || _published == null && (_replaces || _exclusive) ? null : _files.FindCurrent(_fileId)));
             if (!unchanged) throw this.NotReplaced();
             if (!_marked) this.Mark();
@@ -188,6 +188,8 @@ namespace LiteDB
             if (_exclusive) return;
             // The next writer removes the chunks as well, so do not wait for a lock a second time.
             if (error is LiteException lex && lex.ErrorCode == LiteException.LOCK_TIMEOUT) return;
+            // Nor inside a transaction that the caller's code has begun: a failure would end that one.
+            if (_guard.IsReplaced()) return;
             try { this.Discard(); }
             catch (Exception) { }
         }
@@ -237,7 +239,7 @@ namespace LiteDB
         /// </summary>
         private bool Replace()
         {
-            var record = RunCallerCode(_records, this.CreateRecord);
+            var record = _guard.RunCallerCode(_records, this.CreateRecord);
             this.RequireTransaction();
 
             // The code of the caller can have stored, opened or deleted the same file since the first check.
@@ -258,7 +260,7 @@ namespace LiteDB
             catch
             {
                 // Something is written already, which the caller must not commit.
-                this.RollbackOwn();
+                _guard.Rollback();
                 throw;
             }
             return true;
@@ -308,18 +310,18 @@ namespace LiteDB
                     var chunk = FindStored(_chunks, stagedId) ?? throw this.NotReplaced();
                     _chunks.Delete(stagedId);
                     chunk["_id"] = this.ChunkId(number);
-                    this.Guard(() => _chunks.Insert(new[] { chunk }));
+                    _guard.Write(() => _chunks.Insert(new[] { chunk }));
                 }
             }
 
             foreach (var data in this.TakeBuffer()) this.InsertChunk(this.ChunkId(_chunkCount), data);
 
-            this.Guard(() => _records.Upsert(new[] { record }));
-            if (_marked && !_disposed) this.Guard(() => _chunks.Update(new[] { this.Marker(_publications + 1) }));
+            _guard.Write(() => _records.Upsert(new[] { record }));
+            if (_marked && !_disposed) _guard.Write(() => _chunks.Update(new[] { this.Marker(_publications + 1) }));
 
             // As a reader gets them. The name must not replace the given one, which the next flush stores again.
             _unread = null;
-            _published = RunCallerCode(_records, () =>
+            _published = _guard.RunCallerCode(_records, () =>
             {
                 try { return _files.FindCurrent(_fileId); }
                 // The file is stored. An error of the caller's code is one of its next read, and a failure of the
