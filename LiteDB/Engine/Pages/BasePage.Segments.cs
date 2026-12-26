@@ -14,7 +14,7 @@ namespace LiteDB.Engine
         /// Removing or growing a segment clears its bytes. When the footer holds a damaged position or length these are
         /// the bytes of another segment, so check all of them before the first change of a loaded page.
         /// </summary>
-        private void EnsureSeparateSegments()
+        internal void EnsureSeparateSegments()
         {
             if (_segmentsChecked) return;
 

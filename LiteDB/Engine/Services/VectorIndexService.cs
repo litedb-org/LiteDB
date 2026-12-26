@@ -494,20 +494,18 @@ namespace LiteDB.Engine
             {
                 slice.EnsureReadable();
 
-                if (bytesCopied >= totalBytes)
+                if (bytesCopied + slice.Count > totalBytes)
                 {
                     throw LiteException.InvalidDatafileState($"Vector data block at {node.ExternalVector} is longer than its vector.");
                 }
 
-                var available = Math.Min(slice.Count, totalBytes - bytesCopied);
-
-                if ((available & 3) != 0)
+                if ((slice.Count & 3) != 0)
                 {
                     throw LiteException.InvalidDatafileState($"Vector data block at {node.ExternalVector} is corrupted.");
                 }
 
-                Buffer.BlockCopy(slice.Array, slice.Offset, vector, bytesCopied, available);
-                bytesCopied += available;
+                Buffer.BlockCopy(slice.Array, slice.Offset, vector, bytesCopied, slice.Count);
+                bytesCopied += slice.Count;
             }
 
             if (bytesCopied != totalBytes)

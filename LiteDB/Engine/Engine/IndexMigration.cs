@@ -40,7 +40,7 @@ namespace LiteDB.Engine
             this.ValidateLegacyCollation(migrating: true);
             var capacity = new IndexMigrationCapacity(_header, _settings.IndexMigrationLimitSize);
             var incomplete = new HashSet<string>();
-            var vectors = new HashSet<(string Collection, string Index)>();
+            var vectors = new HashSet<string>();
             var validation = _monitor.GetTransaction(true, true, out _);
             try
             {
@@ -53,11 +53,8 @@ namespace LiteDB.Engine
                     {
                         ENSURE(index.HasValidUnique, "index '{0}' has an invalid unique flag", index.Name);
 
-                        if (index.IndexType != 0)
-                        {
-                            if (this.HasToRebuildVectorIndex(snapshot, indexer, index, capacity)) vectors.Add((collection.Key, index.Name));
-                            continue;
-                        }
+                        if (index.IndexType != 0) continue;
+
                         var memberPath = IndexExpressionIdentity.IsMemberPath(index.BsonExpr);
                         if (memberPath)
                         {
@@ -86,6 +83,13 @@ namespace LiteDB.Engine
                                 if (index.Unique && previous != null &&
                                     previous.CompareTo(item.Key, _header.Pragmas.Collation) == 0)
                                 {
+                                    if (index.Name == "_id")
+                                    {
+                                        // Also when a damaged slot leads to the bytes of the other document
+                                        snapshot.GetPage<DataPage>(indexer.GetNode(previousNode).DataBlock.PageID).EnsureSeparateSegments();
+                                        snapshot.GetPage<DataPage>(indexer.GetNode(item.Value).DataBlock.PageID).EnsureSeparateSegments();
+                                    }
+
                                     // Two primary keys never share a document: one of them has a damaged address
                                     if (indexer.GetNode(previousNode).DataBlock == indexer.GetNode(item.Value).DataBlock)
                                     {
@@ -112,6 +116,7 @@ namespace LiteDB.Engine
                             }
                         }
                     }
+                    if (this.HasToRebuildVectorIndexes(snapshot, indexer, capacity)) vectors.Add(collection.Key);
                     this.FindStaleMemberPathDocuments(snapshot, indexer, capacity, out var listedNodes);
                     if (this.HasIncompleteNodeLists(snapshot, indexer, capacity, indexNodes, listedNodes)) incomplete.Add(collection.Key);
                 }
@@ -154,28 +159,14 @@ namespace LiteDB.Engine
                         if (index.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(index.BsonExpr))
                             this.ReorderIndex(snapshot, indexer, index);
                     }
-                    var indexes = snapshot.CollectionPage.GetCollectionIndexes()
-                        .Where(x => !IndexExpressionIdentity.IsMemberPath(x.BsonExpr) || vectors.Contains((collection.Key, x.Name)))
-                        .Select(x => new
-                        {
-                            x.Name, x.Expression, x.Unique,
-                            Vector = snapshot.CollectionPage.GetVectorIndexMetadata(x.Name)
-                        }).ToArray();
-
-                    foreach (var index in indexes)
+                    // Re-evaluate expressions and multikey distinctness from BSON,
+                    // since the old comparison could have omitted keys entirely.
+                    foreach (var index in snapshot.CollectionPage.GetCollectionIndexes().ToArray())
                     {
-                        // Re-evaluate expressions and multikey distinctness from BSON,
-                        // since the old comparison could have omitted keys entirely.
-                        if (index.Vector == null)
-                            this.RebuildOrdinaryIndex(snapshot, indexer,
-                                snapshot.CollectionPage.GetCollectionIndex(index.Name));
-                        else
-                        {
-                            this.DropIndex(collection.Key, index.Name);
-                            this.EnsureVectorIndex(collection.Key, index.Name, index.Expression,
-                                new VectorIndexOptions(index.Vector.Dimensions, index.Vector.Metric));
-                        }
+                        if (index.IndexType == 0 && !IndexExpressionIdentity.IsMemberPath(index.BsonExpr))
+                            this.RebuildOrdinaryIndex(snapshot, indexer, index);
                     }
+                    if (vectors.Contains(collection.Key)) this.RebuildVectorIndexes(collection.Key, snapshot);
                 }
                 transaction.Pages.Commit += header =>
                 {

@@ -142,6 +142,48 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void A_slot_that_leads_to_another_document_is_damage_and_no_duplicate_key()
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db => db.GetCollection("a").Insert(Enumerable.Range(1, 40)
+                .Select(x => new BsonDocument { ["_id"] = x, ["n"] = x })), Collation.Default);
+            var page = Issue2953_Reports_Tests.DataPages(bytes).First();
+            page.Write(page.ReadUInt16(BasePage.CalcPositionAddr(7)), BasePage.CalcPositionAddr(3));
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            Issue2953_Tests.AssertDamage(Record.Exception(() => Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct).Dispose()));
+
+            using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+            rebuilt.GetCollection("a").FindAll().Select(x => x["n"].AsInt32).Should().BeEquivalentTo(Enumerable.Range(1, 40).Where(x => x != 4));
+        }
+
+        [Fact]
+        public void A_transaction_ID_that_no_engine_reaches_is_damage()
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db => db.GetCollection("a").Insert(Enumerable.Range(1, 40)
+                .Select(x => new BsonDocument { ["_id"] = x })), Collation.Default);
+            var page = new BufferSlice((byte[])bytes.Clone(), Issue2953_Reports_Tests.DataPages(bytes).First().Offset, PAGE_SIZE);
+            page.Write(uint.MaxValue, BasePage.P_TRANSACTION_ID);
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            var log = FileHelper.GetLogFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+            File.WriteAllBytes(log, page.ToArray());
+            try
+            {
+                Issue2953_Tests.AssertDamage(Record.Exception(() => Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct).Dispose()));
+
+                using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+                rebuilt.GetCollection("a").Count().Should().Be(40);
+            }
+            finally
+            {
+                foreach (var left in Directory.GetFiles(Path.GetDirectoryName(log), Path.GetFileNameWithoutExtension(log) + "*")) File.Delete(left);
+            }
+        }
+
+        [Fact]
         public void An_id_that_swallows_the_next_field_costs_one_document()
         {
             var bytes = Issue2953_Reports_Tests.Legacy(db => db.GetCollection("a").Insert(Enumerable.Range(10, 5)

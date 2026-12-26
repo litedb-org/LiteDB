@@ -298,7 +298,8 @@ namespace LiteDB
             this.OpenEngine(false, final: true, writing: true);
             var engine = _engine;
             _engine = null;
-            this.CloseRetainedCore(engine, final: true);
+            // A checkpoint would replace the marked header by an unmarked one of the log, and no open would rebuild the file
+            this.CloseRetainedCore(engine, checkpoint: !engine.InvalidDatafileState, final: true);
         }
 
         private static bool LogHasContent(string filename)

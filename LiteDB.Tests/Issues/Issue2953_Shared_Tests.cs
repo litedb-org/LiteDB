@@ -388,6 +388,34 @@ namespace LiteDB.Tests.Issues
             Exception Interrupted(Exception ex) => Record.Exception(() => state.ThrowIfInterrupted(ex));
         }
 
+        [Fact]
+        public void Disposing_the_connection_keeps_the_mark()
+        {
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, Issue2953_Reports_Tests.Legacy(db => db.GetCollection("a").Insert(Enumerable.Range(1, 40)
+                .Select(x => new BsonDocument { ["_id"] = x })), Collation.Default));
+            Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct).Dispose();
+            var bytes = File.ReadAllBytes(file.Filename);
+            var page = Issue2953_Reports_Tests.DataPages(bytes).First();
+            page.Write((ushort)(page.ReadUInt16(BasePage.CalcLengthAddr(4)) + 64), BasePage.CalcLengthAddr(4));
+            File.WriteAllBytes(file.Filename, bytes);
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Shared))
+            {
+                // A new collection puts the header into the log
+                db.GetCollection("b").Insert(new BsonDocument { ["_id"] = 1 });
+                Issue2953_Tests.AssertDamage(Record.Exception(() => db.GetCollection("a").Delete(5)));
+                AssertMarked(file.Filename);
+            }
+
+            AssertMarked(file.Filename);
+            using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+            rebuilt.GetCollection("a").Count().Should().BeGreaterOrEqualTo(39);
+            rebuilt.GetCollection("b").Count().Should().Be(1);
+            File.Exists(backup.Name).Should().BeTrue();
+        }
+
         private static void AssertMarked(string filename) =>
             File.ReadAllBytes(filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(1);
 

@@ -273,6 +273,8 @@ namespace LiteDB.Engine
                 if (!buffer.WalFrame.Retired) _disk.RecordLogPosition(pageID, current);
                 var isConfirmed = buffer.ReadBool(BasePage.P_IS_CONFIRMED);
                 var transactionID = buffer.ReadUInt32(BasePage.P_TRANSACTION_ID);
+                // No engine gets this far, and the conversion needs a free ID after the highest one
+                if (legacy && transactionID == uint.MaxValue) ENSURE(false, "log page {0} has an impossible transaction ID", current / PAGE_SIZE);
                 _disk.RecordLogTransactionID(transactionID);
 
                 var position = new PagePosition(pageID, current);

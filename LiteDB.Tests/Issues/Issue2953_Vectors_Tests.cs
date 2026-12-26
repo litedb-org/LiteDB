@@ -84,6 +84,50 @@ namespace LiteDB.Tests.Issues
             }
             using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
             Ids(rebuilt).Should().Equal(id);
+
+            // Neither does a search use the bytes of the document
+            File.WriteAllBytes(file.Filename, bytes);
+            using var searched = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+            Issue2953_Tests.AssertDamage(Record.Exception(() => Nearest(searched, 1, 3000)));
+        }
+
+        [Fact]
+        public void A_damaged_graph_does_not_refuse_the_other_documents()
+        {
+            var bytes = Create(4);
+            foreach (var node in Nodes(bytes)) Segment(bytes, node).Write(new PageAddress(1, 0), LEVEL_ZERO + 1);
+            using var file = new TempFile();
+            File.WriteAllBytes(file.Filename, bytes);
+
+            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+            Ids(db).Should().Equal(Enumerable.Range(1, COUNT));
+            Issue2953_Tests.AssertDamage(Record.Exception(() => Nearest(db, 1, 4)));
+        }
+
+        [Fact]
+        public void The_suggested_limit_covers_all_vector_indexes_of_the_collection()
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+            {
+                var rows = db.GetCollection("a");
+                rows.EnsureIndex("v", "$.v", new VectorIndexOptions(4, VectorDistanceMetric.Euclidean));
+                rows.EnsureIndex("w", "$.w", new VectorIndexOptions(6000, VectorDistanceMetric.Euclidean));
+                rows.EnsureIndex("x", "$.w", new VectorIndexOptions(6000, VectorDistanceMetric.Cosine));
+                rows.Insert(Enumerable.Range(1, COUNT * 3).Select(x => new BsonDocument { ["_id"] = x, ["v"] = new BsonVector(Vector(x, 4)), ["w"] = new BsonVector(Vector(x, 6000)) }));
+            }, Collation.Default);
+            var page = Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => Page(bytes, (uint)x)).Single(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Collection);
+            page.Write(PageAddress.Empty, DamagedLegacyFile.Find(page, "v\0\u0001\u0004\0") + 2 + 1 + 2 + 1);
+            Page(bytes, 0).Write((long)bytes.Length, EnginePragmas.P_LIMIT_SIZE);
+            using var file = new TempFile();
+            File.WriteAllBytes(file.Filename, bytes);
+
+            var refused = Assert.Throws<LiteException>(() => new LiteDatabase(file.Filename)).Message;
+            File.ReadAllBytes(file.Filename).Should().Equal(bytes);
+            var limit = long.Parse(System.Text.RegularExpressions.Regex.Match(refused, "limit size=([0-9]+)").Groups[1].Value);
+
+            using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, IndexMigrationLimitSize = limit });
+            Nearest(db, 5, 4).Should().StartWith(5);
+            db.GetCollection("a").Query().TopKNear("$.w", Vector(5, 6000), 1).ToArray().Single()["_id"].AsInt32.Should().Be(5);
         }
 
         [Theory]
