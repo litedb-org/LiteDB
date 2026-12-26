@@ -62,7 +62,16 @@ namespace LiteDB.Client.Coordinated
         internal static string MutexName(string filename) =>
             "coord-" + SharedMutexNameFactory.CreateUsingSha1(filename);
 
-        internal static void Write(Stream stream, BsonDocument message)
+        internal static void Write(Stream stream, BsonDocument message) => Write(stream, Frame(message));
+
+        internal static void Write(Stream stream, byte[] frame)
+        {
+            stream.Write(frame, 0, frame.Length);
+            stream.Flush();
+        }
+
+        /// <summary>Encode one message. A document that cannot be encoded fails here, before a byte is sent.</summary>
+        internal static byte[] Frame(BsonDocument message)
         {
             var body = BsonSerializer.Serialize(message);
             var kinds = DateKindsElement(message);
@@ -76,8 +85,7 @@ namespace LiteDB.Client.Coordinated
                 kinds.CopyTo(frame, 4 + body.Length - 1);
                 frame[frame.Length - 1] = 0;
             }
-            stream.Write(frame, 0, frame.Length);
-            stream.Flush();
+            return frame;
         }
 
         /// <summary>Read one message. A closed pipe surfaces as <see cref="EndOfStreamException"/>.</summary>
@@ -92,7 +100,8 @@ namespace LiteDB.Client.Coordinated
                 throw new IOException($"Invalid coordinator message length {length}.");
             var body = new byte[length];
             ReadExactly(stream, body, token);
-            var message = BsonSerializer.Deserialize(body);
+            // The message wraps documents, which adds levels; the engine checks what it is asked to write.
+            var message = BsonSerializer.DeserializeStored(body);
             ReadDateKinds(message);
             return message;
         }
@@ -108,7 +117,7 @@ namespace LiteDB.Client.Coordinated
         private static byte[] DateKindsElement(BsonDocument message)
         {
             var kinds = new List<byte>();
-            CollectKinds(message, kinds);
+            VisitDates(message, date => { kinds.Add(date.AsDateTime.Kind == DateTimeKind.Utc ? (byte)1 : (byte)0); return false; });
             if (!kinds.Contains(1)) return Array.Empty<byte>();
             var element = BsonSerializer.Serialize(new BsonDocument
             {
@@ -121,19 +130,28 @@ namespace LiteDB.Client.Coordinated
         private static bool HasKind(BsonValue value) =>
             value.IsDateTime && value.StoredUtc != DateTime.MinValue && value.StoredUtc != DateTime.MaxValue;
 
-        private static void CollectKinds(BsonValue value, List<byte> kinds)
+        /// <summary>
+        /// Visits every date that has a kind in the order of the message, which can hold documents of any depth. A date
+        /// for which <paramref name="toUtc"/> returns true becomes a UTC date.
+        /// </summary>
+        private static void VisitDates(BsonDocument message, Func<BsonValue, bool> toUtc)
         {
-            if (value.IsDocument)
+            var changes = new List<(BsonValue Container, string Key, int Index, BsonValue Date)>();
+            var walk = new ContainerWalk(message);
+            do
             {
-                foreach (var element in value.AsDocument.GetElements()) CollectKinds(element.Value, kinds);
+                while (walk.Next(out var key, out var value))
+                {
+                    if (value.IsDocument || value.IsArray) walk.Enter(value);
+                    else if (HasKind(value) && toUtc(value)) changes.Add((walk.Container, key, walk.ArrayIndex, value.UtcInstant));
+                }
             }
-            else if (value.IsArray)
+            while (walk.Leave());
+
+            foreach (var change in changes)
             {
-                foreach (var item in value.AsArray) CollectKinds(item, kinds);
-            }
-            else if (HasKind(value))
-            {
-                kinds.Add(value.AsDateTime.Kind == DateTimeKind.Utc ? (byte)1 : (byte)0);
+                if (change.Key == null) change.Container.AsArray[change.Index] = change.Date;
+                else change.Container.AsDocument[change.Key] = change.Date;
             }
         }
 
@@ -141,29 +159,9 @@ namespace LiteDB.Client.Coordinated
         {
             if (!message.TryGetValue(DateKinds, out var value)) return;
             message.Remove(DateKinds);
+            var kinds = value.IsBinary ? value.AsBinary : null;
             var next = 0;
-            RestoreKinds(message, value.IsBinary ? value.AsBinary : null, ref next);
-        }
-
-        private static void RestoreKinds(BsonValue container, byte[] kinds, ref int next)
-        {
-            if (container.IsArray)
-            {
-                var array = container.AsArray;
-                for (var i = 0; i < array.Count; i++)
-                    if (IsUtc(array[i], kinds, ref next)) array[i] = array[i].UtcInstant;
-                return;
-            }
-
-            var document = container.AsDocument;
-            foreach (var element in document.GetElements().ToList())
-                if (IsUtc(element.Value, kinds, ref next)) document[element.Key] = element.Value.UtcInstant;
-        }
-
-        private static bool IsUtc(BsonValue value, byte[] kinds, ref int next)
-        {
-            if (value.IsDocument || value.IsArray) RestoreKinds(value, kinds, ref next);
-            return HasKind(value) && (kinds == null || kinds[next++] == 1);
+            VisitDates(message, date => kinds == null || kinds[next++] == 1);
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, CancellationToken token)
@@ -207,7 +205,7 @@ namespace LiteDB.Client.Coordinated
 
         internal static BsonValue Expression(BsonExpression expression) => expression == null
             ? BsonValue.Null
-            : new BsonDocument { ["s"] = expression.Source, ["p"] = expression.Parameters ?? new BsonDocument() };
+            : new BsonDocument { ["s"] = expression.ExactSource, ["p"] = expression.Parameters ?? new BsonDocument() };
 
         internal static BsonExpression Expression(BsonValue value) => value.IsNull
             ? null

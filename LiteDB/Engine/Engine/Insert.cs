@@ -33,6 +33,7 @@ namespace LiteDB.Engine
 
                     transaction.Safepoint();
 
+                    DocumentWriteCheck.Validate(doc);
                     this.RejectInvalidLocalTime(doc);
 
                     this.InsertDocument(snapshot, doc, autoId, indexer, data, vectorService);

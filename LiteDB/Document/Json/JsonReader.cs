@@ -78,8 +78,8 @@ namespace LiteDB
             switch (token.Type)
             {
                 case TokenType.String: return value;
-                case TokenType.OpenBrace: return this.ReadObject();
-                case TokenType.OpenBracket: return this.ReadArray();
+                case TokenType.OpenBrace:
+                case TokenType.OpenBracket: return this.ReadContainer(token.Type == TokenType.OpenBracket);
                 case TokenType.Minus:
                     // read next token (must be a number)
                     var number = _tokenizer.ReadToken(false).Expect(TokenType.Int, TokenType.Double);
@@ -128,6 +128,19 @@ namespace LiteDB
             }
 
             return new BsonValue(dbl);
+        }
+
+        private BsonValue ReadContainer(bool array)
+        {
+            var lowStack = NestingGuard.Enter();
+            try
+            {
+                return array ? this.ReadArray() : this.ReadObject();
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         private BsonValue ReadObject()

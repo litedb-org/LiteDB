@@ -34,7 +34,9 @@ using var db = new LiteDatabase(new CoordinatedEngine("data.db"));
 
 **Every process opening the file must use `CoordinatedEngine`.** A concurrent direct-mode or
 shared-mode writer is not coordinated. On Unix, file sharing is advisory, so such a writer could
-corrupt the database.
+corrupt the database. All of them should use the same LiteDB build: the messages carry no version, and
+an older client cannot decode every reply of a newer coordinator, such as a document nested deeper
+than its own limit.
 
 ## Writes
 

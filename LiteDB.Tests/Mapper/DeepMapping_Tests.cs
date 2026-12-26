@@ -1,0 +1,184 @@
+using System;
+using System.Collections.Generic;
+using FluentAssertions;
+using Xunit;
+
+namespace LiteDB.Tests.Mapper
+{
+    /// <summary>
+    /// Mapping deeply nested values ends with a result or an exception, never with the process (#2981).
+    /// </summary>
+    public class DeepMapping_Tests
+    {
+        private class Node { public Node next { get; set; } public bool leaf { get; set; } }
+
+        private class ConstructedNode
+        {
+            public ConstructedNode(ConstructedNode next, bool leaf) { this.next = next; this.leaf = leaf; }
+            public ConstructedNode next { get; }
+            public bool leaf { get; }
+        }
+
+        private class Failing { public Failing next { get; set; } public int value => throw new InvalidOperationException("broken getter"); }
+
+        private class CustomNode { public CustomNode Next; }
+
+        private class Holder { public CustomNode first { get; set; } }
+
+        [Theory]
+        [InlineData(4)]
+        [InlineData(200)]
+        [InlineData(700)]
+        public void Mapping_error_below_many_entities_names_the_whole_path(int containers)
+        {
+            var document = WithWrongLeaf(containers);
+            NestedDocuments.RunWithStack(16 * 1024, () =>
+            {
+                Action map = () => new BsonMapper().Deserialize<Node>(document);
+                var error = map.Should().Throw<LiteException>().WithMessage(
+                    "Error deserializing 'Node.next (x" + (containers - 2) + ") > Node.leaf' from Document: *").Which;
+                // copying the exception in every entity takes quadratic time
+                error.Mapping.IsExtended.Should().Be(containers > 100);
+            });
+        }
+
+        // The error is most dangerous just above the depth that is refused for lack of stack: every depth there is tried.
+        [Theory]
+        [InlineData(typeof(Node))]
+        [InlineData(typeof(ConstructedNode))]
+        public void Mapping_error_is_reported_at_every_depth_up_to_the_stack_limit(Type type)
+        {
+            NestedDocuments.RunAboveLowStack(256, () =>
+            {
+                var mapper = new BsonMapper();
+                var edge = 0;
+                for (var pass = 0; pass < 2; pass++)
+                {
+                    var refused = 0;
+                    for (var containers = Math.Max(20, edge - 60); refused < 5; containers++)
+                    {
+                        var document = WithWrongLeaf(containers);
+                        var error = Assert.Throws<LiteException>(() => mapper.Deserialize(type, document));
+                        if (error.ErrorCode == LiteException.DOCUMENT_MAX_DEPTH) refused++;
+                        else
+                        {
+                            error.ErrorCode.Should().Be(LiteException.MAPPING_ERROR);
+                            error.Message.Should().Contain(type.Name + ".next (x" + (containers - 2) + ")").And.Contain("' from Document: ");
+                        }
+                        if (refused == 1) edge = containers;
+                    }
+                }
+                edge.Should().BeGreaterThan(60);
+            });
+        }
+
+        [Theory]
+        [InlineData(100)]
+        [InlineData(256)]
+        [InlineData(int.MaxValue)]
+        public void Serializing_a_circular_object_refuses_at_any_maximum_depth(int maxDepth)
+        {
+            NestedDocuments.RunWithStack(1024, () =>
+            {
+                var node = new Node();
+                node.next = node;
+                Action map = () => new BsonMapper { MaxDepth = maxDepth }.ToDocument(node);
+                map.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+            });
+        }
+
+        [Fact]
+        public void Serialization_error_below_many_entities_names_the_whole_path()
+        {
+            NestedDocuments.RunWithStack(16 * 1024, () =>
+            {
+                var node = new Failing();
+                for (var i = 0; i < 300; i++) node = new Failing { next = node };
+                Action map = () => new BsonMapper { MaxDepth = 1000 }.ToDocument(node);
+                var error = map.Should().Throw<LiteException>().Which;
+                error.Message.Should().StartWith("Error serializing 'Failing.next (x300) > Failing.value': broken getter.");
+                error.InnerException.Should().BeOfType<InvalidOperationException>();
+            });
+        }
+
+        [Fact]
+        public void Custom_deserializer_that_calls_the_mapper_is_refused_as_well()
+        {
+            var mapper = new BsonMapper();
+            mapper.RegisterType(_ => BsonValue.Null, value => new CustomNode { Next = mapper.Deserialize<CustomNode>(value["next"]) });
+
+            NestedDocuments.RunWithStack(1024, () =>
+            {
+                Action map = () => mapper.Deserialize<CustomNode>(NestedDocuments.Create(1, 100_000)["Value"]);
+                map.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+
+                var depth = 0;
+                for (var node = mapper.Deserialize<CustomNode>(NestedDocuments.Create(1, 201)["Value"]); node != null; node = node.Next) depth++;
+                depth.Should().Be(200);
+            });
+        }
+
+        [Fact]
+        public void Custom_serializer_that_calls_the_mapper_is_refused_as_well()
+        {
+            var mapper = new BsonMapper();
+            mapper.RegisterType<CustomNode>(node => new BsonDocument { ["next"] = mapper.Serialize(node.Next) }, _ => null);
+            var circular = new CustomNode();
+            circular.Next = circular;
+
+            NestedDocuments.RunWithStack(1024, () =>
+            {
+                Action map = () => mapper.Serialize(circular);
+                map.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+            });
+        }
+
+        // Each switch between reading and writing starts a new member path, and none may hold the stack of its throw for long.
+        [Fact]
+        public void Error_below_callbacks_that_switch_direction_is_reported()
+        {
+            NestedDocuments.RunAboveLowStack(256, () =>
+            {
+                var mapper = new BsonMapper();
+                var left = 0;
+                mapper.RegisterType<CustomNode>(
+                    _ => { mapper.Deserialize<Holder>(new BsonDocument { ["first"] = 1 }); return 1; },
+                    _ => { if (left-- == 0) throw new InvalidOperationException("bottom"); mapper.ToDocument(new Holder { first = new CustomNode() }); return null; });
+
+                for (var switches = 0; switches < 200; switches += 5)
+                {
+                    left = switches;
+                    var error = Assert.Throws<LiteException>(() => mapper.Deserialize<Holder>(new BsonDocument { ["first"] = 1 }));
+                    error.ErrorCode.Should().BeOneOf(LiteException.MAPPING_ERROR, LiteException.DOCUMENT_MAX_DEPTH);
+                }
+            });
+        }
+
+        // Outer members go into a new exception, so one that a callback keeps does not change behind its back.
+        [Fact]
+        public void Failure_kept_by_a_callback_is_not_modified()
+        {
+            var inner = new BsonMapper();
+            var kept = Assert.Throws<LiteException>(() => inner.Deserialize<Node>(new BsonDocument { ["leaf"] = new BsonDocument() }));
+            var text = kept.Message;
+            var mapper = new BsonMapper();
+            mapper.RegisterType<CustomNode>(_ => BsonValue.Null, _ => throw kept);
+
+            for (var i = 0; i < 2; i++)
+            {
+                var error = Assert.Throws<LiteException>(() => mapper.Deserialize<Holder>(new BsonDocument { ["first"] = 1 }));
+                error.Message.Should().Contain("'Holder.first > Node.leaf'");
+                kept.Message.Should().Be(text);
+            }
+        }
+
+        private static BsonValue WithWrongLeaf(int containers)
+        {
+            var document = NestedDocuments.Create(1, containers);
+            var leaf = document["Value"];
+            while (!leaf.AsDocument.ContainsKey("leaf")) leaf = leaf["next"];
+            leaf["leaf"] = new BsonDocument();
+            return document["Value"];
+        }
+    }
+}

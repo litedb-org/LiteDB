@@ -130,6 +130,12 @@ namespace LiteDB
                 return FromStoredDate(utc);
             }
 
+            // older versions stored documents of any depth, which can be read again without recursion
+            if ((this.IsDocument || this.IsArray) && !NestingGuard.HasStack())
+            {
+                return BsonSerializer.DeserializeStored(BsonSerializer.Serialize(new BsonDocument { ["v"] = this }))["v"];
+            }
+
             if (this.IsDocument)
             {
                 BsonDocument copy = null;

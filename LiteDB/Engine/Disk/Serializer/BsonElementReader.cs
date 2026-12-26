@@ -31,6 +31,23 @@ namespace LiteDB.Engine
                 return null;
             }
 
+            if (type == 0x03) // Document
+            {
+                return reader.ReadDocument(null, containerDepth + 1).GetValue();
+            }
+            else if (type == 0x04) // Array
+            {
+                return reader.ReadArray(containerDepth + 1).GetValue();
+            }
+
+            return ReadScalar(reader, type, utcDate, containerEnd);
+        }
+
+        /// <summary>
+        /// Read the value of an element that is neither a document nor an array
+        /// </summary>
+        internal static BsonValue ReadScalar(BufferReader reader, byte type, bool utcDate, long containerEnd)
+        {
             if (type == 0x01) // Double
             {
                 return reader.ReadDouble();
@@ -43,14 +60,6 @@ namespace LiteDB.Engine
                 var value = reader.ReadString(length - 1);
                 ENSURE(reader.ReadByte() == 0, "string must end with a null terminator");
                 return value;
-            }
-            else if (type == 0x03) // Document
-            {
-                return reader.ReadDocument(null, containerDepth + 1).GetValue();
-            }
-            else if (type == 0x04) // Array
-            {
-                return reader.ReadArray(containerDepth + 1).GetValue();
             }
             else if (type == 0x05) // Binary
             {

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 
 namespace LiteDB
@@ -96,33 +97,81 @@ namespace LiteDB
             }
         }
 
-        private static int GetArrayHashCode(BsonArray array)
+        private static BsonValue ConvertCollection(object value, out BsonType type)
         {
-            var hash = CombineHashCodes(BsonType.Array.GetHashCode(), array.Count);
-
-            foreach (var value in array)
+            // test first for dictionary (because IDictionary implements IEnumerable)
+            if (value is System.Collections.IDictionary dictionary)
             {
-                hash = CombineHashCodes(hash, GetEqualityHashCode(value));
+                var dict = new Dictionary<string, BsonValue>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var key in dictionary.Keys)
+                {
+                    dict[key.ToString()] = new BsonValue(dictionary[key]);
+                }
+
+                type = BsonType.Document;
+                return new BsonDocument(dict, true);
             }
 
-            return hash;
+            if (value is System.Collections.IEnumerable enumerable)
+            {
+                var list = new List<BsonValue>();
+
+                foreach (var x in enumerable)
+                {
+                    list.Add(new BsonValue(x));
+                }
+
+                type = BsonType.Array;
+                return new BsonArray(list, true);
+            }
+
+            throw new InvalidCastException("Value is not a valid BSON data type - Use Mapper.ToDocument for more complex types converts");
+        }
+
+        private static int GetArrayHashCode(BsonArray array)
+        {
+            var lowStack = NestingGuard.Enter();
+            try
+            {
+                var hash = CombineHashCodes(BsonType.Array.GetHashCode(), array.Count);
+
+                foreach (var value in array)
+                {
+                    hash = CombineHashCodes(hash, GetEqualityHashCode(value));
+                }
+
+                return hash;
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         private static int GetDocumentHashCode(BsonDocument document)
         {
-            var elementsHash = 0;
-
-            foreach (var element in document)
+            var lowStack = NestingGuard.Enter();
+            try
             {
-                var elementHash = CombineHashCodes(
-                    StringComparer.OrdinalIgnoreCase.GetHashCode(element.Key),
-                    GetEqualityHashCode(element.Value));
-                elementsHash = unchecked(elementsHash + elementHash);
-            }
+                var elementsHash = 0;
 
-            return CombineHashCodes(
-                CombineHashCodes(BsonType.Document.GetHashCode(), document.Count),
-                elementsHash);
+                foreach (var element in document)
+                {
+                    var elementHash = CombineHashCodes(
+                        StringComparer.OrdinalIgnoreCase.GetHashCode(element.Key),
+                        GetEqualityHashCode(element.Value));
+                    elementsHash = unchecked(elementsHash + elementHash);
+                }
+
+                return CombineHashCodes(
+                    CombineHashCodes(BsonType.Document.GetHashCode(), document.Count),
+                    elementsHash);
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         private static int GetSequenceHashCode<T>(BsonType type, T[] values)

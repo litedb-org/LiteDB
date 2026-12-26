@@ -94,6 +94,41 @@ namespace LiteDB.Tests.Engine
 
             Send(new BsonDocument { ["a"] = utc.ToLocalTime() })["a"].AsDateTime.Kind.Should().Be(DateTimeKind.Local);
         }
+
+        /// <summary>Older versions stored documents of any depth, and a thread can have little stack left.</summary>
+        [Theory]
+        [InlineData(3, true)]
+        [InlineData(20000, false)]
+        public void Dates_in_deep_documents_keep_their_instant_and_kind(int depth, bool lowStack)
+        {
+            using var local = new LocalZone("Europe/Vienna");
+            var utc = new DateTime(2020, 10, 25, 0, 30, 0, DateTimeKind.Utc);
+            var stored = BsonValue.FromStoredDate(utc);
+            var message = new BsonDocument { ["t"] = utc, ["l"] = stored };
+            for (var i = 1; i < depth; i++) message = new BsonDocument { ["t"] = utc, ["n"] = new BsonArray { message }, ["l"] = stored };
+
+            void AssertDates(BsonDocument document, DateTimeKind kind)
+            {
+                for (var i = 0; i < depth; i++)
+                {
+                    if (document["t"].UtcInstant != utc || document["t"].AsDateTime.Kind != kind) Assert.Fail("t changed at " + i);
+                    if (document["l"].UtcInstant != utc || document["l"].AsDateTime.Kind != DateTimeKind.Local) Assert.Fail("l changed at " + i);
+                    if (i < depth - 1) document = document["n"][0].AsDocument;
+                }
+            }
+
+            void Test()
+            {
+                using var stream = new MemoryStream();
+                CoordinatorProtocol.Write(stream, message);
+                stream.Position = 0;
+                AssertDates(CoordinatorProtocol.Read(stream), DateTimeKind.Utc);
+                AssertDates(message.WithStoredDates().AsDocument, DateTimeKind.Local);
+            }
+
+            if (lowStack) NestedDocuments.RunWithLowStack(Test);
+            else NestedDocuments.RunWithStack(1024, Test);
+        }
     }
 }
 #endif

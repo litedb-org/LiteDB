@@ -14,6 +14,7 @@ namespace LiteDB
                 Expression.Constant(filter == null ? int.MaxValue : 0), NestedTemplate(filter),
                 context.Root, context.Collation, context.Parameters);
             result.Source = target.Source + "[" + (filter?.Source ?? "*") + "]";
+            result.ExactSource = IsExact(target, filter) ? null : target.ExactSource + "[" + (filter?.ExactSource ?? "*") + "]";
             if (filter != null)
             {
                 result.IsImmutable &= filter.IsImmutable;

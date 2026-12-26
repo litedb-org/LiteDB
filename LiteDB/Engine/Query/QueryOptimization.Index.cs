@@ -42,10 +42,16 @@ namespace LiteDB.Engine
                 if (_booleanCoveredTerms?.Contains(expr) == true) continue;
                 ENSURE(expr.Left != null && expr.Right != null, "predicate expression must has left/right expressions");
                 var index = FindPredicateIndex(indexes, expr, out var value);
+                var holdsMore = index == null && expr.IsANY && expr.Right.IsValue;
+                if (holdsMore)
+                {
+                    index = indexes.FirstOrDefault(x => IndexExpressionIdentity.HoldsMore(x.Expression, expr.Left));
+                    value = expr.Right;
+                }
                 if (index == null) continue;
 
                 // calculate index score and store highest score
-                var current = new IndexCost(index, expr, value, _collation);
+                var current = new IndexCost(index, expr, value, _collation, holdsMore);
 
                 if (lowest == null || current.Cost < lowest.Cost)
                 {
@@ -58,8 +64,9 @@ namespace LiteDB.Engine
             {
                 var orderByExpr = _query.OrderBy.Count > 0 ? _query.OrderBy[0].Expression : null;
                 var index =
-                    indexes.FirstOrDefault(x => MatchesStoredIndex(x.Expression, _query.GroupBy)) ??
-                    indexes.FirstOrDefault(x => MatchesStoredIndex(x.Expression, orderByExpr)) ??
+                    this.FindStoredIndex(indexes, _query.GroupBy) ??
+                    this.FindStoredIndex(indexes, orderByExpr) ??
+                    indexes.FirstOrDefault(x => IndexExpressionIdentity.HoldsMore(x.Expression, orderByExpr)) ??
                     indexes.FirstOrDefault(x => preferred != null && string.Equals(x.Expression, preferred, StringComparison.OrdinalIgnoreCase));
 
                 if (index != null)
@@ -96,11 +103,15 @@ namespace LiteDB.Engine
             if (enumerable && !expression.IsANY) return null;
             // Preserve the previous left-side preference across all candidate indexes.
             if (expression.Right.IsValue)
-                foreach (var index in indexes)
-                    if (MatchesStoredIndex(index.Expression, expression.Left)) { value = expression.Right; return index; }
+            {
+                var index = this.FindStoredIndex(indexes, expression.Left);
+                if (index != null) { value = expression.Right; return index; }
+            }
             if (!enumerable && expression.Left.IsValue)
-                foreach (var index in indexes)
-                    if (MatchesStoredIndex(index.Expression, expression.Right)) { value = expression.Left; return index; }
+            {
+                var index = this.FindStoredIndex(indexes, expression.Right);
+                if (index != null) { value = expression.Left; return index; }
+            }
             return null;
         }
 
