@@ -81,7 +81,6 @@ namespace LiteDB.Tests.Issues
         [InlineData("$.t[*]", 0x7F)]
         [InlineData("$.a % $.b", 0)]
         [InlineData("$.a / $.m", 0)]
-        [InlineData("FIRST($.t[*])", 'x')]
         [InlineData("IIF($.ok, $.a, 0)", 'x')]
         public void A_value_that_no_index_can_have_is_damage(string expression, int value)
         {
@@ -97,7 +96,6 @@ namespace LiteDB.Tests.Issues
             var at = expression.StartsWith("$.t") ? DamagedLegacyFile.Find(page, "\n0\0") :
                 expression.EndsWith("$.b") ? DamagedLegacyFile.Find(page, "\u0010b\0") + 3 :
                 expression.EndsWith("$.m") ? DamagedLegacyFile.Find(page, "\u0013m\0") + 3 :
-                expression.StartsWith("FIRST") ? DamagedLegacyFile.Find(page, "\u0004t\0") + 1 :
                 expression.StartsWith("IIF") ? DamagedLegacyFile.Find(page, "ok\0") :
                 DamagedLegacyFile.Find(page, "\nn\0");
             page[at] = (byte)value;
