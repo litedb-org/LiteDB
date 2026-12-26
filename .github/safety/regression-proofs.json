@@ -489,6 +489,18 @@
       ]
     },
     {
+      "repro": "Issue_2981_MappingErrorStack",
+      "knownBad": {
+        "kind": "dev-commit",
+        "commit": "a4c5b66185ae40d8c79ff4002fbdb220236461ed",
+        "reason": "The stack guard that this defect breaks came with PR 3234; no published package contains it."
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Mapper/DeepMapping_Tests.cs#Mapping_error_reuses_the_stack_of_the_original_error",
+        "LiteDB.Tests/Utils/NestingGuard_Tests.cs#Recursion_is_refused_after_a_quarter_of_the_low_stack"
+      ]
+    },
+    {
       "repro": "Issue_3193_OversizedVector",
       "knownBad": {
         "kind": "package",

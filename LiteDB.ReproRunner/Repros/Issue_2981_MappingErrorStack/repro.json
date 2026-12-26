@@ -1,0 +1,28 @@
+{
+  "id": "Issue_2981_MappingErrorStack",
+  "title": "A mapping error throws a second exception on top of the stack of the first",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/2981"
+  ],
+  "failingSince": "0.0.0-knownbad.a4c5b66185ae",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED:"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED:"
+    }
+  }
+}
