@@ -1,0 +1,44 @@
+# Temporary: measures stack use on Windows for a follow-up of #2981. Never merge.
+name: Temporary stack probe
+on:
+  push:
+    branches: [claude/project-thread-khootj]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+      - run: dotnet build tools/StackProbe -c Release -v q
+      - name: Measure
+        shell: bash
+        run: |
+          set +e
+          for f in net10.0 net8.0; do
+            p=tools/StackProbe/bin/Release/$f/ConsoleApp1.dll
+            for v in "" "DOTNET_GCgen0size=4000" "DOTNET_TieredCompilation=0" "DOTNET_ReadyToRun=0" "DOTNET_TieredCompilation=0 DOTNET_GCgen0size=4000 DOTNET_gcConcurrent=0"; do
+              echo "=== $f [$v]"
+              for o in map ctor fail ok hash compare pretty parse; do
+                env $v timeout 100 dotnet $p $o 1024 > out.txt 2>&1; x=$?
+                grep KB out.txt || { echo "$o exit $x"; head -12 out.txt | cut -c1-200; }
+              done
+            done
+            echo "=== $f cold"
+            for v in "" "DOTNET_ReadyToRun=0"; do
+              for o in map fail ctor; do
+                e=$(env $v dotnet $p $o 1024 | sed -n 's/.*edge \([0-9]*\).*/\1/p')
+                [ -z "$e" ] && e=600
+                for d in 100 $((e/4)) $((e/3)) $((e/2)) $((e*2/3)) $((e*4/5)) $((e-20)) $((e-2)); do
+                  env $v timeout 60 dotnet $p $o 1024 $d > out.txt 2>&1; x=$?
+                  grep KB out.txt || { echo "$o depth $d [$v] exit $x"; head -8 out.txt | cut -c1-200; }
+                done
+              done
+            done
+          done

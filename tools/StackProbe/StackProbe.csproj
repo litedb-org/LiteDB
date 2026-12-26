@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net10.0;net8.0</TargetFrameworks>
+    <AssemblyName>ConsoleApp1</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RollForward>LatestPatch</RollForward>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../LiteDB/LiteDB.csproj" /></ItemGroup>
+</Project>
