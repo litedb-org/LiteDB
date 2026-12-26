@@ -308,7 +308,7 @@ namespace LiteDB.Tests.Database
         /// An engine around another one that reads each source before it calls, as one that repeats a
         /// failed call does.
         /// </summary>
-        private class BufferingEngine : ILiteEngine
+        internal class BufferingEngine : ILiteEngine
         {
             private readonly LiteEngine _engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
 
@@ -359,8 +359,11 @@ namespace LiteDB.Tests.Database
             public void Dispose() => _engine.Dispose();
         }
 
-        [Fact]
-        public void A_replacement_is_atomic_on_an_engine_that_buffers_its_sources()
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void A_replacement_is_atomic_on_an_engine_that_buffers_its_sources(int failing)
         {
             var engine = new BufferingEngine();
             using var db = new LiteDatabase(engine);
@@ -371,7 +374,7 @@ namespace LiteDB.Tests.Database
             var writer = Writer(db, "newer.bin", Bytes(2 * Chunk, 3));
             engine.Before = (operation, collection) =>
             {
-                if (operation == "upsert") throw new InvalidOperationException("engine");
+                if (operation == "upsert" && --failing == 0) throw new InvalidOperationException("engine");
             };
             Action dispose = () => writer.Dispose();
             dispose.Should().Throw<InvalidOperationException>();

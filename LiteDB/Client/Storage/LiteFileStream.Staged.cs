@@ -159,18 +159,36 @@ namespace LiteDB
         private static T RunCallerCode<T>(ILiteCollection<BsonDocument> collection, Func<T> code)
         {
             var result = default(T);
+            var ran = false;
             ExceptionDispatchInfo error = null;
             // An update would not read its documents while the collection does not exist.
-            collection.Upsert(Source());
+            try { collection.Upsert(Source()); }
+            // An error that ended the transaction too is the one to report.
+            catch (Exception) when (error != null) { }
             error?.Throw();
+            if (!ran) throw new LiteException(0, "The database did not read the documents of a write operation.");
             return result;
 
             IEnumerable<BsonDocument> Source()
             {
+                ran = true;
                 try { result = code(); }
                 catch (Exception ex) { error = ExceptionDispatchInfo.Capture(ex); }
                 yield break;
             }
+        }
+
+        /// <summary>
+        /// A custom engine can read the documents of an operation before it begins. Then nothing guards the caller's code.
+        /// </summary>
+        private void RequireTransaction()
+        {
+            bool ended;
+            try { ended = _db.BeginTrans(); }
+            catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE) { return; }
+            if (!ended) return;
+            _db.Rollback();
+            throw new LiteException(0, "File '{0}' was not stored: its transaction was ended while its record was read or serialized.", _fileId);
         }
 
         /// <summary>
@@ -256,6 +274,7 @@ namespace LiteDB
         private bool Replace()
         {
             var record = RunCallerCode(_records, this.CreateRecord);
+            this.RequireTransaction();
 
             if (record == null)
             {

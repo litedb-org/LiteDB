@@ -102,7 +102,66 @@ namespace LiteDB.Tests.Database
             {
                 var call = 1;
                 while (Replace(mode, inSource, hook, action, upload, length, call)) call++;
-                if (hook != "transform") call.Should().BeGreaterThan(1, "the {0} runs", hook);
+                call.Should().BeGreaterThan(1, "the {0} runs", hook);
+            }
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void A_serializer_that_ends_the_transaction_changes_nothing_on_an_engine_that_buffers_its_sources(bool commit)
+        {
+            LiteDatabase db = null;
+            var end = false;
+            var ordinary = new BsonMapper();
+            var mapper = new BsonMapper();
+            mapper.RegisterType<LiteFileInfo<string>>(
+                info =>
+                {
+                    if (end && commit) db.Commit();
+                    else if (end) db.Rollback();
+                    return ordinary.ToDocument(info);
+                },
+                value => ordinary.ToObject<LiteFileInfo<string>>(value.AsDocument));
+            using (db = new LiteDatabase(new StorageWriters_Tests.BufferingEngine(), mapper))
+            {
+                db.FileStorage.Upload("file", "old", new MemoryStream(Bytes(Chunk + 1, 1)));
+                var writer = db.FileStorage.OpenWrite("file", "new");
+                writer.Write(Bytes(10, 2), 0, 10);
+                end = true;
+                Action dispose = () => writer.Dispose();
+                dispose.Should().Throw<LiteException>().Which.Message.Should().Contain("not stored");
+                end = false;
+                Read(db).Should().Equal(Bytes(Chunk + 1, 1));
+            }
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void An_error_of_the_serializer_that_ended_the_transaction_is_reported(bool transaction)
+        {
+            LiteDatabase db = null;
+            var fail = false;
+            var ordinary = new BsonMapper();
+            var mapper = new BsonMapper();
+            mapper.RegisterType<LiteFileInfo<string>>(
+                info =>
+                {
+                    if (fail) db.GetCollection("log").Insert(new BsonDocument { ["_id"] = 1 });
+                    return ordinary.ToDocument(info);
+                },
+                value => ordinary.ToObject<LiteFileInfo<string>>(value.AsDocument));
+            using (db = new LiteDatabase(":memory:", mapper))
+            {
+                db.GetCollection("log").Insert(new BsonDocument { ["_id"] = 1 });
+                if (transaction) db.BeginTrans();
+                var writer = db.FileStorage.OpenWrite("file", "new");
+                writer.Write(new byte[10], 0, 10);
+                fail = true;
+                Action dispose = () => writer.Dispose();
+                dispose.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+                db.FileStorage.Exists("file").Should().BeFalse();
             }
         }
 
