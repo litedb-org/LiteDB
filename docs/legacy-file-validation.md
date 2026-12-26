@@ -118,10 +118,13 @@ Some losses cannot be avoided:
 - If a page of the `_id` index is destroyed, and the collection has no other index,
   its documents are copied only if their data page has another document of the
   collection whose index entry is still readable. The others are listed with their
-  address. The same is true for the entries behind a damaged part in the middle of such a
-  page, and for the whole collection if both ends of the index are lost.
-- In an encrypted file, one changed bit makes 16 bytes unreadable and changes one bit of
-  the next 16. At the start of a page, this can also lose the first item of the page.
+  address. The same is true for the whole collection if both ends of the index are lost.
+- If a part of a data or index page is damaged, the entries behind it are still read, but
+  the damaged ones are lost. In an encrypted file, one changed bit makes 16 bytes
+  unreadable and changes one bit of the next 16, so it can damage two of them. An extend
+  page without its header loses its document.
+- If the first part of a page was replaced by that of a page of another type, the rest is
+  not always recognized. Then its documents are listed, or a row says that they are missing.
 - An index on an expression that v4 did not have, or that could take unlimited time
   or memory, is not created, and a row names it. This includes `JSON`, `JOIN` with
   separators that are not short texts, `ITEMS` unless it is the whole expression or

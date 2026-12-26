@@ -92,10 +92,45 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// If a program changed a document in place that is a key, v4 leaves the old key length in the entry. It reads such a key by
-        /// the length in the document, so this is no damage. Write the right lengths into the page.
+        /// Find the entries behind a damaged part: the longest row that follows the rules up to the end of the content, and whose
+        /// entries link to each other. Returns the position of the first one, or -1.
         /// </summary>
-        public static void UseNamedLengths(byte[] buffer, long pages)
+        public int FindLast(out int count)
+        {
+            var first = -1;
+
+            count = 0;
+            _rest = new int[PageV7.PAGE_SIZE + 1];
+
+            // the first entry is damaged as well, or the page would have been read from there
+            for (var position = _end - 1; position > PageV7.PAGE_HEADER_SIZE; position--)
+            {
+                var rest = this.CountRest(position);
+
+                if (rest <= count) continue;
+
+                first = position;
+                count = rest;
+            }
+
+            if (first < 0) return -1;
+
+            var entries = new List<Entry>();
+
+            for (var position = first; position < _end; position = entries[entries.Count - 1].End) entries.Add(this.ReadEntry(position));
+
+            if (this.IsUnique(entries) == false) return -1;
+
+            var reading = this.Rate(entries, null);
+
+            return reading.Confirmed > reading.Broken ? first : -1;
+        }
+
+        /// <summary>
+        /// If a program changed a document in place that is a key, v4 can write the old length into the entry, the document or both. It
+        /// reads such a key element by element, so this is no damage. Write the right key lengths into the page.
+        /// </summary>
+        public static void UseRealLengths(byte[] buffer, long pages)
         {
             var count = BitConverter.ToUInt16(buffer, 13);
             var position = PageV7.PAGE_HEADER_SIZE;
@@ -103,19 +138,21 @@ namespace LiteDB.Engine
 
             for (var i = 0; i < count; i++)
             {
-                if (position + FRAME_SIZE + 4 > buffer.Length) return;
+                if (position + FRAME_SIZE > buffer.Length) return;
 
                 var type = (BsonType)buffer[position + 18];
                 int length = BitConverter.ToUInt16(buffer, position + 16);
-                var named = BitConverter.ToInt32(buffer, position + FRAME_SIZE);
 
-                if ((type == BsonType.Document || type == BsonType.Array) && named != length)
+                if (type == BsonType.Document || type == BsonType.Array)
                 {
-                    if (named < 5 || named > MAX_KEY_LENGTH) return;
+                    if (IndexNodeV7.ReadContainer(buffer, position + FRAME_SIZE - 1, MAX_KEY_LENGTH, out var real) is null) return;
 
-                    copy = copy ?? (byte[])buffer.Clone();
-                    BitConverter.GetBytes((ushort)named).CopyTo(copy, position + 16);
-                    length = named;
+                    if (real != length)
+                    {
+                        copy = copy ?? (byte[])buffer.Clone();
+                        BitConverter.GetBytes((ushort)real).CopyTo(copy, position + 16);
+                        length = real;
+                    }
                 }
 
                 position = new Entry { Position = position, Levels = buffer[position + 2], KeyLength = length }.End;

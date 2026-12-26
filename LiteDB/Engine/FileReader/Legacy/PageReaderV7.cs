@@ -199,22 +199,22 @@ namespace LiteDB.Engine
                 buffer = _places.Find(pageID, buffer, out isAmbiguous);
             }
 
-            if (buffer[4] == PageV7.TYPE_INDEX) IndexPageRepairV7.UseNamedLengths(buffer, this.MaxPages);
+            if (buffer[4] == PageV7.TYPE_INDEX) IndexPageRepairV7.UseRealLengths(buffer, this.MaxPages);
 
             var isNew = _checked.Add(pageID);
 
             if (isNew)
             {
-                var found = PageRepairV7.Find(buffer, this.MaxPages) ?? PageRepairV7.FindStart(buffer, pageID, this.MaxPages, this.IsExtendStart);
+                var found = PageRepairV7.FindStart(buffer, pageID, this.MaxPages, this.IsExtendStart) ?? PageRepairV7.Find(buffer, this.MaxPages);
 
                 if (found != null) _repairs[pageID] = found;
             }
 
-            if (_repairs.TryGetValue(pageID, out var repair) == false) return new PageV7(pageID, buffer, null, isAmbiguous, this.IsExtendStart);
+            if (_repairs.TryGetValue(pageID, out var repair) == false) return new PageV7(pageID, buffer, null, isAmbiguous, this.IsExtendStart, this.MaxPages);
 
             repair.Apply(buffer);
 
-            var page = new PageV7(pageID, buffer, repair, isAmbiguous, this.IsExtendStart);
+            var page = new PageV7(pageID, buffer, repair, isAmbiguous, this.IsExtendStart, this.MaxPages);
 
             if (isNew && pageID < this.ExpectedPages && repair.Items < 0) this.OnRepaired?.Invoke(page, $"Page {pageID} was repaired: {repair.Message}");
 

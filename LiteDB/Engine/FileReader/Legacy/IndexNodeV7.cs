@@ -27,6 +27,11 @@ namespace LiteDB.Engine
         public AddressV7[] Next { get; set; }
 
         /// <summary>
+        /// Position behind the entry in its page
+        /// </summary>
+        public int End { get; set; }
+
+        /// <summary>
         /// The first and the last entry of an index have no document. If their address is damaged, their key and a missing link
         /// still tell.
         /// </summary>
@@ -54,10 +59,37 @@ namespace LiteDB.Engine
 
                 if (type == BsonType.DateTime) return this.ReadDate();
 
-                // These name their own length. If it is wrong, the key would have the content of all entries behind it.
-                if ((type == BsonType.Document || type == BsonType.Array) && BitConverter.ToInt32(_buffer, _keyPosition + 1) != _keyLength) return null;
+                if (type == BsonType.Document || type == BsonType.Array) return ReadContainer(_buffer, _keyPosition, _keyLength, out var length) is BsonValue key && length == _keyLength ? key : null;
 
                 return new ByteReader(_buffer) { Position = _keyPosition }.ReadBsonValue(_keyLength);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Read a document or an array up to where v4 stops: it reads whole elements until it is at or behind the end that the
+        /// document names. Returns null if it does not end within the given number of bytes.
+        /// </summary>
+        public static BsonValue ReadContainer(byte[] buffer, int position, int maxLength, out int length)
+        {
+            length = 0;
+
+            // the type is in front of the key. A wrong length may not give the key the content of all entries behind it.
+            var bytes = new byte[Math.Min(1 + maxLength, buffer.Length - position)];
+
+            Buffer.BlockCopy(buffer, position, bytes, 0, bytes.Length);
+
+            try
+            {
+                var reader = new ByteReader(bytes);
+                var key = reader.ReadBsonValue(0);
+
+                length = reader.Position - 1;
+
+                return length < 5 ? null : key;
             }
             catch (Exception)
             {

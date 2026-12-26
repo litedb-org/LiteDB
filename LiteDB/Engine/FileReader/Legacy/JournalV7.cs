@@ -103,13 +103,12 @@ namespace LiteDB.Engine
                 first += this.RemoveOlder(ids, first);
             }
 
-            this.RemoveNew(ids, first);
-
             this.IsInterrupted = true;
 
             var damaged = this.Load(ids, first);
 
             if (isCopyDamaged) this.Pages.Remove(0);
+            else this.ReportNew(ids, first);
 
             if (damaged.Count > 0)
             {
@@ -181,16 +180,18 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// v4 makes no copy of a page that the write adds, so a copy behind the old last page has a wrong number. If there are
-        /// several, that last page is wrong.
+        /// v4 makes no copy of a page that the write adds. If a copy is behind the old last page, one of the two numbers is wrong.
         /// </summary>
-        private void RemoveNew(List<long> ids, long first)
+        private void ReportNew(List<long> ids, long first)
         {
             if (ids.Count == 0 || ids[ids.Count - 1] != 0) return;
 
             var last = BitConverter.ToUInt32(_read(first + ids.Count - 1), LAST_PAGE_POSITION);
 
-            if (ids.Count(x => x > last) == 1) ids[ids.FindIndex(x => x > last)] = NOT_VALID;
+            // an added page at its own place is no copy
+            var added = ids.Where((x, i) => x > last && x != first + i).ToList();
+
+            if (added.Count > 0) this.Problems.Add(UNFINISHED + $"and the copy of the header names {last} as the last page, but there are copies of {Join(added)} as well" + DOUBT);
         }
 
         /// <summary>

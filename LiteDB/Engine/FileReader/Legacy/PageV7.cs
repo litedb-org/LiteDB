@@ -105,6 +105,11 @@ namespace LiteDB.Engine
         // index page
         public List<IndexNodeV7> Nodes { get; } = new List<IndexNodeV7>();
 
+        /// <summary>
+        /// Number of entries that were found behind the damaged part of the page
+        /// </summary>
+        public int LastNodes { get; private set; }
+
         // data page
         public List<DataBlockV7> Blocks { get; } = new List<DataBlockV7>();
 
@@ -130,7 +135,7 @@ namespace LiteDB.Engine
         /// </summary>
         public byte[] Data { get; private set; }
 
-        public PageV7(uint pageID, byte[] buffer, PageRepairV7 repair = null, bool isAmbiguous = false, Func<uint, bool> isExtendStart = null)
+        public PageV7(uint pageID, byte[] buffer, PageRepairV7 repair = null, bool isAmbiguous = false, Func<uint, bool> isExtendStart = null, long pages = long.MaxValue)
         {
             this.IsAmbiguous = isAmbiguous;
             this.IsStartLost = repair?.IsStart == true;
@@ -169,6 +174,7 @@ namespace LiteDB.Engine
 
                 if (this.PageType == TYPE_DATA && isExtendStart != null) this.ReadLastBlocks(buffer, isExtendStart);
                 if (this.PageType == TYPE_COLLECTION) this.ReadLastIndexes(buffer);
+                if (this.PageType == TYPE_INDEX) this.ReadLastNodes(buffer, pages);
             }
 
             if (repair != null && repair.Items >= 0) this.Damage = repair.Message;
@@ -311,6 +317,27 @@ namespace LiteDB.Engine
             this.ReadIndexes(new ByteReader(buffer) { Position = position }, buffer, slot);
         }
 
+        /// <summary>
+        /// Damage of an index page hides the entries behind it only if nothing tells where they start
+        /// </summary>
+        private void ReadLastNodes(byte[] buffer, long pages)
+        {
+            var position = new IndexPageRepairV7(buffer, PageRepairV7.GetEnd(buffer), pages, this.PageID).FindLast(out var count);
+
+            if (position < 0) return;
+
+            var known = this.Nodes.ToList();
+
+            this.Nodes.Clear();
+            this.ReadNodes(new ByteReader(buffer) { Position = position }, buffer, count);
+            this.LastNodes = count;
+
+            // what does not end in front of them started in the damaged part
+            var last = new HashSet<ushort>(this.Nodes.Select(x => x.Position.Index));
+
+            this.Nodes.InsertRange(0, known.TakeWhile(x => x.End <= position && last.Contains(x.Position.Index) == false));
+        }
+
         private void ReadNodes(ByteReader reader, byte[] buffer, int count)
         {
             for (var i = 0; i < count; i++)
@@ -345,6 +372,7 @@ namespace LiteDB.Engine
                     node.Next[level] = ReadAddress(reader);
                 }
 
+                node.End = reader.Position;
                 this.Nodes.Add(node);
             }
         }

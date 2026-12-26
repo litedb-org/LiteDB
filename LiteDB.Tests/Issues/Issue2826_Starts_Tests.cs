@@ -58,6 +58,81 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
+        /// An entry has more than 32 bytes, so a lost block damages one or two of them
+        /// </summary>
+        [Fact]
+        public void Damaged_entries_do_not_hide_the_ones_behind_them()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs("rows", 1, 300));
+            builder.Build();
+            var page = rows[150].NodePage;
+
+            for (var block = 1; block < 20; block++)
+            {
+                var bytes = builder.ToArray();
+                var damaged = builder[page].ToArray();
+                Issue2826_Fixture.Garble(damaged, block);
+                damaged.CopyTo(bytes, (int)page * V7Image.PageSize);
+
+                var result = Issue2826_Fixture.UpgradeAny(bytes);
+
+                result.Ids("rows").Distinct().Count().Should().BeGreaterOrEqualTo(299, "block {0} has one or two entries", block);
+                result.Messages().Should().NotBeEmpty();
+            }
+        }
+
+        /// <summary>
+        /// By chance, the lost header of a data page can have the type of another page, and its first block the index of another one
+        /// </summary>
+        [Theory]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(5)]
+        [InlineData(209)]
+        public void Data_page_with_any_header_loses_one_document_at_most(byte type)
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs("rows", 1, 10));
+            builder.Build();
+            var page = rows[0].Page;
+            Issue2826_Fixture.Garble(builder[page], 0);
+            builder[page][4] = type;
+            builder.Set(page, V7Image.ItemCount, (ushort)7000);
+            builder.Set(page, rows[0].BlockOffset, rows[2].Index);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Distinct().Should().Contain(Enumerable.Range(2, 9));
+            result.Messages().Should().Contain(x => x.StartsWith($"The start of data page {page} is lost. "));
+        }
+
+        /// <summary>
+        /// Only the names were exchanged. The links between the entries tell that both pages are at their places.
+        /// </summary>
+        [Fact]
+        public void Exchanged_names_of_index_pages_do_not_move_documents()
+        {
+            var builder = new V7Builder { IsOrdered = false };
+            var small = builder.Add("one", Docs("one", 1, 5));
+            var large = builder.Add("two", Docs("two", 1, 300));
+            builder.Build();
+
+            foreach (var page in large.Select(x => x.NodePage).Distinct())
+            {
+                var bytes = builder.ToArray();
+                BitConverter.GetBytes(page).CopyTo(bytes, small[0].NodePage * V7Image.PageSize);
+                BitConverter.GetBytes(small[0].NodePage).CopyTo(bytes, page * V7Image.PageSize);
+
+                var result = Issue2826_Fixture.UpgradeAny(bytes);
+
+                result.Ids("one").Should().BeEquivalentTo(Enumerable.Range(1, 5));
+                result.Ids("two").Should().BeEquivalentTo(Enumerable.Range(1, 300));
+                foreach (var name in new[] { "one", "two" }) result[name].Should().OnlyContain(x => x["from"] == name);
+            }
+        }
+
+        /// <summary>
         /// The number of the page before it is damaged, and an empty page has that number
         /// </summary>
         [Fact]
@@ -85,14 +160,18 @@ namespace LiteDB.Tests.Issues
         /// <summary>
         /// v4 does not update the length of a key if a program changed the document that is the key in place
         /// </summary>
-        [Fact]
-        public void Document_key_with_an_old_length_is_no_damage()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Document_key_with_an_old_length_is_no_damage(bool isOldInside)
         {
             var builder = new V7Builder();
-            var rows = builder.Add("rows", new[] { "new", "finished", "other" }.Select((x, i) => new BsonDocument { ["_id"] = new BsonDocument { ["state"] = x, ["n"] = i } }).ToArray());
+            var rows = builder.Add("rows", new[] { "new", "finished", "other" }.Select((x, i) => new BsonDocument { ["_id"] = new BsonDocument { ["n"] = i, ["state"] = x } }).ToArray());
             builder.Build();
             var length = BsonSerializer.Serialize(rows[1].Key.AsDocument).Length;
             builder.Set(rows[1].NodePage, rows[1].LinkOffset - length - 3, (ushort)(length - 5));
+            // v4 reads whole elements, so it finds the end of the last one
+            if (isOldInside) builder.Set(rows[1].NodePage, rows[1].LinkOffset - length, (uint)length - 5);
 
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
@@ -116,6 +195,26 @@ namespace LiteDB.Tests.Issues
             result.Ids("rows").Should().BeEquivalentTo(Enumerable.Range(1, 10));
             result.Ids("others").Should().BeEquivalentTo(Enumerable.Range(101, 20));
             result.Messages().Should().Contain(x => x.Contains("were not copied") && x.Contains("(_id 116)"));
+        }
+
+        [Fact]
+        public void Document_that_many_collections_name_is_copied_twice_at_most()
+        {
+            var builder = new V7Builder();
+            var one = builder.Add("one", Docs("one", 1, 1))[0];
+            var others = Enumerable.Range(0, 9).Select(i => builder.Add("c" + i, Docs("other", 1, 1))[0]).ToList();
+            builder.Build();
+
+            foreach (var other in others)
+            {
+                builder.Relink(other, one);
+                Array.Clear(builder[other.Page], 0, V7Image.PageSize);
+            }
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Where(x => x.Key != Issue2826_Fixture.Errors).SelectMany(x => x.Value).Count(x => x["from"] == "one").Should().BeInRange(1, 2);
+            result.Messages().Should().Contain(x => x.Contains("several other collections already have that document"));
         }
 
         [Fact]

@@ -140,7 +140,7 @@ namespace LiteDB.Engine
                 if (state.Returned.Contains(block.Place) && ContentReaderV7.IsSameKey(key, _contents.GetKnown(block)?.Id)) return null;
 
                 // the document would be refused below, so do not decode it once for each collection that leads to it
-                if (owner != DataOwnerV7.Same && _indexes.IsIntact == false && ContentReaderV7.IsSameKey(key, _contents.GetKnown(block)?.Id) && state.Recovery.FindUnnamed(key) != null)
+                if (this.IsDoubtful(owner) && ContentReaderV7.IsSameKey(key, _contents.GetKnown(block)?.Id) && state.Recovery.FindUnnamed(key) != null)
                 {
                     return this.ReadUnnamed(state, node, key, "that document can belong to another collection");
                 }
@@ -268,6 +268,8 @@ namespace LiteDB.Engine
             return null;
         }
 
+        private bool IsDoubtful(DataOwnerV7 owner) => owner != DataOwnerV7.Same && (owner == DataOwnerV7.Likely && _indexes.IsIntact) == false;
+
         /// <summary>
         /// The key is the _id of the document. Only a document with the same _id in another collection can still make it
         /// the wrong one, so check it if the page has no clear owner.
@@ -289,7 +291,7 @@ namespace LiteDB.Engine
             // the documents of a healthy file have their own pages, so this costs nothing there
             if (owner == DataOwnerV7.Likely || page.IsMisnamed) state.AddUnproven(block, content);
 
-            if (owner != DataOwnerV7.Same && (owner == DataOwnerV7.Likely && _indexes.IsIntact) == false)
+            if (this.IsDoubtful(owner))
             {
                 if (state.Recovery.FindUnnamed(key) != null)
                 {
@@ -300,6 +302,7 @@ namespace LiteDB.Engine
 
                 if (owner == DataOwnerV7.Unknown)
                 {
+                    if (_account.AddCopy(block) == false) return this.Refuse(state, node, block, content, "several other collections already have that document");
                     _report.Add(state.Collection, block.Position.PageID, PageType.Data, $"The document at {block.Position} (_id {ReportV7.Shorten(content.Id)}) was read, but entries of several collections lead to its page. It can belong to another one");
                 }
             }

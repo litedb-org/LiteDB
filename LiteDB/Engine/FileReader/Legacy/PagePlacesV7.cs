@@ -110,16 +110,19 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// All of the page is at this place. If it is damaged, the page that it was exchanged with can still prove that.
+        /// All of the page is at this place. If it is too damaged to tell, the page that it was exchanged with can still prove that.
         /// </summary>
         private bool IsWhole(byte[] buffer, uint place)
         {
             if (this.IsPage(buffer, place)) return true;
 
+            // the content can be read, and it belongs to this place. The content of an extend page tells nothing.
+            if (buffer[4] == PageV7.TYPE_EXTEND || PageRepairV7.IsIntact(buffer, _reader.MaxPages) || PageRepairV7.Find(buffer, _reader.MaxPages) != null) return false;
+
             var named = BitConverter.ToUInt32(buffer, 0);
             var other = named < 2 ? null : _reader.ReadPlace(named);
 
-            return other != null && BitConverter.ToUInt32(other, 0) == place && other[4] == buffer[4] && this.IsPage(other, named);
+            return other != null && BitConverter.ToUInt32(other, 0) == place && other[4] == buffer[4] && PageRepairV7.IsIntact(other, _reader.MaxPages) && this.IsPage(other, named);
         }
 
         /// <summary>

@@ -397,7 +397,7 @@ namespace LiteDB.Engine
 
                 if (page.Damage != null)
                 {
-                    AddProblem(group, page.PageID, $"Index page {page.PageID} is damaged behind entry {page.Nodes.Count} of {page.ItemCount}: {page.Damage}");
+                    AddProblem(group, page.PageID, $"Index page {page.PageID} is damaged behind entry {page.Nodes.Count - page.LastNodes} of {page.ItemCount}: {page.Damage}" + (page.LastNodes > 0 ? $". The last {page.LastNodes} entries of the page start behind the damage" : ""));
                 }
 
                 if (page.IsMisnamed && this.IsForeign(page)) group.IsMisplaced = true;

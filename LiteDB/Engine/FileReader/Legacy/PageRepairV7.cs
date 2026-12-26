@@ -123,16 +123,25 @@ namespace LiteDB.Engine
         {
             var type = buffer[TYPE_POSITION];
 
-            if (BitConverter.ToUInt32(buffer, 0) == pageID) return null;
+            // in a small file, a number that lost only its last bytes is still right
+            var isLost = type == 0 && BitConverter.ToUInt16(buffer, COUNT_POSITION) == 0;
+
+            if (BitConverter.ToUInt32(buffer, 0) == pageID && isLost == false) return null;
 
             // the type can be any number, and the list of indexes follows strict rules
             if (type != PageV7.TYPE_COLLECTION && new CollectionPageRepairV7(buffer).FindIndexes(out _) >= 0) return Start(pageID, PageV7.TYPE_COLLECTION);
-            if (type > 0 && type <= PageV7.TYPE_EXTEND) return null;
+            if (type > 0 && type <= PageV7.TYPE_EXTEND && IsIntact(buffer, pages)) return null;
 
-            var count = new IndexPageRepairV7(buffer, GetEnd(buffer), pages, pageID).CountWithoutHeader();
+            if (type != PageV7.TYPE_INDEX)
+            {
+                var index = new IndexPageRepairV7(buffer, GetEnd(buffer), pages, pageID);
+                var count = index.CountWithoutHeader();
 
-            if (count > 0) return Start(pageID, PageV7.TYPE_INDEX, count);
-            if (FindLastBlocks(buffer, isExtendStart).Count > 0) return Start(pageID, PageV7.TYPE_DATA, items: 0);
+                if (count > 0) return Start(pageID, PageV7.TYPE_INDEX, count);
+                if (index.FindLast(out _) > 0) return Start(pageID, PageV7.TYPE_INDEX, items: 0);
+            }
+
+            if (type != PageV7.TYPE_DATA && FindLastBlocks(buffer, isExtendStart).Count > 0) return Start(pageID, PageV7.TYPE_DATA, items: 0);
 
             return null;
         }
@@ -146,7 +155,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Position behind the last byte that is not zero
         /// </summary>
-        private static int GetEnd(byte[] buffer)
+        public static int GetEnd(byte[] buffer)
         {
             var end = buffer.Length;
 
@@ -289,7 +298,11 @@ namespace LiteDB.Engine
             var next = new int[buffer.Length + 1];
             var first = -1;
 
-            for (var position = end - 1; position > items[items.Count - 1]; position--)
+            // without the page header, the first block can be the damaged one, and have the index of another one
+            var isStartLost = buffer[TYPE_POSITION] != PageV7.TYPE_DATA || BitConverter.ToUInt16(buffer, COUNT_POSITION) == 0;
+            var start = isStartLost ? items[0] - 1 : items[items.Count - 1];
+
+            for (var position = end - 1; position > start; position--)
             {
                 var behind = GetNextBlock(buffer, position, -1, 0, 0);
 

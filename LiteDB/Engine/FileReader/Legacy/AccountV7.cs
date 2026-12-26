@@ -21,6 +21,8 @@ namespace LiteDB.Engine
         private readonly HashSet<uint> _starts = new HashSet<uint>();
         private readonly HashSet<uint> _named = new HashSet<uint>();
         private readonly HashSet<uint> _damagedPages = new HashSet<uint>();
+        private readonly BlockSetV7 _copies = new BlockSetV7();
+        private readonly BlockSetV7 _secondCopies = new BlockSetV7();
         private readonly List<Action> _unproven = new List<Action>();
 
         /// <summary>Blocks that were returned as document or reported as lost, by their place in the page</summary>
@@ -211,6 +213,12 @@ namespace LiteDB.Engine
                 _report.Add(null, page.PageID, PageType.Data, $"The document at {other} was read, but the document at {block.Position} has the same extend page {block.ExtendPageID}. One of them has the content of the other");
             }
         }
+
+        /// <summary>
+        /// A document can belong to several collections. Returns false if two have it already, because more copies would only multiply
+        /// the size of a hostile file.
+        /// </summary>
+        public bool AddCopy(DataBlockV7 block) => _copies.Add(block.Place) || _secondCopies.Add(block.Place);
 
         /// <summary>
         /// Get an error if the extend pages of the block belong to another document that was read. Otherwise returns null.

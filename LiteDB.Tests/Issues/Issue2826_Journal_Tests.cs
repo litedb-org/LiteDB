@@ -37,7 +37,6 @@ namespace LiteDB.Tests.Issues
         [InlineData("empty", true)]
         [InlineData("wrong id", false)]
         [InlineData("too high id", false)]
-        [InlineData("id of a new page", false)]
         [InlineData("cut", false)]
         [InlineData("cut", true)]
         [InlineData("missing", false)]
@@ -50,11 +49,6 @@ namespace LiteDB.Tests.Issues
             if (damage == "empty") Array.Clear(journal[1], 0, V7Image.PageSize);
             if (damage == "wrong id") BitConverter.GetBytes(2u).CopyTo(journal[1], 0);
             if (damage == "too high id") BitConverter.GetBytes(Nowhere).CopyTo(journal[1], 0);
-            if (damage == "id of a new page")
-            {
-                BitConverter.GetBytes(image.PageCount - 1).CopyTo(journal[1], 0);
-                BitConverter.GetBytes(image.PageCount - 2).CopyTo(journal[journal.Count - 1], 59);
-            }
             if (damage == "cut") journal.RemoveRange(2, journal.Count - 2);
             if (damage == "missing") journal.Clear();
 
@@ -62,6 +56,25 @@ namespace LiteDB.Tests.Issues
 
             result.Errors.Should().ContainSingle(x => x.StartsWith("A write of v4 did not finish"))
                 .Which.Should().Contain(damage == "cut" || damage == "missing" ? "the last ones are missing" : $"1 of them cannot be used, at {place}");
+        }
+
+        /// <summary>
+        /// The first copy names a page that the write added, so its number or that of the last page is wrong
+        /// </summary>
+        [Fact]
+        public void Copy_with_the_number_of_a_new_page_is_reported()
+        {
+            var image = new V7Image(false);
+            var journal = Interrupt(image, true);
+            var last = image.PageCount - 1;
+
+            BitConverter.GetBytes(last).CopyTo(journal[0], 0);
+            BitConverter.GetBytes(last - 1).CopyTo(journal[journal.Count - 1], 59);
+
+            var result = Issue2826_Fixture.Upgrade(image, bytes: image.ToArray(journal.ToArray()));
+
+            result.Errors.Should().ContainSingle(x => x.StartsWith("A write of v4 did not finish"))
+                .Which.Should().Contain($"names {last - 1} as the last page, but there are copies of {last} as well");
         }
 
         /// <summary>
