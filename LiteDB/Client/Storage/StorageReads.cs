@@ -19,6 +19,16 @@ namespace LiteDB
             return query.Exists();
         }
 
+        /// <summary>
+        /// A document as it is stored, without a lock and without code of the caller.
+        /// </summary>
+        internal static BsonDocument PeekStored(this ILiteCollection<BsonDocument> collection, BsonValue id)
+        {
+            var query = collection.QueryCurrent().Where("_id = @0", id);
+            (query as LiteQueryable<BsonDocument>)?.SkipReadTransform();
+            return query.FirstOrDefault();
+        }
+
         internal static ILiteQueryable<T> QueryCurrent<T>(this ILiteCollection<T> collection)
         {
             var query = collection.Query();

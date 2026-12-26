@@ -40,6 +40,9 @@ namespace LiteDB
         // The same record itself.
         private BsonDocument _stored;
 
+        // Its count of chunks. A commit can store it and fail afterwards, so _publishedChunks can still be older.
+        private int _storedChunks;
+
         // Its marker counts them. A rollback restores the marker with an earlier count.
         private int _publications;
 
@@ -69,7 +72,7 @@ namespace LiteDB
             var record = FindStored(_records, _fileId);
             if (record == null) this.DeleteChunks(0, int.MaxValue);
             // Its fields can have other names or be encrypted.
-            else if (_stored != null && IsSameRecord(record, _stored)) this.DeleteChunks(_publishedChunks, int.MaxValue);
+            else if (_stored != null && IsSameRecord(record, _stored)) this.DeleteChunks(_storedChunks, int.MaxValue);
             else if (record["chunks"].IsNumber && record["length"].IsNumber)
             {
                 // Chunks of a damaged record may be all that is left of the file: then the count is too small for the length.
@@ -89,12 +92,7 @@ namespace LiteDB
         /// <summary>
         /// The stored record without a lock: a writer that holds only the chunks must not wait for the files.
         /// </summary>
-        private BsonDocument PeekRecord()
-        {
-            var query = _records.QueryCurrent().Where("_id = @0", _fileId);
-            (query as LiteQueryable<BsonDocument>)?.SkipReadTransform();
-            return query.FirstOrDefault();
-        }
+        private BsonDocument PeekRecord() => _records.PeekStored(_fileId);
 
         private static BsonDocument FindStored(ILiteCollection<BsonDocument> collection, string predicate, params BsonValue[] args)
         {
@@ -346,6 +344,7 @@ namespace LiteDB
 
             this.StoreAsIs(_records, record);
             _stored = this.PeekRecord();
+            _storedChunks = _chunkCount;
             if (_marked ? !this.OwnsPublished() : FindStored(_chunks, CHUNK_RANGE, _fileId, FIRST, int.MaxValue) != null) throw this.NotReplaced();
             if (_marked && !_disposed) this.StoreMarker(_publications + 1);
 

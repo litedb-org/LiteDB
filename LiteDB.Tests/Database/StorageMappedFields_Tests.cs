@@ -128,6 +128,83 @@ namespace LiteDB.Tests.Database
         }
 
         [Theory]
+        [InlineData("upload", false)]
+        [InlineData("upload", true)]
+        [InlineData("write", false)]
+        [InlineData("write", true)]
+        [InlineData("delete", false)]
+        public void A_change_of_the_metadata_does_not_overwrite_a_file_that_its_mapper_stores(string nested, bool transaction)
+        {
+            var mapper = new DocumentMapper { AllTypes = true };
+            using var db = new LiteDatabase(new MemoryStream(), mapper);
+            db.FileStorage.Upload("file", "old", new MemoryStream(Bytes(3, 1)));
+            if (transaction) db.BeginTrans().Should().BeTrue();
+            mapper.Map = document =>
+            {
+                mapper.Map = same => same;
+                if (nested == "delete") db.FileStorage.Delete("file");
+                else if (nested == "upload") db.FileStorage.Upload("file", "nested", new MemoryStream(Bytes(Chunk + 5, 2)));
+                else using (var writer = db.FileStorage.OpenWrite("file", "nested")) writer.Write(Bytes(7, 2), 0, 7);
+                return document;
+            };
+            var changed = false;
+            var error = Record.Exception(() => changed = db.FileStorage.SetMetadata("file", new BsonDocument { ["k"] = 1 }));
+            changed.Should().BeFalse();
+            db.Commit();
+            db.FileStorage.Exists("file").Should().Be(nested != "delete");
+            if (nested == "delete") return;
+            error.Should().BeOfType<LiteException>();
+            Read(db).Should().Equal(Bytes(3, 1));
+            db.FileStorage.SetMetadata("file", new BsonDocument { ["k"] = 1 }).Should().BeTrue();
+            db.FileStorage.FindById("file").Metadata["k"].AsInt32.Should().Be(1);
+        }
+
+        private sealed class FailingOnce : MemoryStream
+        {
+            internal bool Armed;
+
+            private void Check()
+            {
+                if (!Armed) return;
+                Armed = false;
+                throw new IOException("disk");
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                this.Check();
+                base.Write(buffer, offset, count);
+            }
+#if !NETFRAMEWORK
+            public override void Write(ReadOnlySpan<byte> buffer)
+            {
+                this.Check();
+                base.Write(buffer);
+            }
+#endif
+        }
+
+        /// <summary>The commit of a flush is durable and the checkpoint after it fails: the cleanup must not take the chunks.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_failure_after_the_commit_of_a_flush_keeps_the_file(bool existing)
+        {
+            using var file = new TempFile();
+            var data = new FailingOnce();
+            using var db = new LiteDatabase(new SharedEngine(new EngineSettings { Filename = file.Filename, DataStream = data, LogStream = new MemoryStream() }));
+            db.CheckpointSize = 1;
+            if (existing) db.FileStorage.Upload("file", "old", new MemoryStream(Bytes(3, 1)));
+            var writer = db.FileStorage.OpenWrite("file", "new");
+            writer.Write(Bytes(9, 2), 0, 9);
+            data.Armed = true;
+            Action flush = () => writer.Flush();
+            flush.Should().Throw<Exception>();
+            data.Armed.Should().BeFalse();
+            Read(db).Should().Equal(Bytes(9, 2));
+        }
+
+        [Theory]
         [InlineData("open", true)]
         [InlineData("open", false)]
         [InlineData("empty", true)]

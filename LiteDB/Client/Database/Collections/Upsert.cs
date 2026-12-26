@@ -23,6 +23,11 @@ namespace LiteDB
         internal void UpsertStored(BsonDocument document) => _engine.Upsert(_collection, new[] { document }, _autoId);
 
         /// <summary>
+        /// Update documents as they are, without the mapper
+        /// </summary>
+        internal int UpdateStored(IEnumerable<BsonDocument> documents) => _engine.Update(_collection, documents);
+
+        /// <summary>
         /// Insert or Update all documents
         /// </summary>
         public int Upsert(IEnumerable<T> entities)

@@ -280,15 +280,23 @@ namespace LiteDB
             // Update enumerates after acquiring the file collection write lock.
             // Read and map the current record inside that same transaction so
             // serializer hooks remain intact and cannot overwrite a newer upload.
-            IEnumerable<LiteFileInfo<TFileId>> update()
+            IEnumerable<BsonDocument> update()
             {
+                var stored = _records.PeekStored(fileId);
                 var file = this.FindById(id);
                 if (file == null) yield break;
                 file.Metadata = metadata ?? new BsonDocument();
-                yield return file;
+                var record = _db.Mapper.ToDocument(file);
+
+                // The mapper can have stored the same file: the record it was given belongs to the content before.
+                var current = _records.PeekStored(fileId);
+                if (current == null) yield break;
+                if (!current.Equals(stored))
+                    throw new LiteException(LiteException.INVALID_FORMAT, "The metadata of file '{0}' was not changed: the file was replaced while its record was serialized.", fileId);
+                yield return record;
             }
 
-            return _files.Update(update()) > 0;
+            return (_records is LiteCollection<BsonDocument> records ? records.UpdateStored(update()) : _records.Update(update())) > 0;
         }
 
         #endregion
