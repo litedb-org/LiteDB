@@ -2,6 +2,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -196,34 +197,41 @@ namespace LiteDB
             var installed = false;
             try
             {
-                lock (_snapshotGate)
+                ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
+                try
                 {
-                    if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(SharedEngine));
-                    var previous = _cachedSnapshot;
-                    _cachedSnapshot = null;
-                    RetireSnapshot(previous);
-                    _cachedSnapshot = snapshot;
-                    if (_snapshotIdle == null)
+                    lock (_snapshotGate)
                     {
-                        var weak = new WeakReference<SharedEngine>(this);
-                        _snapshotIdle = new Timer(state =>
+                        if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(SharedEngine));
+                        var previous = _cachedSnapshot;
+                        _cachedSnapshot = null;
+                        RetireSnapshot(previous);
+                        _cachedSnapshot = snapshot;
+                        if (_snapshotIdle == null)
                         {
-                            if (((WeakReference<SharedEngine>)state).TryGetTarget(out var owner)) owner.ExpireSnapshot();
-                        }, weak, this.CoordinatedIdleLimit, Timeout.InfiniteTimeSpan);
+                            var weak = new WeakReference<SharedEngine>(this);
+                            _snapshotIdle = new Timer(state =>
+                            {
+                                if (((WeakReference<SharedEngine>)state).TryGetTarget(out var owner)) owner.ExpireSnapshot();
+                            }, weak, this.CoordinatedIdleLimit, Timeout.InfiniteTimeSpan);
+                        }
+                        installed = true;
                     }
-                    installed = true;
+                    return this.ReadCached(collection, query, snapshot);
                 }
-                return this.ReadCached(collection, query, snapshot);
-            }
-            catch
-            {
+                catch (Exception ex)
+                {
+                    failure = ExceptionDispatchInfo.Capture(ex);
+                }
+
                 if (!installed)
                 {
                     lock (_snapshotGate)
                         if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
                     snapshot.Close();
                 }
-                throw;
+                failure.Throw();
+                return null;
             }
             finally { _owner.Exit(); }
         }
@@ -240,38 +248,44 @@ namespace LiteDB
             var released = false;
             try
             {
-#if DEBUG || TESTING
-                CoordinationStage?.Invoke("admitted");
-#endif
-                reader = snapshot.Engine.Query(collection, query);
-                var buffered = TryBuffer(reader, out var prefix);
-                if (buffered != null)
+                ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
+                try
                 {
-                    reader.Dispose();
-                    reader = null;
-                    released = true;
-                    this.ReleaseCached(snapshot, null);
-                    return buffered;
-                }
-                local = this.AddLocalReader();
-                lock (_snapshotGate) snapshot.HadStreamingReader = true;
-                IBsonDataReader continued = new PrefixedDataReader(prefix, reader);
-                if (workStarted != 0)
-                {
-                    continued = new MeasuredSharedReader(continued, this.RecordCachedWork);
 #if DEBUG || TESTING
-                    Interlocked.Increment(ref MeasuredStreamingReaders);
+                    CoordinationStage?.Invoke("admitted");
 #endif
+                    reader = snapshot.Engine.Query(collection, query);
+                    var buffered = TryBuffer(reader, out var prefix);
+                    if (buffered != null)
+                    {
+                        reader.Dispose();
+                        reader = null;
+                        released = true;
+                        this.ReleaseCached(snapshot, null);
+                        return buffered;
+                    }
+                    local = this.AddLocalReader();
+                    lock (_snapshotGate) snapshot.HadStreamingReader = true;
+                    IBsonDataReader continued = new PrefixedDataReader(prefix, reader);
+                    if (workStarted != 0)
+                    {
+                        continued = new MeasuredSharedReader(continued, this.RecordCachedWork);
+#if DEBUG || TESTING
+                        Interlocked.Increment(ref MeasuredStreamingReaders);
+#endif
+                    }
+                    var result = new SharedDataReader(continued, () => this.ReleaseCached(snapshot, local),
+                        ownsResources: true, leaseFiles: _readers.LeaseFiles);
+                    // The escaping result now owns disposal; a lease finalizer must
+                    // not unregister it before the cursor releases its pages.
+                    GC.SuppressFinalize(snapshot.Lease);
+                    return result;
                 }
-                var result = new SharedDataReader(continued, () => this.ReleaseCached(snapshot, local),
-                    ownsResources: true, leaseFiles: _readers.LeaseFiles);
-                // The escaping result now owns disposal; a lease finalizer must
-                // not unregister it before the cursor releases its pages.
-                GC.SuppressFinalize(snapshot.Lease);
-                return result;
-            }
-            catch
-            {
+                catch (Exception ex)
+                {
+                    failure = ExceptionDispatchInfo.Capture(ex);
+                }
+
                 try { reader?.Dispose(); }
                 finally
                 {
@@ -282,7 +296,8 @@ namespace LiteDB
                     }
                     if (!released) this.ReleaseCached(snapshot, local);
                 }
-                throw;
+                failure.Throw();
+                return null;
             }
             finally { if (workStarted != 0) this.RecordCachedWork(Stopwatch.GetTimestamp() - workStarted); }
         }

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using static LiteDB.Constants;
 
@@ -107,6 +108,7 @@ namespace LiteDB.Engine
 
             _systemCollections = new Dictionary<string, SystemCollection>(StringComparer.OrdinalIgnoreCase);
             _sequences = new ConcurrentDictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
 
             try
             {
@@ -208,11 +210,14 @@ namespace LiteDB.Engine
             }
             catch (Exception ex)
             {
-                if (!(ex is ReadOnlyOpenRequiredException)) LOG(ex.Message, "ERROR");
-
-                this.Close(ex);
-                throw;
+                failure = NestingGuard.Capture(ex);
             }
+
+            if (!(failure.SourceException is ReadOnlyOpenRequiredException)) LOG(failure.SourceException.Message, "ERROR");
+
+            this.Close(failure.SourceException);
+            failure.Throw();
+            return false;
         }
 
         /// <summary>

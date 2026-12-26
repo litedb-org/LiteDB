@@ -186,7 +186,7 @@ namespace LiteDB
         // Like a registered callback, but without a closure: this runs for every value.
         private BsonValue CallOnDeserialization(Type type, BsonValue value)
         {
-            var lowStack = (value.IsArray || value.IsDocument) && NestingGuard.Enter();
+            var lowStack = value is not null && (value.IsArray || value.IsDocument) && NestingGuard.Enter();
             try
             {
                 return OnDeserialization(this, type, value);

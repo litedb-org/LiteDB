@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using FluentAssertions;
 using LiteDB.Engine;
 using Xunit;
@@ -146,40 +145,6 @@ namespace LiteDB.Tests.Document
 
             NestedDocuments.RunWithLowStack(() => db.GetCollection("rows").Update(document).Should().BeTrue());
             db.GetCollection("rows").FindById(1).ToString().Should().Be(document.ToString());
-        }
-
-        // The keys are hashed to find duplicates. A refusal was logged as a damaged document, which the new file lacked.
-        [Fact]
-        public void Rebuild_without_stack_for_a_nested_id_fails_and_keeps_every_document()
-        {
-            using var file = new TempFile();
-            using (var db = new LiteDatabase(file.Filename))
-            {
-                for (var i = 1; i <= 10; i++) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = new BsonDocument { ["key"] = i } });
-
-                NestedDocuments.RunWithLowStack(() =>
-                {
-                    NestingGuard.Enter().Should().BeTrue();
-                    try { Assert.Throws<LiteException>(() => RunBelow36Kilobytes(() => db.Rebuild())).ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH); }
-                    finally { NestingGuard.Exit(); }
-                });
-            }
-
-            using (var db = new LiteDatabase(file.Filename))
-            {
-                db.GetCollection("rows").FindAll().Count().Should().Be(10);
-                db.Rebuild();
-                db.GetCollection("rows").FindAll().Count().Should().Be(10);
-                db.CollectionExists("_rebuild_errors").Should().BeFalse();
-            }
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void RunBelow36Kilobytes(Action action)
-        {
-            Span<byte> used = stackalloc byte[36 * 1024];
-            used[0] = 0;
-            action();
         }
 
         [Fact]

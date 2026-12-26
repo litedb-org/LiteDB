@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -70,14 +71,20 @@ namespace LiteDB.Engine
             var backupLogFilename = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_settings.Filename), "-backup", true);
             var tempFilename = FileHelper.GetSuffixFile(_settings.Filename, "-temp", true);
 
+            ExceptionDispatchInfo failure = null; // not rethrown in the catch block, see NestingGuard
             try
             {
                 this.BuildReplacement(tempFilename, options, currentCollation);
             }
             catch (Exception buildException)
             {
-                DiscardReplacement(tempFilename, buildException);
-                throw;
+                failure = ExceptionDispatchInfo.Capture(buildException);
+            }
+
+            if (failure != null)
+            {
+                DiscardReplacement(tempFilename, failure.SourceException);
+                failure.Throw();
             }
 
             return this.Install(backupFilename, backupLogFilename, tempFilename);

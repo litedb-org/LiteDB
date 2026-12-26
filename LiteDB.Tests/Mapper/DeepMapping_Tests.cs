@@ -1,7 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using FluentAssertions;
 using Xunit;
 
@@ -71,18 +68,7 @@ namespace LiteDB.Tests.Mapper
                 };
                 Assert.Throws<LiteException>(map);
 
-                var thread = Environment.CurrentManagedThreadId;
-                var positions = new List<long>();
-                EventHandler<FirstChanceExceptionEventArgs> thrown = (_, _) =>
-                {
-                    if (Environment.CurrentManagedThreadId == thread) positions.Add(StackPosition());
-                };
-                AppDomain.CurrentDomain.FirstChanceException += thrown;
-                try { Assert.Throws<LiteException>(map); }
-                finally { AppDomain.CurrentDomain.FirstChanceException -= thrown; }
-
-                positions.Should().HaveCountGreaterThan(1);
-                for (var i = 1; i < positions.Count; i++) (positions[0] - positions[i]).Should().BeLessThan(1024);
+                NestedDocuments.StackBelowFirstThrow(() => Assert.Throws<LiteException>(map)).Should().BeLessThan(1024);
             });
         }
 
@@ -216,6 +202,13 @@ namespace LiteDB.Tests.Mapper
             });
         }
 
+        [Fact]
+        public void Deserialization_hook_still_sees_a_missing_value()
+        {
+            var mapper = new BsonMapper { OnDeserialization = (_, _, value) => value is null ? new BsonValue(7) : null };
+            mapper.Deserialize(typeof(int), null).Should().Be(7);
+        }
+
         // Outer members go into a new exception, so one that a callback keeps does not change behind its back.
         [Fact]
         public void Failure_kept_by_a_callback_is_not_modified()
@@ -232,13 +225,6 @@ namespace LiteDB.Tests.Mapper
                 error.Message.Should().Contain("'Holder.first > Node.leaf'");
                 kept.Message.Should().Be(text);
             }
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static unsafe long StackPosition()
-        {
-            byte here;
-            return (long)&here;
         }
 
         private static BsonValue WithWrongLeaf(int containers)

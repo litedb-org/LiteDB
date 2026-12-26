@@ -68,8 +68,10 @@ namespace LiteDB
                     // migration, format promotion, auto-rebuild): proceed as before.
                     lock (_useLock)
                     {
+                        ExceptionDispatchInfo failure = null; // not rethrown in the catch block, see NestingGuard
                         try { this.OpenEngine(recoveredAbandonedOwner); }
-                        catch { _owner.Exit(); throw; }
+                        catch (Exception ex) { failure = ExceptionDispatchInfo.Capture(ex); }
+                        if (failure != null) { _owner.Exit(); failure.Throw(); }
                         _databaseUsers++;
                     }
                 }
@@ -168,6 +170,7 @@ namespace LiteDB
         /// </summary>
         private IBsonDataReader QueryUnderMutex(string collection, Query query, SharedMutexPin use)
         {
+            ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
             try
             {
                 var reader = _engine.Query(collection, query);
@@ -176,11 +179,14 @@ namespace LiteDB
                 var generation = use == null ? _owner.Generation : -1;
                 return this.RetainingReader(reader, () => this.CloseDatabase(use, hold: true, generation), use, generation);
             }
-            catch
+            catch (Exception ex)
             {
-                this.CloseDatabase(use);
-                throw;
+                failure = ExceptionDispatchInfo.Capture(ex);
             }
+
+            this.CloseDatabase(use);
+            failure.Throw();
+            return null;
         }
 
         private IDisposable TryRegisterLease() => this.TryRegisterLease(_engine.ReadVersion);

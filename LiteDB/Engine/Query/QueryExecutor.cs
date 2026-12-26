@@ -3,6 +3,7 @@ using LiteDB.Utils.Extensions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 
 using static LiteDB.Constants;
 
@@ -149,17 +150,7 @@ namespace LiteDB.Engine
                     {
                         openRows?.Open();
 
-                        var read = false;
-
-                        try
-                        {
-                            read = enumerator.MoveNext();
-                        }
-                        catch (Exception ex)
-                        {
-                            _state.Handle(ex);
-                            throw;
-                        }
+                        var read = this.MoveNext(enumerator);
 
                         while (read)
                         {
@@ -172,15 +163,7 @@ namespace LiteDB.Engine
 
                             _cursor.Elapsed.Start();
 
-                            try
-                            {
-                                read = enumerator.MoveNext();
-                            }
-                            catch (Exception ex)
-                            {
-                                _state.Handle(ex);
-                                throw;
-                            }
+                            read = this.MoveNext(enumerator);
                         }
                     }
                     finally
@@ -190,6 +173,23 @@ namespace LiteDB.Engine
                     }
                 }
             };
+        }
+
+        private bool MoveNext(IEnumerator<BsonDocument> documents)
+        {
+            ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
+            try
+            {
+                return documents.MoveNext();
+            }
+            catch (Exception ex)
+            {
+                failure = NestingGuard.Capture(ex);
+            }
+
+            _state.Handle(failure.SourceException);
+            failure.Throw();
+            return false;
         }
 
         /// <summary>
