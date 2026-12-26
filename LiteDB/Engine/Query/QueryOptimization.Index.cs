@@ -88,31 +88,46 @@ namespace LiteDB.Engine
         /// </summary>
         private bool HoldsOtherDateParts(CollectionIndex index) =>
             _utcDate && index.Name != "_id" && !IsLocalTimeUtc() && (IndexDateKind.ReadsDateParts(index.BsonExpr) ||
-                (IndexDateKind.CanAddToDates(index.BsonExpr) && _terms.Any(this.ComparesSumWithDate)));
+                (IndexDateKind.CanAddToDates(index.BsonExpr) && this.NeedsExactDates(index)));
 
         /// <summary>
-        /// Only a comparison with a date depends on which date a key is. Numbers and texts are on one side of all dates.
+        /// The keys of this index can be dates that are off by a change of summer time. This matters if a condition compares
+        /// them with a date: numbers and texts are on one side of all dates. It also matters for groups, which need equal keys
+        /// next to each other. ORDER BY can still place such a date wrongly: an order by several values needs the index.
         /// </summary>
-        private bool ComparesSumWithDate(BsonExpression condition)
+        private bool NeedsExactDates(CollectionIndex index)
         {
-            if (condition.Type == BsonExpressionType.And || condition.Type == BsonExpressionType.Or)
-                return this.ComparesSumWithDate(condition.Left) || this.ComparesSumWithDate(condition.Right);
+            return IsKey(_query.GroupBy) || _terms.Any(ComparesWithDate);
 
-            if (!condition.IsPredicate || condition.Left == null || condition.Right == null) return false;
+            bool IsKey(BsonExpression side) => side != null &&
+                (this.MatchesStoredIndex(index.Expression, side) || IndexExpressionIdentity.HoldsMore(index.Expression, side));
 
-            return (IsSum(condition.Left) && HoldsDate(condition.Right)) || (IsSum(condition.Right) && HoldsDate(condition.Left));
-
-            bool IsSum(BsonExpression side) => !side.IsValue && IndexDateKind.CanAddToDates(side);
-
-            bool HoldsDate(BsonExpression side)
+            bool ComparesWithDate(BsonExpression condition)
             {
-                if (!side.IsValue) return false;
+                if (condition.Type == BsonExpressionType.And || condition.Type == BsonExpressionType.Or)
+                    return ComparesWithDate(condition.Left) || ComparesWithDate(condition.Right);
 
+                return condition.IsPredicate && ((IsKey(condition.Left) && this.HoldsDate(condition.Right)) ||
+                    (IsKey(condition.Right) && this.HoldsDate(condition.Left)));
+            }
+        }
+
+        private bool HoldsDate(BsonExpression side)
+        {
+            if (!side.IsValue) return false;
+
+            try
+            {
                 // the content of a container inside is not searched: it can have any depth
                 return side.Execute(_collation).Any(x => IsDateOrContainer(x) && (!x.IsArray || x.AsArray.Any(IsDateOrContainer)));
             }
+            catch (Exception)
+            {
+                // the error belongs to the documents that reach this condition, not to the plan
+                return true;
+            }
 
-            bool IsDateOrContainer(BsonValue value) => value.IsDateTime || value.IsDocument || value.IsArray;
+            bool IsDateOrContainer(BsonValue value) => value != null && (value.IsDateTime || value.IsDocument || value.IsArray);
         }
 
         private static bool IsLocalTimeUtc()

@@ -298,5 +298,64 @@ namespace LiteDB.Tests.Engine
             // a date in another condition does not matter
             number.Where(BsonExpression.Create("$.created = null OR $.created > @0", sum)).GetPlan()["index"]["name"].AsString.Should().Be("x");
         }
+
+        [Theory]
+        [InlineData("HOUR(TO_UTC($.t + 72000000000))", "HOUR(TO_UTC($.t + 72000000000)) = 2", false)]
+        [InlineData("STRING($.t + 72000000000)", "STRING($.t + 72000000000) = STRING(@0)", false)]
+        [InlineData("$.t + 72000000000 + 'x'", "$.t + 72000000000 + 'x' = STRING(@0) + 'x'", false)]
+        [InlineData("IIF($.t + 72000000000 >= DATETIME_UTC('2020-03-29T02:30:00Z'), 1, 2)", "IIF($.t + 72000000000 >= DATETIME_UTC('2020-03-29T02:30:00Z'), 1, 2) = 1", false)]
+        [InlineData("COUNT(FILTER([$.t] => @ + 72000000000 = DATETIME_UTC('2020-03-29T02:30:00Z')))", "COUNT(FILTER([$.t] => @ + 72000000000 = DATETIME_UTC('2020-03-29T02:30:00Z'))) = 1", false)]
+        [InlineData("HOUR(TO_UTC($.t) + 72000000000)", "HOUR(TO_UTC($.t) + 72000000000) = 2", true)]
+        [InlineData("TO_UTC($.t) + 36000000000 + 36000000000", "TO_UTC($.t) + 36000000000 + 36000000000 = @0", true)]
+        [InlineData("$.name + '-' + $.t", "$.name + '-' + $.t = 'a-' + STRING(DATETIME_UTC('2020-03-29T00:30:00Z'))", true)]
+        [InlineData("$.name + 'x'", "$.name + 'x' = 'ax' AND $.t + 72000000000 = @0", true)]
+        public void Values_made_from_sums_with_dates_find_the_same_rows_with_an_index(string index, string condition, bool used)
+        {
+            using var local = new LocalZone("Europe/Vienna");
+            using var db = new LiteDatabase(":memory:") { UtcDate = true };
+            var rows = db.GetCollection("rows");
+            var date = new DateTime(2020, 3, 29, 0, 30, 0, DateTimeKind.Utc);
+            rows.Insert(new BsonDocument { ["_id"] = 1, ["t"] = date, ["name"] = "a" });
+            rows.Insert(new BsonDocument { ["_id"] = 2, ["t"] = date.AddYears(-1).AddHours(5), ["name"] = "b" });
+            var query = rows.Query().Where(BsonExpression.Create(condition, date.AddHours(2)));
+
+            query.ToList().Select(x => x["_id"].AsInt32).Should().Equal(1);
+            rows.EnsureIndex("x", index);
+            query.ToList().Select(x => x["_id"].AsInt32).Should().Equal(1);
+            (query.GetPlan()["index"]["name"].AsString == "x").Should().Be(used);
+        }
+
+        [Theory]
+        [InlineData("$.a = 1 OR $.t + 5 = @0 + 9000000000000000000", 1)]
+        [InlineData("$.a = 2 AND $.t + 5 = SUBSTRING('abc', 9)", 0)]
+        [InlineData("$.a = 1 OR $.t + 5 = LAST(ITEMS(@1))", 1)]
+        [InlineData("$.a = 1 OR $.t + 72000000000 = @0 + 9000000000000000000", 1)]
+        public void A_value_that_no_row_needs_does_not_fail_the_plan(string condition, int count)
+        {
+            using var local = new LocalZone("Europe/Vienna");
+            using var db = new LiteDatabase(":memory:") { UtcDate = true };
+            var rows = db.GetCollection("rows");
+            rows.EnsureIndex("x", "$.t + 72000000000");
+            rows.Insert(new BsonDocument { ["_id"] = 1, ["a"] = 1, ["t"] = _instants[0] });
+
+            rows.Count(BsonExpression.Create(condition, _instants[0], new BsonArray())).Should().Be(count);
+        }
+
+        [Fact]
+        public void Groups_of_sums_with_dates_are_not_split_by_an_index()
+        {
+            using var local = new LocalZone("Europe/Vienna");
+            using var db = new LiteDatabase(":memory:") { UtcDate = true };
+            var rows = db.GetCollection("rows");
+            var date = new DateTime(2020, 3, 29, 0, 30, 0, DateTimeKind.Utc);
+            rows.EnsureIndex("x", "$.t + $.n");
+            const long hour = TimeSpan.TicksPerHour;
+            rows.Insert(new BsonDocument { ["_id"] = 1, ["t"] = date, ["n"] = 2 * hour });
+            rows.Insert(new BsonDocument { ["_id"] = 2, ["t"] = date, ["n"] = hour });
+            rows.Insert(new BsonDocument { ["_id"] = 3, ["t"] = date.AddHours(1), ["n"] = hour });
+
+            foreach (var where in new[] { "", " WHERE $.t + $.n > 5" })
+                db.Execute("SELECT { k: @key, c: COUNT(*) } FROM rows" + where + " GROUP BY $.t + $.n").ToList().Select(x => x["c"].AsInt32).Should().Equal(1, 2);
+        }
     }
 }

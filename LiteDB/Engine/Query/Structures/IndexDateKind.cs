@@ -10,7 +10,7 @@ namespace LiteDB.Engine
     /// hours, and dates near both ends of the range do not fit. So dates are read as UTC, unless the expression computes
     /// something from a date that depends on its kind. HOUR($.t) means the local hour.
     /// </summary>
-    internal static class IndexDateKind
+    internal static partial class IndexDateKind
     {
         /// <summary>
         /// Functions that pass dates on, compare them, or give the same result for every date. None looks at the parts or
@@ -54,17 +54,6 @@ namespace LiteDB.Engine
             return visitor.Found;
         }
 
-        /// <summary>
-        /// The keys of this index can be dates such as `$.t + 1`. From a UTC date the sum can differ by the change of summer
-        /// time. Indexes such as `$.first + $.last` look the same, so only a query that compares with a date must not use it.
-        /// </summary>
-        internal static bool CanAddToDates(BsonExpression expression)
-        {
-            var visitor = new DatePartVisitor();
-            visitor.Visit(expression.Expression);
-            return visitor.Adds;
-        }
-
         private sealed class DatePartVisitor : ExpressionVisitor
         {
             private static readonly HashSet<string> _names = new HashSet<string>(StringComparer.Ordinal)
@@ -74,21 +63,13 @@ namespace LiteDB.Engine
 
             public bool Found { get; private set; }
 
-            public bool Adds { get; private set; }
-
             protected override Expression VisitMethodCall(MethodCallExpression node)
             {
                 if (node.Method.DeclaringType == typeof(BsonExpressionMethods) && _names.Contains(node.Method.Name) &&
                     !node.Arguments.All(HasFixedKind)) this.Found = true;
-                if (node.Method.DeclaringType == typeof(BsonExpressionOperators) && !node.Arguments.All(HasFixedKind) &&
-                    (node.Method.Name == nameof(BsonExpressionOperators.ADD) || node.Method.Name == nameof(BsonExpressionOperators.MINUS))) this.Adds = true;
+                if (ConvertsSum(node)) this.Found = true;
                 return this.Found ? node : base.VisitMethodCall(node);
             }
-
-            /// <summary>HOUR(TO_UTC($.t)) is the same for every kind of $.t</summary>
-            private static bool HasFixedKind(Expression node) => node is ConstantExpression || node is MethodCallExpression call &&
-                call.Method.DeclaringType == typeof(BsonExpressionMethods) &&
-                (call.Method.Name == nameof(BsonExpressionMethods.TO_UTC) || call.Method.Name == nameof(BsonExpressionMethods.TO_LOCAL));
 
             protected override Expression VisitConstant(ConstantExpression node)
             {
