@@ -274,3 +274,18 @@ still contains `Shared`; no `query` slice does. `vector-mutation-counts` and
 head: the runner's `-VerifyPartitions` reports 0 methods outside exactly one
 partition for both the old and the new tables, and a VSTest `/TestCaseFilter`
 listing of each new session equals the matcher's set plus the runtime guards.
+
+## engine-migration split (Windows 300-second abort)
+
+`engine` aborted at the 300-second limit on windows-latest x64 .NET 10, run
+[51876141793](https://github.com/litedb-org/LiteDB/actions/runs/51876141793), with no
+failed case: 413 cases had passed in 298 s, and at least five classes had not run. The
+index migration tests of #3191 and the date tests of #1776 took 162 s of it. Without
+the #3191 tests the same leg took 206 s in the run of PR #3240, 86 s of them date tests.
+
+`engine-migration` is the old filter AND the class prefixes `ComputedIndex` and
+`RepeatedLocalHour`; `engine` keeps the old filter AND NOT either, so future classes fall
+into `engine`. The aborted run would have given about 162 s and 136 s plus the classes
+that had not run. `-VerifyPartitions` reports 2,916 methods, 0 outside exactly one
+partition. Tests with `shared` in their name stay in `engine-shared`, as before.
+Every session keeps its 300-second limit.

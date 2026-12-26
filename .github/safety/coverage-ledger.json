@@ -412,6 +412,16 @@
       "reason": "Windows engine-shared (x64 .NET 10, run 50546314481) and query (x86 .NET 8, run 50529438872) aborted at the 300-second session limit with no failed case. Split engine-shared into engine-shared-writer, engine-shared-teardown and a complement, and query into query-vector-stress, query-vector, query-range and a complement, each the old filter AND (NOT) class or method prefixes, so together they select exactly the old sets. Regrouped TRX timings from 108 Windows legs put every new session at or below 101.9 s (old maxima 251.9 / 254.4 s; docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier and per-leg evidence manifest account for every partition."
     },
     {
+      "id": "ci-split-engine-migration-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "Windows engine (x64 .NET 10, run 51876141793) aborted at the 300-second session limit with no failed case, after 413 cases with 298 s. Split the new ComputedIndex* and RepeatedLocalHour* classes (162 s there) into engine-migration, the old filter AND two class prefixes; engine is the old filter AND NOT either, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier reports 2,916 methods, each in exactly one partition."
+    },
+    {
       "id": "3191-computed-index-revision-probes",
       "kind": "harness-changed",
       "subjects": [
