@@ -112,11 +112,11 @@ namespace LiteDB.Tests.Engine
                 db.BeginTrans();
                 // the loop follows changes only on a snapshot that was opened for writing
                 rows.Insert(new BsonDocument { ["_id"] = 11 });
-                foreach (var row in rows.Find(Query.EQ("value", Key(1))))
+                foreach (var _ in rows.Find(Query.EQ("value", Key(1))))
                 {
                     rows.DropIndex("value");
-                    row["changed"] = true;
-                    NestedDocuments.RefuseContainers(() => Refuse(() => rows.Update(row)));
+                    var later = new BsonDocument { ["_id"] = 5, ["value"] = Key(1), ["changed"] = true };
+                    NestedDocuments.RefuseContainers(() => Refuse(() => rows.Update(later)));
                     break;
                 }
                 db.Rollback();

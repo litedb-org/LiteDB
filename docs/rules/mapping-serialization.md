@@ -49,9 +49,12 @@ stack requires it. Comparison, hash codes, pretty JSON, JSON parsing and the map
 and refuse with `DOCUMENT_MAX_DEPTH` when the stack runs low; on a thread with less than
 about 450 KB of stack that can be below 256 levels. The guard needs about 100 KB left where
 the recursion begins. New recursion over documents, arrays or mapped objects needs
-`NestingGuard`, because a stack overflow ends the process. Do not throw a new exception from
-a `catch` block there: throwing takes up to 48 KB of stack on Windows, which stays in use
-until the block ends. Keep the caught exception and throw after the block.
+`NestingGuard`, because a stack overflow ends the process. A mapper, engine or Shared mode
+method that an error of such recursion passes must not throw in a `catch` block, not even
+with a plain `throw;`: a throw takes up to 48 KB of stack on Windows, which stays in use
+until the block ends. Keep the exception (`NestingGuard.Capture`, `ExceptionDispatchInfo`)
+and throw after the block. `LowStackRefusal_Tests` measures this. Code that handles any
+exception as damaged data or as "no match" must let `StackExhausted` pass.
 
 Preserve byte order and buffer ownership in span/pooling changes. Exercise
 contiguous and segmented reads/writes, short buffers, alignment, and supported
