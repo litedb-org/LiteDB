@@ -87,6 +87,10 @@ namespace LiteDB.Engine
                     // create inner document to ensure _id will be a document
                     var query = new Query { Select = "{ i: _id }", ForUpdate = true };
 
+                    // The caller's transform is for documents that are returned. Here it could change the ID, or the
+                    // collection while it is read.
+                    query.SkipReadTransform = true;
+
                     if(predicate != null)
                     {
                         query.Where.Add(predicate);

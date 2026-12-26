@@ -15,6 +15,9 @@ or swallows the error of another write) now fails with an error. Before, it repo
 success for documents that were rolled back, or stopped the engine. What the source writes
 after that rollback is stored on its own, as before.
 
+`DeleteMany` with a condition no longer runs the read transform, which could change the id of
+the document to delete.
+
 `Commit` is refused while a write operation of the same transaction runs: a source could store
 half of it. In shared mode, `Commit` and `Rollback` outside an explicit transaction still return
 false and do nothing. A write that lost pages, because the log failed during a query of its

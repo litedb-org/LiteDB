@@ -37,8 +37,8 @@ namespace LiteDB
         // Its marker counts them. A rollback restores the marker with an earlier count.
         private int _publications;
 
-        // The database could not return the last record because the caller's code failed.
-        private bool _unread;
+        // The stored record itself, when the database could not return it because the caller's code failed.
+        private BsonDocument _unread;
 
         // The stored record when an exclusive writer took over the file. Before its first chunk, that writer has no
         // marker, and only the record shows another one.
@@ -119,7 +119,7 @@ namespace LiteDB
         {
             if (!this.OwnsChunks()) return false;
             if (!_marked) return true;
-            if (_unread) return true;
+            if (_unread != null) return IsSameVersion(this.PeekRecord(), _unread);
             if (_published == null) return _replaces || _exclusive || current == null;
             return IsSameContent(current, _published);
         }
@@ -131,7 +131,7 @@ namespace LiteDB
         {
             this.InTransaction(() =>
             {
-                _replaces = !_exclusive && _records.ExistsCurrent("_id = @0", _fileId);
+                _replaces = !_exclusive && FindStored(_records, _fileId) != null;
                 if (_exclusive)
                 {
                     this.DeleteChunks(MARKER, int.MaxValue);
@@ -240,7 +240,7 @@ namespace LiteDB
         {
             // Locks the chunks, so no other writer can take the file over before the end of this transaction.
             var unchanged = RunCallerCode(_chunks, () =>
-                this.IsUnchanged(_unread || _published == null && (_replaces || _exclusive) ? null : _files.FindCurrent(_fileId)));
+                this.IsUnchanged(_unread != null || _published == null && (_replaces || _exclusive) ? null : _files.FindCurrent(_fileId)));
             if (!unchanged) throw this.NotReplaced();
             if (!_marked) this.Mark();
             foreach (var data in this.TakeBuffer()) this.InsertChunk(this.NewChunkId(_chunkCount), data);
@@ -398,7 +398,7 @@ namespace LiteDB
             if (_marked && !_disposed) _chunks.Update(this.Marker(_publications + 1));
 
             // As a reader gets them. The name must not replace the given one, which the next flush stores again.
-            _unread = false;
+            _unread = null;
             _published = RunCallerCode(_records, () =>
             {
                 try { return _files.FindCurrent(_fileId); }
@@ -406,7 +406,7 @@ namespace LiteDB
                 // database ends this operation.
                 catch (Exception)
                 {
-                    _unread = true;
+                    _unread = FindStored(_records, _fileId);
                     return new LiteFileInfo<TFileId> { UploadDate = _file.UploadDate, Length = _file.Length, Chunks = _file.Chunks, Filename = _file.Filename };
                 }
             });
@@ -421,6 +421,10 @@ namespace LiteDB
 
         private static bool IsSameContent(LiteFileInfo<TFileId> current, LiteFileInfo<TFileId> other) =>
             current != null && IsSameDate(current.UploadDate, other.UploadDate) && current.Length == other.Length && current.Chunks == other.Chunks;
+
+        // A mapper that names these fields differently leaves only the marker to tell versions apart.
+        private static bool IsSameVersion(BsonDocument current, BsonDocument other) =>
+            current != null && other != null && new[] { "uploadDate", "length", "chunks" }.All(x => current[x] == other[x]);
 
         // A registered mapper names the fields as it likes, so compare all. A change of the metadata is no other content.
         private static bool IsSameRecord(BsonDocument current, BsonDocument other)
