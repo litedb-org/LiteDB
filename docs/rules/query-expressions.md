@@ -8,6 +8,11 @@ and differential-test setup: [shared query IR](../shared-query-ir.md).
 - LINQ and SQL share `BsonExpressionFactory`. LINQ bindings construct nodes
   directly, without tokenizing templates or parsing generated text. Preserve
   canonical `Source` and `ExactSource`: persisted indexes and delegate caches depend on them.
+- Expression functions and operators return `BsonValue.Null` for "no value", never a CLR
+  null: index maintenance and pipelines read the type of every result. The
+  [CLR null sweep](../../LiteDB.Tests/Expressions/ExpressionClrNull_Tests.cs) calls
+  them with sample values. Members that need an expression or a name (`MAP`, `FILTER`,
+  `SORT`, paths, initializers) are listed there as excluded and need a row of their own.
 - Propagate `IsVolatile` through every factory and binding. `IsImmutable` alone
   does not distinguish parameters from volatile functions. Preserve `IsANY`
   when copying predicates; generated delegate text cannot recover it reliably.
@@ -56,6 +61,11 @@ its streaming parser path. Bound root projections preserve GROUP BY behavior
 without relying on singleton identity or overwriting predicate parameters.
 Built-in aggregate templates need separate bindings because GROUP BY writes its
 key into the parameter document.
+
+## Partial document reads
+
+A reader may load only the root fields an expression names. `$` in `Fields` means the whole
+document, not a field of that name: pass `FieldsToRead`, never `Fields`, to a document read.
 
 The delegate cache is keyed by `ExactSource`. A delegate may only call functions of
 expressions whose `ExactSource` is a part of its own, never one with the same text:

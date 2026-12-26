@@ -123,7 +123,7 @@ internal static class Program
         {
             if (_triggered || count != (log ? 8256 : 8192)) return false;
             var commit = log && BitConverter.ToUInt32(buffer, offset) == 0 &&
-                buffer[offset + 18] != 0 && buffer[offset + 165] == 1;
+                buffer[offset + 18] != 0 && buffer[offset + 165] != 0;
             var hit = (_stage == "promotion" && !log && position == 0 && buffer[offset + 59] == 11) ||
                 (_stage == "wal" && log && ++_walPages == 3) ||
                 (_stage == "commit" && commit) || (_stage == "checkpoint" && !log && _committed);

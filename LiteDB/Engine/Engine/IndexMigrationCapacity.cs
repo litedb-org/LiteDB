@@ -20,6 +20,9 @@ namespace LiteDB.Engine
                 throw new ArgumentException("IndexMigrationLimitSize must be at least the stored LIMIT_SIZE and database size.");
         }
 
+        /// <summary>The database after the migration has at most this size.</summary>
+        internal long MaximumLength => checked((_currentPages + _additionalPages) * PAGE_SIZE);
+
         /// <summary>
         /// 5.x adds a page only while the file stays within LIMIT_SIZE. A LastPageID far beyond it is damaged, and every
         /// check against the limit would refuse the file for its size. (5.x counts bytes in 32 bits, so a file over 4 GB
@@ -79,7 +82,8 @@ namespace LiteDB.Engine
                 Reachability.Sometimes("refusal:index-migration-limit-size");
                 throw new LiteException(0, "Index migration capacity exceeds LIMIT_SIZE. " +
                     "No migration changes were written. Retry with `index migration limit size=" + required +
-                    "` (IndexMigrationLimitSize), or increase LIMIT_SIZE using the original engine. " +
+                    "` (IndexMigrationLimitSize), or increase LIMIT_SIZE " +
+                    (header.Pragmas.IndexesOrdered ? "and open the database again. " : "using the original engine. ") +
                     "This conservative bound includes replacement pages and can exceed actual usage.");
             }
         }

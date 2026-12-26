@@ -16,6 +16,11 @@ namespace LiteDB.Engine
                 this.ValidateLegacyCollation();
                 return;
             }
+            if (_header.Pragmas.IndexesOrdered)
+            {
+                this.RebuildComputedIndexes();
+                return;
+            }
 
             if (_settings.ReadOnlyStorage && !_settings.ReadOnly) throw new ReadOnlyOpenRequiredException();
             if (_settings.ReadOnly)
@@ -39,9 +44,45 @@ namespace LiteDB.Engine
             // Inspect all structures and unique keys before any persistent mutation.
             this.ValidateLegacyCollation(migrating: true);
             if (!_disk.ChecksumsEnabled) IndexMigrationCapacity.ValidateLastPageID(_header, _disk.GetFileLength(FileOrigin.Data));
-            var capacity = new IndexMigrationCapacity(_header, _settings.IndexMigrationLimitSize);
-            var incomplete = new HashSet<string>();
-            var vectors = new HashSet<string>();
+            var plan = this.PreflightIndexMigration(_settings.IndexMigrationLimitSize, computedOnly: false);
+
+            // Conversion replaces the legacy WAL, so it must be drained completely first.
+            // A lease-aware checkpoint skips or limits its work while other connections may
+            // read the WAL; discarding what it left would lose committed transactions. A
+            // refused conversion changes neither file; a drain trims partial pages first.
+            if (!_disk.ChecksumsEnabled && !_walIndex.TryDrain()) throw ConversionBlocked();
+            _disk.TrimTrailingPages();
+            if (!_disk.ChecksumsEnabled)
+            {
+                _walIndex.Clear();
+                _disk.EnableChecksums(ref _header);
+                _monitor.Dispose();
+                _monitor = new TransactionMonitor(_header, _locker, _disk, _walIndex, _settings.TransactionPageLimit);
+            }
+            // Old binaries must reject even an unconfirmed migration WAL. The order
+            // revision stays zero until the same transaction commits every index.
+            _disk.PromoteFileFormat(HeaderPage.INDEX_FILE_VERSION);
+            _header.EnsureVersion(HeaderPage.INDEX_FILE_VERSION);
+
+            this.CommitIndexMigration(_settings.IndexMigrationLimitSize, plan);
+        }
+
+        private sealed class IndexMigrationPlan
+        {
+            /// <summary>The collections that have an index to rebuild.</summary>
+            public readonly List<string> Collections = new List<string>();
+            public readonly HashSet<string> IncompleteNodeLists = new HashSet<string>();
+            public readonly HashSet<string> Vectors = new HashSet<string>();
+        }
+
+        /// <summary>
+        /// Checks the structures, unique keys, key sizes and LIMIT_SIZE before anything is written, and returns
+        /// what there is to rebuild.
+        /// </summary>
+        private IndexMigrationPlan PreflightIndexMigration(long? limitSize, bool computedOnly)
+        {
+            var plan = new IndexMigrationPlan();
+            var capacity = new IndexMigrationCapacity(_header, limitSize);
             var validation = _monitor.GetTransaction(true, true, out _);
             try
             {
@@ -49,13 +90,23 @@ namespace LiteDB.Engine
                 {
                     var snapshot = validation.CreateSnapshot(LockMode.Read, collection.Key, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
+                    if (computedOnly)
+                    {
+                        if (snapshot.CollectionPage.GetCollectionIndexes().All(x => IndexExpressionIdentity.IsMemberPath(x.BsonExpr))) continue;
+                        this.PreflightComputedCollection(snapshot, indexer);
+                    }
+                    plan.Collections.Add(collection.Key);
                     var indexNodes = 0L;
                     foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
                     {
                         ENSURE(index.HasValidUnique, "index '{0}' has an invalid unique flag", index.Name);
 
-                        if (index.IndexType != 0) continue;
-
+                        if (computedOnly && IndexExpressionIdentity.IsMemberPath(index.BsonExpr)) continue;
+                        if (index.IndexType != 0)
+                        {
+                            if (computedOnly) this.ValidateVectorMigration(snapshot, indexer, index, capacity);
+                            continue;
+                        }
                         var memberPath = IndexExpressionIdentity.IsMemberPath(index.BsonExpr);
                         if (memberPath)
                         {
@@ -98,6 +149,9 @@ namespace LiteDB.Engine
                                     }
 
                                     Reachability.Sometimes("refusal:index-migration-duplicate-key");
+                                    // The key of a postponed rebuild ends up in the trace log: do not show contents there.
+                                    if (computedOnly) throw new LiteException(LiteException.INDEX_DUPLICATE_KEY,
+                                        "Several keys of the unique index '{0}' of collection '{1}' are now equal.", index.Name, collection.Key);
                                     throw LiteException.IndexDuplicateKey(index.Name, item.Key);
                                 }
                                 maximumNodeBytes += IndexNode.GetNodeLength(MAX_LEVEL_LENGTH, item.Key, out _) + BasePage.SLOT_SIZE;
@@ -118,63 +172,61 @@ namespace LiteDB.Engine
                             }
                         }
                     }
-                    if (this.HasToRebuildVectorIndexes(snapshot, indexer, capacity)) vectors.Add(collection.Key);
+                    if (computedOnly) continue;
+                    if (this.HasToRebuildVectorIndexes(snapshot, indexer, capacity)) plan.Vectors.Add(collection.Key);
                     this.FindStaleMemberPathDocuments(snapshot, indexer, capacity, null, out var listedNodes);
-                    if (this.HasIncompleteNodeLists(snapshot, indexer, capacity, indexNodes, listedNodes)) incomplete.Add(collection.Key);
+                    if (this.HasIncompleteNodeLists(snapshot, indexer, capacity, indexNodes, listedNodes)) plan.IncompleteNodeLists.Add(collection.Key);
                 }
                 capacity.Validate(validation.CreateSnapshot(LockMode.Read, "$migration_capacity", false), _header);
+                if (computedOnly && plan.Collections.Count != 0) this.RequireRepeatableCheckpoint(capacity.MaximumLength);
+                return plan;
             }
             finally { _monitor.ReleaseTransaction(validation); }
+        }
 
-            // Conversion replaces the legacy WAL, so it must be drained completely first.
-            // A lease-aware checkpoint skips or limits its work while other connections may
-            // read the WAL; discarding what it left would lose committed transactions. A
-            // refused conversion changes neither file; a drain trims partial pages first.
-            if (!_disk.ChecksumsEnabled && !_walIndex.TryDrain()) throw ConversionBlocked();
-            _disk.TrimTrailingPages();
-            if (!_disk.ChecksumsEnabled)
-            {
-                _walIndex.Clear();
-                _disk.EnableChecksums(ref _header);
-                _monitor.Dispose();
-                _monitor = new TransactionMonitor(_header, _locker, _disk, _walIndex, _settings.TransactionPageLimit);
-            }
-            // Old binaries must reject even an unconfirmed migration WAL. The order
-            // revision stays zero until the same transaction commits every index.
-            _disk.PromoteFileFormat(HeaderPage.INDEX_FILE_VERSION);
-            _header.EnsureVersion(HeaderPage.INDEX_FILE_VERSION);
-
+        /// <summary>Rebuilds the indexes and publishes the new revision in one transaction.</summary>
+        private void CommitIndexMigration(long? limitSize, IndexMigrationPlan plan)
+        {
+            var computedOnly = _header.Pragmas.IndexesOrdered;
             this.BeginTrans();
             try
             {
                 var transaction = _monitor.GetTransaction(true, false, out _);
-                transaction.Pages.IndexMigrationLimitSize = _settings.IndexMigrationLimitSize;
-                foreach (var collection in _header.GetCollections())
+                transaction.Pages.IndexMigrationLimitSize = limitSize;
+                foreach (var collection in plan.Collections)
                 {
-                    var snapshot = transaction.CreateSnapshot(LockMode.Write, collection.Key, false);
+                    var snapshot = transaction.CreateSnapshot(LockMode.Write, collection, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
-                    if (incomplete.Contains(collection.Key)) this.RebuildNodeLists(snapshot, indexer);
-                    var sameLength = new List<KeyValuePair<PageAddress, BsonValue>>();
-                    var stale = this.FindStaleMemberPathDocuments(snapshot, indexer, null, sameLength, out _);
-                    this.RepairStaleMemberPathDocuments(snapshot, indexer, stale, sameLength);
-                    foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
+                    if (plan.IncompleteNodeLists.Contains(collection)) this.RebuildNodeLists(snapshot, indexer);
+                    if (!computedOnly) this.ReorderMemberPathIndexes(snapshot, indexer);
+                    var indexes = snapshot.CollectionPage.GetCollectionIndexes()
+                        .Where(x => (computedOnly || x.IndexType == 0) && !IndexExpressionIdentity.IsMemberPath(x.BsonExpr))
+                        .Select(x => new
+                        {
+                            x.Name, x.Expression, x.Unique,
+                            Vector = snapshot.CollectionPage.GetVectorIndexMetadata(x.Name)
+                        }).ToArray();
+
+                    foreach (var index in indexes)
                     {
-                        if (index.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(index.BsonExpr))
-                            this.ReorderIndex(snapshot, indexer, index);
+                        // Re-evaluate expressions and multikey distinctness from BSON,
+                        // since the old comparison could have omitted keys entirely.
+                        if (index.Vector == null)
+                            this.RebuildOrdinaryIndex(snapshot, indexer,
+                                snapshot.CollectionPage.GetCollectionIndex(index.Name));
+                        else
+                        {
+                            this.DropIndex(collection, index.Name);
+                            this.EnsureVectorIndex(collection, index.Name, index.Expression,
+                                new VectorIndexOptions(index.Vector.Dimensions, index.Vector.Metric));
+                        }
                     }
-                    // Re-evaluate expressions and multikey distinctness from BSON,
-                    // since the old comparison could have omitted keys entirely.
-                    foreach (var index in snapshot.CollectionPage.GetCollectionIndexes().ToArray())
-                    {
-                        if (index.IndexType == 0 && !IndexExpressionIdentity.IsMemberPath(index.BsonExpr))
-                            this.RebuildOrdinaryIndex(snapshot, indexer, index);
-                    }
-                    if (vectors.Contains(collection.Key)) this.RebuildVectorIndexes(collection.Key, snapshot);
+                    if (plan.Vectors.Contains(collection)) this.RebuildVectorIndexes(collection, snapshot);
                 }
                 transaction.Pages.Commit += header =>
                 {
-                    if (_settings.IndexMigrationLimitSize.HasValue)
-                        header.Pragmas.Set(Pragmas.LIMIT_SIZE, _settings.IndexMigrationLimitSize.Value, true);
+                    if (limitSize.HasValue)
+                        header.Pragmas.Set(Pragmas.LIMIT_SIZE, limitSize.Value, true);
                     header.Pragmas.CompleteIndexMigration();
                 };
                 this.Commit();
@@ -208,7 +260,7 @@ namespace LiteDB.Engine
                 var dataBlock = primary.DataBlock;
                 using (var reader = data.OpenReader(dataBlock, utcDate))
                 {
-                    var document = reader.ReadDocument().GetValue();
+                    var document = data.ReadDocument(reader, null, utcDate, dataBlock).GetValue();
                     var last = indexer.GetNodeList(position).Last();
                     foreach (var key in index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation))
                         last = indexer.AddNode(index, key, dataBlock, last);
@@ -224,6 +276,22 @@ namespace LiteDB.Engine
             "file (a shared reader holds a snapshot, or the reader registry cannot be inspected). " +
             "Close the other connections, or make the registry readable, and open it again.");
 
+        private void ValidateVectorMigration(Snapshot snapshot, IndexService indexer, CollectionIndex index, IndexMigrationCapacity capacity)
+        {
+            var metadata = snapshot.CollectionPage.GetVectorIndexMetadata(index.Name);
+            ENSURE(metadata != null, "vector index '{0}' has no vector metadata", index.Name);
+            if (IndexExpressionIdentity.IsMemberPath(index.BsonExpr)) return;
+            var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
+            foreach (var node in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
+            {
+                var dataBlock = node.DataBlock;
+                using (var reader = data.OpenReader(dataBlock))
+                    index.BsonExpr.ExecuteScalar(data.ReadDocument(reader, null, false, dataBlock).GetValue(), _header.Pragmas.Collation);
+                capacity.AddVectorDocuments(1, metadata.Dimensions);
+                snapshot.Safepoint();
+            }
+        }
+
         private IEnumerable<KeyValuePair<BsonValue, PageAddress>> GetMigrationKeys(
             Snapshot snapshot, IndexService indexer, CollectionIndex index)
         {
@@ -236,7 +304,7 @@ namespace LiteDB.Engine
                 var dataBlock = node.DataBlock;
                 using (var reader = data.OpenReader(dataBlock, utcDate))
                 {
-                    var document = reader.ReadDocument().GetValue();
+                    var document = data.ReadDocument(reader, null, utcDate, dataBlock).GetValue();
                     foreach (var key in this.EvaluateStored(index, dataBlock, () => index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation).ToArray()))
                     {
                         if (!IndexNode.IsPossibleKey(key)) ENSURE(false, "document at {0} has {1} as key of index '{2}'", dataBlock, key, index.Name);
@@ -244,7 +312,7 @@ namespace LiteDB.Engine
                         if (!IndexNode.IsValidKey(key))
                         {
                             Reachability.Sometimes("refusal:index-migration-invalid-key");
-                            throw LiteException.InvalidIndexKey("Invalid key while migrating index " + index.Name);
+                            throw LiteException.InvalidIndexKey("Invalid key while migrating index " + index.Name + " of collection " + snapshot.CollectionName);
                         }
                         yield return new KeyValuePair<BsonValue, PageAddress>(key, position);
                     }

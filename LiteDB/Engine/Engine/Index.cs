@@ -95,7 +95,7 @@ namespace LiteDB.Engine
                 {
                     using (var reader = data.OpenReader(pkNode.DataBlock, utcDate))
                     {
-                        var doc = data.ReadDocument(reader, expression.Fields, utcDate, pkNode.DataBlock).GetValue();
+                        var doc = data.ReadDocument(reader, expression.FieldsToRead, utcDate, pkNode.DataBlock).GetValue();
 
                         // first/last node in this document that will be added
                         IndexNode last = null;
@@ -203,7 +203,7 @@ namespace LiteDB.Engine
 
                     using (var reader = data.OpenReader(pkNode.DataBlock))
                     {
-                        var doc = data.ReadDocument(reader, expression.Fields, false, pkNode.DataBlock).GetValue();
+                        var doc = data.ReadDocument(reader, expression.FieldsToRead, false, pkNode.DataBlock).GetValue();
                         vectorService.Upsert(tuple.Index, tuple.Metadata, doc, pkNode.DataBlock);
                     }
 

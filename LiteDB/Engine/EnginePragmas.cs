@@ -28,7 +28,10 @@ namespace LiteDB.Engine
         public const int P_CHECKPOINT = 97; // 97-100 (4 bytes)
         public const int P_LIMIT_SIZE = 101; // 101-108 (8 bytes)
         public const int P_INDEX_ORDER_VERSION = 165; // 165 (1 byte)
-        internal const byte INDEX_ORDER_VERSION = 1;
+        // Raise this when stored keys no longer match what the engine computes. Revision 1 introduced the
+        // current key order; revision 2 changed keys of some index expressions (#3191).
+        internal const byte INDEX_ORDER_VERSION = 2;
+        internal const byte INDEX_ORDERED_VERSION = 1;
 
         // Every CompareOptions flag of every runtime, NumericOrdering of .NET 10 included
         private const int KNOWN_COMPARE_OPTIONS = 0x7000003F;
@@ -78,7 +81,13 @@ namespace LiteDB.Engine
         /// False only for a read-only LegacyIndexScan open of a file still awaiting index
         /// migration: its skip lists follow the old comparer and must not be seeked.
         /// </summary>
-        internal bool IndexesOrdered => IndexOrderVersion == INDEX_ORDER_VERSION;
+        internal bool IndexesOrdered => IndexOrderVersion >= INDEX_ORDERED_VERSION;
+
+        /// <summary>
+        /// False while indexes may hold keys that their expressions no longer compute. Queries then
+        /// use only indexes on plain member paths.
+        /// </summary>
+        internal bool ComputedKeysCurrent => IndexOrderVersion == INDEX_ORDER_VERSION;
 
         internal void CompleteIndexMigration()
         {
