@@ -207,6 +207,39 @@ namespace LiteDB.Tests.Regressions
             factory.GetLength().Should().Be(0);
         }
 
+        [Theory]
+        [InlineData(PAGE_SIZE)]
+        [InlineData(WalChecksum.FrameSize)]
+        public void Plain_log_that_replaced_an_encrypted_one_is_not_empty(int length)
+        {
+            using var files = new Pair("wal-secret");
+            files.Install(null, Crash("wal-secret", 1).Wal.Take(PAGE_SIZE).ToArray());
+            var factory = new FileStreamFactory(files.LogName, "wal-secret", false, false, isLog: true);
+            factory.GetLength().Should().Be(0);
+            files.Install(null, Crash(null, 1).Wal.Take(length).ToArray());
+            factory.GetLength().Should().Be(length);
+        }
+
+        [Fact]
+        public void Close_keeps_a_plain_log_that_took_the_name_of_its_own()
+        {
+            // Windows does not let the name of an open log go.
+            if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows)) return;
+            using var files = new Pair("wal-secret");
+            var foreign = Crash(null, 1).Wal.Take(PAGE_SIZE).ToArray();
+            // Opened with its own log, the engine has seen that this one is encrypted.
+            var own = Crash("wal-secret", 1);
+            files.Install(own.Data, own.Wal);
+            using (var db = files.Database("direct"))
+            {
+                db.GetCollection("docs").Count().Should().Be(Documents);
+                db.Checkpoint();
+                File.Delete(files.LogName);
+                File.WriteAllBytes(files.LogName, foreign);
+            }
+            Pair.Read(files.LogName).Should().Equal(foreign, "it can be the only copy of its commits");
+        }
+
 #if NET8_0_OR_GREATER
         [Theory]
         [InlineData("direct")]

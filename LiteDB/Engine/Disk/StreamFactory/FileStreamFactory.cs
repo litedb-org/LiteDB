@@ -25,7 +25,8 @@ namespace LiteDB.Engine
         private readonly string _database;
         private readonly Action<string> _setHiddenAttribute;
         private readonly SharedFileHandles _handles;
-        // The first page shows that the log is encrypted. One open asks for its length several times.
+        // The first page shows that the log is encrypted. One open asks for its length several times. Another log can
+        // take the name of this one later: a length that would mean an empty log is never answered from this.
         private volatile bool _encryptedLogSeen;
 #if DEBUG || TESTING
         internal Action BeforeReadLength;
@@ -214,7 +215,7 @@ namespace LiteDB.Engine
 
             // A log of zeros is empty. A plain log of one page or frame is not an encrypted one without frames: opening
             // it tells.
-            if (_isLog && !_encryptedLogSeen)
+            if (_isLog && (!_encryptedLogSeen || length < 2 * PAGE_SIZE))
             {
                 try
                 {
