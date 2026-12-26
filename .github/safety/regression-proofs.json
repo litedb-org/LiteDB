@@ -3,6 +3,19 @@
   "description": "Regression proofs: each ReproRunner repro pinned to a real state in which its bug existed (published package, then a dev commit, then a commit of the originating PR). Pull requests prove added or changed entries (known bad MUST FAIL, candidate MUST PASS), the push to dev proves them once on the integrated revision, then the historical comparison retires while the permanent guard stays in the ordinary suites. Maintained by .github/scripts/regression_proof.py; see docs/rules/safety-evidence.md.",
   "proofs": [
     {
+      "repro": "Issue_1776_RepeatedLocalHour",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Rebuild_keeps_every_instant_and_index_key",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Auto_rebuild_keeps_every_instant_and_index_key",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Opening_an_older_file_keeps_every_index_key",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Upgrade_from_v4_keeps_every_instant"
+      ]
+    },
+    {
       "repro": "Issue_2586_RollbackTransaction",
       "knownBad": {
         "kind": "package",
@@ -326,6 +339,19 @@
       ]
     },
     {
+      "repro": "Issue_3191_FirstLastIndexEmptyList",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3191_Tests.cs#Insert_and_reopen_and_rebuild",
+        "LiteDB.Tests/Issues/Issue3191_Tests.cs#Create_index_over_existing_documents",
+        "LiteDB.Tests/Issues/Issue3191_Tests.cs#Update_upsert_and_delete",
+        "LiteDB.Tests/Expressions/ExpressionClrNull_Tests.cs#Result_is_never_a_clr_null"
+      ]
+    },
+    {
       "repro": "Issue_3124_ModernWalLegacyReplay",
       "knownBad": {
         "kind": "package",
@@ -440,6 +466,18 @@
       "permanentGuard": [
         "LiteDB.Tests/Issues/Issue3194_Tests.cs#Raising_an_indexed_price_raises_each_product_once",
         "LiteDB.Tests/Issues/Issue3194_Tests.cs#Documents_moved_along_the_scanned_index_are_changed_once"
+      ]
+    },
+    {
+      "repro": "Issue_3195_DeleteAheadInLoop",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3195_Tests.cs#Removing_duplicates_in_a_loop_keeps_one_of_each",
+        "LiteDB.Tests/Issues/Issue3195_Tests.cs#Row_that_takes_the_place_of_the_next_one_does_not_end_the_loop",
+        "LiteDB.Tests/Issues/Issue3195_Model_Tests.cs#Loop_returns_the_rows_of_its_start"
       ]
     },
     {

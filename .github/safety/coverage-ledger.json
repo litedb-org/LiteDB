@@ -82,6 +82,17 @@
       "reason": "Retain the unfiltered net462/net481 assembly while raising the Windows Framework job limit from 20 to 35 minutes. Recent net481 evidence took 1,079 seconds and the current run reached 1,215 seconds before cancellation; 35 minutes leaves at least 42.1% headroom at that observed point. No test, filter, assertion or evidence partition is removed."
     },
     {
+      "id": "ci-linux-default-tier",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "intentional-change",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3249",
+      "invariant": "Every commit on dev that is published as a prerelease passed the complete suite on Linux, Windows, .NET Framework and macOS, and the full matrix and the repros run on dev every night. No test, partition, filter, limit or guard changes.",
+      "reason": "A maintainer decided that pull requests test Linux only, to shorten the CI queue. Windows, .NET Framework and macOS now run after the merge, so a defect that only they show reaches dev and is found there: of 419 CI runs with results for both systems, 58 failed on Windows only. The run after a merge uses the platforms tier, the old pr tier plus macOS; the rest of the full tier (x86, ARM64, .NET 9, net462, the second Windows image, Windows on ICU) and the repros moved from every merge to every night. A failure on dev is reported in an issue that lists the commits since the last passing run, and a label runs either tier before a merge. In the linux tier a test that ran on no leg is a warning, because Windows-only tests cannot run there; the other tiers still fail."
+    },
+    {
       "id": "3027-stream-checkpoint-pragma",
       "kind": "test-removed",
       "subjects": [
@@ -410,6 +421,27 @@
       "disposition": "strengthened",
       "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
       "reason": "Windows engine-shared (x64 .NET 10, run 50546314481) and query (x86 .NET 8, run 50529438872) aborted at the 300-second session limit with no failed case. Split engine-shared into engine-shared-writer, engine-shared-teardown and a complement, and query into query-vector-stress, query-vector, query-range and a complement, each the old filter AND (NOT) class or method prefixes, so together they select exactly the old sets. Regrouped TRX timings from 108 Windows legs put every new session at or below 101.9 s (old maxima 251.9 / 254.4 s; docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier and per-leg evidence manifest account for every partition."
+    },
+    {
+      "id": "ci-split-engine-migration-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "Windows engine (x64 .NET 10, run 51876141793) aborted at the 300-second session limit with no failed case, after 413 cases with 298 s. Split the new ComputedIndex* and RepeatedLocalHour* classes (163 s there) into engine-migration, the old filter AND two class prefixes; engine is the old filter AND NOT either, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier reports 2,916 methods, each in exactly one partition."
+    },
+    {
+      "id": "3191-computed-index-revision-probes",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/IndexMigrationRecovery/Program.cs",
+        "tools/PrereleaseCompatibility/Program.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every fault stage of the recovery probe is still reached, and files of every published version are still read, migrated or refused unchanged with complete documents and index results.",
+      "reason": "PrereleaseCompatibility additionally writes an index whose keys the published prereleases computed differently (#3191) and checks its results after opening. IndexMigrationRecovery recognised the committing header by index revision 1; the revision is now 2, so it accepts any nonzero revision. No stage, fixture or assertion is removed."
     },
     {
       "id": "2981-deep-document-fixtures",

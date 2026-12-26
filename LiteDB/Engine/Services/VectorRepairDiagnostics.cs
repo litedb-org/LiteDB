@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Threading;
 
 namespace LiteDB.Engine
 {
@@ -33,7 +31,7 @@ namespace LiteDB.Engine
     {
         internal static void Report(string collection, string index, int budget)
         {
-            Queue($"Vector index '{collection}.{index}' repair deferred (base budget {budget}); " +
+            EngineDiagnostics.Warn($"Vector index '{collection}.{index}' repair deferred (base budget {budget}); " +
                 "queries use exact document scans until repaired.");
         }
 
@@ -42,28 +40,8 @@ namespace LiteDB.Engine
         // itself is valid, so the index keeps answering from it.
         internal static void ReportHidden(string collection, string index, int vectors)
         {
-            Queue($"Vector index '{collection}.{index}' could not re-link {vectors} vector(s) hidden by deletes " +
+            EngineDiagnostics.Warn($"Vector index '{collection}.{index}' could not re-link {vectors} vector(s) hidden by deletes " +
                 "in one transaction; bounded queries can omit them until Rebuild().");
-        }
-
-        private static void Queue(string message)
-        {
-            // Trace listeners are application callbacks: never invoke them inline
-            // while a document and its graph are between mutation boundaries.
-            // Only an immutable message crosses threads, without writer context.
-            try
-            {
-                ThreadPool.UnsafeQueueUserWorkItem(Write, message);
-            }
-            catch { }
-        }
-
-        private static void Write(object state)
-        {
-            // Diagnostics and application listener failures cannot abort writes
-            // or escape as unhandled exceptions on a ThreadPool worker.
-            try { Trace.TraceWarning((string)state); }
-            catch { }
         }
     }
 }
