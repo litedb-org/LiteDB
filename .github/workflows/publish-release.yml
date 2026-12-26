@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag, or SHA to release from
+        description: Branch or tag to release from; choose the same one under "Use workflow from"
         default: master
         required: true
       publish_nuget:
@@ -24,16 +24,27 @@ jobs:
       contents: read
     outputs:
       sha: ${{ steps.revision.outputs.sha }}
+      version: ${{ steps.version.outputs.version }}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           ref: ${{ inputs.ref }}
 
       - name: Resolve the release commit
         id: revision
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Require the release ref and, to publish, its version tag
+        id: version
+        env:
+          RELEASE_REF: ${{ inputs.ref }}
+          PUBLISHING: ${{ inputs.publish_nuget || inputs.publish_github }}
+        run: |
+          version="$(./scripts/check-release-ref.sh "$RELEASE_REF" "$PUBLISHING")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   # The whole suite does not fit one 300-second test session (tests.runsettings), so it runs in the same
   # partitions as in _reusable-ci.yml. Linux only: check Full CI of the release commit for the other platforms.
@@ -180,6 +191,17 @@ jobs:
           echo "releaseVersionPadded=$RELEASE_VERSION_PADDED" >> "$GITHUB_OUTPUT"
           echo "informational=${NUGET_VERSION}+${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "assemblyVersion=$(echo "$JSON" | jq -r '.AssemblySemVer')" >> "$GITHUB_OUTPUT"
+
+      - name: Require the tagged version
+        if: ${{ needs.revision.outputs.version != '' }}
+        env:
+          TAGGED: ${{ needs.revision.outputs.version }}
+          COMPUTED: ${{ steps.gitversion.outputs.nugetVersion }}
+        run: |
+          if [ "$COMPUTED" != "$TAGGED" ]; then
+            echo "GitVersion computed $COMPUTED for the commit tagged v$TAGGED." >&2
+            exit 1
+          fi
 
       - name: Run managed AOT mapping and generator tests
         run: dotnet test LiteDB.AotTests/LiteDB.AotTests.csproj --configuration Release --settings tests.runsettings
