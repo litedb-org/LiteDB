@@ -1,0 +1,11 @@
+{
+  "repro": "Issue_3230_LogFileRights",
+  "knownBad": {
+    "kind": "package",
+    "version": "5.0.21"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Engine/DatabaseFileRights_Tests.cs#The_log_gets_the_rights_of_the_database",
+    "LiteDB.Tests/Engine/DatabaseFileRights_Tests.cs#A_rebuilt_database_keeps_its_rights"
+  ]
+}

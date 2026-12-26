@@ -7,7 +7,7 @@
          Program.cs opts in with #nullable enable. -->
     <Nullable>disable</Nullable>
     <UseProjectReference Condition="'$(UseProjectReference)' == ''">false</UseProjectReference>
-    <!-- The known-bad state (see .github/safety/regression-proofs.json). -->
+    <!-- The known-bad state (see .github/safety/regression-proofs/). -->
     <LiteDBPackageVersion Condition="'$(LiteDBPackageVersion)' == ''">6.0.0-prerelease.319</LiteDBPackageVersion>
   </PropertyGroup>
 

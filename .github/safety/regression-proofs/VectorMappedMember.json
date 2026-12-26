@@ -1,0 +1,10 @@
+{
+  "repro": "VectorMappedMember",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Issues/VectorValue_Tests.cs#Mapped_vector_members_can_be_read_back"
+  ]
+}

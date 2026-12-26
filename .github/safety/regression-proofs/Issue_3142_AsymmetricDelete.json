@@ -1,0 +1,13 @@
+{
+  "repro": "Issue_3142_AsymmetricDelete",
+  "knownBad": {
+    "kind": "pr-commit",
+    "commit": "6b2ecd3af26829c52d964da9dc0c33d67c7753a4",
+    "reason": "This repair queue crash was introduced in this unmerged PR; no published package contains it.",
+    "pr": 3142
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Query/VectorIndexHnswbReview_Tests.cs#Review2_delete_with_asymmetric_saturated_components_does_not_throw",
+    "LiteDB.Tests/Query/VectorIndexDeferredRetry_Tests.cs#Persisted_asymmetric_graph_defers_before_mutation_and_retries_from_current_documents"
+  ]
+}

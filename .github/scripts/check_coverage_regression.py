@@ -20,7 +20,6 @@ CORPUS = "LiteDB.Fuzz/Corpus/regressions.json"
 KNOWN_FINDINGS = "LiteDB.Fuzz/Corpus/known-findings.json"
 FAULT_POINTS = f"{common.SAFETY_DIR}/fault-points.json"
 CONTRACTS = f"{common.SAFETY_DIR}/contracts.json"
-PROOFS = f"{common.SAFETY_DIR}/regression-proofs.json"
 FIXTURES = [common.glob_regex(pattern) for pattern in (
     "LiteDB.Tests/Resources/**", "LiteDB.Tests/**/*.zip", "LiteDB.Tests/**/*.db")]
 HARNESSES = [common.glob_regex(pattern) for pattern in (
@@ -200,8 +199,8 @@ def registry_findings(base, head):
 
 def proof_findings(base, head):
     """A regression proof's permanent guard may move, but not silently shrink."""
-    old = {item.get("repro"): item for item in (base.read_json(PROOFS, {}) or {}).get("proofs", [])}
-    new = {item.get("repro"): item for item in (head.read_json(PROOFS, {}) or {}).get("proofs", [])}
+    old = {item.get("repro"): item for item in common.regression_proofs(base, common.Report(""))}
+    new = {item.get("repro"): item for item in common.regression_proofs(head, common.Report(""))}
     findings = []
     for repro, item in sorted(old.items(), key=lambda pair: str(pair[0])):
         lost = sorted(set(item.get("permanentGuard", [])) - set(new.get(repro, {}).get("permanentGuard", [])))

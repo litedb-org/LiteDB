@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UseProjectReference Condition="'$(UseProjectReference)' == ''">false</UseProjectReference>
-    <!-- The known-bad state (see .github/safety/regression-proofs.json). -->
+    <!-- The known-bad state (see .github/safety/regression-proofs/). -->
     <LiteDBPackageVersion Condition="'$(LiteDBPackageVersion)' == ''">0.0.0-knownbad.e80e43e6ed1d</LiteDBPackageVersion>
   </PropertyGroup>
 

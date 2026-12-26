@@ -1,0 +1,11 @@
+{
+  "repro": "Issue_3141_DisconnectedDrop",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.319"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Query/VectorIndexOwnership_Tests.cs#Disconnected_fixture_drop_and_rebuild_release_all_allocated_vector_pages",
+    "LiteDB.Tests/Query/VectorIndexOwnership_Tests.cs#Disconnected_retry_and_drop_reclaim_pages_and_preserve_sibling_indexes"
+  ]
+}

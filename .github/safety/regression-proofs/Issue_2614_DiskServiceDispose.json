@@ -1,0 +1,11 @@
+{
+  "repro": "Issue_2614_DiskServiceDispose",
+  "knownBad": {
+    "kind": "package",
+    "version": "5.0.21"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Issues/Issue2614_InitializationCleanup_Tests.cs#FailedInitialization_ReleasesFileHandle_AndAllowsRetry",
+    "LiteDB.Tests/Internals/StreamOwnership_Tests.cs#DiskServiceCtor_Failure_DisposesWrappers_ButNotCallerStreams"
+  ]
+}

@@ -1,5 +1,7 @@
 # Release notes
 
+Notes that are not in this file yet: [release-notes/](release-notes/README.md).
+
 ## Dates keep their value in upgrades and rebuilds
 
 Most time zones repeat a local hour, usually at the end of summer time. The v4 upgrade,

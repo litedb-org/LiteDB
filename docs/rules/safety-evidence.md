@@ -143,8 +143,11 @@ requires an exact match in GitHub's PR commit list, so inherited `dev` history
 cannot qualify. This exception needs online validation and fails closed on API
 errors or a missing match ([GitHub lists at most 250 commits per PR](https://docs.github.com/en/rest/pulls/pulls#list-commits-on-a-pull-request)).
 
-Record the proof in
-[`regression-proofs.json`](../../.github/safety/regression-proofs.json). It
+Record the proof in a file of its own in
+[`regression-proofs/`](../../.github/safety/regression-proofs), named after its
+repro, so PRs that add proofs do not conflict. A branch that still changes the
+former `regression-proofs.json` moves its entries with `python
+.github/scripts/regression_proof.py split` after merging `dev`. The proof
 names a [ReproRunner](../reprorunner.md) repro whose package variant pins the
 known-bad state: the published version, or `0.0.0-knownbad.<first 12 of the
 commit>` for commits. The repro is `green`, its package variant must reproduce and
