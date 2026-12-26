@@ -44,6 +44,34 @@ namespace LiteDB
 
         public bool ExplainPlan { get; set; }
 
+        /// <summary>A query that does not change when the caller goes on building this one.</summary>
+        internal Query Copy()
+        {
+            var copy = new Query
+            {
+                Select = this.Select,
+                GroupBy = this.GroupBy,
+                Having = this.Having,
+                Offset = this.Offset,
+                Limit = this.Limit,
+                ForUpdate = this.ForUpdate,
+                VectorField = this.VectorField,
+                VectorTarget = this.VectorTarget,
+                VectorMaxDistance = this.VectorMaxDistance,
+                VectorFilter = this.VectorFilter,
+                VectorScore = this.VectorScore,
+                Into = this.Into,
+                IntoAutoId = this.IntoAutoId,
+                ExplainPlan = this.ExplainPlan
+            };
+
+            copy.Includes.AddRange(this.Includes);
+            copy.Where.AddRange(this.Where);
+            copy.OrderBy.AddRange(this.OrderBy);
+
+            return copy;
+        }
+
         /// <summary>
         /// [ EXPLAIN ]
         ///    SELECT {selectExpr}

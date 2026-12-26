@@ -33,6 +33,13 @@ namespace LiteDB.Engine
         internal const byte INDEX_ORDER_VERSION = 2;
         internal const byte INDEX_ORDERED_VERSION = 1;
 
+        // Every CompareOptions flag of every runtime, NumericOrdering of .NET 10 included
+        private const int KNOWN_COMPARE_OPTIONS = 0x7000003F;
+        private const CompareOptions NUMERIC_ORDERING = (CompareOptions)0x20;
+
+        // Locks take the timeout in milliseconds as an Int32
+        private const int MAX_TIMEOUT = int.MaxValue / 1000;
+
         /// <summary>
         /// Internal user version control to detect database changes
         /// </summary>
@@ -117,10 +124,22 @@ namespace LiteDB.Engine
                     Set = (v) => this.Collation = new Collation(v.AsString),
                     Read = (b) =>
                     {
-                        try { this.Collation = new Collation(b.ReadInt32(P_COLLATION_LCID), (CompareOptions)b.ReadInt32(P_COLLATION_SORT)); }
+                        try
+                        {
+                            var sort = b.ReadInt32(P_COLLATION_SORT);
+                            if (!IsValid((CompareOptions)sort)) throw new ArgumentException($"Invalid compare options {sort}");
+                            this.Collation = new Collation(b.ReadInt32(P_COLLATION_LCID), (CompareOptions)sort);
+                            EnsureSupported(this.Collation);
+                        }
                         catch (CultureNotFoundException ex)
                         {
                             throw new LiteException(0, ex, "Database collation is unavailable in this globalization runtime. Rebuild in the original environment using Ordinal collation.");
+                        }
+                        catch (ArgumentException ex)
+                        {
+                            // No release writes this value, and nothing else in the file tells the collation
+                            var damage = StorageDamage.Report(ex, "collation in the file header (open with AutoRebuild and the original Collation to recover the file)");
+                            throw HeaderPage.RecoverableDamage(damage, null);
                         }
                     },
                     Validate = (v, h) => { throw new LiteException(0, "Pragma COLLATION is read only. Use Rebuild options."); },
@@ -135,8 +154,18 @@ namespace LiteDB.Engine
                     Name = Engine.Pragmas.TIMEOUT,
                     Get = () => (int)this.Timeout.TotalSeconds,
                     Set = (v) => this.Timeout = TimeSpan.FromSeconds(v.AsInt32),
-                    Read = (b) => this.Timeout = TimeSpan.FromSeconds(b.ReadInt32(P_TIMEOUT)),
-                    Validate = (v, h) => { if (v <= 0) throw new LiteException(0, "Pragma TIMEOUT must be greater than zero"); },
+                    Read = (b) =>
+                    {
+                        var timeout = b.ReadInt32(P_TIMEOUT);
+                        // With such a value no lock can be taken, so no release could work with the file
+                        if (timeout < 0 || timeout > MAX_TIMEOUT) throw this.Damage(Engine.Pragmas.TIMEOUT, timeout);
+                        this.Timeout = TimeSpan.FromSeconds(timeout);
+                    },
+                    Validate = (v, h) =>
+                    {
+                        if (v <= 0) throw new LiteException(0, "Pragma TIMEOUT must be greater than zero");
+                        if (v > MAX_TIMEOUT) throw new LiteException(0, $"Pragma TIMEOUT must be at most {MAX_TIMEOUT} seconds");
+                    },
                     Write = (b) => b.Write((int)this.Timeout.TotalSeconds, P_TIMEOUT)
                 },
                 [Engine.Pragmas.LIMIT_SIZE] = new Pragma
@@ -147,6 +176,7 @@ namespace LiteDB.Engine
                     Read = (b) =>
                     {
                         var limit = b.ReadInt64(P_LIMIT_SIZE);
+                        if (limit != 0 && limit < 4 * PAGE_SIZE) throw this.Damage(Engine.Pragmas.LIMIT_SIZE, limit);
                         this.LimitSize = limit == 0 ? long.MaxValue : limit;
                     },
                     Validate = (v, h) =>
@@ -170,7 +200,11 @@ namespace LiteDB.Engine
                     Name = Engine.Pragmas.CHECKPOINT,
                     Get = () => this.Checkpoint,
                     Set = (v) => this.Checkpoint = v.AsInt32,
-                    Read = (b) => this.Checkpoint = b.ReadInt32(P_CHECKPOINT),
+                    Read = (b) =>
+                    {
+                        this.Checkpoint = b.ReadInt32(P_CHECKPOINT);
+                        if (this.Checkpoint < 0) throw this.Damage(Engine.Pragmas.CHECKPOINT, this.Checkpoint);
+                    },
                     Validate = (v, h) => { if (v < 0) throw new LiteException(0, "Pragma CHECKPOINT must be greater or equal to zero"); },
                     Write = (b) => b.Write(this.Checkpoint, P_CHECKPOINT)
                 }
@@ -178,6 +212,31 @@ namespace LiteDB.Engine
 
             _isDirty = true;
         }
+
+        /// <summary>CompareInfo refuses an ordinal option together with any other one.</summary>
+        private static bool IsValid(CompareOptions sort) =>
+            ((int)sort & ~KNOWN_COMPARE_OPTIONS) == 0 &&
+            (sort == CompareOptions.Ordinal || !sort.HasFlag(CompareOptions.Ordinal)) &&
+            (sort == CompareOptions.OrdinalIgnoreCase || !sort.HasFlag(CompareOptions.OrdinalIgnoreCase));
+
+        /// <summary>.NET 10 can write an option that older runtimes refuse in every comparison.</summary>
+        private static void EnsureSupported(Collation collation)
+        {
+            if (!collation.SortOptions.HasFlag(NUMERIC_ORDERING)) return;
+
+            try
+            {
+                collation.Compare("1", "2");
+            }
+            catch (ArgumentException ex)
+            {
+                throw new LiteException(0, ex, "Database collation '{0}' is unavailable in this .NET runtime. Open the file with .NET 10 or later.", collation);
+            }
+        }
+
+        /// <summary>A value that no release stores. The collation is read before it.</summary>
+        private LiteException Damage(string pragma, long value) => HeaderPage.RecoverableDamage(
+            LiteException.InvalidDatafileState($"pragma {pragma} in the file header is {value}"), this.Collation);
 
         public EnginePragmas(BufferSlice buffer, HeaderPage headerPage)
             : this(headerPage)

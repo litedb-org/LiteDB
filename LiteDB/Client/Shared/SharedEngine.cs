@@ -480,7 +480,11 @@ namespace LiteDB
             _owner.ReleaseAll();
             // Operations left a WAL below the close threshold: checkpoint it now, so
             // the data file alone is the database again once every connection closed.
-            if (!closed) this.CheckpointOnDispose();
+            // Both steps share one time limit.
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            if (!closed) this.CheckpointOnDispose(waited);
+            // Last: a checkpoint can replace the marked header by the one of the log
+            this.ConfirmDamageOnDispose(waited);
             _handles?.Dispose();
             // Leased readers may outlive the connection; the slot file closes after the last.
             _readers.Dispose();

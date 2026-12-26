@@ -26,6 +26,26 @@ namespace LiteDB.Engine
             return this.DumpPages(pageID == null ? null : (uint?)pageID.AsInt32);
         }
 
+        /// <summary>
+        /// The header counts pages that no writer has stored yet: those of a running transaction, or of one that a crash
+        /// ended. Nothing links to them, so they are not damage.
+        /// </summary>
+        internal static BasePage GetPage(Snapshot snapshot, uint pageID, out FileOrigin origin, out long position, out int walVersion)
+        {
+            try
+            {
+                return snapshot.GetPage<BasePage>(pageID, out origin, out position, out walVersion);
+            }
+            catch (LiteException) when (snapshot.IsUnwrittenPage(pageID))
+            {
+                origin = FileOrigin.None;
+                position = 0;
+                walVersion = 0;
+
+                return null;
+            }
+        }
+
         private IEnumerable<BsonDocument> DumpPages(uint? pageID)
         {
             var collections = _header.GetCollections().ToDictionary(x => x.Value, x => x.Key);
@@ -38,9 +58,11 @@ namespace LiteDB.Engine
             var start = pageID.HasValue ? pageID.Value : 0;
             var end = pageID.HasValue ? pageID.Value : _header.LastPageID;
 
-            for (uint i = start; i <= Math.Min(end, _header.LastPageID); i++)
+            foreach (var i in snapshot.GetStoredPages(start, Math.Min(end, _header.LastPageID)))
             {
-                var page = snapshot.GetPage<BasePage>(i, out var origin, out var position, out var walVersion);
+                var page = GetPage(snapshot, i, out var origin, out var position, out var walVersion);
+
+                if (page == null) continue;
 
                 var doc = new BsonDocument
                 {

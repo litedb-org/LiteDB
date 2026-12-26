@@ -78,16 +78,20 @@ namespace LiteDB.Engine
             // Unix: a log or sort file is created with the rights of its data file. A reader can come first.
             if (_database != null && fileMode == System.IO.FileMode.OpenOrCreate) DatabaseFileRights.Create(_filename, _database);
 
+            // Readers stay open while the log is emptied and written again, and a buffer would keep the old bytes. Whole
+            // pages never use it, but the first reads of a log are short.
+            var bufferSize = _isLog && !write ? 1 : PAGE_SIZE;
+
             FileStream stream;
             try
             {
                 stream = cached
-                    ? _handles.Open(_filename, fileMode, fileAccess, PAGE_SIZE, fileOptions)
+                    ? _handles.Open(_filename, fileMode, fileAccess, bufferSize, fileOptions)
                     : new FileStream(_filename,
                         fileMode,
                         fileAccess,
                         fileShare,
-                        PAGE_SIZE,
+                        bufferSize,
                         fileOptions);
             }
             catch (IOException ex) when (_readonly && !canWrite &&

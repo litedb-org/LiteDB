@@ -311,7 +311,7 @@ namespace LiteDB.Engine
             var length = _buffer.ReadUInt16(lengthAddr);
 
             ENSURE(this.IsValidPos(position), "invalid segment position in index footer: {0}/{1}", this, index);
-            ENSURE(this.IsValidLen(length), "invalid segment length in index footer: {0}/{1}", this, index);
+            ENSURE(this.IsValidLen(position, length), "invalid segment length in index footer: {0}/{1}", this, index);
 
             // return buffer slice with content only data
             return this.OwnedSlice(position, length);
@@ -368,6 +368,8 @@ namespace LiteDB.Engine
             {
                 ENSURE(index == (byte)(this.HighestIndex + 1), "new index must be next highest index");
 
+                this.ClearNewSlot(index);
+
                 this.HighestIndex = index;
             }
 
@@ -416,7 +418,10 @@ namespace LiteDB.Engine
             var length = _buffer.ReadUInt16(lengthAddr);
 
             ENSURE(this.IsValidPos(position), "invalid segment position");
-            ENSURE(this.IsValidLen(length), "invalid segment length");
+            ENSURE(this.IsValidLen(position, length), "invalid segment length");
+
+            ENSURE(this.ItemsCount > 0 && length <= this.UsedBytes, "page counters do not cover the deleted segment");
+            this.EnsureSeparateSegments();
 
             // clear both position/length
             _buffer.Write((ushort)0, positionAddr);
@@ -486,7 +491,10 @@ namespace LiteDB.Engine
             var length = _buffer.ReadUInt16(lengthAddr);
 
             ENSURE(this.IsValidPos(position), "invalid segment position");
-            ENSURE(this.IsValidLen(length), "invalid segment length");
+            ENSURE(this.IsValidLen(position, length), "invalid segment length");
+
+            ENSURE(this.ItemsCount > 0 && length <= this.UsedBytes, "page counters do not cover the updated segment");
+            this.EnsureSeparateSegments();
 
             // check if deleted segment are at end of page
             var isLastSegment = (position + length == this.NextFreePosition);
@@ -568,6 +576,8 @@ namespace LiteDB.Engine
 
             LOG($"defrag page #{this.PageID} (fragments: {this.FragmentedBytes})", "DISK");
 
+            this.EnsureCounters();
+
             // first get all segments inside this page sorted by position (position, index)
             var segments = new SortedList<ushort, byte>();
 
@@ -581,6 +591,8 @@ namespace LiteDB.Engine
                 if (position != 0)
                 {
                     ENSURE(this.IsValidPos(position), "invalid segment position");
+
+                    ENSURE(!segments.ContainsKey(position), "two segments at one position");
 
                     // sort by position
                     segments.Add(position, (byte)index);
@@ -600,7 +612,7 @@ namespace LiteDB.Engine
                 var lengthAddr = CalcLengthAddr(index);
                 var length = _buffer.ReadUInt16(lengthAddr);
 
-                ENSURE(this.IsValidLen(length), "invalid segment length");
+                ENSURE(position >= next && this.IsValidLen(position, length), "invalid segment length");
 
                 // if current segment are not as excpect, copy buffer to right position (excluding empty space)
                 if (position != next)
@@ -643,9 +655,13 @@ namespace LiteDB.Engine
         /// </summary>
         private byte GetFreeIndex()
         {
-            // check for all slot area to get first empty slot [safe for byte loop]
-            for (byte index = _startIndex; index <= this.HighestIndex; index++)
+            // an empty page has no slot area
+            if (this.HighestIndex == byte.MaxValue) return 0;
+
+            // check for all slot area to get first empty slot
+            for (int i = _startIndex; i <= this.HighestIndex; i++)
             {
+                var index = (byte)i;
                 var positionAddr = CalcPositionAddr(index);
                 var position = _buffer.ReadUInt16(positionAddr);
 
@@ -657,6 +673,8 @@ namespace LiteDB.Engine
                     return index;
                 }
             }
+
+            ENSURE(this.HighestIndex < byte.MaxValue - 1, "page has no free slot");
 
             return (byte)(this.HighestIndex + 1);
         }
@@ -726,9 +744,9 @@ namespace LiteDB.Engine
         private bool IsValidPos(ushort position) => position >= PAGE_HEADER_SIZE && position < (PAGE_SIZE - this.FooterSize);
 
         /// <summary>
-        /// Checks if segment length has a valid value (used for DEBUG)
+        /// Checks if the segment ends before the footer: a longer one would reach the next page in memory
         /// </summary>
-        private bool IsValidLen(ushort length) => length > 0 && length <= (PAGE_SIZE - PAGE_HEADER_SIZE - this.FooterSize);
+        private bool IsValidLen(ushort position, ushort length) => length > 0 && position + length <= PAGE_SIZE - this.FooterSize;
 
         #endregion
 

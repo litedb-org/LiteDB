@@ -68,6 +68,7 @@ namespace LiteDB
                 finally
                 {
                     _state.Handle(ex);
+                    _state.ThrowIfInterrupted(ex);
                 }
                 throw;
             }
@@ -117,6 +118,7 @@ namespace LiteDB
                     catch (Exception ex)
                     {
                         _state.Handle(ex);
+                        _state.ThrowIfInterrupted(ex);
                         throw;
                     }
                 }

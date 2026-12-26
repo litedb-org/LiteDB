@@ -1,0 +1,27 @@
+{
+  "id": "Issue_2953_RawDecoderException",
+  "title": "Damage in a 5.x file escapes as a raw .NET exception and never starts AutoRebuild",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/2953"
+  ],
+  "failingSince": "5.0.21",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "The bug did not reproduce."
+    }
+  }
+}

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using LiteDB;
 using LiteDB.Vector;
+using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
@@ -430,7 +431,11 @@ namespace LiteDB.Engine
 
         private void ReleaseNode(VectorIndexMetadata metadata, VectorIndexNode node)
         {
-            this.ReleaseVectorData(node);
+            if (!node.HasInlineVector)
+            {
+                this.EnsureVectorData(node.ExternalVector, metadata.Dimensions);
+                this.ReleaseVectorData(node.ExternalVector);
+            }
 
             var page = node.Page;
             page.DeleteNode(node.Position.Index);
@@ -455,6 +460,13 @@ namespace LiteDB.Engine
                 vector = node.HasInlineVector
                     ? node.ReadVector()
                     : this.ReadExternalVector(node, metadata);
+
+                // Only vectors with the dimensions of the index get a node. A search would skip others without a word.
+                if (vector.Length != metadata.Dimensions)
+                {
+                    ENSURE(false, "vector index node {0} has {1} instead of {2} dimensions", address, vector.Length, metadata.Dimensions);
+                }
+
                 cache[address] = vector;
             }
 
@@ -482,25 +494,23 @@ namespace LiteDB.Engine
             {
                 slice.EnsureReadable();
 
-                if (bytesCopied >= totalBytes)
+                if (bytesCopied + slice.Count > totalBytes)
                 {
-                    break;
+                    throw LiteException.InvalidDatafileState($"Vector data block at {node.ExternalVector} is longer than its vector.");
                 }
 
-                var available = Math.Min(slice.Count, totalBytes - bytesCopied);
-
-                if ((available & 3) != 0)
+                if ((slice.Count & 3) != 0)
                 {
-                    throw new LiteException(0, "Vector data block is corrupted.");
+                    throw LiteException.InvalidDatafileState($"Vector data block at {node.ExternalVector} is corrupted.");
                 }
 
-                Buffer.BlockCopy(slice.Array, slice.Offset, vector, bytesCopied, available);
-                bytesCopied += available;
+                Buffer.BlockCopy(slice.Array, slice.Offset, vector, bytesCopied, slice.Count);
+                bytesCopied += slice.Count;
             }
 
             if (bytesCopied != totalBytes)
             {
-                throw new LiteException(0, "Vector data block is incomplete.");
+                throw LiteException.InvalidDatafileState($"Vector data block at {node.ExternalVector} is incomplete.");
             }
 
             return vector;
@@ -555,16 +565,6 @@ namespace LiteDB.Engine
             }
 
             return firstBlock;
-        }
-
-        private void ReleaseVectorData(VectorIndexNode node)
-        {
-            if (node.HasInlineVector)
-            {
-                return;
-            }
-
-            this.ReleaseVectorData(node.ExternalVector);
         }
 
         private void ReleaseVectorData(PageAddress address)

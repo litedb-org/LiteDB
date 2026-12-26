@@ -128,14 +128,14 @@ namespace LiteDB.Engine
                 if (_settings.Upgrade) this.TryUpgrade();
 
                 // initialize disk service (will create database if needed)
-                _disk = _state.Disk = new DiskService(_settings, _state, MEMORY_SEGMENT_SIZES);
+                _disk = _state.Disk = this.OpenDisk();
 
                 // read page with no cache ref (has a own PageBuffer) - do not Release() support.
                 // An existing file's header was just read and validated by the disk service.
                 var buffer = _disk.TakeOpeningHeader() ?? _disk.ReadFull(FileOrigin.Data).First();
 
                 // if first byte are 1 this datafile are encrypted but has do defined password to open
-                if (buffer[0] == 1) throw new LiteException(LiteException.INVALID_PASSWORD, "This data file is encrypted and needs a password to open");
+                HeaderPage.EnsureNotEncrypted(buffer);
 
                 // read header database page
                 _header = new HeaderPage(buffer);
@@ -165,7 +165,7 @@ namespace LiteDB.Engine
                         buffer = _disk.TakeOpeningHeader() ?? _disk.ReadFull(FileOrigin.Data).First();
 
                         // if first byte are 1 this datafile are encrypted but has do defined password to open
-                        if (buffer[0] == 1) throw new LiteException(LiteException.INVALID_PASSWORD, "This data file is encrypted and needs a password to open");
+                        HeaderPage.EnsureNotEncrypted(buffer);
 
                         // read header database page
                         _header = new HeaderPage(buffer);
@@ -176,10 +176,7 @@ namespace LiteDB.Engine
                 this.ValidateCollationStamp();
 
                 // test for same collation
-                if (_settings.Collation != null && _settings.Collation.ToString() != _header.Pragmas.Collation.ToString())
-                {
-                    throw new LiteException(0, $"Datafile collation '{_header.Pragmas.Collation}' is different from engine settings. Use Rebuild database to change collation.");
-                }
+                this.EnsureSameCollation(_header.Pragmas.Collation.ToString());
 
                 // initialize locker service
                 // WAL recovery can replace the header; waits must use its current pragmas.
@@ -369,6 +366,7 @@ namespace LiteDB.Engine
             catch (Exception ex)
             {
                 _state.Handle(ex);
+                _state.ThrowIfInterrupted(ex);
                 throw;
             }
         }

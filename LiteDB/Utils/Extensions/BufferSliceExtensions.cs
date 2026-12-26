@@ -177,7 +177,11 @@ namespace LiteDB
         /// </summary>
         public static BsonValue ReadIndexKey(this BufferSlice buffer, int offset)
         {
-            ExtendedLengthHelper.ReadLength(buffer[offset++], buffer[offset], out var type, out var len);
+            // MinValue, MaxValue and Null can end the slice with their type byte
+            var typeByte = buffer[offset++];
+            ExtendedLengthHelper.ReadLength(typeByte, offset < buffer.Count ? buffer[offset] : (byte)0, out var type, out var len);
+
+            EnsureIndexKeyFits(buffer, offset, type, len);
 
             switch (type)
             {
@@ -190,7 +194,9 @@ namespace LiteDB
 
                 case BsonType.String:
                     offset++; // for byte length
-                    return buffer.ReadString(offset, len);
+                    buffer.EnsureReadable();
+                    // Every release writes valid UTF-8: do not replace damaged bytes with a key that no document has
+                    return StringEncoding.UTF8.GetString(buffer.Array, buffer.Offset + offset, len);
 
                 case BsonType.Document:
                     using (var r = new BufferReader(buffer, true))
@@ -218,8 +224,35 @@ namespace LiteDB
                 case BsonType.MaxValue: return BsonValue.MaxValue;
                 case BsonType.Vector: return buffer.ReadVector(offset);
 
-                default: throw new NotImplementedException();
+                default: throw LiteException.InvalidDatafileState($"index key has unknown type {(byte)type}");
             }
+        }
+
+        /// <summary>
+        /// The array behind the slice continues with other segments and pages: a damaged type or length would read them.
+        /// </summary>
+        private static void EnsureIndexKeyFits(BufferSlice buffer, int offset, BsonType type, int length)
+        {
+            var available = buffer.Count - offset;
+            int required;
+
+            switch (type)
+            {
+                case BsonType.Int32: required = 4; break;
+                case BsonType.Int64:
+                case BsonType.Double:
+                case BsonType.DateTime: required = 8; break;
+                case BsonType.ObjectId: required = 12; break;
+                case BsonType.Decimal:
+                case BsonType.Guid: required = 16; break;
+                case BsonType.Boolean: required = 1; break;
+                case BsonType.String:
+                case BsonType.Binary: required = 1 + length; break; // byte length
+                case BsonType.Vector: required = available < 2 ? 2 : 2 + buffer.ReadUInt16(offset) * 4; break;
+                default: return; // no payload, or a reader that is bounded by the slice
+            }
+
+            ENSURE(required <= available, "index key exceeds its index node");
         }
 
         #endregion

@@ -201,7 +201,7 @@ namespace LiteDB.Engine
                 position = 0;
                 walVersion = 0;
 
-                return (T)(object)_header;
+                return ExpectPage<T>(_header);
             }
 
             // look for this page inside local pages
@@ -211,7 +211,8 @@ namespace LiteDB.Engine
                 position = 0;
                 walVersion = 0;
 
-                return (T)page;
+                // $page_list reads the pages of a collection without their type
+                if (page is T || !this.ForgetUntypedPage(page)) return ExpectPage<T>(page);
             }
 
             // if page is not in local cache, get from disk (log/wal/data)
@@ -258,6 +259,7 @@ namespace LiteDB.Engine
             try
             {
                 var page = BasePage.ReadPage<T>(buffer);
+                this.EnsureOwnPage(page, pageID);
                 if (dirty)
                 {
                     ENSURE(page.TransactionID == _transPages.TransactionID, "this page must came from same transaction");
@@ -270,6 +272,8 @@ namespace LiteDB.Engine
                 else
                 {
                     ENSURE(page.IsConfirmed == false || page.TransactionID != 0, "page are not header-clear in data file");
+                    // It has a meaning only in the log: a damaged flag copied there would confirm half a transaction
+                    page.IsConfirmed = false;
                 }
                 return page;
             }
@@ -451,6 +455,8 @@ namespace LiteDB.Engine
             // remove from intial slot
             if (initialSlot != byte.MaxValue)
             {
+                ENSURE(initialSlot < PAGE_FREE_LIST_SLOTS, "data page {0} is on unknown free list {1}", page.PageID, initialSlot);
+
                 this.RemoveFreeList(page, ref _collectionPage.FreeDataPageList[initialSlot]);
             }
 
@@ -701,15 +707,7 @@ namespace LiteDB.Engine
             // now, mark all pages as deleted
             foreach (var pageID in indexPages)
             {
-                var page = this.GetPage<IndexPage>(pageID);
-
-                // mark page as delete and fix deleted page list
-                page.MarkAsEmtpy();
-
-                page.NextPageID = _transPages.FirstDeletedPageID;
-                _transPages.FirstDeletedPageID = page.PageID;
-
-                _transPages.DeletedPages++;
+                this.ReclaimPage(this.GetPage<IndexPage>(pageID), PageType.Index);
 
                 safePoint();
             }
@@ -725,13 +723,7 @@ namespace LiteDB.Engine
 
                     next = page.NextPageID;
 
-                    // mark page as delete and fix deleted page list
-                    page.MarkAsEmtpy();
-
-                    page.NextPageID = _transPages.FirstDeletedPageID;
-                    _transPages.FirstDeletedPageID = page.PageID;
-
-                    _transPages.DeletedPages++;
+                    this.ReclaimPage(page, PageType.Data);
 
                     safePoint();
                 }

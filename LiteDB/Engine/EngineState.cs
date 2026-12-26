@@ -169,6 +169,27 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// A failure in one thread closes the engine under the operations of the others. They fail on what is gone then:
+        /// throw the failure that stopped the engine instead.
+        /// </summary>
+        internal void ThrowIfInterrupted(Exception ex)
+        {
+            var failure = Volatile.Read(ref _exception);
+
+            // The thread that found the failure keeps its own error
+            if (failure == null || ex == failure || ex == failure.InnerException || CallerItems.Failed(ex)) return;
+
+            // The close deletes the file of a sort, and a closed CryptoStream does not support writing
+            if (ex is ObjectDisposedException || ex is AggregateException || ex is FileNotFoundException || ex is NotSupportedException ||
+                (ex is LiteException lite && (lite.ErrorCode == 0 || lite.ErrorCode == LiteException.ENGINE_DISPOSED ||
+                    lite.ErrorCode == LiteException.LOCK_TIMEOUT || lite.ErrorCode == LiteException.INVALID_DATAFILE_STATE ||
+                    lite.ErrorCode == LiteException.CHECKSUM_MISMATCH)))
+            {
+                throw failure;
+            }
+        }
+
+        /// <summary>
         /// An operation failed: false when the failure stopped the engine, true when the caller rolls its
         /// transaction back and the engine goes on. An I/O failure or a damaged file stops it for good;
         /// a write or sync failure is recorded first (<see cref="StopAfter"/>).
@@ -176,6 +197,9 @@ namespace LiteDB.Engine
         public bool Handle(Exception ex)
         {
             LOG(ex.Message, "ERROR");
+
+            // Another database that the caller reads from can be damaged; that says nothing about this one
+            if (ex is LiteException && CallerItems.Failed(ex) && !this.Stopped) return true;
 
             if (IsFatal(ex))
             {
@@ -280,7 +304,17 @@ namespace LiteDB.Engine
         {
             if (_settings?.ReadTransform is null) return value;
 
-            var result = _settings.ReadTransform(collection, value);
+            BsonValue result;
+
+            try
+            {
+                result = _settings.ReadTransform(collection, value);
+            }
+            catch (Exception ex) when (CallerItems.Mark(ex))
+            {
+                throw;
+            }
+
             if (value is BsonDocument source && result is BsonDocument target)
                 target.IsProjectionValue = source.IsProjectionValue;
             return result;

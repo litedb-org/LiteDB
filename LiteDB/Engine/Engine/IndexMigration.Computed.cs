@@ -32,9 +32,9 @@ namespace LiteDB.Engine
 
             try
             {
-                var collections = this.PreflightIndexMigration(limitSize, computedOnly: true);
+                var plan = this.PreflightIndexMigration(limitSize, computedOnly: true);
                 _committingComputedRebuild = true;
-                this.CommitIndexMigration(limitSize, collections);
+                this.CommitIndexMigration(limitSize, plan);
                 _committingComputedRebuild = false;
             }
             // A read that fails here is postponed too, like a damaged page: the operation that needs the data

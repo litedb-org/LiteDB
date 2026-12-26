@@ -62,6 +62,18 @@ Only new files are touched. Correct a log that is already there, and backups of
 earlier rebuilds, once: `chmod 600 test-log.db test-backup*.db`. After you change the
 rights of a data file, change those of its log too.
 
+## Damaged 5.x files start AutoRebuild
+
+Damage in a 5.x data file often surfaced as an `IndexOutOfRangeException`, an
+`ArgumentException` or an endless loop, so `AutoRebuild=true` never started. Reading
+damaged bytes now always fails with error 999, and the next writable open with
+AutoRebuild rebuilds the file from every document that can still be read. What it could not
+keep is listed in the collection `_rebuild_errors`. An I/O error or a wrong argument
+does not mark the file. An ordinary index refuses vectors with error 111; a key
+stored before could not be read again. The pragma TIMEOUT accepts at most 2,147,483
+seconds: files with a larger value could not be written, and AutoRebuild resets it to 60. See
+[what starts automatic rebuild](rebuild-recovery.md#what-starts-automatic-rebuild).
+
 ## Shared mapped reads
 
 Repeated Shared queries on qualified .NET 8+ local filesystems can retain a read-only

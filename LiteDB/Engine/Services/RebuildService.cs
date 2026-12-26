@@ -93,7 +93,11 @@ namespace LiteDB.Engine
 
             using (var reader = _fileVersion == 7 ?
                 new FileReaderV7(_settings) :
-                (IFileReader)new FileReaderV8(_settings, options.Errors))
+                (IFileReader)new FileReaderV8(_settings, options.Errors)
+                {
+                    Collation = options.Collation ?? currentCollation ?? Collation.Default,
+                    SourceCollation = currentCollation ?? Collation.Default
+                })
             {
                 // open file reader and ready to import to new temp engine instance
                 reader.Open();
@@ -114,22 +118,32 @@ namespace LiteDB.Engine
                     engine.Pragma(Pragmas.CHECKPOINT, 0);
 
                     // rebuild all content from reader into new engine
-                    engine.RebuildContent(reader);
+                    engine.RebuildContent(reader, _fileVersion == 7 ? null : options.Errors);
+
+                    var pragmas = reader.GetPragmas();
+                    var limit = pragmas[Pragmas.LIMIT_SIZE].AsInt64;
+
+                    if (limit < engine.AllocatedSize)
+                    {
+                        // The same documents can need more pages than before, and the limit itself can be damaged
+                        options.Errors.Add(new FileReaderError
+                        {
+                            PageID = 0,
+                            Message = $"LIMIT_SIZE {limit} is raised to the size of the rebuilt file",
+                            Exception = new LiteException(LiteException.FILE_SIZE_EXCEEDED, "LIMIT_SIZE {0} is less than the size of the rebuilt file", limit)
+                        });
+                    }
 
                     // insert error report
                     if (options.IncludeErrorReport && options.Errors.Count > 0)
                     {
-                        var report = options.GetErrorReport();
-
-                        engine.Insert("_rebuild_errors", report, BsonAutoId.Int32);
+                        InsertErrorReport(engine, options);
                     }
 
                     // update pragmas
-                    var pragmas = reader.GetPragmas();
-
                     engine.Pragma(Pragmas.CHECKPOINT, pragmas[Pragmas.CHECKPOINT]);
                     engine.Pragma(Pragmas.TIMEOUT, pragmas[Pragmas.TIMEOUT]);
-                    engine.Pragma(Pragmas.LIMIT_SIZE, pragmas[Pragmas.LIMIT_SIZE]);
+                    engine.Pragma(Pragmas.LIMIT_SIZE, Math.Max(limit, engine.AllocatedSize));
                     engine.Pragma(Pragmas.UTC_DATE, pragmas[Pragmas.UTC_DATE]);
                     engine.Pragma(Pragmas.USER_VERSION, pragmas[Pragmas.USER_VERSION]);
 
@@ -138,6 +152,29 @@ namespace LiteDB.Engine
                 }
             }
 
+        }
+
+        /// <summary>
+        /// The report must not cost the documents, for example when the list of collections has no space for one more.
+        /// </summary>
+        private static void InsertErrorReport(LiteEngine engine, RebuildOptions options)
+        {
+            // A collection of this name can have other ids already
+            foreach (var autoId in new[] { BsonAutoId.Int32, BsonAutoId.ObjectId })
+            {
+                try
+                {
+                    engine.Insert("_rebuild_errors", options.GetErrorReport(), autoId);
+                    return;
+                }
+                catch (LiteException ex) when (ex.ErrorCode != LiteException.INVALID_DATAFILE_STATE)
+                {
+                    LOG($"the report of the rebuild was not stored: {ex.Message}", "ERROR");
+                }
+            }
+
+            EngineDiagnostics.Warn($"The rebuild could not store its {options.Errors.Count} reports in the collection _rebuild_errors. " +
+                $"The original file is kept as the backup. The first report: {options.Errors[0].Message}");
         }
 
         /// <summary>

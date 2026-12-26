@@ -23,6 +23,19 @@ namespace LiteDB.Engine
         /// <summary>The database after the migration has at most this size.</summary>
         internal long MaximumLength => checked((_currentPages + _additionalPages) * PAGE_SIZE);
 
+        /// <summary>
+        /// 5.x adds a page only while the file stays within LIMIT_SIZE. A LastPageID far beyond it is damaged, and every
+        /// check against the limit would refuse the file for its size. (5.x counts bytes in 32 bits, so a file over 4 GB
+        /// can really be larger than its limit.)
+        /// </summary>
+        internal static void ValidateLastPageID(HeaderPage header, long fileLength)
+        {
+            var limit = header.Pragmas.LimitSize;
+
+            if (fileLength - PAGE_SIZE <= limit && (long)header.LastPageID * PAGE_SIZE > limit)
+                ENSURE(false, "LastPageID {0} is beyond LIMIT_SIZE {1}", header.LastPageID, limit);
+        }
+
         internal void AddOrdinaryIndex(long maximumNodeBytes, int retainedPages)
         {
             if (maximumNodeBytes == 0) return;
@@ -34,11 +47,11 @@ namespace LiteDB.Engine
             _additionalPages = checked(_additionalPages + Math.Max(0, maximumNodeBytes / minimumUsed + 1 - retainedPages));
         }
 
-        internal void AddVectorDocument(int dimensions)
+        internal void AddVectorDocuments(long count, int dimensions)
         {
             // At most one graph page plus external-vector data pages. Half-page
             // payloads and two spare pages conservatively cover BSON/block overhead.
-            _additionalPages = checked(_additionalPages + 3 + (dimensions * 4L) / (PAGE_SIZE / 2));
+            _additionalPages = checked(_additionalPages + count * (3 + (dimensions * 4L) / (PAGE_SIZE / 2)));
         }
 
         internal void Validate(Snapshot snapshot, HeaderPage header)

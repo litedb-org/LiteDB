@@ -10,7 +10,7 @@ namespace LiteDB.Engine
     /// Implement a Index service - Add/Remove index nodes on SkipList
     /// Based on: http://igoro.com/archive/skip-lists-are-fascinating/
     /// </summary>
-    internal class IndexService
+    internal partial class IndexService
     {
         private readonly Snapshot _snapshot;
         private readonly Collation _collation;
@@ -51,7 +51,7 @@ namespace LiteDB.Engine
             {
                 ENSURE(counter++ < this.MaxTraversalItemsCount, "Detected loop in GetFollowing({0})", node.Position);
 
-                var other = this.GetNode(next);
+                var other = this.GetLinkedNode(next);
 
                 if (isPastEnd != null && isPastEnd(other.Key)) return PageAddress.Empty;
 
@@ -107,6 +107,9 @@ namespace LiteDB.Engine
                 throw LiteException.InvalidIndexKey($"BsonValue MaxValue/MinValue are not supported as index key");
             }
 
+            // The type of a key has 6 bits, too few for this one: nobody could read the key again
+            if (key.Type == BsonType.Vector) throw LiteException.InvalidIndexKey("A vector needs a vector index");
+
             _snapshot.CheckVectorVersion(key);
 
             // random level (flip coin mode) - return number between 1-32
@@ -138,21 +141,21 @@ namespace LiteDB.Engine
             var node = indexPage.InsertIndexNode(index.Slot, insertLevels, key, dataBlock, bytesLength);
 
             // now, let's link my index node on right place
-            var leftNode = this.GetNode(index.Head);
+            var leftNode = this.GetEdge(index, Query.Ascending);
             var counter = 0ul;
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
             // scan from top left
             for (int currentLevel = MAX_LEVEL_LENGTH - 1; currentLevel >= 0; currentLevel--)
             {
-                var right = leftNode.Next[currentLevel];
+                var right = leftNode.GetNextPrev((byte)currentLevel, Query.Ascending);
 
                 // while: scan from left to right
                 while (right.IsEmpty == false && right != index.Tail)
                 {
                     ENSURE(counter++ < maxItemsCount, "Detected loop in AddNode({0})", node.Position);
 
-                    var rightNode = this.GetNode(right);
+                    var rightNode = this.GetLinkedNode(right);
 
                     // read next node to compare
                     var diff = rightNode.Key.CompareTo(key, _collation);
@@ -162,7 +165,7 @@ namespace LiteDB.Engine
                     if (diff == 1) break; // stop going right
 
                     leftNode = rightNode;
-                    right = rightNode.Next[currentLevel];
+                    right = rightNode.GetNextPrev((byte)currentLevel, Query.Ascending);
                 }
 
                 if (currentLevel <= (insertLevels - 1)) // level == length
@@ -172,7 +175,7 @@ namespace LiteDB.Engine
                     // next: right node from prev (where left is pointing)
 
                     var prev = leftNode.Position;
-                    var next = leftNode.Next[currentLevel];
+                    var next = leftNode.GetNextPrev((byte)currentLevel, Query.Ascending);
 
                     // if next is empty, use tail (last key)
                     if (next.IsEmpty) next = index.Tail;
@@ -186,7 +189,7 @@ namespace LiteDB.Engine
 
                     right = node.Next[currentLevel]; // next
 
-                    var rightNode = this.GetNode(right);
+                    var rightNode = this.GetLinkedNode(right);
 
                     // mark right page as dirty (after change PrevID)
                     rightNode.SetPrev((byte)currentLevel, node.Position);
@@ -244,12 +247,14 @@ namespace LiteDB.Engine
         public IEnumerable<IndexNode> GetNodeList(PageAddress nodeAddress)
         {
             var node = this.GetNode(nodeAddress);
+            var dataBlock = node?.DataBlock ?? PageAddress.Empty;
             var counter = 0ul;
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
             while (node != null)
             {
                 ENSURE(counter++ < maxItemsCount, "Detected loop in GetNodeList({0})", nodeAddress);
+                EnsureSameDocument(node, dataBlock);
 
                 yield return node;
 
@@ -263,6 +268,7 @@ namespace LiteDB.Engine
         public void DeleteAll(PageAddress pkAddress)
         {
             var node = this.GetNode(pkAddress);
+            var dataBlock = node?.DataBlock ?? PageAddress.Empty;
             var indexes = _snapshot.CollectionPage.GetCollectionIndexesSlots();
             var counter = 0ul;
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
@@ -270,8 +276,9 @@ namespace LiteDB.Engine
             while (node != null)
             {
                 ENSURE(counter++ < maxItemsCount, "Detected loop in DeleteAll({0})", pkAddress);
+                EnsureSameDocument(node, dataBlock);
 
-                this.DeleteSingleNode(node, indexes[node.Slot]);
+                this.DeleteSingleNode(node, GetOwner(indexes, node));
 
                 // move to next node
                 node = this.GetNode(node.NextNode);
@@ -283,7 +290,7 @@ namespace LiteDB.Engine
         /// </summary>
         public IndexNode DeleteList(PageAddress pkAddress, HashSet<PageAddress> toDelete)
         {
-            var last = this.GetNode(pkAddress);
+            var last = this.GetLinkedNode(pkAddress);
             var node = this.GetNode(last.NextNode); // starts in first node after PK
             var indexes = _snapshot.CollectionPage.GetCollectionIndexesSlots();
             var counter = 0ul;
@@ -292,10 +299,11 @@ namespace LiteDB.Engine
             while (node != null)
             {
                 ENSURE(counter++ < maxItemsCount, "Detected loop in DeleteList({0})", pkAddress);
+                EnsureSameDocument(node, last.DataBlock);
 
                 if (toDelete.Contains(node.Position))
                 {
-                    this.DeleteSingleNode(node, indexes[node.Slot]);
+                    this.DeleteSingleNode(node, GetOwner(indexes, node));
 
                     // fix single-linked list from last non-delete delete
                     last.SetNextNode(node.NextNode);
@@ -351,10 +359,13 @@ namespace LiteDB.Engine
             {
                 var next = pkNode.NextNode;
                 var last = pkNode;
+                var counter = 0ul;
 
                 while (next != PageAddress.Empty)
                 {
-                    var node = this.GetNode(next);
+                    ENSURE(counter++ < this.MaxTraversalItemsCount, "Detected loop in DropIndex({0})", index.Name);
+
+                    var node = this.GetLinkedNode(next);
 
                     if (node.Slot == slot)
                     {
@@ -376,8 +387,8 @@ namespace LiteDB.Engine
             }
 
             // removing head/tail index nodes
-            var headPage = this.GetNode(index.Head).Page;
-            var tailPage = this.GetNode(index.Tail).Page;
+            var headPage = this.GetEdge(index, Query.Ascending).Page;
+            var tailPage = this.GetEdge(index, Query.Descending).Page;
             headPage.DeleteIndexNode(index.Head.Index);
             tailPage.DeleteIndexNode(index.Tail.Index);
 
@@ -397,8 +408,10 @@ namespace LiteDB.Engine
         /// </summary>
         public IEnumerable<IndexNode> FindAll(CollectionIndex index, int order, Func<BsonValue, bool> match = null)
         {
-            var cur = order == Query.Ascending ? this.GetNode(index.Head) : this.GetNode(index.Tail);
+            var cur = this.GetEdge(index, order);
             var next = cur.GetNextPrev(0, order);
+            var before = cur.Position;
+            var checkLinks = _snapshot.HasUnprotectedLinks;
             var counter = 0ul;
 
             while (!next.IsEmpty)
@@ -407,10 +420,17 @@ namespace LiteDB.Engine
                 // scan can pass the old nodes of a document that it returns later and then its new nodes.
                 ENSURE(counter++ < 2 * this.MaxTraversalItemsCount, "Detected loop in FindAll({0})", index.Name);
 
-                cur = this.GetNode(next);
+                cur = this.GetLinkedNode(next);
+
+                if (checkLinks) EnsureLinkedBack(cur, before, order);
+                before = cur.Position;
 
                 // stop if node is head/tail
-                if (cur.Key.IsMinValue || cur.Key.IsMaxValue) yield break;
+                if (cur.Key.IsMinValue || cur.Key.IsMaxValue)
+                {
+                    EnsureEnd(index, cur, order);
+                    yield break;
+                }
 
                 if (match != null && !match(cur.Key))
                 {
@@ -424,6 +444,9 @@ namespace LiteDB.Engine
                 next = this.GetFollowing(cur, order);
                 yield return cur;
             }
+
+            // A complete list stops at the head/tail node above
+            ENSURE(false, "index '{0}' ends before its last node", index.Name);
         }
 
         /// <summary>
@@ -433,7 +456,7 @@ namespace LiteDB.Engine
         /// </summary>
         public IndexNode Find(CollectionIndex index, BsonValue value, bool sibling, int order, bool skipEqual = false)
         {
-            var leftNode = order == Query.Ascending ? this.GetNode(index.Head) : this.GetNode(index.Tail);
+            var leftNode = this.GetEdge(index, order);
             var counter = 0ul;
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
@@ -445,7 +468,7 @@ namespace LiteDB.Engine
                 {
                     ENSURE(counter++ < maxItemsCount, "Detected loop in Find({0}, {1})", index.Name, value);
 
-                    var rightNode = this.GetNode(right);
+                    var rightNode = this.GetLinkedNode(right);
 
                     var diff = rightNode.Key.CompareTo(value, _collation);
 

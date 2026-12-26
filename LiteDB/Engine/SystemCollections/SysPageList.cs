@@ -30,8 +30,11 @@ namespace LiteDB.Engine
 
             _collections = _header.GetCollections().ToDictionary(x => x.Value, x => x.Key);
 
+            // As in $dump, a page that the file does not have gives no rows
+            if (pageID != null && (uint)pageID.AsInt32 > _header.LastPageID) yield break;
+
             var result = pageID != null ?
-                this.GetList((uint)pageID.AsInt32, null, transaction, snapshot) :
+                this.GetList((uint)pageID.AsInt32, null, transaction, snapshot, isLinked: false) :
                 this.GetAllList(transaction, snapshot);
 
             foreach (var page in result)
@@ -52,6 +55,8 @@ namespace LiteDB.Engine
             foreach (var collection in _collections)
             {
                 var snap = transaction.CreateSnapshot(LockMode.Read, collection.Value, false);
+
+                if (snap.CollectionPage == null) continue;
 
                 for (var slot = 0; slot < PAGE_FREE_LIST_SLOTS; slot++)
                 {
@@ -78,14 +83,18 @@ namespace LiteDB.Engine
             }
         }
 
-        private IEnumerable<BsonDocument> GetList(uint pageID, string indexName, TransactionService transaction, Snapshot snapshot)
+        private IEnumerable<BsonDocument> GetList(uint pageID, string indexName, TransactionService transaction, Snapshot snapshot, bool isLinked = true)
         {
             if (pageID == uint.MaxValue) yield break;
 
-            var page = snapshot.GetPage<BasePage>(pageID);
+            // The caller can ask for a page that no transaction wrote, but no list starts there
+            var page = isLinked ? snapshot.GetPage<BasePage>(pageID) : SysDump.GetPage(snapshot, pageID, out _, out _, out _);
+            var visited = new HashSet<uint>();
 
             while (page != null)
             {
+                if (!visited.Add(page.PageID)) ENSURE(false, "Detected loop in the page list of page {0}", pageID);
+
                 _collections.TryGetValue(page.ColID, out var collection);
 
                 yield return new BsonDocument

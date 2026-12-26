@@ -27,7 +27,7 @@ namespace LiteDB.Engine
 
                 LOG($"upsert `{collection}`", "COMMAND");
 
-                foreach (var doc in docs)
+                foreach (var doc in CallerItems.Guard(docs))
                 {
                     _state.Validate();
 

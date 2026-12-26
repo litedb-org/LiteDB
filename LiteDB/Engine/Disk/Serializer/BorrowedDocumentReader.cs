@@ -33,7 +33,15 @@ namespace LiteDB.Engine
             // is BSON-only, so let the owning codec path materialize them.
             if (discriminator < 5) return false;
 
-            this.ReadDocument(_reader, active, 0, values, ref found, discriminator);
+            try
+            {
+                this.ReadDocument(_reader, active, 0, values, ref found, discriminator);
+            }
+            catch (Exception ex) when (_reader.IsDocumentDamage(ex))
+            {
+                throw _reader.ReportDocument(ex);
+            }
+
             return !_requiresFallback;
         }
 
@@ -223,8 +231,9 @@ namespace LiteDB.Engine
 
         private DateTime ReadDateTime(long timestamp)
         {
-            if (timestamp == 253402300800000) return DateTime.MaxValue;
-            if (timestamp == -62135596800000) return DateTime.MinValue;
+            // The same bounds as BsonElementReader: a value beyond them clamps so the document stays readable #2930
+            if (timestamp >= 253402300800000) return DateTime.MaxValue;
+            if (timestamp <= -62135596800000) return DateTime.MinValue;
 
             var date = BsonValue.UnixEpoch.AddMilliseconds(timestamp);
             return _utcDate ? date : date.ToLocalTime();

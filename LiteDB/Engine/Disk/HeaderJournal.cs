@@ -72,7 +72,7 @@ namespace LiteDB.Engine
             if (IntentOnly && !published)
                 for (var i = 0; i < PAGE_SIZE; i++)
                 {
-                    if ((i >= BasePage.P_TRANSACTION_ID && i < BasePage.P_IS_CONFIRMED) || (i >= P_MAGIC && i < P_BODY_CRC + 4)) continue;
+                    if ((i >= BasePage.P_TRANSACTION_ID && i <= BasePage.P_IS_CONFIRMED) || i == BasePage.P_PAGE_FORMAT || (i >= P_MAGIC && i < P_BODY_CRC + 4)) continue;
                     if (header[i] != Header[i]) throw new PageChecksumException(FileOrigin.Data, 0);
                 }
             return published;

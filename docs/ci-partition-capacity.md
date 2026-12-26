@@ -289,3 +289,11 @@ into `engine`. The aborted run would have given about 163 s and 135 s plus the c
 that had not run. `-VerifyPartitions` reports 2,916 methods, 0 outside exactly one
 partition. Tests with `shared` in their name stay in `engine-shared`, as before.
 Every session keeps its 300-second limit.
+
+## Damaged 5.x files (#2953, #2854)
+
+The `Issue2953_*` and `Issue2854_*` tests open and rebuild many damaged files. On
+Linux x64 / .NET 8 with four busy cores they took 97 to 131 s, and the other issue
+tests 130 s. Together they would come close to the 180-second target on Windows, so
+`issues-damage` runs them in a session of its own and `issues` keeps the rest. New
+issue classes fall into `issues`. Windows timings are not measured yet.

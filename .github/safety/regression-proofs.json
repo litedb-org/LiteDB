@@ -612,6 +612,28 @@
       ]
     },
     {
+      "repro": "Issue_2953_RawDecoderException",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue2953_Tests.cs#Damage_is_reported_and_AutoRebuild_keeps_every_readable_document",
+        "LiteDB.Tests/Issues/Issue2953_Classification_Tests.cs#A_failing_read_keeps_its_error_and_does_not_mark_the_file"
+      ]
+    },
+    {
+      "repro": "Issue_2854_CircularPageList",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue2854_Tests.cs#Dropping_a_collection_with_a_circular_data_page_list_reports_damage",
+        "LiteDB.Tests/Issues/Issue2854_Tests.cs#Changing_a_document_with_a_circular_block_chain_reports_damage"
+      ]
+    },
+    {
       "repro": "Issue_3230_LogFileRights",
       "knownBad": {
         "kind": "package",

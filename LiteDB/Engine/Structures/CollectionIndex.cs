@@ -11,7 +11,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Slot index [0-255] used in all index nodes
         /// </summary>
-        public byte Slot { get; }
+        public byte Slot { get; internal set; }
 
         /// <summary>
         /// Indicate index type: 0 = SkipList (reserved for future use)
@@ -37,17 +37,36 @@ namespace LiteDB.Engine
             {
                 var expression = Volatile.Read(ref _bsonExpr);
                 if (expression != null) return expression;
-                expression = BsonExpression.Create(this.Expression);
+                expression = ParseStored(this.Name, this.Expression);
                 return Interlocked.CompareExchange(ref _bsonExpr, expression, null) ?? expression;
             }
         }
 
         private BsonExpression _bsonExpr;
 
+        /// <summary>An index is created only from an expression that parses, so stored text that does not is damage.</summary>
+        private static BsonExpression ParseStored(string name, string expression)
+        {
+            try
+            {
+                return BsonExpression.Create(expression);
+            }
+            catch (Exception ex) when (ex is LiteException || StorageDamage.IsDecodeFailure(ex))
+            {
+                throw StorageDamage.Report(ex, $"expression of index '{name}'");
+            }
+        }
+
         /// <summary>
         /// Indicate if this index has distinct values only
         /// </summary>
         public bool Unique { get; }
+
+        /// <summary>
+        /// The writer stores only 0 or 1 for <see cref="Unique"/>. Another value also shows that a damaged byte ended the
+        /// name or the expression early, because the rest of the text follows then.
+        /// </summary>
+        internal bool HasValidUnique { get; } = true;
 
         /// <summary>
         /// Head page address for this index
@@ -104,7 +123,9 @@ namespace LiteDB.Engine
             this.IndexType = reader.ReadByte();
             this.Name = reader.ReadCString();
             this.Expression = reader.ReadCString();
-            this.Unique = reader.ReadBoolean();
+            var unique = reader.ReadByte();
+            this.Unique = unique != 0;
+            this.HasValidUnique = unique <= 1;
             this.Head = reader.ReadPageAddress(); // 5
             this.Tail = reader.ReadPageAddress(); // 5
             this.Reserved = reader.ReadByte(); // 1

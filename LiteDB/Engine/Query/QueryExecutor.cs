@@ -70,7 +70,18 @@ namespace LiteDB.Engine
         internal BsonDataReader ExecuteQuery(bool executionPlan)
         {
             // get current transaction (if contains a explicit transaction) or a query-only transaction
-            var transaction = _monitor.GetTransaction(true, true, out var isNew);
+            TransactionService transaction;
+            bool isNew;
+
+            try
+            {
+                transaction = _monitor.GetTransaction(true, true, out isNew);
+            }
+            catch (Exception ex)
+            {
+                _state.ThrowIfInterrupted(ex);
+                throw;
+            }
 
             transaction.AddCursor(_cursor);
 
@@ -80,7 +91,7 @@ namespace LiteDB.Engine
 
             if (isNew)
             {
-                enumerable = enumerable.OnDispose(() => _monitor.ReleaseTransaction(transaction));
+                enumerable = enumerable.OnDispose(() => this.Release(transaction));
             }
 
             // return new BsonDataReader with IEnumerable source
@@ -190,6 +201,20 @@ namespace LiteDB.Engine
                     }
                 }
             };
+        }
+
+        private void Release(TransactionService transaction)
+        {
+            try
+            {
+                _monitor.ReleaseTransaction(transaction);
+            }
+            catch (AggregateException ex)
+            {
+                // Closing the engine releases these pages too
+                _state.ThrowIfInterrupted(ex);
+                throw;
+            }
         }
 
         /// <summary>

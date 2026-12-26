@@ -37,8 +37,7 @@ namespace LiteDB.Engine
                 }
 
                 this.RecoverHeaderJournal(ref bytes, stream);
-                if (bytes[0] == 1)
-                    throw new LiteException(LiteException.INVALID_PASSWORD, "This data file is encrypted and needs a password to open");
+                HeaderPage.EnsureNotEncrypted(new BufferSlice(bytes, 0, PAGE_SIZE));
 
                 // Validate identity and the complete header before permitting any repair.
                 this.LoadChecksums(new BufferSlice(bytes, 0, PAGE_SIZE));
