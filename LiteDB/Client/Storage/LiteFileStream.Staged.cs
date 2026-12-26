@@ -165,6 +165,7 @@ namespace LiteDB
             if (!unchanged) throw this.NotReplaced();
             if (!_marked) this.Mark();
             foreach (var data in this.TakeBuffer()) this.InsertChunk(this.NewChunkId(_chunkCount), data);
+            if (!this.OwnsMarker()) throw this.NotReplaced();
         }, chunksOnly: true);
 
         /// <summary>
@@ -299,6 +300,10 @@ namespace LiteDB
 
         private void Store(BsonDocument record)
         {
+            // The mapper runs in each of these writes and can store, open or delete the same file: the marker shows it.
+            // An empty file has none, but then a chunk or a missing record does.
+            if (!_marked && _buffer.Length > 0) this.Mark();
+
             if (_replaces)
             {
                 // Also repairs missing or orphaned chunks: the old record may describe an interrupted upload.
@@ -317,7 +322,13 @@ namespace LiteDB
             foreach (var data in this.TakeBuffer()) this.InsertChunk(this.ChunkId(_chunkCount), data);
 
             _guard.Write(() => _records.Upsert(new[] { record }));
-            if (_marked && !_disposed) _guard.Write(() => _chunks.Update(new[] { this.Marker(_publications + 1) }));
+            if (_marked ? !this.OwnsPublished() : FindStored(_chunks, CHUNK_RANGE, _fileId, FIRST, int.MaxValue) != null) throw this.NotReplaced();
+            if (_marked && !_disposed)
+            {
+                var written = this.PeekRecord();
+                _guard.Write(() => _chunks.Update(new[] { this.Marker(_publications + 1) }));
+                if (!this.OwnsMarker() || !IsSameRecord(this.PeekRecord(), written)) throw this.NotReplaced();
+            }
 
             // As a reader gets them. The name must not replace the given one, which the next flush stores again.
             _unread = null;

@@ -205,6 +205,84 @@ namespace LiteDB.Tests.Database
             Read(db).Should().Equal(Bytes(5, 1));
         }
 
+        /// <summary>The mapper stores, opens or deletes the same file in each of its calls, one at a time.</summary>
+        [Theory]
+        [InlineData("upload", false)]
+        [InlineData("empty", false)]
+        [InlineData("open", false)]
+        [InlineData("flush", false)]
+        [InlineData("delete", false)]
+        [InlineData("upload", true)]
+        [InlineData("empty", true)]
+        [InlineData("open", true)]
+        [InlineData("flush", true)]
+        [InlineData("delete", true)]
+        public void A_mapper_that_takes_the_file_over_leaves_a_whole_file(string nested, bool transaction)
+        {
+            foreach (var action in new[] { "upload", "write", "flush" })
+            foreach (var length in new[] { 0, 1, Chunk + 1 })
+            foreach (var existing in new[] { true, false })
+            {
+                for (var call = 1; ; call++)
+                {
+                    var calls = 0;
+                    var armed = false;
+                    var mapper = new HookedMapper();
+                    using var db = new LiteDatabase(new MemoryStream(), mapper);
+                    var old = Bytes(Chunk + 7, 1);
+                    var content = Bytes(length, 2);
+                    var other = nested == "empty" ? new byte[0] : Bytes(Chunk + 3, 3);
+                    if (existing) db.FileStorage.Upload("file", "old", new MemoryStream(old));
+                    Stream next = null;
+                    mapper.Hook = () =>
+                    {
+                        if (!armed || ++calls != call) return;
+                        armed = false;
+                        if (nested == "delete") db.FileStorage.Delete("file");
+                        else if (nested == "upload" || nested == "empty") db.FileStorage.Upload("file", "nested", new MemoryStream(other));
+                        else
+                        {
+                            next = db.FileStorage.OpenWrite("file", "nested");
+                            if (nested == "open") return;
+                            next.Write(other, 0, other.Length);
+                            next.Flush();
+                        }
+                    };
+                    if (transaction) db.BeginTrans();
+                    armed = true;
+                    var error = Record.Exception(() =>
+                    {
+                        if (action == "upload")
+                        {
+                            db.FileStorage.Upload("file", "new", new MemoryStream(content));
+                            return;
+                        }
+                        using var writer = db.FileStorage.OpenWrite("file", "new");
+                        writer.Write(content, 0, length / 2);
+                        if (action == "flush") writer.Flush();
+                        writer.Write(content, length / 2, length - length / 2);
+                    });
+                    armed = false;
+                    db.Commit();
+                    var because = $"{action} {length} existing={existing} call {call} ended with {error}";
+                    var allowed = new[] { content, content.Take(length / 2).ToArray(), other, old };
+                    if (db.FileStorage.Exists("file"))
+                    {
+                        byte[] stored = null;
+                        Record.Exception(() => stored = Read(db)).Should().BeNull(because);
+                        allowed.Any(x => x.SequenceEqual(stored)).Should().BeTrue(because);
+                    }
+                    if (next != null) Record.Exception(() => next.Dispose());
+                    if (db.FileStorage.Exists("file"))
+                        Record.Exception(() => Read(db)).Should().BeNull(because);
+                    db.FileStorage.Upload("file", "last", new MemoryStream(old));
+                    Read(db).Should().Equal(old, because);
+                    db.GetCollection("_chunks").Count().Should().Be(2, because);
+                    if (calls < call) break;
+                }
+            }
+        }
+
         public class Key
         {
             public string Value { get; set; }
