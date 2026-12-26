@@ -26,3 +26,33 @@ In shared mode, if the owner thread exits and abandons its named mutex, the next
 operation on that instance rejects the abandoned transaction and discards its uncommitted state.
 The database can then be disposed normally. Foreign completion while the owner
 is still alive preserves that owner's transaction: `Commit` throws, `Rollback` returns false.
+
+## Changing a collection inside a loop over it
+
+A loop may insert, update and delete rows of the collection it reads, also in a
+transaction. Each row that matched when the loop started is returned once, in that
+order. Rows added by the loop are not returned. Rows with equal keys have no fixed order
+without a further `ORDER BY` key, and an `IN` over an index can still order them differently
+when the loop changes that key.
+
+A query opened before the transaction first writes to the collection keeps the view of
+that moment. One opened later, or in a transaction with `ForUpdate`, reads the current rows: a row that the
+loop deleted, or changed so that it does not match the query anymore, is not returned, and
+another changed row is returned with its new content. `OFFSET` and `LIMIT` choose rows at the
+start, so such a loop can return fewer rows than its limit. Groups and aggregates are computed
+from the rows of the start.
+
+A condition on an included document is tested when the row is reached, so a loop that changes
+included documents can add or leave out rows that it did not change itself. A query that tests or
+sorts by included documents keeps the view of an included collection that it read first: if it has read
+one before the transaction first writes there, it does not see the changes.
+
+Conditions and group keys keep the parameter values of the start when the query reads the current rows or uses `INCLUDE`.
+Otherwise do not change the parameters of a query while a loop reads it.
+
+A loop that changes only the row it just received streams. The first other change reads
+the rest of the result ahead, also when the loop ends right after it. It keeps an address (about
+8 bytes) per row and an entry (about 40 bytes) per other changed row, or the results themselves for
+groups. To take one row and then change others, use `Limit(1)` or `First()`. If a condition fails
+with an error for a row read ahead, the loop throws it when it gets there, even if the loop
+deleted or repaired that row in the meantime; the change succeeds.

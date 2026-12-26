@@ -62,6 +62,14 @@
       "LiteDB.Tests/Engine/ReadSnapshotReusedPage_Tests.cs#Legacy_read_snapshot_ignores_its_own_writes_to_a_reused_page"
     ]
   },
+  "Issue_3195_DeleteAheadInLoop": {
+    "reason": "Fixed loops that change rows ahead of them are covered by the normal test suite; the Regression proof workflow runs the historical comparison.",
+    "tests": [
+      "LiteDB.Tests/Issues/Issue3195_Tests.cs#Removing_duplicates_in_a_loop_keeps_one_of_each",
+      "LiteDB.Tests/Issues/Issue3195_Tests.cs#Row_that_takes_the_place_of_the_next_one_does_not_end_the_loop",
+      "LiteDB.Tests/Issues/Issue3195_Model_Tests.cs#Loop_returns_the_rows_of_its_start"
+    ]
+  },
   "Issue_3027_LegacyDroppedIndex": {
     "reason": "Regression proof of PR #3027 (Regression proof workflow); collections 5.0.21 dropped indexes from stay writable in the normal test suite.",
     "tests": [

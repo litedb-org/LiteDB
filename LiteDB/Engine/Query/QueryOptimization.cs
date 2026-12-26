@@ -122,8 +122,12 @@ namespace LiteDB.Engine
             }
 
             // check all where predicate for AND operators
-            foreach(var original in _query.Where)
+            foreach(var condition in _query.Where)
             {
+                // rows can be tested until the end of a loop, while the caller can change the parameters.
+                // The vector filter is found again by its reference, and only the query itself knows it.
+                var original = this.TestsRowsAgain && !SelectsOneRow(condition) && !ReferenceEquals(condition, _query.VectorFilter) ?
+                    IsolateParameters(condition) : condition;
                 if (original.UseSource) { add(original); continue; }
                 var predicate = this.SimplifyPredicate(original, out var constant);
                 if (!constant.HasValue) add(predicate);
@@ -252,6 +256,12 @@ namespace LiteDB.Engine
 
             // fill filter using all expressions (remove selected term used in Index)
             _queryPlan.Filters.AddRange(_terms.Where(x => x != selected && (consumed == null || !consumed.Contains(x))));
+            // a row that changes while the query is open is tested again. The vector index tests rows itself, with its own metric.
+            if (_snapshot.Mode == LockMode.Write && !(_queryPlan.Index is VectorIndexQuery))
+            {
+                _queryPlan.IndexConditions = _terms.Except(_queryPlan.Filters).ToArray();
+            }
+
             if (_constantFalse) this.UseEmptyInput();
         }
 
@@ -313,7 +323,8 @@ namespace LiteDB.Engine
 
             if (_query.Includes.Count > 0) throw new NotSupportedException("GROUP BY expression do not support INCLUDE");
 
-            var expression = _query.GroupBy;
+            // rows are grouped while the loop runs
+            var expression = this.TestsRowsAgain ? IsolateParameters(_query.GroupBy) : _query.GroupBy;
             var select = _queryPlan.Select.Expression;
             // SQL SELECT collects enumerable expressions into one array per group.
             // Match that behavior for fluent SELECT * without changing the caller's query.
@@ -344,17 +355,6 @@ namespace LiteDB.Engine
             }
 
             _queryPlan.GroupBy = new GroupBy(expression, select, having, groupOrderBy);
-        }
-
-        private static BsonExpression IsolateParameters(BsonExpression expression)
-        {
-            if (expression?.Parameters == null) return expression;
-
-            var parameters = new BsonDocument();
-
-            foreach (var parameter in expression.Parameters) parameters[parameter.Key] = parameter.Value;
-
-            return expression.Bind(parameters);
         }
 
         #endregion

@@ -419,7 +419,7 @@
       ],
       "disposition": "strengthened",
       "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
-      "reason": "Windows engine (x64 .NET 10, run 51876141793) aborted at the 300-second session limit with no failed case, after 413 cases with 298 s. Split the new ComputedIndex* and RepeatedLocalHour* classes (162 s there) into engine-migration, the old filter AND two class prefixes; engine is the old filter AND NOT either, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier reports 2,916 methods, each in exactly one partition."
+      "reason": "Windows engine (x64 .NET 10, run 51876141793) aborted at the 300-second session limit with no failed case, after 413 cases with 298 s. Split the new ComputedIndex* and RepeatedLocalHour* classes (163 s there) into engine-migration, the old filter AND two class prefixes; engine is the old filter AND NOT either, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier reports 2,916 methods, each in exactly one partition."
     },
     {
       "id": "3191-computed-index-revision-probes",
