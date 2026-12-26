@@ -136,6 +136,56 @@ namespace LiteDB.Tests.Engine
             errors.Should().ContainSingle(x => x.Message.Contains("were recovered from data blocks without a clear owner"));
         }
 
+        [Theory]
+        [InlineData((byte)PageType.Index)]
+        [InlineData((byte)PageType.VectorIndex)]
+        [InlineData((byte)PageType.Collection)]
+        [InlineData((byte)PageType.Data)] // vector metadata, see below
+        public void Damage_of_one_collection_does_not_turn_vectors_of_another_into_documents(byte damage)
+        {
+            // a vector whose bytes are a document
+            var content = new BsonDocument { ["_id"] = 999, ["text"] = "" };
+            content["text"] = new string('>', External * sizeof(float) - BsonSerializer.Serialize(content).Length);
+            var values = new float[External];
+            Buffer.BlockCopy(BsonSerializer.Serialize(content), 0, values, 0, External * sizeof(float));
+
+            using (var db = new LiteDatabase(Filename))
+            {
+                foreach (var name in new[] { "damaged", "rows" })
+                {
+                    var rows = db.GetCollection(name);
+                    rows.EnsureIndex("v", "$.v", new VectorIndexOptions(External));
+                    rows.Insert(new BsonDocument { ["_id"] = 1, ["v"] = new BsonVector(name == "rows" ? values : Values(1, External)) });
+                }
+            }
+
+            var bytes = File.ReadAllBytes(Filename);
+            var errors = new System.Collections.Generic.List<FileReaderError>();
+            using var stream = new MemoryStream(bytes);
+            using var log = new MemoryStream();
+            using var reader = new FileReaderV8(new EngineSettings { DataStream = stream, LogStream = log }, errors);
+            reader.Open();
+            errors.Should().BeEmpty();
+
+            var type = damage == (byte)PageType.Data ? PageType.Collection : (PageType)damage;
+            var first = PagesOf(type).First(); // the pages of the first collection come first
+            var page = new BufferSlice(bytes, (int)first * PAGE_SIZE, PAGE_SIZE);
+            if (damage == (byte)PageType.Data) ClearDimensions(bytes, first);
+            else if (type == PageType.Collection) bytes[first * PAGE_SIZE + PAGE_SIZE / 2] ^= 0xff;
+            else
+            {
+                page.Write((ushort)1, BasePage.CalcLengthAddr(page.ReadByte(BasePage.P_HIGHEST_INDEX)));
+                PageChecksum.Write(page);
+            }
+
+            reader.GetCollections().First().Should().Be("damaged");
+            reader.GetDocuments("damaged").Select(x => x["_id"].AsInt32).Should().Equal(1);
+            errors.Should().ContainSingle(x => x.PageID == first, "else this test shows nothing");
+
+            reader.GetDocuments("rows").Select(x => x["_id"].AsInt32).Should().Equal(1);
+            errors.Should().ContainSingle(x => x.Message.StartsWith("1 data block(s) of 'rows' were left out as vectors, because"));
+        }
+
         /// <summary>The checksum stays valid, and the page can still be read as a collection.</summary>
         private static void ClearDimensions(byte[] bytes, uint collection)
         {

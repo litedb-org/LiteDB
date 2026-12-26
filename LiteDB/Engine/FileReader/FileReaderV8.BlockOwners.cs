@@ -11,7 +11,8 @@ namespace LiteDB.Engine
         private readonly Dictionary<uint, List<uint>> _collectionsIndexPages = new Dictionary<uint, List<uint>>();
         private readonly Dictionary<uint, List<uint>> _collectionsVectorPages = new Dictionary<uint, List<uint>>();
 
-        // Any of them can be an index page, so a missing index entry proves nothing.
+        // Pages that could not be read when the file was opened. Any of them can be an index page of any collection,
+        // so a missing index entry proves nothing. Damage in pages of a known collection is in its BlockOwners.
         private bool _hasUnreadablePages;
 
         /// <summary>
@@ -42,7 +43,10 @@ namespace LiteDB.Engine
             /// <summary>Blocks left out as vectors although they start as documents do.</summary>
             public int SkippedDocuments { get; private set; }
 
-            public bool CompleteIndexes { get; set; }
+            /// <summary>Whether all index pages of the collection were read without damage.</summary>
+            public bool CompleteIndexes { get; private set; } = true;
+
+            public void SetIncomplete() => this.CompleteIndexes = false;
 
             public void AddDocument(PageAddress address) => _documents.Add(Key(address));
 
@@ -145,7 +149,7 @@ namespace LiteDB.Engine
 
             if (!this.MayHaveVectorIndex(colID, owners) && !_collectionsVectorPages.ContainsKey(colID)) return null;
 
-            this.ReadSegments(_collectionsIndexPages, colID, segment =>
+            this.ReadSegments(_collectionsIndexPages, colID, owners, segment =>
             {
                 // a slice does not check its end: a slot that is too short would show the bytes of its neighbor
                 ENSURE(segment.Count >= IndexNode.MIN_LENGTH, "Index node has only {0} bytes", segment.Count);
@@ -155,13 +159,13 @@ namespace LiteDB.Engine
                 if (!address.IsEmpty) owners.AddDocument(address);
             });
 
-            this.ReadSegments(_collectionsVectorPages, colID, segment =>
+            this.ReadSegments(_collectionsVectorPages, colID, owners, segment =>
             {
                 if (VectorIndexNode.TryReadExternalVector(segment, out var address, out var document)) owners.AddVector(address, document);
             });
 
             // A damaged slot can invalidate even the references read earlier on the same vector page.
-            owners.CompleteIndexes = !_hasUnreadablePages;
+            if (_hasUnreadablePages) owners.SetIncomplete();
             return owners;
         }
 
@@ -172,8 +176,7 @@ namespace LiteDB.Engine
 
             if (result.Fail)
             {
-                this.ReportUnreadableCollection(result.Exception, pageInfo);
-                owners.SetDimensionsUnknown();
+                this.ReportUnreadableCollection(result.Exception, pageInfo, owners);
                 return true;
             }
 
@@ -184,7 +187,7 @@ namespace LiteDB.Engine
                 // damaged entries do not throw: the page leaves them out
                 if (page.HasDamagedVectorMetadata)
                 {
-                    _hasUnreadablePages = true;
+                    owners.SetIncomplete();
                     owners.SetDimensionsUnknown();
 
                     // LoadIndexes names each index without metadata, unless the page was intact at that time
@@ -197,8 +200,7 @@ namespace LiteDB.Engine
             }
             catch (Exception ex)
             {
-                this.ReportUnreadableCollection(ex, pageInfo);
-                owners.SetDimensionsUnknown();
+                this.ReportUnreadableCollection(ex, pageInfo, owners);
                 return true;
             }
         }
@@ -207,9 +209,10 @@ namespace LiteDB.Engine
         /// The page can have been readable when the file was opened. Damage that was reported then is not reported again,
         /// but an IOException always stops the rebuild.
         /// </summary>
-        private void ReportUnreadableCollection(Exception exception, PageInfo pageInfo)
+        private void ReportUnreadableCollection(Exception exception, PageInfo pageInfo, BlockOwners owners)
         {
-            _hasUnreadablePages = true; // first, because HandleError throws an IOException again
+            owners.SetIncomplete();
+            owners.SetDimensionsUnknown();
 
             if (exception is IOException || !_errors.Any(x => x.PageID == pageInfo.PageID && x.Message == exception.Message))
             {
@@ -217,7 +220,7 @@ namespace LiteDB.Engine
             }
         }
 
-        private void ReadSegments(Dictionary<uint, List<uint>> pages, uint colID, Action<BufferSlice> read)
+        private void ReadSegments(Dictionary<uint, List<uint>> pages, uint colID, BlockOwners owners, Action<BufferSlice> read)
         {
             if (!pages.TryGetValue(colID, out var list)) return;
 
@@ -227,7 +230,7 @@ namespace LiteDB.Engine
 
                 if (page.Fail)
                 {
-                    _hasUnreadablePages = true;
+                    owners.SetIncomplete();
                     this.HandleError(page.Exception, pageInfo);
                     continue;
                 }
@@ -261,7 +264,7 @@ namespace LiteDB.Engine
                 // one entry for each page: a damaged one can have 255 bad slots
                 if (count > 0)
                 {
-                    _hasUnreadablePages = true;
+                    owners.SetIncomplete();
                     this.HandleError($"{count} entries of the page could not be read. First: {first.Message}", pageInfo);
                 }
             }
