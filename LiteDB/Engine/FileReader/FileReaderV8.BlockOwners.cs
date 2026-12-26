@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using static LiteDB.Constants;
 
@@ -162,10 +163,13 @@ namespace LiteDB.Engine
         // The vector pages themselves can be unreadable. Without its collection page nothing is known about a collection.
         private bool MayHaveVectorIndex(uint colID, BlockOwners owners)
         {
-            var result = this.ReadPage(colID, out _);
+            var result = this.ReadPage(colID, out var pageInfo);
 
             if (result.Fail)
             {
+                // a failed read stops the rebuild; damage was reported when the pages were loaded
+                if (result.Exception is IOException) this.HandleError(result.Exception, pageInfo);
+
                 owners.SetDimensionsUnknown();
                 return true;
             }

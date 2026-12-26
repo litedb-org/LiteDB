@@ -187,8 +187,11 @@ namespace LiteDB.Tests.Engine
             errors.Should().Contain(x => x.Message.Contains("were left out as vectors, because"));
         }
 
-        [Fact]
-        public void Failed_read_of_an_index_page_stops_the_rebuild()
+        [Theory]
+        [InlineData((byte)PageType.Index)]
+        [InlineData((byte)PageType.VectorIndex)]
+        [InlineData((byte)PageType.Collection)]
+        public void Failed_read_of_a_page_stops_the_rebuild(byte pageType)
         {
             using (var db = new LiteDatabase(Filename)) Fill(db);
 
@@ -196,7 +199,7 @@ namespace LiteDB.Tests.Engine
             using var log = new MemoryStream();
             using var reader = new FileReaderV8(new EngineSettings { DataStream = stream, LogStream = log }, new System.Collections.Generic.List<FileReaderError>());
             reader.Open();
-            stream.FailAt = PagesOf(PageType.Index).First() * PAGE_SIZE;
+            stream.FailAt = PagesOf((PageType)pageType).First() * PAGE_SIZE;
 
             reader.Invoking(x => x.GetDocuments("rows").ToList()).Should().Throw<IOException>().WithMessage("read failed");
         }
