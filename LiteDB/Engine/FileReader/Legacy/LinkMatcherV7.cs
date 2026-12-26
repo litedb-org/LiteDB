@@ -186,7 +186,7 @@ namespace LiteDB.Engine
                 var address = loss.Node.DataBlock;
                 var blocks = _reader.ReadPage(address.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(address.Index);
 
-                loss.IsFound = blocks?.Count > 0 && blocks.All(x => state.Returned.Contains(x.Place));
+                loss.IsFound = blocks?.Count > 0 && blocks.All(x => state.Returned.Contains(x.Place) || _account.Replaced.Contains(x.Place));
             }
 
             foreach (var loss in state.Losses.Where(x => x.IsFound == false && x.Block != null)) _account.Blocks.Add(loss.Block.Place);

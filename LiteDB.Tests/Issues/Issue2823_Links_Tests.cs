@@ -127,26 +127,67 @@ namespace LiteDB.Tests.Issues
             errors.Should().HaveCount(3).And.ContainSingle(x => x.Contains("(_id \"fx00001\") was not found"));
         }
 
+        /// <summary>
+        /// The block of a document with extend pages has a wrong link, and its entry can have one as well: "1>x" is a block 1
+        /// without a link, "1>2" one with that of block 2, and "e1>2" an entry 1 that leads to block 2.
+        /// </summary>
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Document_found_by_its_extend_page_does_not_hide_the_one_its_entry_leads_to(bool isRepeated)
+        [InlineData("5 6 7", "1>2", 0)]
+        [InlineData("5 6 7", "2>1", 0)]
+        [InlineData("5 6 7", "1>x", 0)]
+        [InlineData("5 6 7", "1>x e1>2", 1)]
+        [InlineData("5 6 7", "2>x e2>1", 1)]
+        [InlineData("5 5 7", "2>x e2>1 broken", 1)]
+        public void Documents_with_extend_pages_all_arrive_without_a_false_report(string ids, string damages, int unlinked)
         {
             var builder = new V7Builder();
-            var rows = isRepeated
-                ? builder.Add("rows", Issue2823_Damage_Tests.Document(5, "a", 5000), Issue2823_Damage_Tests.Document(5, "b", 5000), Issue2823_Damage_Tests.Document(7, "c", 5000), Issue2823_Damage_Tests.Document(8, "d", 20))
-                : builder.Add("rows", Issue2823_Damage_Tests.Document(5, "a", 5000), Issue2823_Damage_Tests.Document(6, "c", 5000), Issue2823_Damage_Tests.Document(7, "b", 5000), Issue2823_Damage_Tests.Document(8, "d", 20));
+            var rows = builder.Add("rows", ids.Split(' ').Select((x, i) => Issue2823_Damage_Tests.Document(int.Parse(x), "r" + i, 5000)).ToArray());
             var other = builder.Add("other", Issue2823_Damage_Tests.Document(1, "o", 20), Issue2823_Damage_Tests.Document(2, "p", 20));
-            var damaged = rows[isRepeated ? 2 : 1];
             builder.Build();
-            builder.Set(other[0].NodePage, other[0].LinkOffset + 16, (ushort)77);
-            builder.Set(damaged.Page, damaged.BlockOffset + 2, 0xFFFFFFu);
-            builder.Relink(damaged, rows[isRepeated ? 1 : 2]);
+            var isBroken = damages.EndsWith(" broken");
+
+            if (isBroken) builder.Set(other[0].NodePage, other[0].LinkOffset + 16, (ushort)77);
+
+            foreach (var damage in damages.Replace(" broken", "").Split(' '))
+            {
+                var parts = damage.TrimStart('e').Split('>');
+                var from = rows[int.Parse(parts[0])];
+
+                if (damage[0] == 'e') builder.Relink(from, rows[int.Parse(parts[1])]);
+                else builder.Set(from.Page, from.BlockOffset + 2, parts[1] == "x" ? 0xFFFFFFu : rows[int.Parse(parts[1])].Extend);
+            }
 
             var (docs, errors) = Issue2823_Damage_Tests.Read(builder);
 
-            docs["rows"].Should().BeEquivalentTo(isRepeated ? new[] { "5 a", "5 b", "7 c", "8 d" } : new[] { "5 a", "6 c", "7 b", "8 d" });
-            errors.Should().ContainSingle(x => x.Contains($"was read from extend page {damaged.Extend}"));
+            docs["rows"].Should().BeEquivalentTo(ids.Split(' ').Select((x, i) => x + " r" + i));
+            docs["other"].Should().Equal("1 o", "2 p");
+            errors.Should().ContainSingle(x => x.Contains($"was read from extend page {rows[damages[0] - '0'].Extend}"));
+            if (isBroken == false) errors.Count(x => x.Contains("was read from extend page") == false).Should().Be(unlinked, string.Join(" | ", errors));
+        }
+
+        [Fact]
+        public void Entries_that_lead_to_one_large_document_of_another_collection_do_not_each_read_it()
+        {
+            const int count = 200;
+            var builder = new V7Builder();
+            var rows = builder.Add("a", Enumerable.Range(0, count).Select(x => Issue2823_Damage_Tests.Document(x, "a" + x, 4100)).ToArray());
+
+            // more entries than the other collection has, so that the page belongs to this one
+            var other = builder.Add("b", Enumerable.Range(0, count + 5).Select(x => Issue2823_Damage_Tests.Document(x, "b" + x, x == 0 ? 15000000 : 1)).ToArray());
+            builder.Build();
+            foreach (var entry in other.Skip(1)) builder.Relink(entry, other[0]);
+            foreach (var row in rows)
+            {
+                builder.Set(row.Page, row.BlockOffset + 2, 0xFFFFFFu);
+                builder.Relink(row, other[0]);
+            }
+
+            var watch = Stopwatch.StartNew();
+            var (docs, _) = Issue2823_Damage_Tests.Read(builder);
+
+            docs["a"].Should().HaveCount(count);
+            docs["b"].Should().Contain("0 b0");
+            watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5), "it takes 0.2 seconds, and 8 if each entry reads the document");
         }
 
         [Fact]

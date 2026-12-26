@@ -14,6 +14,7 @@ namespace LiteDB.Engine
 
         private readonly List<string> _unlisted = new List<string>();
         private long _unlistedCount;
+        private readonly BlockSetV7 _misledPlaces = new BlockSetV7();
 
         // entries of the _id index whose document can still arrive through other indexes or without one, by their key
         private readonly Dictionary<BsonValue, Queue<LossV7>> _missing = new Dictionary<BsonValue, Queue<LossV7>>(IdComparerV7.Instance);
@@ -84,6 +85,9 @@ namespace LiteDB.Engine
 
         public void AddMisled(LateDocumentV7 document)
         {
+            // many entries can lead to a number that many blocks have
+            if (document.Loss == null && _misledPlaces.Add(document.Block.Place) == false) return;
+
             document.Order = this.Misled.Count;
             this.Misled.Add(document);
         }

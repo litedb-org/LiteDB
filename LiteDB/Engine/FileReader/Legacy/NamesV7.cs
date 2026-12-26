@@ -45,8 +45,7 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// New name of each index, in the same order. Only letters and digits stay, as in the default index names of the
-        /// current version, but at most 32. A name that does not change has priority over one that becomes equal to it.
+        /// New name of each index, in the same order. Only a to z and digits stay, and at most 32 of them. A name that does not change has priority over one that becomes equal to it.
         /// </summary>
         public static string[] GetIndexes(IList<string> indexes)
         {

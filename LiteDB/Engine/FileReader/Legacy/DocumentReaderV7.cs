@@ -241,15 +241,15 @@ namespace LiteDB.Engine
             }
 
             var blocks = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(node.DataBlock.Index);
-            var isFree = key is object && blocks?.Count == 1 && state.Returned.Contains(blocks[0].Place) == false && state.ExtraIds.Contains(key) == false && state.Recovery.CountEntries(key) == 1;
+            var isFree = key is object && blocks?.Count == 1 && state.ExtraIds.Contains(key) == false && state.Recovery.CountEntries(key) == 1;
             var found = isFree ? _contents.FindLostStart(blocks[0], key) : null;
 
             // the block itself leads to another document, which its own entry can still ask for
-            if (found != null && (_contents.GetKnown(blocks[0]) ?? _contents.Read(blocks[0], null)).Id is object) found.Place = new AddressV7(found.ExtendPageID, ushort.MaxValue);
+            if (found != null && (state.Returned.Contains(blocks[0].Place) || _contents.ReadOnce(blocks[0]).Id is object)) found.Place = new AddressV7(found.ExtendPageID, ushort.MaxValue);
 
-            if (found != null && _account.AddStart(found))
+            if (found != null && _account.AddStart(found, blocks[0]))
             {
-                _report.Add(state.Collection, node.DataBlock.PageID, PageType.Data, $"The document of {LossV7.Describe(node, true)} was read from extend page {found.ExtendPageID}, because its data block {node.DataBlock} has a wrong link to page {blocks[0].ExtendPageID}. If more links are damaged, it can be a document of another collection");
+                _report.Add(state.Collection, node.DataBlock.PageID, PageType.Data, $"The document of {LossV7.Describe(node, true)} was read from extend page {found.ExtendPageID}, because its link to data block {node.DataBlock} or the link of that block to page {blocks[0].ExtendPageID} is wrong. If more links are damaged, it can be a document of another collection");
 
                 return this.Return(state, node, true, found, _account.ReadContent(state, found, key));
             }

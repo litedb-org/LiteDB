@@ -133,7 +133,7 @@ namespace LiteDB.Tests.Issues
 
                 var errors = Errors(db).Where(x => x["pageType"] == "Index").ToList();
                 errors.Select(x => x["collection"].AsString).Should().BeEquivalentTo("users", "tagged");
-                errors.Single(x => x["collection"] == "users")["message"].AsString.Should().Contain("'Email'").And.Contain("1 of its entries").And.Contain("`EnsureIndex` without a name");
+                errors.Single(x => x["collection"] == "users")["message"].AsString.Should().Contain("'Email'").And.Contain("1 of its entries").And.Contain("`EnsureIndex` with `unique: true` can fail");
             }
         }
 

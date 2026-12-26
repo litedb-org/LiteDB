@@ -143,7 +143,8 @@ Some losses cannot be avoided:
 - An index of v3 on a field whose name has a space or an operator, such as
   `First Name`, is reported and not created. An index of v3 on a field inside the documents
   of an array, such as `items.name`, found them, and in this version it does not. Create it
-  again as `$.items[*].name`.
+  again as `$.items[*].name`. For a list, drop the index and create it as `$.Tags[*]`: v3
+  stores `EnsureIndex(x => x.Tags)` as `$.Tags`, and the same call then fails.
 - A document with more than 100,000 nested documents and arrays is reported, not copied. v4
   itself could only write one on a thread with a very large stack.
 - If the header is an old copy, the collections created later are not read, because an

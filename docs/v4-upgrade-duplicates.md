@@ -30,7 +30,7 @@ To keep keys that differ only in case, upgrade with a case-sensitive collation, 
   The index is created without the unique option and the report names it. If your program calls
   `EnsureIndex(x => x.Email, unique: true)` or `EnsureIndex("Email", unique: true)` at its start, that call then fails with
   "already exist and is not unique", as it does for every ordinary index. (With a name and an expression,
-  `EnsureIndex("Email", "$.Email", true)`, it leaves the index as it is.) To restore the unique index, remove the repeated
+  `EnsureIndex("Email", "$.Email", true)`, it leaves the index as it is if the upgrade [kept its name](v4-upgrade-names.md#indexes).) To restore the unique index, remove the repeated
   keys, drop the index and create it again. A unique index with several
   keys per document (`$.Tags[*]`) also becomes an ordinary one. It cannot be restored, because v5 has no such index:
   call `EnsureIndex` without `unique: true` for it, otherwise the call fails.

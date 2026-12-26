@@ -173,6 +173,18 @@ namespace LiteDB.Engine
         /// </summary>
         public bool IsJoined(uint pageID) => _data.IsJoined(pageID);
 
+        /// <summary>
+        /// Get what is known about the content. Many entries can lead to the same large one.
+        /// </summary>
+        public ContentV7 ReadOnce(DataBlockV7 block)
+        {
+            var content = this.GetKnown(block);
+
+            if (content == null) this.Remember(block, content = this.Read(block, null));
+
+            return content;
+        }
+
         public void Remember(DataBlockV7 block, ContentV7 content)
         {
             if (content.IsTaken) return;

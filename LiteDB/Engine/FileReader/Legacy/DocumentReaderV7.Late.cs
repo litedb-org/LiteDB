@@ -42,6 +42,10 @@ namespace LiteDB.Engine
             // an entry of another collection must not take it for one that nobody asked for
             _account.Blocks.Add(late.Block.Place);
             state.LatePlaces.Add(late.Block.Place);
+
+            // a large file can have many, so do not keep their bytes
+            if (late.Loss == null) late.Block = new DataBlockV7 { Position = late.Block.Position, Place = late.Block.Place, ExtendPageID = late.Block.ExtendPageID };
+
             state.Late.Add(late);
             return null;
         }
@@ -62,7 +66,10 @@ namespace LiteDB.Engine
                 return null;
             }
 
-            var content = _account.ReadLate(state, late);
+            // see AddLate. All entries of the list stay in memory until the end of the collection
+            if (block.Data == null) block = _reader.ReadPage(block.Place.PageID, out _).Blocks[block.Place.Index];
+
+            var content = _account.ReadLate(state, late, block);
 
             if (content.Error != null)
             {
