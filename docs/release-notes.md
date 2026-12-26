@@ -441,6 +441,11 @@ A `float[]` that is passed to them becomes a vector. A mapped `float[]` member i
 pass a `BsonArray` for it, or use LINQ. `EnsureIndex` refuses such an expression with a `float[]` or a vector,
 also if the index exists, because an index expression cannot have parameters: pass a `BsonArray` there as well.
 
+**Do not turn such an expression into a string.** The text holds only the name of the parameter, and a parameter without
+a value is read as null: `string s = Query.EQ("A", new[] { 1f, 2f }); rows.DeleteMany(s);` deletes the documents whose `A`
+is null. Pass the `BsonExpression` itself. The same has always applied to LINQ expressions and to
+`BsonExpression.Create("A = @0", value)`.
+
 ## Shared mode on Unix: long and non-ASCII database paths
 
 On Linux and macOS, `Connection=shared` now opens databases whose URI-escaped
