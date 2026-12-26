@@ -17,6 +17,8 @@ namespace LiteDB.Client.Direct
         internal TransactionMonitor Owner;
         // The host gave this facade's reference back, or is about to. Set and read under its gate.
         internal bool Released;
+        // Its Dispose has begun: no maintenance call of it starts any more. Under the same gate.
+        internal bool Ending;
         internal DirectFacadeLifetime(DirectProcessHost host, TransactionMonitor owner)
         { _host = host; Owner = owner; }
 
@@ -30,6 +32,8 @@ namespace LiteDB.Client.Direct
 
         internal static void Drain()
         {
+            // A listener must not keep the other abandoned databases open.
+            using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             var pending = Interlocked.Exchange(ref _pending, null);
             while (pending != null)
             {

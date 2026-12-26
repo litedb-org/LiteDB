@@ -41,6 +41,7 @@ namespace LiteDB
             Exception pinError = null;
             if (fingerprint != null && this.TryPark(fingerprint, out pinError)) return true;
             try { this.DisposeAfterIdleStep(); }
+            catch (Exception cleanup) when (pinError != null) { pinError.Attach(SecondaryFailure.SharedRelease, cleanup); }
             finally { GC.SuppressFinalize(this); }
             // The close error of a tenure this release ended, as Dispose reports the one it ends.
             if (pinError != null) ExceptionDispatchInfo.Capture(pinError).Throw();
@@ -69,7 +70,7 @@ namespace LiteDB
                     // Rule 6: the tenure ends now, as at its idle limit: main, WRITE and the core end with it.
                     // Dispose's one bound covers this wait too, when the park is refused (AwaitPinsReleased).
                     var waited = Stopwatch.StartNew();
-                    pin.RequestRelease(force: false);
+                    using var waiting = pin.BeginRelease(force: false);
                     try
                     {
                         if (!pin.CanWaitFrom(Thread.CurrentThread) || !pin.WaitEnded(DisposeCallWait)) return Refused("tenure");
@@ -103,7 +104,7 @@ namespace LiteDB
         private bool ParkableLocked()
         {
             if (Volatile.Read(ref _disposed) != 0 || _parked || _disposeAfterCall != null || Volatile.Read(ref _deferredPin) != null) return false;
-            if (_admittedCalls != 0 || _retainedReads != 0 || _releaseNativeAfterPin) return false;
+            if (_admittedCalls != 0 || _retainedReads.Count != 0 || _releaseNativeAfterPin) return false;
             if (_transactionRunning || _transactionUse != null || _localTransaction != null || _transactionLease != null) return false;
             // Rule 4 on the phase 4 line: an open handle keeps the connection from parking. A handle abandoned with its
             // tenure still bound to the pin (its release failed after it left the connection) is refused by the tenure
@@ -136,6 +137,8 @@ namespace LiteDB
             _recoveryReport = null;
             // A transaction the previous database lost on some thread is not the adopter's to report (r-linger-s6 F2).
             using (UninterruptedLock.Enter(_transactionEnd)) _lost = null;
+            // Results and handles of the previous database keep its record of failed calls (#2803).
+            _callFailure = new SharedCallFailure();
             this.ResetConnectionCounters();
             using (UninterruptedLock.Enter(_useLock)) _parked = false;
         }

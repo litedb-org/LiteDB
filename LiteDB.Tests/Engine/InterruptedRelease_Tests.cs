@@ -378,6 +378,19 @@ namespace LiteDB.Tests.Engine
             outcome.Should().BeNull("the call finishes and gets its interrupt back");
         }
 
+        /// <summary>On .NET Framework an interrupt can end the load of an assembly, the first step of an open. The
+        /// close after it failed too, and the caller saw only that NullReferenceException.</summary>
+        [Fact]
+        public void An_open_that_fails_before_it_has_a_state_reports_its_own_error()
+        {
+#pragma warning disable SYSLIB0050 // the current one is missing on .NET Framework
+            var engine = (LiteEngine)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(LiteEngine));
+#pragma warning restore SYSLIB0050
+            var error = new FileLoadException("interrupted");
+            engine.Close(error).Should().Equal(error);
+            GC.SuppressFinalize(engine);
+        }
+
         private LiteEngine Open() => new LiteEngine(new EngineSettings { Filename = _file.Filename });
 
         private static object Gate => Field(typeof(DirectProcessHost), "Gate");

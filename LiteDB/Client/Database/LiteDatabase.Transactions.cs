@@ -1,6 +1,7 @@
 using System;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -23,8 +24,11 @@ namespace LiteDB
             catch (ObjectDisposedException) when (_engine is LiteEngine && _transactionHandles.IsClosed)
             {
                 // As every other operation of a disposed Direct database.
-                throw LiteException.EngineDisposed();
+                var closed = LiteException.EngineDisposed();
+                _engine.Report(closed);
+                throw closed;
             }
+            catch (ObjectDisposedException closed) { _engine.Report(closed); throw; }
         }
 
         private ILiteTransaction BeginHandle()
@@ -43,12 +47,45 @@ namespace LiteDB
                 });
                 if (!_transactionHandles.Register(transaction))
                 {
-                    transaction.Dispose();
-                    throw new ObjectDisposedException(nameof(LiteDatabase));
+                    var closed = new ObjectDisposedException(nameof(LiteDatabase));
+                    try { transaction.Dispose(); }
+                    catch (Exception cleanup) { closed.Attach("LiteDB.TransactionCleanupError", cleanup); }
+                    throw closed;
                 }
+                (_engine as LiteEngine)?.CallFailure.Succeeded();
                 return transaction;
             }
-            catch { _transactionHandles.Abandon(); throw; }
+            catch (Exception error)
+            {
+                _engine.Report(error);
+                _transactionHandles.Abandon();
+                throw;
+            }
+        }
+
+        private void ReleaseAfterClose(Exception failure)
+        {
+            if (_disposeOnClose) this.ReleaseEngine(failure);
+        }
+
+        // The engine is released even when settling the transaction handles threw (Shared linger design
+        // v2.3 section 8, D8). A Shared connection is then disposed for real and never parked for another
+        // database; the settling failure stays the one reported.
+        // Returns whether it was, or throws when nothing had failed before.
+        private bool ReleaseEngine(Exception failure)
+        {
+            if (failure == null) { _engine.Dispose(); return true; }
+            try
+            {
+                if (_engine is Client.Shared.SharedConnectionLease lease) lease.DisposeWithoutParking();
+                else _engine.Dispose();
+                return true;
+            }
+            catch (Exception cleanup)
+            {
+                failure.Attach("LiteDB.EngineDisposeError", cleanup);
+                return false;
+            }
         }
     }
 }

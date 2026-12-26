@@ -1,3 +1,4 @@
+using LiteDB.Utils;
 using System;
 using System.Collections.Generic;
 using LiteDB.Engine;
@@ -5,10 +6,11 @@ using LiteDB.Engine;
 namespace LiteDB
 {
     /// <summary>The engine seen by a handle's collections: every call runs inside that handle.</summary>
-    internal sealed class TransactionEngine : EngineFacade
+    internal sealed class TransactionEngine : EngineFacade, ICallReports
     {
         private readonly LiteTransaction _owner;
         internal TransactionEngine(LiteTransaction owner) : base(null) { _owner = owner; }
+        public void Failed(Exception error) => _owner.Failed(error);
         protected override ILiteEngine Inner => _owner.Storage;
         protected override T Invoke<T>(Func<T> action) => _owner.Dispatch(action);
         public override int Insert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId) => base.Insert(collection, _owner.Calls.Input(docs), autoId);
@@ -31,7 +33,7 @@ namespace LiteDB
     }
 
     /// <summary>A reader owned by its handle; the handle closes it on completion.</summary>
-    internal sealed class TransactionReader : IBsonDataReader
+    internal sealed class TransactionReader : IBsonDataReader, IEndedReader, ICallReports
     {
         // Cached delegates: a streamed row allocates no closure (AS2-PERF-03).
         private static readonly Func<TransactionReader, BsonValue> CurrentOf = reader => reader.Reader.Current;
@@ -40,7 +42,7 @@ namespace LiteDB
         private static readonly Func<TransactionReader, bool> HasValuesOf = reader => reader.Reader.HasValues;
         private static readonly Func<TransactionReader, bool> ReadOf = reader => reader.Reader.Read();
         private readonly LiteTransaction _owner;
-        private IBsonDataReader _inner;
+        private IBsonDataReader _inner, _closed;
         internal TransactionReader(LiteTransaction owner, IBsonDataReader inner) { _owner = owner; _inner = inner; }
         private IBsonDataReader Reader => _inner ?? throw new ObjectDisposedException(nameof(IBsonDataReader));
         public BsonValue Current => _owner.Dispatch(this, CurrentOf, authorizeEngine: false);
@@ -53,7 +55,10 @@ namespace LiteDB
         {
             var inner = _inner;
             _inner = null;
+            _closed = inner;
             inner?.Dispose();
         }
+        public void Failed(Exception error) => _owner.Failed(error);
+        public void StopOnDamage(Exception cleanup) => (_closed as IEndedReader)?.StopOnDamage(cleanup);
     }
 }

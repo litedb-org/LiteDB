@@ -1,4 +1,5 @@
 ﻿using LiteDB.Engine;
+using LiteDB.Utils;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -368,26 +369,11 @@ namespace LiteDB
         /// </summary>
         public IEnumerable<BsonDocument> ToDocuments()
         {
-            using (var reader = this.ExecuteReader())
-            {
-                while (reader.Read())
-                {
-                    yield return reader.Current as BsonDocument;
-                }
-            }
+            return this.ReadDocuments(doc => doc);
         }
 
-        // What a generated map creates its entities from: mapped rows or documents
-        private IEnumerable<BsonDocument> ReadGeneratedRows()
-        {
-            using (var reader = this.ExecuteReader(_mappedFields))
-            {
-                while (reader.Read())
-                {
-                    yield return reader.Current as BsonDocument;
-                }
-            }
-        }
+        private IEnumerable<K> ReadDocuments<K>(Func<BsonDocument, K> map, MappedFields mappedFields = null) =>
+            new QueryResults<K>(() => this.ExecuteReader(mappedFields), value => map(value as BsonDocument));
 
         /// <summary>
         /// Execute query and return resultset as IEnumerable of T. If T is a ValueType or String, return values only (not documents)
@@ -396,27 +382,24 @@ namespace LiteDB
         {
             if (_deserialize != null)
             {
-                return this.ReadGeneratedRows().Select(_deserialize);
+                // What a generated map creates its entities from: mapped rows or documents
+                return this.ReadDocuments(_deserialize, _mappedFields);
             }
 
             this.EnsureRuntimeMappingAllowed();
 
             if (_isSimpleType)
             {
-                return this.ToDocuments()
-                    .Select(x => x[x.Keys.First()])
-                    .Select(x => (T)_mapper.Deserialize(typeof(T), x));
+                return this.ReadDocuments(x => (T)_mapper.Deserialize(typeof(T), x[x.Keys.First()]));
             }
             else if (typeof(T) == typeof(BsonDocument))
             {
                 // Raw reads still need deserialization callbacks; ToObject returns documents unchanged.
-                return this.ToDocuments()
-                    .Select(x => (T)_mapper.Deserialize(typeof(T), x));
+                return this.ReadDocuments(x => (T)_mapper.Deserialize(typeof(T), x));
             }
             else
             {
-                return this.ToDocuments()
-                    .Select(x => _mapper.ToQueryObject<T>(x));
+                return this.ReadDocuments(x => _mapper.ToQueryObject<T>(x));
             }
         }
 

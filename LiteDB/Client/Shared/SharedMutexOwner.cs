@@ -48,7 +48,7 @@ namespace LiteDB.Client.Shared
         private readonly ManualResetEventSlim _released = new ManualResetEventSlim(true, SpinCount);
         private Thread _holder;
         private Command _command;
-        private TimeSpan _commandTimeout;
+        private TimeSpan _commandTimeout, _commandLimit;
         private bool _acquired;
         private bool _abandoned;
         private Exception _error;
@@ -303,6 +303,7 @@ namespace LiteDB.Client.Shared
             }
             if (direct)
             {
+                using var reports = CloseReports.Defer();
                 try { _ownerExited(); }
                 catch (Exception) { /* The next open recovers. */ }
                 UninterruptedLock.Release(_gate);
@@ -376,6 +377,7 @@ namespace LiteDB.Client.Shared
                 this.EnsureHolder();
                 _command = command;
                 _commandTimeout = Engine.TransactionWaitBudget.Remaining(TimeSpan.FromDays(20));
+                _commandLimit = Engine.TransactionWaitBudget.Timeout(TimeSpan.FromDays(20));
                 _done.Reset();
 #if DEBUG || TESTING
                 this.BeforeNotify?.Invoke();

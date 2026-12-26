@@ -63,13 +63,116 @@ namespace LiteDB.Tests.Engine
             foreach (var file in files) File.GetUnixFileMode(file).Should().Be(Octal(mode), file);
         }
 
+        // An interrupted rebuild blocks the database: whoever may use it must be able to read why, and to finish it.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void The_marker_of_a_rebuild_gets_the_rights_of_the_database(bool oneFile)
+        {
+            if (OperatingSystem.IsWindows()) return;
+            File.SetUnixFileMode(Filename, Octal("666"));
+            var candidate = Path.Combine(_directory, "test-temp.db");
+            File.Copy(Filename, candidate);
+            RebuildRecovery.Begin(new EngineSettings { Filename = Filename, SharedOneFile = oneFile }, Path.Combine(_directory, "test-backup.db"),
+                Path.Combine(_directory, "test-backup-log.db"), candidate);
+            File.GetUnixFileMode(RebuildRecovery.GetMarkerFilename(Filename)).Should().Be(Octal("666"));
+        }
+
+        [Fact]
+        public void An_account_that_may_not_write_a_foreign_database_is_told_apart()
+        {
+            if (OperatingSystem.IsWindows()) return;
+            DatabaseFileRights.IsReaderOnly(Filename).Should().BeFalse();
+            File.SetUnixFileMode(Filename, Octal("444"));
+            DatabaseFileRights.IsReaderOnly(Filename).Should().BeFalse("it is its own");
+            DatabaseFileRights.IsReaderOnly(Path.Combine(_directory, "missing.db")).Should().BeFalse();
+            // everybody may read this file, and only root may write it
+            DatabaseFileRights.IsReaderOnly("/etc/passwd").Should().Be(DatabaseUnixNative.Api.EffectiveUser() != 0);
+        }
+
+        /// <summary>An account that may only read must not be the one that creates the coordination file: its file would lock the writers out.</summary>
+        [Fact]
+        public void A_reader_that_comes_first_creates_no_coordination_file()
+        {
+            if (OperatingSystem.IsWindows()) return;
+            DatabaseFileRights.ReaderOnly = true;
+            try
+            {
+                using var db = new LiteDatabase("Connection=shared;ReadOnly=true;Filename=" + Filename);
+                db.GetCollection("docs").Count().Should().Be(1);
+                File.Exists(Filename + "-shm").Should().BeFalse();
+            }
+            finally { DatabaseFileRights.ReaderOnly = false; }
+        }
+
+        /// <summary>Two accounts open the database for the first time: the file of one is closed to the other until it has its rights.</summary>
+        [Fact]
+        public void A_new_file_of_another_account_gets_time_for_its_rights()
+        {
+            if (OperatingSystem.IsWindows() || DatabaseUnixNative.Api.EffectiveUser() == 0) return; // root may open everything
+            var path = Filename + "-shm";
+            File.WriteAllBytes(path, Array.Empty<byte>());
+            File.SetUnixFileMode(path, UnixFileMode.None);
+            using var started = new System.Threading.ManualResetEventSlim();
+            var other = System.Threading.Tasks.Task.Run(() =>
+            {
+                started.Wait();
+                System.Threading.Thread.Sleep(50);
+                File.SetUnixFileMode(path, Octal("600"));
+            });
+            started.Set();
+            DatabaseFileRights.Create(path, Filename);
+            File.GetUnixFileMode(path).Should().Be(Octal("600"));
+            other.Wait();
+
+            // A file that stays closed, or an old one, does not hold anybody up for long.
+            File.SetUnixFileMode(path, UnixFileMode.None);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            DatabaseFileRights.Create(path, Filename);
+            clock.ElapsedMilliseconds.Should().BeLessThan(400);
+            File.SetUnixFileMode(path, Octal("600"));
+        }
+
+        /// <summary>The files of two-file Shared: a killed process leaves them, and then every account has to use them.</summary>
+        [Theory]
+        [InlineData("660")]
+        [InlineData("600")]
+        public void Files_of_two_file_shared_mode_get_the_rights_of_the_database(string mode)
+        {
+            if (OperatingSystem.IsWindows()) return;
+            File.SetUnixFileMode(Filename, Octal(mode));
+            File.SetUnixFileMode(_directory, Octal("770"));
+            SharedCoordinationFiles.Open(Filename, out var participation, out var page);
+            using (participation)
+            using (page)
+            using (var registry = SharedReaderSlots.Create(Filename + "-readers"))
+            {
+                SharedCoordinationFallback.Revoke(Filename);
+                var files = Directory.GetFiles(_directory, "test.db-shared-*").Concat(Directory.GetFiles(Filename + "-readers")).ToArray();
+                files.Should().HaveCount(5);
+                foreach (var file in files) File.GetUnixFileMode(file).Should().Be(Octal(mode), file);
+                File.GetUnixFileMode(Filename + "-readers").Should().Be(Octal("770"));
+            }
+        }
+
         [Fact]
         public void The_sort_file_gets_the_rights_of_the_database()
         {
             if (OperatingSystem.IsWindows()) return;
             File.SetUnixFileMode(Filename, Octal("600"));
             using var factory = new EngineSettings { Filename = Filename }.CreateTempFactory();
-            using (factory.GetStream(true, false)) File.GetUnixFileMode(Sidecars().Single()).Should().Be(Octal("600"));
+            var modes = new List<UnixFileMode>();
+            DatabaseFileRights.Created = path => modes.Add(File.GetUnixFileMode(path));
+            try
+            {
+                using var stream = factory.GetStream(true, false);
+                stream.Position = 20 * 1024 * 1024; // the first part of a sort stays in memory
+                stream.Write(new byte[8192], 0, 8192);
+            }
+            finally { DatabaseFileRights.Created = null; }
+            modes.Should().Equal(Octal("600"));
+            Sidecars().Should().BeEmpty("a killed process must leave nothing");
         }
 
         /// <summary>The replacement is a full copy, so it and its log may not be readable for others while it is built either.</summary>
@@ -167,23 +270,26 @@ namespace LiteDB.Tests.Engine
             File.WriteAllBytes(Filename + "-shm", new byte[0]);
             File.SetUnixFileMode(Filename + "-shm", Octal("444"));
             Action open = () => new LiteDatabase("Connection=shared;Filename=" + Filename).Dispose();
-            open.Should().Throw<Exception>().Which.ToString().Should().Contain("chmod 660 '" + DatabaseFileIdentity.CanonicalPath(Filename) + "'* '");
+            open.Should().Throw<Exception>().Which.ToString().Should().Contain("chmod ug=rwX,o= '" + DatabaseFileIdentity.CanonicalPath(Filename) + "'* '");
             File.SetUnixFileMode(Filename + "-shm", Octal("644"));
             open.Should().NotThrow();
         }
 
         /// <summary>Between the creation and the new rights nobody gets more than the data file grants.</summary>
-        [Fact]
-        public void A_new_file_never_grants_more_than_the_database()
+        [Theory]
+        [InlineData("600")]
+        [InlineData("660")] // the file still belongs to the creator's group, not to that of the database
+        public void A_new_file_never_grants_more_than_the_database(string mode)
         {
             if (OperatingSystem.IsWindows()) return;
-            File.SetUnixFileMode(Filename, Octal("600"));
+            File.SetUnixFileMode(Filename, Octal(mode));
             var path = Path.Combine(_directory, "new");
             var seen = new List<UnixFileMode>();
             DatabaseFileRights.Created = created => seen.Add(File.GetUnixFileMode(created));
             try { DatabaseFileRights.Create(path, Filename); }
             finally { DatabaseFileRights.Created = null; }
             seen.Should().Equal(Octal("600"));
+            File.GetUnixFileMode(path).Should().Be(Octal(mode));
         }
 
         /// <summary>Linux: named entries of the data file's access list count for the files beside it too.</summary>

@@ -12,8 +12,7 @@ namespace LiteDB.Fuzz;
 /// throws within the deadline its scenario declared (<c>DEADLINE_&lt;TARGET&gt;_&lt;OP&gt;</c>); one
 /// <c>outcomes.jsonl</c> line per call.</item>
 /// <item><see cref="ConnectionClean"/> after each dispose (what that connection owned is released),
-/// <see cref="Quiescent"/> only at scenario end (no thread, handle, mutex, lease or scratch left),
-/// <see cref="ScratchLive"/> while a reader with a spilled sort is live.</item>
+/// <see cref="Quiescent"/> only at scenario end (no thread, handle, mutex, lease or scratch left).</item>
 /// <item><see cref="Ownership(FuzzContext, SharedEngine, string)"/>: a protected Shared core active or
 /// tearing down keeps the writer mutex; releasing it implies the core's teardown completed
 /// (latched by the ownership monitor at every release).</item>
@@ -122,15 +121,6 @@ internal static class FuzzOracles
         if (result.Clean) return result;
         throw new FuzzFailureException($"QUIESCENT_{Safe(context.Target)}_{Kind(result.Violations[0])}",
             $"At {point} for {Path.GetFileName(path)}: " + string.Join("; ", result.Violations));
-    }
-
-    /// <summary>While a reader whose sort spilled is live: its scratch file exists.</summary>
-    internal static void ScratchLive(this FuzzContext context, string path, string point)
-    {
-        Count(context, "scratchLiveChecks");
-        var violation = QuiescentProbe.ScratchLive(path);
-        if (violation != null)
-            throw new FuzzFailureException($"SCRATCH_LIVE_{Safe(context.Target)}", $"At {point}: {violation}");
     }
 
     /// <summary>

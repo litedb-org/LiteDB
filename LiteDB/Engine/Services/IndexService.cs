@@ -29,6 +29,15 @@ namespace LiteDB.Engine
         public void Safepoint() => _snapshot.Safepoint();
 
         /// <summary>
+        /// The consumer of a scan can change the collection between two rows, and the scan sees it.
+        /// </summary>
+        internal bool OnWriteSnapshot => _snapshot.Mode == LockMode.Write;
+
+        internal AddedDocuments TrackAdditions() => _snapshot.TrackAdditions();
+
+        internal IndexScanPosition OpenScan(CollectionIndex index, int order, PageAddress next) => _snapshot.OpenScan(index, order, next);
+
+        /// <summary>
         /// Create a new index and returns head page address (skip list)
         /// </summary>
         public CollectionIndex CreateIndex(string name, string expr, bool unique)
@@ -323,6 +332,7 @@ namespace LiteDB.Engine
                 }
             }
 
+            _snapshot.OnRemovingNode(node);
             node.Page.DeleteIndexNode(node.Position.Index);
 
             _snapshot.AddOrRemoveFreeIndexList(node.Page, ref index.FreeIndexPageList);
@@ -335,6 +345,8 @@ namespace LiteDB.Engine
         {
             var slot = index.Slot;
             var pkIndex = _snapshot.CollectionPage.PK;
+
+            _snapshot.OnDroppingIndex(index);
 
             foreach(var pkNode in this.FindAll(pkIndex, Query.Ascending))
             {
@@ -387,30 +399,31 @@ namespace LiteDB.Engine
         public IEnumerable<IndexNode> FindAll(CollectionIndex index, int order, Func<BsonValue, bool> match = null)
         {
             var cur = order == Query.Ascending ? this.GetNode(index.Head) : this.GetNode(index.Tail);
-            var next = cur.GetNextPrev(0, order);
+            using var scan = _snapshot.OpenScan(index, order, cur.GetNextPrev(0, order));
             var counter = 0ul;
 
-            while (!next.IsEmpty)
+            while (!scan.Next.IsEmpty)
             {
+                if (scan.TakeChanged()) counter = 0;
                 // The consumer can change a document between two rows: the limit grows with the new pages, and the
                 // scan can pass the old nodes of a document that it returns later and then its new nodes.
                 ENSURE(counter++ < 2 * this.MaxTraversalItemsCount, "Detected loop in FindAll({0})", index.Name);
 
-                cur = this.GetNode(next);
+                cur = this.GetNode(scan.Next);
 
                 // stop if node is head/tail
                 if (cur.Key.IsMinValue || cur.Key.IsMaxValue) yield break;
 
+                // Callers may safepoint before resuming this iterator, so never
+                // read the yielded page-backed node after the suspension point.
+                scan.Next = cur.GetNextPrev(0, order);
+
                 if (match != null && !match(cur.Key))
                 {
-                    next = cur.GetNextPrev(0, order);
                     this.Safepoint();
                     continue;
                 }
 
-                // Callers may safepoint before resuming this iterator, so never
-                // read the yielded page-backed node after the suspension point.
-                next = this.GetFollowing(cur, order);
                 yield return cur;
             }
         }

@@ -154,7 +154,7 @@ namespace LiteDB.Client.Direct
 #if DEBUG || TESTING
                             BeforeHostWait?.Invoke(settings.Filename);
 #endif
-                            Monitor.Wait(Gate);
+                            UninterruptedLock.WaitOn(Gate);
                         }
                         else if (!admission.Admits(settings.ReadOnly))
                         {
@@ -225,6 +225,7 @@ namespace LiteDB.Client.Direct
             // the header and dispose a sibling), and elect the final closer atomically once
             // the last reserved cleanup completes. Final teardown therefore never runs inside
             // an outer facade's rollback callback, which still holds its reservation.
+            using var reports = CloseReports.Defer();
             using (UninterruptedLock.Enter(_lifecycle))
             {
                 bool final;
@@ -328,6 +329,20 @@ namespace LiteDB.Client.Direct
         }
 
         /// <summary>
+        /// The Dispose of this facade begins: no maintenance call of it starts any more, and a Rebuild that waits for
+        /// its transactions is refused, because <see cref="Release(DirectFacadeLifetime)"/> waits for that call.
+        /// </summary>
+        internal void BeginDispose(DirectFacadeLifetime facade)
+        {
+            using (UninterruptedLock.Enter(Gate))
+            {
+                if (facade != null) facade.Ending = true;
+                // Only the last facade maintains, so the call is one of this facade.
+                if (_maintaining && facade?.Released != true) Engine.RefuseExclusiveWait(true);
+            }
+        }
+
+        /// <summary>
         /// Run <paramref name="action"/> with the files to itself: only for the last facade, and only while
         /// <paramref name="facade"/>, whose call this is, still holds its reference. A Dispose can overtake
         /// the call; the reference that is left is then another database's, whose engine this would close.
@@ -344,9 +359,10 @@ namespace LiteDB.Client.Direct
             {
                 using (UninterruptedLock.Enter(Gate))
                 {
-                    if (_closed || facade?.Released == true) throw LiteException.EngineDisposed();
+                    if (_closed || facade?.Released == true || facade?.Ending == true) throw LiteException.EngineDisposed();
                     if (_references != 1) throw new InvalidOperationException("Close other Direct facades before checkpointing or replacing database files.");
                     if (_maintaining) throw new InvalidOperationException("Recursive Direct maintenance is unsupported.");
+                    Engine.RefuseExclusiveWait(false);
                     _maintaining = true;
                 }
                 try

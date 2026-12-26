@@ -219,7 +219,7 @@ See [what `Dispose` guarantees](shared-one-file-ownership.md#what-dispose-guaran
 
 Shared mode reports conditions that do not fail a call on the `EventSource` named
 `LiteDB.Shared`. Listen with an `EventListener` or `dotnet-trace`. Event ids are
-stable. Event 5 is raised for every connection type, Direct included.
+stable. Events 5 to 7 are raised for every connection type, Direct included.
 
 | Id | Name | Level | Payload | Raised when | Builds |
 | --- | --- | --- | --- | --- | --- |
@@ -228,6 +228,8 @@ stable. Event 5 is raised for every connection type, Direct included.
 | 3 | `DisposeCloseOverdue` | Warning | file name, milliseconds waited | the last `Dispose` returned at its 10 s bound before the final close | all |
 | 4 | `WalHeldByReader` | Warning | file name, WAL bytes, checkpoint bytes, milliseconds held, process id | a reader that stays open keeps a one-file WAL from being emptied | .NET 8+ |
 | 5 | `DisposeHandleCallOverdue` | Warning | file name, milliseconds waited | `LiteDatabase.Dispose` returned at its 10 s bound while a transaction handle call was still executing on another thread; the handle's rollback and the engine release finish in the background when the call returns ([handle lifetime](transaction-handles/lifetime.md)) | all |
+| 6 | `AutomaticCheckpointFailed` | Warning | file name, exception type, message | the automatic checkpoint at the end of a call failed although the call succeeded; the log file stays until a checkpoint succeeds ([details](#a-failed-automatic-checkpoint-2821)) | all |
+| 7 | `CloseFailed` | Warning | file name, exception type, message, log (`kept`, `empty`, `lost` or `unknown`) | closing the database files failed, for example the final checkpoint; `Dispose` still returned ([details](#a-failed-close-3047)). With linger on, a failed or skipped final checkpoint is event 1 or 2 instead | all |
 
 The reasons of event 2 are listed in [Shared linger](shared-one-file-linger.md).
 
@@ -313,8 +315,10 @@ complete; a non-empty `-log` means a checkpoint failed or did not run (for
 example a read-only process left last, another writable process was attached, or
 `CHECKPOINT = 0`). The cause is reported on the `LiteDB.Shared` event source:
 event 1 `IdleCheckpointFailed` (Warning) and event 2 `IdleCheckpointSkipped`
-(Informational, with a reason). Callers that need a hard guarantee call
-`Checkpoint()` themselves, which throws normally. Copying `.db` and `-log`
+(Informational, with a reason). With linger off a failed close is event 7
+`CloseFailed` instead. To be certain, call `Checkpoint()` before `Dispose`, which
+throws when it fails, and still check `-log` afterwards: beside an open reader or
+another writer the log can keep content without a failure. Copying `.db` and `-log`
 together needs no check with durable commits (the default). With
 `durable commits=false` call `ReleaseIdle(file)` first, also for that copy: the
 release at the end of the interval can fall between the two copies.
@@ -548,8 +552,8 @@ The same applies to a `double` passed as a parameter (`"$.price = @0", 19.99`), 
 `Query.EQ("price", 19.99)`, and to LINQ that casts between the types:
 `(double)x.Price == d` and `x.Price == (decimal)d` with `double d = 19.99` match no
 stored `19.99m`, because the cast is not applied in the query. Use a `decimal`
-variable: `x.Price == 19.99m`. Ranges are affected at the boundary: `price >= 19.99`
-does not return a stored `19.99m`. Whole numbers match across all numeric types.
+variable: `x.Price == 19.99m`. Ranges are affected at the boundary: `price >= 31.6`
+does not return a stored `31.6m`, because the double is slightly larger. Whole numbers match across all numeric types.
 
 Use one numeric type per field, or convert explicitly, when a field holds values of
 both types.
@@ -567,6 +571,16 @@ and commit order. Missing, torn, or stale frames discard the incomplete transact
 and its dependent tail; `$database.recoveryDiscardedWalBytes` reports excluded bytes
 and `$database.recoveryInvalidWalTail` distinguishes invalid/partial frames from
 intact unconfirmed tails. Shared mode retains the report across internal reopenings.
+A log that belongs to another database or another copy of this one is no longer cut
+beside a v6 data file when it holds commits that the data file does not have: the open is refused with
+`INVALID_DATABASE` and both files stay as they are (#2785). The same holds for a missing
+or empty data file, or an encrypted one that ends within its first page, beside such a
+log. So deleting the `.db` file of a database whose log still holds commits (after a crash, or a close
+with `CHECKPOINT = 0`), or replacing it with another database or a backup from before the last
+checkpoint, no longer gives an open database: 5.0.21 replayed the leftover log. Beside
+another 5.x file, a 5.x log is still replayed as by 5.0.21, unless it commits another
+database's header or a page out of range. Move the `-log` file
+together with the `.db` file.
 Checkpointed data pages also have checksums and fail explicitly when damaged.
 Checkpoint uses a temporary header journal to recover torn header writes.
 Automatic conversion keeps verified legacy redo until v10 publication is durable,
@@ -618,6 +632,20 @@ using (var database = new LiteDatabase(stream))
 }
 ```
 
+## Changing documents while a query of the same transaction is open
+
+A transaction that has written to a collection reads its own changes there. Its loop over
+a query may now delete, update or replace any document of the collection, also one that the
+query has not reached. The query skips what is gone and returns every document that was not
+changed exactly once. In 5.0.21 this stopped the engine ("invalid segment position in index
+footer") or ended the loop early without an error. Whether a changed document ahead is
+returned depends on its place in the index. A document that was inserted after the query
+began is not returned, so a collection can be copied into itself
+(`rows.Insert(rows.FindAll().Select(copy))`), which stopped the engine in 5.0.21. Dropping
+the index of an open query makes the next read of that query throw, unless the query has
+sorted its result before. A vector search (`TopKNear`) has chosen its documents when it
+begins, and returns them as they were then, also those deleted meanwhile.
+
 ## Transaction and WAL cleanup
 
 Repeated safepoints reuse the transaction's existing unconfirmed WAL page
@@ -657,7 +685,11 @@ format conversion; `$database.durableLogFlush` reports which one is in effect. A
 sync that fails with an I/O error still stops the engine before data is overwritten.
 On Linux and macOS this requires LiteDB's own device sync: released .NET runtimes
 lose every `fsync` error in `FileStream.Flush(true)` (dotnet/runtime#124725), which
-had hidden EIO and unsupported-sync answers alike. File handles are now synced with
+had hidden EIO and unsupported-sync answers alike. After a failed sync the operating
+system can keep showing data that the device never got, also to the next open, and a
+later sync succeeds without it. The engine that stops after such a failure therefore
+writes the data the sync should have saved once more, so that the next sync covers it: before, a
+commit after a reopen could be confirmed and still be lost with the power. File handles are now synced with
 `fsync` (`F_FULLFSYNC` on macOS, falling back to `fsync`), so such storage reports
 `durableLogFlush=false` and an EIO stops the checkpoint. Encrypted databases on
 such storage now fail when their WAL is created, as they already did on Windows:
@@ -707,10 +739,87 @@ The stop is terminal. A failure that reaches the commit or rollback path is reco
 operation, error, time, whether the log file was kept) before the stop; a torn WAL append,
 checkpoint or promotion failure stops the engine without a record in this change (recording
 for those paths arrives with the durability protocol change). After the stop the engine
-performs no further write or sync on its handles, no close-time checkpoint runs, and every later call, reads included,
+performs no further write or sync on its handles, except that after a failed sync it writes once more what
+that sync should have saved ([durable commits](#durable-commits-2818)); no close-time checkpoint runs, and every later call, reads included,
 throws `IOException("Engine closed after an I/O failure ...")` carrying the original failure
 as its inner exception. Dispose and reopen the database: recovery shows exactly the commits
 acknowledged before the failure.
+
+### A failed automatic checkpoint (#2821)
+
+When the log exceeds the `CHECKPOINT` pragma, the call that committed last also copies the log into the data
+file. In 5.x a failure of that copy, for example on a full disk, was thrown by the call although its commit was
+already saved in the log: the document was there after a reopen, and a retry inserted it twice. Such a call now
+succeeds. The failure stays visible:
+
+- The event `AutomaticCheckpointFailed` is raised on [`LiteDB.Shared`](#litedbshared-diagnostic-events), for Direct databases too.
+- A Direct database is stopped, and its next call throws the `IOException` above, or a `LiteException`
+  (`ENGINE_DISPOSED`) with the cause inside when that was no I/O error, for example denied access. A Shared connection
+  starts the next call from the log and tries the checkpoint again; a commit that finds no room in the log throws.
+- The log keeps every commit until a checkpoint succeeds. An explicit `Checkpoint()` still throws.
+- A two-file Shared connection (`Shared One File=false`, and always below .NET 8) also checkpoints when a call closes its
+  engine, from 50 log pages on. A failure of that checkpoint raises the same event: the log stays for the next call.
+
+The same holds for a commit on another thread that was waiting for its device sync when the checkpoint failed: it
+succeeds if a sync covered it. A call still throws when its commit may be lost: a sync of the log failed before any sync
+covered the commit (`DurableCommits=false`, or storage that cannot sync), the storage failed before that in a
+way that can cost its cache (it may have turned read-only or be gone; not when it only refused one operation: no space,
+quota or file handle left, denied access, a file that another program holds or that cannot be synced), the header of a database that
+never had a checkpoint cannot be synced, the checkpoint, or another thread meanwhile, found a damaged file, or the log
+exists only in memory (a stream database without a log stream) and no checkpoint had completed since the commit. A
+transaction handle is then `Indeterminate`. The exception is the last bullet above: with `DurableCommits=false`, a call on a two-file
+Shared connection succeeds even when the checkpoint at its close cannot sync the log; the event reports it.
+
+Opening a file whose indexes must be rebuilt still throws when the checkpoint after the rebuild fails. The rebuilt
+indexes are saved: the next open does not rebuild them again.
+
+### A failed close (#3047)
+
+`Dispose` copies the log into the data file and removes the log. In 5.x a failure of that copy, or of any other step of
+the close, disappeared: `Dispose` returned normally, and a copy of the `.db` file alone could miss the latest commits.
+`Dispose` still does not throw, because an exception from it would replace the one that already leaves a `using` block.
+Every other step of the close still runs. The failure is raised once as the event `CloseFailed` on
+[`LiteDB.Shared`](#litedbshared-diagnostic-events), for Direct, Shared and stream databases. Its last field says what became of the log:
+
+- `kept`: the log file has content. Keep `.db` and `-log` together: the next open recovers the commits.
+- `empty`: no commit is missing from the data file because of the log. Another step failed, for example removing the empty log.
+- `lost`: a stream database without a log stream keeps its log in memory. What the data stream does not have yet is gone.
+- `unknown`: the log could not be read, or somebody moved or deleted it while it had content. Look for it, and treat it as `kept`.
+
+The next open cannot recover what never reached the disk: a file that is damaged, or commits with `durable commits=false`
+whose log sync failed.
+
+A failed write or sync also stops a Direct engine or the current Shared engine, and the call that met it throws. No
+checkpoint may follow such a failure. If the connection is then disposed and its log still has content, `CloseFailed` names
+that earlier failure. If another process still has the database open, that is left to the last process to leave; a
+read-only one reports nothing. After a writer in another process failed or was killed, the last Shared connection to leave runs no checkpoint
+either, because only the next open may repair its work: `CloseFailed` says so. The same failure can be reported once in each process
+that met it. With `CHECKPOINT = 0`, as the connection
+last read it, neither is reported, because the log is left by choice. If only the checkpoint at the end of a Shared call failed, the connection goes on and event 6 reports
+it (#2821).
+
+The event is raised after the close gave back its locks, on the thread of the `Dispose` that closes the files, before that
+`Dispose` returns. A listener should therefore return soon. It may use the database. What it throws is ignored; a listener
+whose own wait was interrupted has to interrupt its thread again. A second `Dispose` that runs at the same time can return
+before the listener does. The event can come later or from a background thread:
+
+- for a database that nobody disposed, and when `Dispose` stopped waiting for the close (events 3 and 5),
+- when a Shared connection closed its files itself while it was idle, or after a call or open. This one is also raised with
+  linger on,
+- when `Dispose` ran inside a call of the same or another Shared connection: after that call.
+
+An application that closes the streams of a stream database before the database itself gets the event too. Native AOT needs
+`<EventSourceSupport>true</EventSourceSupport>` for all these events.
+
+A `Dispose` that met a call of another thread in its last moment could fail its final checkpoint with "Cannot access a
+closed file", without any disk fault. That is fixed.
+
+A close can also leave the log without a failure, for example with `CHECKPOINT = 0`, beside an open reader, while a call
+still runs on another thread, or while another process has the database open. So an application that copies the `.db` file alone should:
+
+1. close its readers and keep other writers out,
+2. call `Checkpoint()`, which throws when it fails, and then `Dispose`,
+3. check that `-log` is absent or empty. If it is not, copy `.db` and `-log` together.
 
 A transaction whose safepoint failed to write its pages can only roll back: later reads and
 writes in it throw "can only be rolled back", and `Commit` rolls it back and throws. A
@@ -718,6 +827,68 @@ writes in it throw "can only be rolled back", and `Commit` rolls it back and thr
 transaction's own WAL slots no longer fails the next safepoint or commit (which used to stop
 the engine and mark the data file invalid): the new version is appended and the pinned slot
 stays readable.
+
+### A failed rollback (#2803)
+
+A failed statement rolls its transaction back. In 5.x, when that rollback failed too, for example on a full disk, the
+caller got only the rollback's error and never learned why the statement had failed. The first error is now the one that
+is thrown, also from `Commit`, a query, a failed write of a FileStorage upload and the index migration of an old file:
+
+- The rollback's error is in `Exception.Data["LiteDB.StatementRollback"]`: the exception itself, or its text where .NET
+  Framework refuses the exception because its type is not serializable, as for a `LiteException`. An exception type of
+  your own that refuses data is thrown without it. When a query fails in a transaction handle, or your code fails there outside a
+  write, the handle rolls back, and the key is `LiteDB.TransactionCleanupError`. A failed write of a handle, also one
+  that your document sequence fails, uses `LiteDB.StatementRollback`.
+- When several cleanups fail, the first stays attached, and the second one is in its own `Data`.
+- An exception object that your code throws more than once, such as a static one, keeps what an earlier failure
+  attached to it. So does the error of a stopped engine, which every later call throws.
+- `Exception.ToString()` does not print `Data`. An application that logs only that text no longer sees the failed disk
+  after such a statement: log the entries of `Data` too.
+- `Rollback()` in your `catch` block is a next call: when it fails, it throws its own error, which then replaces the
+  first one, unless you guard it. On a Shared connection and in a transaction handle it has nothing left to do when the failed
+  statement already rolled back. It has when the transaction is still active, as after a refused `Commit` or a document that
+  could not be mapped before its statement.
+- When a query fails, or a document of it cannot be mapped to your class, and its end fails too, that error is in
+  `Exception.Data["LiteDB.QueryRelease"]`, or in `LiteDB.SharedRelease` for the end of a result of a Shared connection. The end of the sequence that you passed to a failed `Insert`, `Update`,
+  `Upsert` or `Delete` is in `Exception.Data["LiteDB.InputRelease"]`, the end of a failed checkpoint in
+  `Exception.Data["LiteDB.CheckpointRelease"]`, and the close of the file of a `SELECT ... INTO $file`, for example on
+  a full disk, in `Exception.Data["LiteDB.OutputFile"]`.
+- A failed `Checkpoint()` of a Shared connection throws the failure itself, as a Direct one does, not a later "Engine
+  closed after ..." around it.
+- When a Shared connection also fails to give the database back after a failed call, that error is in
+  `Exception.Data["LiteDB.SharedRelease"]`; it used to replace the first error. The same holds for a result that is
+  disposed after a call, a read of another result or a transaction handle failed on this thread, for example by the end
+  of a loop around that call. LiteDB cannot see
+  whether your code handled the error in between: only when a later call or read succeeded (a `Rollback()` does not
+  count) does the `Dispose` throw its own error again. On a Direct database the key for a result is `LiteDB.QueryRelease`.
+- The same holds for a transaction handle that is still active when a call fails, such as a refused `Commit` with an open
+  reader, or a statement of the database beside the handle: when the rollback of its `Dispose` fails too, that error is in `Exception.Data["LiteDB.TransactionCleanupError"]` of the
+  first one, unless a later call succeeded. A document that cannot be mapped and SQL text that cannot be parsed count as a
+  failed call. What your code or LiteDB throws outside of a statement does not: a `BsonExpression` that cannot be parsed, a LINQ
+  expression that cannot be translated,
+  a file that `FileStorage` does not have, or a source stream that fails. When a stream from `FileStorage.OpenWrite` ends in
+  between and saves its file, that is a later call that succeeded. That is also so when the `Dispose` of the database ends the
+  handle. Two errors of a `Dispose` are always thrown, because they say more than the first one: a handle that another
+  thread still uses stays open, and a Shared connection could not be closed.
+- An upload whose source stream fails still throws a `LiteException` that names both errors when the rollback fails too,
+  with both inside an `AggregateException`.
+- A stream from `FileStorage.OpenWrite` whose write failed takes no more: `Write` and `Flush` throw the first error
+  again, and `Dispose` no longer writes. Before, the `Dispose` of a `using` block tried again: its error replaced the
+  first one, or it saved a file with a missing chunk.
+- `OpenWrite` on an existing file removes the old content when it opens, as before. Until the stream is flushed or
+  disposed, and after a write that failed, a file that had content keeps its old name and metadata, but `OpenRead`
+  throws; before, the old record could describe a mix of old and new chunks. Write the file again from the start, or
+  delete it. (A `BsonMapper` that stores `int` as another type, or renames `Chunks` or `Length`, keeps the old behaviour
+  here.) What an earlier `Flush` saved stays readable up to there; a `BufferedStream` around the stream flushes on its own.
+  In a transaction, a failed write rolls back and brings the old file back. `Upload` keeps the old file when it fails.
+- The stream does not see that another statement in its `using` block failed: its `Dispose` still saves what was
+  written, as before. When that statement stopped the engine, the `Dispose` throws the "Engine closed after ..." error in
+  its place; when it rolled your transaction back, chunks written before the rollback are missing. Do not mix other
+  statements into the block, or use `Upload`.
+- The failed rollback still stops the engine, and nothing of the statement is there after a reopen. The next call on a
+  Direct database throws the rollback's error as described above; a Shared connection starts its next call from the log.
+- An error that may rest on an earlier commit whose sync failed is still replaced by that failure, which now carries it
+  in `Exception.Data["LiteDB.StatementError"]`.
 
 ## Caller streams: stored settings and non-writable streams
 
@@ -833,6 +1004,17 @@ the next section; some of them break 5.0.21-compiled callers as well.
   computes the value: `x.Length > end - start` works. A converter registered with
   `BsonMapper.RegisterType` keeps the members and operators of its type available,
   because only the application knows what it stores.
+- **Casts of captured numbers follow C#.** `x.Day < (int)span.TotalDays` with 10.75 days
+  means `x.Day < 10`. 5.0.21 rounded to 11, so `DeleteMany` deleted a document too many,
+  and ignored casts such as `(byte)number`. A cast of a member, `(int)x.Price`, still
+  rounds, as in 5.0.21.
+- **A captured value that cannot be computed fails the query only when a document needs
+  it**, with `LiteException`: `to == null || x.At.Date <= to.Value.Date` works with a null
+  `to`, and so does `filter == null || x.Id == filter.Id` with a null `filter`. A plain call of your own code that throws, such as `x.Name == Normalize(name)`,
+  still fails while the query is translated.
+- **Dates.** `x.At.Date <= utcValue.Date` compares calendar dates, as in 5.0.21, also in
+  lists. A plain member is compared by the instant: outside UTC, `x.At >= utcValue.Date`
+  starts at midnight UTC, where 5.0.21 used midnight of the local time zone.
 - **Invalid text in a query throws** `LiteException` instead of becoming null:
   `x.At > DateTime.Parse(text)`, and the same for the other parsers (`int.Parse`,
   `Guid.Parse`, `new ObjectId(text)`, `Convert.ToDateTime` and so on). 5.0.21 compared
@@ -986,6 +1168,6 @@ texts, which 5.0.21 read, are refused with `LiteException` 203 (`UNEXPECTED_TOKE
 - a text that is one string without its closing quote: `'abc`.
 
 The expression function `JSON()` returns null for such a text, as for any text it cannot
-read. Reading several values from one reader is unchanged: `new JsonReader(textReader)`
+read. Several values can still be read from one reader: `new JsonReader(textReader)`
 returns one after the other, and `JsonSerializer.Deserialize(TextReader)` returns the first
-without looking at what follows.
+without looking at what follows. The rules for backslashes, `\u` and quotes hold there too.

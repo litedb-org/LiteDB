@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Linq;
 using System.Linq.Expressions;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -156,13 +157,23 @@ namespace LiteDB
 
             var hasValue = this.TryGetAggregateValue(expr, false, out var value);
 
-            var result = _mapper.Deserialize(typeof(K), value);
+            return this.ToAggregate<K>(hasValue, value);
+        }
 
-            if (hasValue == false && result == null) return default(K);
+        private K ToAggregate<K>(bool hasValue, BsonValue value)
+        {
+            try
+            {
+                var result = _mapper.Deserialize(typeof(K), value);
 
-            // A stored BSON null is different from an empty result. Let the
-            // cast fail for an incompatible non-nullable K instead of inventing 0.
-            return (K)result;
+                if (hasValue == false && result == null) return default(K);
+
+                // A stored BSON null is different from an empty result. Let the
+                // cast fail for an incompatible non-nullable K instead of inventing 0.
+                return (K)result;
+            }
+            // The query has ended, but this call failed (#2803).
+            catch (Exception error) { _engine.Report(error); throw; }
         }
 
         /// <summary>
@@ -193,11 +204,7 @@ namespace LiteDB
 
             var hasValue = this.TryGetAggregateValue(expr, true, out var value);
 
-            var result = _mapper.Deserialize(typeof(K), value);
-
-            if (hasValue == false && result == null) return default(K);
-
-            return (K)result;
+            return this.ToAggregate<K>(hasValue, value);
         }
 
         private bool TryGetAggregateValue(BsonExpression keySelector, bool descending, out BsonValue value)

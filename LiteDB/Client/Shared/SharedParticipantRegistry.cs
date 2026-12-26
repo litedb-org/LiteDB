@@ -29,6 +29,7 @@ namespace LiteDB.Client.Shared
             // A connection parked in an idle participant that this opener reuses without adopting it
             // (other settings, design 6.3) is disposed once the opener is attached, outside every gate.
             SharedEngine evicted = null;
+            using var reports = CloseReports.Defer();
             try { return Attach(settings, ref evicted); }
             finally { SharedMemoryReaderTable.DisposeEvicted(evicted); }
         }

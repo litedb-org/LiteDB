@@ -41,12 +41,17 @@ stop unsafe continuation, and make detected corruption visible.
   entered; never look for "a transaction of this thread". Return a lease only through
   `TransactionMonitor.ReturnLease`: ordinary leases are counted per thread across facades,
   so a second return takes another reader's lease (#3208).
+- Do not let a cleanup that fails after a failure replace it: attach it with `SecondaryFailure.Attach` and throw the
+  first error, or throw one that names both (#2803). Do not write `Exception.Data` directly for this: an exception
+  type of the caller can refuse it, and .NET Framework rejects a `LiteException` there.
 - When `Dispose` returns, no call may open the data file or the log, and the log is not held for writing.
   Otherwise the first commit of the engine that opens the file next fails with a sharing violation on Windows
   and stops it (#3208). So open these files only through their `StreamPool`: the close waits for an open in
   progress and refuses later ones. It also waits for the batch or checkpoint that owns the WAL writer, and for
   the running device sync of a grouped commit (`WalCommitGroup.WaitForSync`), without a time limit. It does not
   wait for the calls themselves: one that is reading a page keeps that read-only handle until the page is read.
+- A checkpoint waits for the device call of a grouped commit while it owns the WAL writer (`DiskService.RequireNoFailureBesideSync`):
+  only that call says whether the checkpoint builds on frames the device has lost. So the call takes no lock.
 - `Thread.Interrupt` may end a call, or come back to its thread after the call. It must never leave a lock, lease,
   pin, page in state `Loading`, host in `Opening` or mutex behind, make another thread wait, or stop the engine (D-39).
   - A wait may end by the interrupt only while nothing has changed yet: admission, another writer, a mutex, another
@@ -55,6 +60,9 @@ stop unsafe continuation, and make detected corruption visible.
   - A release, publication, completion or close, and a commit or rollback that has begun, finishes. Use
     `UninterruptedLock` for its locks, waits, `Join`, `Set` and `Release`: the last two can throw as well. If one
     release needs a lock, take it that way everywhere, except to enter a wait that is long on purpose.
+  - Never use `ReaderWriterLockSlim`: a second interrupt during the clean-up of an interrupted wait leaves it closed to
+    readers for ever. Use `ReadWriteLock`. Use `UninterruptedLock.WaitOn` instead of `Monitor.Wait`. Under Native AOT
+    the runtime's own monitors can lose waiters when threads are interrupted; no code of LiteDB can prevent that.
   - A handler that ends every exception hands the interrupt back (`UninterruptedLock.HandBack`).
   - Never read or write a file opened with `FileOptions.Asynchronous` through plain `FileStream`: it waits like for a
     lock, and an interrupt ends that wait while the system still uses the buffer. On Windows the log's writer is such
@@ -86,6 +94,9 @@ Read [explicit transactions](../explicit-transactions.md),
 - Treat the data file and its WAL as one recoverable state. A restore that makes
   old data live while stranding its acknowledged WAL-only commits is incomplete.
   Exercise failures in both restore orders and repeated recovery attempts.
+- Never cut a log because its frames carry another salt. That is also what a log beside the
+  wrong data file looks like, and it can be the only copy of its commits: compare first
+  (`ForeignWal`), before journal recovery removes the footer (D-44).
 - Do not delete backups or replacement candidates until a complete usable state
   has been established. Distinguish corruption from transient I/O failure before
   repairing or discarding pages. Preserve the original failure and recovery data.

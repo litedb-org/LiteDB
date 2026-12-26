@@ -22,6 +22,7 @@ namespace LiteDB.Engine
             this.RefuseHandleMaintenance();
             if (string.IsNullOrEmpty(_settings.Filename)) return 0; // works only with os file, as in 5.x
 
+            using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             if (_host != null)
             {
                 _monitor.EnsureWriteAllowed();
@@ -52,14 +53,11 @@ namespace LiteDB.Engine
             if (_settings.SharedOneFile && (this.StorageUncertain || closeErrors.Count != 0))
                 throw new AggregateException("Mapped rebuild refused after an unsuccessful storage close.", closeErrors);
 
-            // run build service
-            var rebuilder = new RebuildService(_settings);
-
             long diff;
             try
             {
                 // return how many bytes of diference from original/rebuild version
-                diff = rebuilder.Rebuild(options, collation);
+                diff = new RebuildService(_settings).Rebuild(options, collation);
             }
             catch (Exception ex)
             {
@@ -70,6 +68,8 @@ namespace LiteDB.Engine
                     _settings.Password = password;
                     _settings.Collation = collation;
                 }
+                // Still the old files: what closing them threw is not in this error.
+                else this.ReportClose(closeErrors);
                 throw;
             }
 

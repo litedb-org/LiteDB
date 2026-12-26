@@ -105,10 +105,10 @@ namespace LiteDB.Tests.Engine
                 db.UserVersion = 2;
                 writes.Should().Be(0);
                 Action commit = () => db.UserVersion = 3;
-                commit.Should().Throw<IOException>().WithMessage("automatic checkpoint write failed");
+                commit.Should().NotThrow("the commit is saved in the log (#2821)");
                 writes.Should().Be(1);
                 Action later = () => db.UserVersion = 4;
-                later.Should().Throw<Exception>();
+                later.Should().Throw<IOException>().WithMessage("*automatic checkpoint write failed", "the next call reports the failure");
                 writes.Should().Be(1);
             }
             // The triggering transaction reached the OS cache before maintenance failed.

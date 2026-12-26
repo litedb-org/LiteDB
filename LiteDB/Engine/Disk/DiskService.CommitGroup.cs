@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using LiteDB.Utils;
+using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
@@ -20,13 +22,14 @@ namespace LiteDB.Engine
         // Complete through the existing group even after unsupported device sync
         // downgrades new commits to OS-cache flushes. EnsureDurable still flushes
         // the writer before retiring the ticket and its reader/checkpoint pins.
-        internal void CompleteCommitTicket(long ticket)
+        // Returns its number among the commits without a proven sync, or 0 when a sync covered it.
+        internal long CompleteCommitTicket(long ticket)
         {
-            if (ticket == 0) return;
+            if (ticket == 0) return 0;
 #if DEBUG || TESTING
             this.TestCrashPoint("wal-before-ticket-completion");
 #endif
-            Volatile.Read(ref _commitGroup)?.EnsureDurable(ticket);
+            return Volatile.Read(ref _commitGroup)?.EnsureDurable(ticket) ?? 0;
         }
 
         internal WalCommitGroup CommitGroup
@@ -39,7 +42,7 @@ namespace LiteDB.Engine
                 if (_durableCommits && ChecksumsEnabled &&
                     ((!_sharedMode && _signals == null) || _durableCommitPublication != null) && !_logFlushDegraded &&
                     !LogSyncUnverified && ((ChecksummedWalFactory)_logFactory).IsFile &&
-                    ((ChecksummedWalStream)_writer.Value).RawStream.IsPlainFile())
+                    ((ChecksummedWalStream)this.WalWriter).RawStream.IsPlainFile())
                 {
                     var group = Volatile.Read(ref _commitGroup);
                     if (group == null)
@@ -54,15 +57,55 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// Publish a commit after its sync. When a failure stops the engine meanwhile, or is recorded and about to, the commit is
+        /// saved all the same: only its publication is missing, which the stop leaves to the next opener's recovery.
+        /// </summary>
+        internal void PublishCompletedCommit(int version)
+        {
+            try { this.PublishDurableCommit(version); }
+            catch (System.Exception error) when (_state.Stopped || _state.WriteFailure != null)
+            {
+                LOG($"a saved commit was not published, the engine stopped: {error.Message}", "DISK");
+            }
+        }
+
         // Caller owns the writer monitor: exposing SafeFileHandle flushes buffers.
         internal Microsoft.Win32.SafeHandles.SafeFileHandle CaptureCommitHandle(out string path)
         {
-            var file = (FileStream)((ChecksummedWalStream)_writer.Value).RawStream;
+            this.SyncCreatedHeader();
+            this.GroupSyncStarts();
+            var file = (FileStream)((ChecksummedWalStream)this.WalWriter).RawStream;
             path = file.Name;
             return file.SafeFileHandle;
         }
 
-        internal void FlushCommitGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
+        /// <summary>
+        /// The commit group's sync, beside the log's writer. True when it covers the log for certain; false when
+        /// another sync of the log ran or failed meanwhile, so that only that one's end tells.
+        /// </summary>
+        internal bool FlushCommitGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
+        {
+            this.GroupSyncRefused = false;
+            _groupCallRunning = true;
+            try { this.SyncCommitGroup(handle, path); }
+            finally
+            {
+                using (UninterruptedLock.Enter(_groupCall))
+                {
+                    _groupCallRunning = false;
+                    Monitor.PulseAll(_groupCall);
+                }
+            }
+            var certain = this.LogSyncStandsAlone;
+            _groupSyncStoodAlone = certain && !_logFlushDegraded;
+            return certain;
+        }
+
+        /// <summary>The storage refused the last grouped sync (#2242). The commit group reads it, whose syncs never overlap.</summary>
+        internal bool GroupSyncRefused { get; private set; }
+
+        private void SyncCommitGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
         {
             try
             {
@@ -71,13 +114,17 @@ namespace LiteDB.Engine
             }
             catch (System.Exception error) when (IsDurableFlushUnsupported(error))
             {
+                this.GroupSyncRefused = true;
                 MarkLogFlushDegraded(error);
             }
+            catch (System.Exception error) when (this.NoteLogSyncFailure(error)) { throw; }
             // A concurrent uncertain append may have stopped the engine during the
             // descriptor sync. Do not start a new directory barrier on that instance.
             // A Dispose does not count: it waits for this commit, which is then saved.
+            if (!this.LogDirectorySyncPending) return;
             _state.ThrowIfStopped();
-            SyncLogDirectory();
+            try { SyncLogDirectory(); }
+            catch (System.Exception error) when (this.NoteLogSyncFailure(error)) { throw; }
         }
     }
 }

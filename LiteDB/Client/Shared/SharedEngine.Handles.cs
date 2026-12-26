@@ -45,6 +45,9 @@ namespace LiteDB
                 this.ThrowIfForeignLocalTransaction(writing: true);
                 if (_transactionRunning && ReferenceEquals(_transactionThread, Thread.CurrentThread))
                     throw LiteException.SameThreadTransaction();
+                // The handle needs a tenure of its own, and this one ends only after the read has returned.
+                if (this.InRetainedRead())
+                    throw new InvalidOperationException("Cannot begin a transaction handle from a callback of a result that keeps this connection's Shared ownership. Begin it after the read has returned.");
                 this.ThrowIfCallerRetainsOwnership();
                 var identity = TransactionLease.Handle(new object());
                 SharedLocalTransactionOwner.Lease local = null;
@@ -66,9 +69,9 @@ namespace LiteDB
                     held = true;
                     return _handleLease = new SharedHandleLease(this, pin, identity, local, context);
                 }
-                catch
+                catch (Exception error)
                 {
-                    if (pin != null) this.CloseDatabase(pin, hold: held);
+                    if (pin != null) this.CloseAfter(error, pin, held);
                     local?.Dispose();
                     throw;
                 }
@@ -144,6 +147,8 @@ namespace LiteDB
             private readonly long _tenure;
 #endif
             internal readonly TransactionContext Context;
+            /// <summary>What the last call of the connection failed with.</summary>
+            internal SharedCallFailure CallFailure => _shared._callFailure;
 
             internal SharedHandleLease(SharedEngine shared, SharedMutexPin pin, TransactionLease identity,
                 SharedLocalTransactionOwner.Lease local, TransactionContext context)
@@ -160,7 +165,7 @@ namespace LiteDB
                 _depth = _shared.AdmittedDepth();
                 if (!_pin.TryEnter(_identity))
                 {
-                    _pin.WaitReleased();
+                    if (!_shared.InRetainedRead()) _pin.WaitReleased();
                     throw new InvalidOperationException("The Shared handle tenure ended.");
                 }
                 try
@@ -185,10 +190,10 @@ namespace LiteDB
                 catch (Exception error)
                 {
                     _shared.EndAdmissions(_depth);
-                    _pin.RequestRelease(force: true);
+                    using var waiting = _pin.BeginRelease(force: true);
                     _pin.Exit(false);
-                    try { _pin.WaitReleased(); }
-                    catch (Exception cleanup) { error.Data["LiteDB.SharedHandleCleanup"] = cleanup; }
+                    try { if (!_shared.InRetainedRead()) _pin.WaitReleased(); }
+                    catch (Exception cleanup) { error.Attach("LiteDB.SharedHandleCleanup", cleanup); }
                     throw;
                 }
             }

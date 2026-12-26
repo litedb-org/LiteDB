@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.ExceptionServices;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -60,8 +61,8 @@ namespace LiteDB
             var pin = _pin;
             if (!this.UsesMappedTenure && pin != null && ReferenceEquals(pin.Owner, owner))
             {
-                pin.RequestRelease(force: false);
-                if (!pin.CanWaitFrom(Thread.CurrentThread))
+                using var waiting = pin.BeginRelease(force: false);
+                if (!this.CanWaitFor(pin))
                 {
                     this.NoteReaderCleanup("pin-left-to-holder");
                     return;
@@ -91,6 +92,7 @@ namespace LiteDB
             var use = this.TryEnterPin(pin) ? pin
                 : this.CanPin() ? this.StartPin()
                 : this.OpenDatabase(scoped && this.CanScope, writing: true);
+            Exception failure = null;
             try
             {
                 // Reused pins still validate the live authority before every
@@ -101,11 +103,8 @@ namespace LiteDB
                 if (!_engine.HasActiveTransaction) this.ObserveHandleTimeout(_engine.HandleTimeout);
                 return result;
             }
-            finally
-            {
-                try { this.ReconcileTransaction(); }
-                finally { this.CloseDatabase(use); }
-            }
+            catch (Exception error) { failure = error; throw; }
+            finally { this.EndCall(use, failure); }
         });
 
         // Every use of an existing pin is a new facade admission. Taking the
@@ -118,7 +117,7 @@ namespace LiteDB
                 using (UninterruptedLock.Enter(_useLock)) this.AdmitLocked();
                 return true;
             }
-            catch { this.CloseDatabase(pin); throw; }
+            catch (Exception error) { this.CloseAfter(error, pin); throw; }
         }
 
         /// <summary>
@@ -134,6 +133,7 @@ namespace LiteDB
         /// </summary>
         private SharedMutexPin StartPin()
         {
+            this.RefuseBesideStoppedRead(_pin);
             this.ThrowIfForeignLocalTransaction();
             this.ThrowIfCallerRetainsOwnership();
             this.RetireCoordinatedReads();
@@ -184,46 +184,13 @@ namespace LiteDB
                 }
                 return pin;
             }
-            catch
+            catch (Exception error)
             {
                 pin.Exit(hold: false);
-                pin.RequestRelease(force: false);
-                pin.WaitReleased();
+                using var waiting = pin.BeginRelease(force: false);
+                try { pin.WaitReleased(); }
+                catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
                 throw;
-            }
-        }
-
-        /// <summary>
-        /// Runs on the pin's holder thread while it still owns the mutex. An
-        /// abandoned or forced end closes the engine even under the owner's open
-        /// readers and transactions; nothing else can use it after the release.
-        /// </summary>
-        private void ClosePin(SharedMutexPin pin, bool abandoned)
-        {
-            using (this.OwnershipFrame(HolderRetains))
-            try
-            {
-                this.AtOwnershipStage("before-tenure-close");
-                using (UninterruptedLock.Enter(_useLock))
-                {
-                    // ReadTransform may run in a retained result after Query has
-                    // returned. Its admission must drain before forced/owner-exit
-                    // close, just like operations counted inside the pin itself.
-                    while (_retainedReads != 0) Monitor.Wait(_useLock);
-                    this.ClosePinEngine(pin, abandoned);
-                }
-            }
-            finally
-            {
-                if (Volatile.Read(ref _disposed) != 0 && _releaseNativeAfterPin)
-                {
-                    try { _readers.Dispose(); }
-                    finally
-                    {
-                        try { this.DisposeCoordination(); }
-                        finally { _admission?.Dispose(); }
-                    }
-                }
             }
         }
 
@@ -234,6 +201,7 @@ namespace LiteDB
             this.NoteEndingPin(pin);
             if (!pin.Counted) return;
 
+            Exception failure = null;
             try
             {
                 if (abandoned) _databaseUsers = 0;
@@ -245,10 +213,10 @@ namespace LiteDB
                     _engine = null;
                     var close = Stopwatch.StartNew();
                     // Q1: an ordinary end of the tenure repairs a fence only its opted-out commits set.
-                    // Dispose forces the end of a live owner's pin and is ordinary too; a dead owner,
+                    // Dispose forces the end of an idle or a live owner's pin and is ordinary too; a dead owner,
                     // a failed completion or a failed Rebuild (each forces it first) leaves the fence
                     // to protected recovery. A stopped core never repairs (LiteEngine.Close checks).
-                    var repair = !abandoned || (Volatile.Read(ref _disposed) != 0 && pin.Owner?.IsAlive == true);
+                    var repair = !abandoned || (Volatile.Read(ref _disposed) != 0 && (pin.EndedIdle || pin.Owner?.IsAlive == true));
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
                     var previous = SharedMemoryReaderTable.PublicationStage;
                     SharedMemoryReaderTable.PublicationStage = HandoffPublication;
@@ -277,17 +245,19 @@ namespace LiteDB
                     _lastPinClose = close.Elapsed;
                 }
             }
+            catch (Exception error) { failure = error; throw; }
             finally
             {
-                if (abandoned)
+                try
                 {
                     // A forced end of a live owner's pin is terminal in either
                     // Shared mode. Only a dead legacy owner retains its diagnostic
                     // marker; its foreign-facade refusal lease still ends here.
-                    if (_localTransactions != null || _transactionThread?.IsAlive != false)
+                    if (abandoned && (_localTransactions != null || _transactionThread?.IsAlive != false))
                         this.EndTransaction(releaseHold: false);
-                    else this.ReleaseTransactionLease();
+                    else if (abandoned) this.ReleaseTransactionLease();
                 }
+                catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
             }
         }
 
@@ -315,9 +285,10 @@ namespace LiteDB
                 this.NoteReaderCleanup(_settings.ReadOnly ? "read-only" : "no-log-content");
                 return;
             }
-            if (!this.TryEnterForCleanup(out var abandoned))
+            if (!this.TryEnterForCleanup(out var abandoned, out var refusal))
             {
                 this.NoteReaderCleanup("try-enter-failed");
+                if (refusal != null) CloseReports.Add(_settings, new[] { refusal }, refusal, automatic: true);
                 return;
             }
             if (abandoned)
@@ -346,7 +317,7 @@ namespace LiteDB
                     this.NoteReaderCleanup(_engine != null ? "engine-live" : _transactionRunning ? "transaction-running" : "live-versions");
                     return;
                 }
-                using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally();
+                using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally(disposing: false);
                 this.NoteReaderCleanup(this.LogHasContent() ? "closed-log-left" : "truncated");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
@@ -355,6 +326,7 @@ namespace LiteDB
                 // Reader disposal must not fail because the environment refused this
                 // cleanup. The WAL remains authoritative and the next open recovers
                 // and checkpoints it. Database errors, such as a damaged WAL, surface.
+                CloseReports.Add(_settings, new[] { ex }, ex, automatic: true);
             }
             finally
             {
@@ -380,18 +352,33 @@ namespace LiteDB
             // whose holder just failed its close and left an uncertain fence.
             if (_settings.SharedOneFile) return;
             if (_settings.ReadOnly || !this.LogHasContent()) return;
-            if (!this.TryEnterForDispose(out var abandoned)) return;
+            if (!this.TryEnterForDispose(out var abandoned, out var refusal))
+            {
+                if (refusal != null) CloseReports.Add(_settings, new[] { refusal });
+                return;
+            }
             try
             {
-                if (abandoned || _engine != null || _transactionRunning) return;
-                using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally();
+                if (abandoned)
+                {
+                    // Another process was killed inside a call. Recovery is for the next ordinary open.
+                    if (!_checkpointOff) CloseReports.Add(_settings, new[] { WriterEndedEarly() });
+                    return;
+                }
+                if (_engine != null || _transactionRunning) return;
+                using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally(disposing: true);
+            }
+            catch (LiteException) when (_conversionWait.ReaderOpen)
+            {
+                // Nothing failed: the first open after the reader of this 5.x log converts the file.
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is LiteException)
             {
                 // Dispose must not fail because of this cleanup, including a database the
                 // open refuses (an incomplete rebuild, damage): the WAL remains authoritative
                 // and the next open reports the same condition. A close checkpoint's own
-                // errors were never raised by Dispose either.
+                // errors are not thrown by Dispose either (#3047).
+                CloseReports.Add(_settings, new[] { ex });
             }
             finally
             {
@@ -399,12 +386,12 @@ namespace LiteDB
             }
         }
 
-        private bool TryEnterForDispose(out bool abandoned)
+        private bool TryEnterForDispose(out bool abandoned, out Exception refusal)
         {
             var waited = Stopwatch.StartNew();
             while (true)
             {
-                if (this.TryEnterForCleanup(out abandoned)) return true;
+                if (this.TryEnterForCleanup(out abandoned, out refusal)) return true;
                 // An open BeginTrans of this thread cannot end while it waits; that connection's close checkpoints.
                 if (SharedTransactionOwnership.IsHeldByOther(_mutexName, this, Thread.CurrentThread)) return false;
                 if (waited.Elapsed >= DisposeCheckpointWait || !this.LogHasContent()) return false;
@@ -416,11 +403,13 @@ namespace LiteDB
         /// Best-effort cleanup takes the mutex like an operation, but when exclusion cannot be
         /// established (an unusable Unix lock file) it skips the checkpoint instead of failing
         /// reader or connection disposal. A failed acquisition holds neither the named mutex
-        /// nor the lock file: the turnstile gives the mutex back before the error propagates.
+        /// nor the lock file: the turnstile gives the mutex back before the error propagates. The caller
+        /// reports the <paramref name="refusal"/>.
         /// </summary>
-        private bool TryEnterForCleanup(out bool abandoned)
+        private bool TryEnterForCleanup(out bool abandoned, out Exception refusal)
         {
             abandoned = false;
+            refusal = null;
             var foundAbandoned = false;
             try
             {
@@ -431,17 +420,18 @@ namespace LiteDB
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is PlatformNotSupportedException)
             {
+                refusal = ex;
                 return false;
             }
         }
 
         /// <summary>Open an engine only to close it with its checkpoint. The caller owns the mutex.</summary>
-        private void CloseFinally()
+        private void CloseFinally(bool disposing)
         {
             this.OpenEngine(false, final: true, writing: true);
             var engine = _engine;
             _engine = null;
-            var errors = this.CloseRetainedCore(engine, final: true);
+            var errors = this.CloseRetainedCore(engine, final: true, automatic: !disposing);
             this.NoteFinalCloseErrors(errors);
         }
 
@@ -451,6 +441,17 @@ namespace LiteDB
             try { return !_settings.SharedLogIsEmpty(); }
             // Not a log of this database, or not readable now: the open that needs it says why.
             catch (Exception ex) when (ex is LiteException || ex is IOException || ex is UnauthorizedAccessException) { return true; }
+        }
+
+        /// <summary>
+        /// Read a small result to its end while this process owns the mutex.
+        /// Returns null when it exceeds the budget; the caller then streams it
+        /// from a leased snapshot of the same committed state.
+        /// </summary>
+        private BufferedDataReader TryBufferResult(string collection, Query query)
+        {
+            // The reader itself attaches an error of its end to the one that ended the reading.
+            using (var reader = _engine.Query(collection, query)) return this.TryBuffer(reader, out _);
         }
     }
 }

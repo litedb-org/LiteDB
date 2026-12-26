@@ -51,19 +51,24 @@ namespace LiteDB.Client.Shared
         /// </summary>
         private void ReportClose(SharedFinalCloseResult close, Exception failure, SharedLogSweep.Result sweep, string left)
         {
-            if (Settings.SharedLingerMilliseconds <= 0) return;
+            if (Settings.SharedLingerMilliseconds <= 0)
+            {
+                this.ReportFinalClose(failure);
+                return;
+            }
             try
             {
                 if (failure != null)
                 {
                     Reachability.Sometimes("refusal:linger-final-close-failed");
-                    SharedDiagnostics.Failed(Settings.Filename, failure);
+                    SharedDiagnostics.Failed(Settings.Filename, failure is AggregateException all ? all.InnerExceptions[0] : failure);
                     return;
                 }
                 var reason = this.SkipReason(close, sweep, left);
                 if (reason == null) return;
                 // WAL truncation's one definition of empty: an emptied encrypted log keeps its preamble.
                 if (Settings.SharedLogIsEmpty()) return;
+                // Event 6 may name the cause already, if it was a checkpoint that a call ran. This one says what is left.
                 Reachability.Sometimes("refusal:linger-close-left-wal");
                 SharedDiagnostics.Skipped(Settings.Filename, reason);
             }
@@ -257,10 +262,10 @@ namespace LiteDB.Client.Shared
                         var remaining = deadline - Environment.TickCount64;
                         if (!waitForIdleClose || !_closeFromIdle || remaining <= 0) return false;
                         Reachability.Sometimes("situation:linger-idle-close-waited");
-                        Monitor.Wait(_gate, TimeSpan.FromMilliseconds(remaining));
+                        UninterruptedLock.WaitOn(_gate, TimeSpan.FromMilliseconds(remaining));
                         continue;
                     }
-                    Monitor.Wait(_gate);
+                    UninterruptedLock.WaitOn(_gate);
                 }
                 if (!_idle) return false;
                 stamp = this.BeginIdleClose();
@@ -439,7 +444,7 @@ namespace LiteDB.Client.Shared
             var interval = ++_idleIntervals;
             var deadline = SharedIdleTicker.Now + Settings.SharedLingerMilliseconds;
             try { if (!SharedIdleTicker.Register(this, interval)) return false; }
-            catch (Exception) { return false; }
+            catch (Exception ex) { UninterruptedLock.HandBack(ex); return false; }
             _references = 1;
             Interlocked.Exchange(ref ReadCache.LingerDeadline, Environment.TickCount64 + Settings.SharedLinger);
             _stamp = stamp;

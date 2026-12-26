@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
+using LiteDB.Engine;
 using Microsoft.Win32.SafeHandles;
 
 namespace LiteDB.Client.Shared
@@ -10,18 +12,21 @@ namespace LiteDB.Client.Shared
     /// the read and write rights of the data file, so whoever may use the data file may use these too, and
     /// nobody else may read a log. By itself a new file belongs to the account that creates it, with what its
     /// umask leaves: the first account to open a database would lock all others out for good.
-    /// Only a file created here is changed, never one that is already there. Windows files inherit the access
-    /// list of the directory, as the data file does.
+    /// Only a file created here is changed, with one exception: a log that is already there can lose rights
+    /// (<see cref="Narrow"/>). Windows files inherit the access list of the directory, as the data file does.
     /// </summary>
-    internal static class DatabaseFileRights
+    internal static partial class DatabaseFileRights
     {
         private const uint Unchanged = uint.MaxValue; // (uid_t)-1
         private const int Regular = 0x8000, Kind = 0xf000;
         private const int OwnerReadWrite = 0x180, Group = 0x38, Others = 7; // 0600, 0070, 0007
+        private const int AccessDenied = 13; // EACCES
 
 #if DEBUG || TESTING
         /// <summary>Observer: the file exists and does not have its rights yet (path).</summary>
         [ThreadStatic] internal static Action<string> Created;
+        /// <summary>Answers for <see cref="IsReaderOnly"/>: a test has one account, and that owns its files.</summary>
+        [ThreadStatic] internal static bool ReaderOnly;
 #endif
 
         /// <summary>What to do when this account may not use a file beside the database.</summary>
@@ -32,7 +37,8 @@ namespace LiteDB.Client.Shared
                 "After a change of the rights of the data file, change theirs too";
             if (DatabaseFileIdentity.Windows) return text + ".";
             if (database.EndsWith("-shm", StringComparison.Ordinal)) database = database.Substring(0, database.Length - 4);
-            text += ", for example: chmod 660 '" + database + "'* '" + FileHelper.GetLogFile(database) + "'";
+            // X: two-file Shared has a directory beside the database.
+            text += ", for example: chmod ug=rwX,o= '" + database + "'* '" + FileHelper.GetLogFile(database) + "'";
             if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) text += " '" + Path.Combine(Path.GetDirectoryName(database), ".litedb-admission") + "/'*";
             return text;
         }
@@ -43,22 +49,51 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static void Create(string path, string database)
         {
-            if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported || File.Exists(path)) return;
-            using var data = Open(database, AdmissionDirectory.ReadOnlyFlags, 0);
+            if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported) return;
+            if (File.Exists(path)) { AwaitRights(path); return; }
+            using var data = OpenData(database);
             if (data.IsInvalid) return;
             var source = Rights.Of(data);
             if ((source.Mode & Kind) != Regular) return;
             // Exclusive, so this never follows a link at the name and never changes a file made by somebody else.
             var bits = source.Mode & 0x1b6 | OwnerReadWrite; // read and write bits, and always those of the owner
-            // With an access list, its own or one that the directory hands down, the group bits are a mask and not
-            // the rights of the group. Until the final rights are there the file belongs to its owner alone.
-            var lists = AdmissionDirectory.ReadAccessAcl(data) != null || AdmissionDirectory.HandsDownAcl(Path.GetDirectoryName(path));
-            using var file = Open(path, AdmissionDirectory.CreateNewFlags, lists ? OwnerReadWrite : bits);
-            if (file.IsInvalid) return;
+            // For its owner alone until it has its final group and access list: until then its group is that of the
+            // creator, and with an access list the group bits are a mask and not the rights of the group.
+            using var file = Open(path, AdmissionDirectory.CreateNewFlags, OwnerReadWrite);
+            if (file.IsInvalid) { AwaitRights(path); return; } // another account can have created it just now
 #if DEBUG || TESTING
             Created?.Invoke(path);
 #endif
             Apply(file, data, source, bits);
+        }
+
+        /// <summary>
+        /// Two accounts can open a database for the first time at the same moment. The file that one of them has just
+        /// created is closed to the other until it has its rights, so an empty file of this moment gets a short time.
+        /// </summary>
+        internal static void AwaitRights(string path)
+        {
+            if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported) return;
+            var file = new FileInfo(path);
+            for (var attempt = 0; attempt < 100; attempt++)
+            {
+                file.Refresh();
+                if (!file.Exists || file.Length != 0 || !IsNew(file)) return;
+                using (var handle = Open(path, AdmissionDirectory.ReadOnlyFlags, 0))
+                {
+                    if (!handle.IsInvalid || Marshal.GetLastWin32Error() != AccessDenied) return;
+                }
+                Thread.Sleep(5);
+            }
+        }
+
+        internal static bool IsNew(FileSystemInfo entry) => Math.Abs((DateTime.UtcNow - entry.LastWriteTimeUtc).TotalSeconds) < 2;
+
+        /// <summary>Creates the file, empty and for this account alone, when it is missing. Best effort, as above.</summary>
+        internal static void CreatePrivate(string path)
+        {
+            if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported) return;
+            using (Open(path, AdmissionDirectory.CreateNewFlags, OwnerReadWrite)) { }
         }
 
         /// <summary>Gives a file that this process has just created the rights of the data file it will replace.</summary>
@@ -68,18 +103,49 @@ namespace LiteDB.Client.Shared
             using var data = Open(database, AdmissionDirectory.ReadOnlyFlags, 0);
             using var file = Open(path, AdmissionDirectory.ReadOnlyFlags, 0);
             if (data.IsInvalid || file.IsInvalid) return;
+            // Opened by its name again: root must not give away what somebody else put at that name meanwhile.
+            if ((Rights.Of(file).Mode & Kind) != Regular || AdmissionDirectory.Links(file) != 1) return;
             var source = Rights.Of(data);
             Apply(file, data, source, source.Mode & 0x1ff | OwnerReadWrite);
+        }
+
+        /// <summary>
+        /// Whether this account may only read the data file, and the file is not its own: then a file that it creates
+        /// beside the database, which only its creator is sure to be able to write, would lock out the accounts that write.
+        /// </summary>
+        internal static bool IsReaderOnly(string database)
+        {
+            if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported) return false;
+#if DEBUG || TESTING
+            if (ReaderOnly) return true;
+#endif
+            using (var writable = Open(database, AdmissionDirectory.ReadOnlyFlags | 2, 0))
+            {
+                if (!writable.IsInvalid || Marshal.GetLastWin32Error() != AccessDenied) return false;
+            }
+            using var data = Open(database, AdmissionDirectory.ReadOnlyFlags, 0);
+            return !data.IsInvalid && Rights.Of(data).Owner != DatabaseUnixNative.Api.EffectiveUser();
         }
 
         // Best effort throughout: what the system refuses to this account stays as the system made it.
         private static void Apply(SafeFileHandle file, SafeFileHandle data, Rights source, int bits)
         {
             var acl = AdmissionDirectory.ReadAccessAcl(data);
-            if (!GiveTo(file, source))
+            var hasGroup = GiveTo(file, source);
+            if (acl == null || acl.Length > 0)
             {
-                // The group of the new file is not the one of the data file: it gets what everybody gets.
-                bits = bits & ~Group | (bits & Others) << 3;
+                // Until the list is there, nobody but the owner gets anything.
+                var names = WithNames(acl ?? WithoutNames(source.Mode), source, Rights.Of(file), (bits & 0x49) == 0 ? 6 : 7);
+                if (names != null && AdmissionDirectory.WriteAcl(file, names)) return;
+            }
+            // From here on without names for the owner and the group of the data file: not needed, or no access lists here.
+            if (!hasGroup)
+            {
+                // The group of the new file is not the one of the data file: it gets no more than everybody gets. The
+                // group of the data file is part of everybody now, so everybody gets no more than that group. With
+                // a list the group bits do not say what that is, so nobody but the owner gets anything.
+                var everybody = acl == null ? bits & bits >> 3 & Others : 0;
+                bits = bits & ~(Group | Others) | everybody << 3 | everybody;
                 acl = null;
             }
             // The group bits of the data file are the mask of its list: until the list is copied, and when it
@@ -128,6 +194,15 @@ namespace LiteDB.Client.Shared
             var api = DatabaseUnixNative.Api;
             api.ChangeOwner(created, api.EffectiveUser() == 0 ? source.Owner : Unchanged, source.Group);
             return Rights.Of(created).Group == source.Group;
+        }
+
+        // A rebuild that was cut off can leave no data file, only its marker, which has the same rights.
+        private static SafeFileHandle OpenData(string database)
+        {
+            var data = Open(database, AdmissionDirectory.ReadOnlyFlags, 0);
+            if (!data.IsInvalid || File.Exists(database)) return data;
+            data.Dispose();
+            return Open(RebuildRecovery.GetMarkerFilename(database), AdmissionDirectory.ReadOnlyFlags, 0);
         }
 
         private static SafeFileHandle Open(string path, int flags, int mode) =>

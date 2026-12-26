@@ -25,6 +25,8 @@ namespace LiteDB
 
         private BsonExpression Bind(object value, Expression origin = null)
         {
+            if (value is FailedCapture failed) return this.Fail(failed);
+
             var wallClock = _comparesWallClock && origin != null && IsWallClock(origin);
 
             if (wallClock)

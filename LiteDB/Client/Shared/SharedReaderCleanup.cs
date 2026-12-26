@@ -11,7 +11,9 @@ namespace LiteDB.Client.Shared
     internal sealed class SharedReaderCleanup : IDisposable
     {
         private static SharedReaderCleanup _pending;
+        // Created idle, which needs nothing of the system: a static field that fails stays broken for the process.
         private static readonly Timer Reaper = CreateReaper();
+        private static bool _reaping;
         private SharedReaderCleanup _next;
         private readonly IBsonDataReader _reader;
         private readonly Action _release;
@@ -26,14 +28,32 @@ namespace LiteDB.Client.Shared
         // already running, so after a pause no timer drain can take a published owner.
         internal static readonly object TimerGate = new object();
         internal static bool TimerPaused;
+        [ThreadStatic] internal static Action BeforeReaperStart;
+        internal static bool Reaping { get => Volatile.Read(ref _reaping); set => Volatile.Write(ref _reaping, value); }
 #endif
 
         private static Timer CreateReaper()
         {
             // A process-wide reaper must not retain its first caller's ambient
             // ExecutionContext (which can itself contain a facade or request).
-            if (ExecutionContext.IsFlowSuppressed()) return new Timer(_ => TimerDrain(), null, 20, 20);
-            using (ExecutionContext.SuppressFlow()) return new Timer(_ => TimerDrain(), null, 20, 20);
+            if (ExecutionContext.IsFlowSuppressed()) return new Timer(_ => TimerDrain(), null, Timeout.Infinite, Timeout.Infinite);
+            using (ExecutionContext.SuppressFlow()) return new Timer(_ => TimerDrain(), null, Timeout.Infinite, Timeout.Infinite);
+        }
+
+        // The first timer of a process starts a thread, which fails while the process has no file handles or
+        // memory left. The reader does not need it: only one that is never disposed does. So the next one tries again.
+        private static void StartReaper()
+        {
+            if (Volatile.Read(ref _reaping)) return;
+            try
+            {
+#if TESTING
+                Reachability.FaultPoint("BeforeReaperStart");
+                BeforeReaperStart?.Invoke();
+#endif
+                Volatile.Write(ref _reaping, Reaper.Change(20, 20));
+            }
+            catch (Exception ex) { UninterruptedLock.HandBack(ex); }
         }
 
         private static void TimerDrain()
@@ -54,7 +74,7 @@ namespace LiteDB.Client.Shared
             _connection = connection;
             _retains = retains;
             _root = GCHandle.Alloc(new object[] { SharedReaderResources.Preserve(reader), leaseFiles });
-            GC.KeepAlive(Reaper);
+            StartReaper();
         }
 
         // Finalizer thread: no disposal, monitor, I/O, callbacks or scheduler wait.
@@ -117,6 +137,7 @@ namespace LiteDB.Client.Shared
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            using var reports = CloseReports.Defer();
             try
             {
                 if (_retains == null) Close();
@@ -127,8 +148,10 @@ namespace LiteDB.Client.Shared
 
         private void Close()
         {
-            try { _reader.Dispose(); }
-            finally { _release(); }
+            var ends = new CleanupSteps();
+            ends.Run(_reader.Dispose);
+            ends.Run(_release);
+            ends.ThrowFirst();
         }
     }
 }

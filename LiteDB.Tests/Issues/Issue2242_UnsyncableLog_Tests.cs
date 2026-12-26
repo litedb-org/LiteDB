@@ -4,6 +4,7 @@ using System.Linq;
 using FluentAssertions;
 using LiteDB.Engine;
 using LiteDB.Internals;
+using LiteDB.Tests.Regressions;
 using Xunit;
 
 namespace LiteDB.Tests.Issues
@@ -60,6 +61,21 @@ namespace LiteDB.Tests.Issues
             }
 
             AssertDocuments(data, log, count: WalTestDatabase.DocumentCount + 1, value: 1);
+        }
+
+        [Fact]
+        public void Partial_last_page_of_a_released_log_that_never_syncs_is_trimmed_at_the_first_open()
+        {
+            using var data = ChecksumTestFiles.Copy(ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "plain.db"));
+            using var log = new UnsyncableLog();
+            var bytes = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "plain-log.db");
+            log.Write(bytes, 0, bytes.Length);
+            log.Write(new byte[100], 0, 100);
+            log.Position = 0;
+
+            using var db = Open(data, log);
+            db.GetCollectionNames().Should().NotBeEmpty();
+            log.Rejections.Should().BeGreaterThan(0);
         }
 
         [Fact]

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -27,7 +28,7 @@ namespace LiteDB.Engine
 
                 LOG($"insert `{collection}`", "COMMAND");
 
-                foreach (var doc in docs)
+                docs.Consume(SecondaryFailure.InputRelease, doc =>
                 {
                     _state.Validate();
 
@@ -38,7 +39,7 @@ namespace LiteDB.Engine
                     this.InsertDocument(snapshot, doc, autoId, indexer, data, vectorService);
 
                     count++;
-                }
+                }, this.StopOnDamage);
 
                 return count;
             });
@@ -71,6 +72,7 @@ namespace LiteDB.Engine
 
             // storage in data pages - returns dataBlock address
             var dataBlock = data.Insert(doc);
+            snapshot.OnAddedDocument(dataBlock);
 
             IndexNode last = null;
 

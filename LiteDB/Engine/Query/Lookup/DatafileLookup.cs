@@ -53,6 +53,8 @@ namespace LiteDB.Engine
             return _materializer;
         }
 
+        public virtual RemovedAddresses TrackRemovals() => _data.TrackRemovals();
+
         internal bool TryEvaluate(IndexNode node, BorrowedDocumentReader documentReader,
             BorrowedPredicateEvaluator predicate, BorrowedValueBuffer values,
             Collation collation, out bool result)

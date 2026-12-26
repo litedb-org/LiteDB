@@ -15,7 +15,7 @@ namespace LiteDB.Engine
         internal uint LegacyLastPageID => _dataChecksums.LegacyLastPageID;
         internal WalRecoveryReport RecoveryReport { get; private set; }
 
-        private void LoadChecksums(BufferSlice header)
+        private void LoadChecksums(BufferSlice header, Stream data)
         {
             FileVersion = header[HeaderPage.P_FILE_VERSION];
             if ((FileVersion < HeaderPage.CHECKSUM_FILE_VERSION || FileVersion > HeaderPage.CURRENT_FILE_VERSION) && header.ReadUInt32(WalChecksum.MarkerPosition) != WalChecksum.HeaderMarker) return;
@@ -25,9 +25,10 @@ namespace LiteDB.Engine
             var salt = WalGeneration.HeaderSalt(header);
             _checksums.Reset(salt);
             this.SelectWalGeneration(header, salt);
+            this.RefuseForeignWal(header, data);
             if (FileVersion >= HeaderPage.MVCC_FILE_VERSION && header.ReadInt64(WalRetirement.RootPosition) != 0)
             {
-                var reader = (ChecksummedWalStream)_logPool.Rent();
+                var reader = this.RentLogToCheck();
                 try { _checksums.Retirement = WalRetirement.Load(header, reader.RawStream, _checksums); }
                 finally { _logPool.Return(reader); }
             }
@@ -104,7 +105,7 @@ namespace LiteDB.Engine
             var buffer = new PageBuffer(new byte[PAGE_SIZE], 0, 0);
             stream.Position = 0;
             stream.ReadRequired(buffer.Array, 0, PAGE_SIZE);
-            var log = ((ChecksummedWalStream)_writer.Value).RawStream;
+            var log = ((ChecksummedWalStream)this.WalWriter).RawStream;
             // Successful syncs are required before crossing the format boundary,
             // unless the log storage cannot sync at all (#2242): then the
             // ordered writes keep conversion process-crash safe only.
@@ -118,9 +119,10 @@ namespace LiteDB.Engine
             StampDataPage(buffer);
             stream.Position = 0;
             stream.Write(buffer.Array, 0, PAGE_SIZE);
-            stream.FlushToDisk();
+            SyncPublishedHeader(stream);
             SetLength(0, FileOrigin.Log);
             SyncLogBarrier(log);
+            _logPool.DropReaders();
             _recoveredHeader = null;
             FileVersion = HeaderPage.CHECKSUM_FILE_VERSION;
             header = new HeaderPage(buffer);
@@ -201,7 +203,7 @@ namespace LiteDB.Engine
             StampDataPage(header);
             stream.Position = 0;
             stream.Write(header.Array, 0, PAGE_SIZE);
-            stream.FlushToDisk();
+            SyncPublishedHeader(stream);
         }
 
         internal void DiscardWalTail(long end, bool invalidTail)
@@ -213,7 +215,8 @@ namespace LiteDB.Engine
                 this.RequireWritableStorage();
                 using var structural = new StructuralScope(_signals);
                 SetLength(end, FileOrigin.Log);
-                SyncLogBarrier(_writer.Value);
+                SyncLogBarrier(this.WalWriter);
+                _logPool.DropReaders();
             }
             else _logLength = end - PAGE_SIZE;
             _logTrailingLength = 0;
@@ -230,7 +233,7 @@ namespace LiteDB.Engine
         internal void ForgetWalTransaction(uint transactionID)
         {
             if (!_writer.IsValueCreated) return;
-            using (UninterruptedLock.Enter(_writer.Value)) _checksums.Forget(transactionID);
+            using (UninterruptedLock.Enter(this.WalWriter)) _checksums.Forget(transactionID);
         }
 
         /// <summary>
@@ -239,7 +242,7 @@ namespace LiteDB.Engine
         /// (a torn retirement record, a reserved slot it never wrote, an outstanding header journal).
         /// Returns whether the stop was begun; teardown follows once the locks are released.
         /// </summary>
-        internal bool BeginCheckpointStop(Exception exception, out bool owned)
+        internal bool BeginCheckpointStop(Exception exception, bool closing, out bool owned)
         {
             owned = false;
 #if DEBUG || TESTING
@@ -249,6 +252,10 @@ namespace LiteDB.Engine
             // Close marks the engine disposed before checkpointing, so BeginStop
             // deliberately declines ownership there. Its structural unwind must
             // still never clear the mapped fence after a failed final checkpoint.
+            if (closing) _state.CloseCheckpointFailure = exception;
+            // Without a stop, the record keeps the close from retrying on the failed handle. The close's own
+            // checkpoint is the last one. A log that goes with the engine has no other copy: whatever failed counts.
+            else if (!owned && (exception is IOException || exception is UnauthorizedAccessException || LogIsVolatile)) this.RecordWriteFailure("A checkpoint", exception);
             (_signals as IWriteAdmissionSignals)?.FenceUncertain();
             return true;
         }

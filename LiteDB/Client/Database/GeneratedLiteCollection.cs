@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Text.RegularExpressions;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -67,7 +68,7 @@ namespace LiteDB
             var options = _getExecutionOptions();
             if (entity == null) throw new ArgumentNullException(nameof(entity));
 
-            var document = _map.Serialize(entity, options);
+            var document = this.ToDocument(entity, options);
 
             _engine.Insert(_collection, CollectionOperations.WithGeneratedId(entity, document, _id, _autoId), _autoId);
 
@@ -79,7 +80,7 @@ namespace LiteDB
             var options = _getExecutionOptions();
             if (entity == null) throw new ArgumentNullException(nameof(entity));
 
-            return _engine.Update(_collection, new[] { _map.Serialize(entity, options) }) > 0;
+            return _engine.Update(_collection, new[] { this.ToDocument(entity, options) }) > 0;
         }
 
         public T FindById(BsonValue id)
@@ -90,8 +91,7 @@ namespace LiteDB
             var query = new Query { Limit = 1 };
             query.Where.Add(BsonExpression.Create("_id = @0", id));
 
-            using var reader = UnboundEngine.Query(_engine, _collection, query, _map.MappedFields);
-            return reader.Read() ? _map.Deserialize(reader.Current.AsDocument, options) : default;
+            return new QueryResults<T>(() => UnboundEngine.Query(_engine, _collection, query, _map.MappedFields), found => _map.Deserialize(found.AsDocument, options)).FirstOrDefault();
         }
 
         public bool Delete(BsonValue id)
@@ -117,24 +117,20 @@ namespace LiteDB
                 BsonAutoId.ObjectId;
         }
 
-        private IEnumerable<BsonDocument> SerializeForInsert(IEnumerable<T> entities, GeneratedExecutionOptions options)
+        // Before the statement: a failure is still one of this call (#2803).
+        private BsonDocument ToDocument(T entity, GeneratedExecutionOptions options)
         {
-            foreach (var entity in entities)
-            {
-                foreach (var document in CollectionOperations.WithGeneratedId(entity, _map.Serialize(entity, options), _id, _autoId))
-                {
-                    yield return document;
-                }
-            }
+            try { return _map.Serialize(entity, options); }
+            catch (Exception error) { _engine.Report(error); throw; }
         }
 
-        private IEnumerable<BsonDocument> SerializeForUpdate(IEnumerable<T> entities, GeneratedExecutionOptions options)
-        {
-            foreach (var entity in entities)
-            {
-                yield return _map.Serialize(entity, options);
-            }
-        }
+        // These leave the end of the entities to the statement, so that it does not hide why one could not be converted (#2803).
+        private IEnumerable<BsonDocument> SerializeForInsert(IEnumerable<T> entities, GeneratedExecutionOptions options) =>
+            new ConvertedInput<T, BsonDocument>(entities, entity =>
+                CollectionOperations.WithGeneratedId(entity, _map.Serialize(entity, options), _id, _autoId));
+
+        private IEnumerable<BsonDocument> SerializeForUpdate(IEnumerable<T> entities, GeneratedExecutionOptions options) =>
+            entities.Select(entity => _map.Serialize(entity, options));
 
         private static NotSupportedException Unsupported(string operation) => new NotSupportedException(
             $"Generated relationship serialization and hydration are required for operation '{operation}'.");
@@ -146,7 +142,7 @@ namespace LiteDB
             var options = _getExecutionOptions();
             if (entity == null) throw new ArgumentNullException(nameof(entity));
 
-            var document = _map.Serialize(entity, options);
+            var document = this.ToDocument(entity, options);
 
             return _engine.Upsert(_collection, CollectionOperations.WithGeneratedId(entity, document, _id, _autoId), _autoId) == 1;
         }
@@ -165,7 +161,7 @@ namespace LiteDB
             if (entity == null) throw new ArgumentNullException(nameof(entity));
             if (id == null || id.IsNull) throw new ArgumentNullException(nameof(id));
 
-            var document = _map.Serialize(entity, options);
+            var document = this.ToDocument(entity, options);
             document["_id"] = id;
 
             return _engine.Upsert(_collection, new[] { document }, _autoId) > 0;
@@ -177,7 +173,7 @@ namespace LiteDB
             if (entity == null) throw new ArgumentNullException(nameof(entity));
             if (id == null || id.IsNull) throw new ArgumentNullException(nameof(id));
 
-            var document = _map.Serialize(entity, options);
+            var document = this.ToDocument(entity, options);
             document["_id"] = id;
 
             return _engine.Update(_collection, new[] { document }) > 0;
@@ -218,7 +214,7 @@ namespace LiteDB
             if (entity == null) throw new ArgumentNullException(nameof(entity));
             if (id == null || id.IsNull) throw new ArgumentNullException(nameof(id));
 
-            var document = _map.Serialize(entity, options);
+            var document = this.ToDocument(entity, options);
             document["_id"] = id;
 
             _engine.Insert(_collection, new[] { document }, _autoId);
@@ -243,7 +239,7 @@ namespace LiteDB
             // valid, including values too large to preallocate for a small source.
             var batch = new List<T>();
 
-            foreach (var entity in entities)
+            entities.Consume(SecondaryFailure.InputRelease, entity =>
             {
                 batch.Add(entity);
 
@@ -252,7 +248,7 @@ namespace LiteDB
                     count += _engine.Insert(_collection, SerializeForInsert(batch, options), _autoId);
                     batch.Clear();
                 }
-            }
+            });
 
             if (batch.Count > 0)
             {
@@ -396,10 +392,10 @@ namespace LiteDB
 
         public BsonValue Min(BsonExpression keySelector) => ExecuteExtreme(keySelector, LiteDB.Query.Ascending);
         public BsonValue Min() => this.Min("_id");
-        public K Min<K>(Expression<Func<T, K>> keySelector) => GeneratedScalarConverter.Convert<K>(this.Min(_mapper.GetGeneratedExpression(keySelector)));
+        public K Min<K>(Expression<Func<T, K>> keySelector) => this.ToAggregate<K>(this.Min(_mapper.GetGeneratedExpression(keySelector)));
         public BsonValue Max(BsonExpression keySelector) => ExecuteExtreme(keySelector, LiteDB.Query.Descending);
         public BsonValue Max() => this.Max("_id");
-        public K Max<K>(Expression<Func<T, K>> keySelector) => GeneratedScalarConverter.Convert<K>(this.Max(_mapper.GetGeneratedExpression(keySelector)));
+        public K Max<K>(Expression<Func<T, K>> keySelector) => this.ToAggregate<K>(this.Max(_mapper.GetGeneratedExpression(keySelector)));
 
         [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Generated query results use the statically registered deserializer.")]
         [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Generated query results use the statically registered deserializer.")]
@@ -408,6 +404,12 @@ namespace LiteDB
             var options = _getExecutionOptions();
             if (query == null) throw new ArgumentNullException(nameof(query));
             return new LiteQueryable<T>(_context, _collection, query, document => _map.Deserialize(document, options), true, _map.MappedFields);
+        }
+
+        private K ToAggregate<K>(BsonValue value)
+        {
+            try { return GeneratedScalarConverter.Convert<K>(value); }
+            catch (Exception error) { _engine.Report(error); throw; }
         }
 
         private BsonValue ExecuteExtreme(BsonExpression keySelector, int order)

@@ -49,11 +49,11 @@ namespace LiteDB
                     if (!cached.Matches(shape, mapper.EnumAsInteger, predicate)) continue;
                     if (!cached.Reusable) return Translate(mapper, expression, predicate);
                     try { return cached.Bind(mapper, shape); }
-                    // Translation lets this type through unwrapped; a generated query must fail alike on a hit.
-                    catch (InvalidOperationException) when (_generated) { throw; }
-                    catch (Exception exception)
+                    catch (Exception)
                     {
-                        throw new NotSupportedException($"Invalid BsonExpression when converted from Linq expression: {expression} - {exception.Message}", exception);
+                        // A value cannot be computed. The translator decides whether the query fails now or only for
+                        // a document that needs the value.
+                        return Translate(mapper, expression, predicate);
                     }
                 }
             }

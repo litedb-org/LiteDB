@@ -254,16 +254,20 @@ namespace LiteDB.Internals
         [Fact]
         public void DamagedRedoBehindTheFinalHeader_IsReportedAsAnInvalidTail()
         {
-            // Documented mode-2 limit: next to the copy's final header the damage is indistinguishable
-            // from a newer generation, so the verified prefix is kept and the invalid tail reported.
+            // Documented for mode 2: next to the copy's final header the damage is indistinguishable from a newer
+            // generation. If the data has all pages, the verified prefix is kept and the invalid tail reported.
             using var scenario = new CheckpointModeScenario(2, null);
             scenario.Record();
             scenario.Db.Checkpoint();
             scenario.Stop();
             var sync = scenario.Events.FindIndex(e => e.Device == scenario.Data && e.Synced != null);
-            var data = CheckpointModeDevice.Image(scenario.Events, sync, scenario.Data, scenario.DataStart, "last");
+            var data = CheckpointModeDevice.Image(scenario.Events, sync, scenario.Data, scenario.DataStart, "all");
             var log = CheckpointModeDevice.Image(scenario.Events, sync, scenario.Log, scenario.LogStart, "none");
             log[100] ^= 0x5A;
+            // The other pages of the copy were lost: only the log has them, so it is not cut (#2785).
+            var incomplete = CheckpointModeDevice.Image(scenario.Events, sync, scenario.Data, scenario.DataStart, "last");
+            Action open = () => new LiteEngine(CheckpointModeScenario.Settings(ChecksumTestFiles.Copy(incomplete), ChecksumTestFiles.Copy(log), null, 2, readOnly: true)).Dispose();
+            open.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
             using var engine = new LiteEngine(CheckpointModeScenario.Settings(ChecksumTestFiles.Copy(data), ChecksumTestFiles.Copy(log), null, 2, readOnly: true));
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             var info = db.GetCollection("$database").FindAll().Single();

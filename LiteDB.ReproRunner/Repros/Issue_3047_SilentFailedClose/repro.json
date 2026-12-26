@@ -1,0 +1,32 @@
+{
+  "id": "Issue_3047_SilentFailedClose",
+  "title": "Dispose returns normally and says nothing when the final checkpoint fails, so a copy of the data file misses documents",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3047"
+  ],
+  "failingSince": "5.0.21",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "dispose",
+    "wal",
+    "checkpoint"
+  ],
+  "supports": ["linux", "windows"],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: Dispose returned normally and reported nothing, but the data file alone misses documents"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 1,
+      "logContains": "FIXED: Dispose returned normally and reported the failed close once, and both files together have every document"
+    }
+  }
+}

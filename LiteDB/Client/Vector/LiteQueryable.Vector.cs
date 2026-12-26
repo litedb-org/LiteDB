@@ -187,24 +187,23 @@ namespace LiteDB
         {
             if (_deserialize is null) this.EnsureRuntimeMappingAllowed();
 
-            using (var reader = _engine.Query(_collection, query))
-            {
-                while (reader.Read())
-                {
-                    var result = reader.Current.AsDocument;
-                    var projected = result["Document"].AsDocument;
-                    projected.IsProjectionValue = result.IsProjectionValue;
-                    var value = _isSimpleType ? projected[projected.Keys.First()] : projected;
-                    var document = _deserialize is not null
-                        ? _deserialize(projected)
-                        : _isSimpleType || typeof(T) == typeof(BsonDocument)
-                            ? (T)_mapper.Deserialize(typeof(T), value)
-                            : _mapper.ToQueryObject<T>(projected);
-                    yield return new VectorSearchResult<T>(document,
-                        result["Score"].IsNull ? (double?)null : result["Score"].AsDouble,
-                        (VectorDistanceMetric)result["Metric"].AsInt32);
-                }
-            }
+            foreach (var found in new QueryResults<VectorSearchResult<T>>(() => _engine.Query(_collection, query), this.ReadVectorResult)) yield return found;
+        }
+
+        private VectorSearchResult<T> ReadVectorResult(BsonValue current)
+        {
+            var result = current.AsDocument;
+            var projected = result["Document"].AsDocument;
+            projected.IsProjectionValue = result.IsProjectionValue;
+            var value = _isSimpleType ? projected[projected.Keys.First()] : projected;
+            var document = _deserialize is not null
+                ? _deserialize(projected)
+                : _isSimpleType || typeof(T) == typeof(BsonDocument)
+                    ? (T)_mapper.Deserialize(typeof(T), value)
+                    : _mapper.ToQueryObject<T>(projected);
+            return new VectorSearchResult<T>(document,
+                result["Score"].IsNull ? (double?)null : result["Score"].AsDouble,
+                (VectorDistanceMetric)result["Metric"].AsInt32);
         }
 
     }

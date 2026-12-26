@@ -65,12 +65,21 @@ namespace LiteDB.Engine
             // write snapshot always filter by address, including the primary key.
             var singleKey = index.Slot == 0 || index.Unique || SingleKeyPerDocument;
 
-            // The scan must also survive the change of the document it just returned.
-            indexer.StepOverDocument = OnWriteSnapshot && !singleKey;
-
             var nodes = this.Execute(indexer, index);
 
+            if (OnWriteSnapshot) nodes = WithoutAdded(indexer, nodes);
+
             return !OnWriteSnapshot && singleKey ? nodes : nodes.DistinctBy(x => x.DataBlock, null);
+        }
+
+        private static IEnumerable<IndexNode> WithoutAdded(IndexService indexer, IEnumerable<IndexNode> nodes)
+        {
+            using var added = indexer.TrackAdditions();
+
+            foreach (var node in nodes)
+            {
+                if (!added.Contains(node.DataBlock)) yield return node;
+            }
         }
 
         public IEnumerable<IndexNode> Run(CollectionPage col, IndexService indexer, bool onWriteSnapshot)

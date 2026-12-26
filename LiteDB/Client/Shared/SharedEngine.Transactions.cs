@@ -18,6 +18,7 @@ namespace LiteDB
         {
             this.ThrowIfForeignLocalTransaction(writing: true);
             this.ThrowIfCallerRetainsOwnership();
+            this.RefuseBesideStoppedRead(_pin);
             // A pending admission belongs to this call, not to the old native
             // ownership. Dead-owner cleanup must never release the successor's lease.
             SharedLocalTransactionOwner.Lease pending = null;
@@ -81,17 +82,14 @@ namespace LiteDB
                 // transaction; its caller owes no completion or mutex recursion.
                 else
                 {
+                    opened = false;
                     CloseDatabase(use);
                 }
                 return started;
             }
-            catch
+            catch (Exception error)
             {
-                if (opened)
-                {
-                    try { this.ReconcileTransaction(); }
-                    finally { CloseDatabase(use); }
-                }
+                if (opened) this.EndCall(use, error);
                 throw;
             }
             finally { pending?.Dispose(); }
@@ -99,7 +97,7 @@ namespace LiteDB
 
         public bool Commit() => this.Call(() => CompleteTransaction(commit: true));
 
-        public bool Rollback() => this.Call(() => CompleteTransaction(commit: false));
+        public bool Rollback() => this.Call(() => CompleteTransaction(commit: false), recovers: true);
 
         private bool CompleteTransaction(bool commit)
         {
@@ -118,7 +116,9 @@ namespace LiteDB
                 throw ForeignTransactionCompletion();
             }
 
+            Exception failure = null;
             var failed = false;
+            System.IDisposable waiting = null;
             try
             {
                 // Dispose ended the transaction with the connection; a rollback in a catch
@@ -135,7 +135,13 @@ namespace LiteDB
                 // back rolls back nothing. A commit of work a stopped core discarded
                 // throws that stop's failure, whoever ended the facade transaction and
                 // whenever: "my writes are gone" never reads as "nothing to commit".
-                this.ReconcileTransaction();
+                try { this.ReconcileTransaction(); }
+                catch (Exception cleanup) when (commit)
+                {
+                    try { ReportLost(this.TakeLostTransaction(), commit); }
+                    catch (Exception lost) { lost.Attach(SecondaryFailure.SharedRelease, cleanup); throw; }
+                    throw;
+                }
                 if (ReportLost(this.TakeLostTransaction(), commit)) return false;
                 if (!_transactionRunning || _engine == null) return this.NothingToComplete(commit);
                 // Read the core once: a retained result released on another thread can
@@ -149,29 +155,37 @@ namespace LiteDB
                     this.ObserveHandleTimeout(engine.HandleTimeout);
                     return result;
                 }
-                catch
+                catch (Exception error)
                 {
+                    failure = error;
                     failed = true;
                     // A failed completion may leave an inner transaction alive.
                     // It must be rolled back by close before this tenure is reused.
-                    pin?.RequestRelease(force: true);
+                    waiting = pin?.BeginRelease(force: true);
                     throw;
                 }
                 finally
                 {
-                    this.EndTransaction(releaseHold: true);
+                    try { this.EndTransaction(releaseHold: true); }
+                    catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
                     // This completion reports its own failure.
                     this.TakeLostTransaction();
                 }
             }
+            catch (Exception error) { failure = error; throw; }
             finally
             {
-                if (pinned)
+                try
                 {
-                    this.CloseDatabase(pin);
-                    if (failed && pin.CanWaitFrom(Thread.CurrentThread)) pin.WaitReleased();
+                    if (pinned)
+                    {
+                        this.CloseDatabase(pin);
+                        if (failed && this.CanWaitFor(pin)) pin.WaitReleased();
+                    }
+                    else _owner.Exit();
                 }
-                else _owner.Exit();
+                catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+                finally { waiting?.Dispose(); }
             }
         }
 
@@ -417,7 +431,7 @@ namespace LiteDB
             }
             // Holder teardown takes _useLock. Never wait for it while owning that
             // gate, or while the caller still owes the retained Read admission.
-            if (stopped && waitForStopped && claim.Running && claim.Use?.CanWaitFrom(Thread.CurrentThread) == true)
+            if (stopped && waitForStopped && claim.Running && claim.Use != null && this.CanWaitFor(claim.Use))
                 claim.Use.WaitReleased();
         }
 

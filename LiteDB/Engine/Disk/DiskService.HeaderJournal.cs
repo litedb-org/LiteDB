@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -19,10 +20,10 @@ namespace LiteDB.Engine
             // Storage that cannot sync at all proceeds in write order (#2242).
             if (_checksums.JournalBytes != 0)
             {
-                SyncLogBarrier(_writer.Value);
+                SyncLogBarrier(this.WalWriter);
                 return;
             }
-            var log = ((ChecksummedWalStream)_writer.Value).RawStream;
+            var log = ((ChecksummedWalStream)this.WalWriter).RawStream;
             // Keep the footer aligned too: released engines trim unaligned WAL
             // tails before checking the primary header's newer format version.
             if (ChecksumsEnabled)
@@ -44,7 +45,7 @@ namespace LiteDB.Engine
                 return;
             }
             SyncLogBarrier(log);
-            SyncLogDirectory();
+            SyncLogName();
         }
 
         private void PrepareCheckpointHeader(uint? verifiedBody = null, int barriers = 4)
@@ -59,15 +60,21 @@ namespace LiteDB.Engine
 
         private void RecoverHeaderJournal(ref byte[] header, Stream primary)
         {
-            if (!_logFactory.Exists() || _logFactory.GetLength() < PAGE_SIZE) return;
-            var reader = (ChecksummedWalStream)_logPool.Rent();
+            if (!_logFactory.Exists() || this.LogLengthToCheck() < PAGE_SIZE) return;
+            var reader = this.RentLogToCheck();
+            var cut = false;
             try
             {
                 var journal = HeaderJournal.Read(reader.RawStream);
                 if (journal == null) return;
                 // Reuse the opening readers: constructing an encrypted stream
-                // performs a durable flush, which validation must not introduce.
-                journal.ValidatePrimary(reader.RawStream, primary, header);
+                // derives its key again, and validation must not write or sync.
+                try { journal.ValidatePrimary(reader.RawStream, primary, header); }
+                catch (HeaderJournal.PrimaryRefusedException ex)
+                {
+                    Reachability.Sometimes("refusal:foreign-wal");
+                    throw this.KeepLog(ex.Message, unread: ex);
+                }
                 var published = journal.IsPublished(header);
                 // Unsealed conversion records followed by legacy commits: recover
                 // the whole WAL by legacy rules; conversion restarts after checkpoint.
@@ -81,17 +88,18 @@ namespace LiteDB.Engine
                 // intent-only redo and published modern headers keep their own recovery rules.
                 if (journal.Legacy && !published && !journal.IntentOnly)
                 {
-                    this.RejectConvertedWal(reader.RawStream.Length - journal.FooterBytes, reader);
+                    this.RejectConvertedWal(null, reader.RawStream.Length - journal.FooterBytes, reader);
                     if (journal.Prepared)
                         this.RejectPreparedForeignTail(reader.RawStream, journal.Position + PAGE_SIZE);
                 }
+                var obsolete = this.RefuseForeignWal(journal, published ? header : journal.Header, header, published, reader.RawStream, primary);
                 // An intent-only journal proves the primary still matches the
                 // legacy header. Keep those exact bytes: rewriting the intent
                 // metadata here can tear an AES block without sealed redo to
                 // repair it after another crash.
                 if (!published && !journal.IntentOnly)
                 {
-                    header = journal.Header;
+                    header = journal.RestorePrimary();
                     _recoveredHeader = header;
                     LOG("Recovering database header from the durable WAL header journal", "RECOVERY");
                 }
@@ -116,26 +124,41 @@ namespace LiteDB.Engine
                 // Repair and sync the header before removing its recovery copy.
                 // Legacy redo stays until checkpoint also repairs converted pages.
                 var data = _dataPool.Writer.Value;
-                if (_recoveredHeader != null)
+                if (_recoveredHeader != null || published)
                 {
                     // Make an OS-cached recovery copy durable before repairing its primary.
-                    SyncLogBarrier(((ChecksummedWalStream)_writer.Value).RawStream);
+                    SyncLogBarrier(((ChecksummedWalStream)this.WalWriter).RawStream);
                     SyncLogDirectory();
                     this.CrashPoint("promotion-recovery-before-header-write");
                     data.Position = 0;
-                    data.Write(header, 0, header.Length);
+                    if (_recoveredHeader != null) data.Write(header, 0, header.Length);
+                    else
+                    {
+                        // A published header can be a page that only the cache still has: a process that was
+                        // killed right after a failed sync had no time to write it again.
+                        var hidden = data is AesStream ? PAGE_SIZE : 0;
+                        Rewrite(data, hidden, hidden + PAGE_SIZE);
+                    }
                     this.CrashPoint("promotion-recovery-after-header-write");
                 }
-                data.FlushToDisk();
+                SyncPublishedHeader(data);
                 this.CrashPoint("promotion-recovery-after-header-flush");
                 if (journal.Legacy && !published) return;
-                var writer = ((ChecksummedWalStream)_writer.Value).RawStream;
-                writer.SetLength(journal.Legacy ? 0 : WalPadding.AlignedLength(journal.Position));
+                var writer = ((ChecksummedWalStream)this.WalWriter).RawStream;
+                // The frames of an obsolete generation go with the footer that proves they were copied.
+                if (obsolete) RecoveryReport = new WalRecoveryReport(journal.Position / WalChecksum.FrameSize * WalChecksum.FrameSize, true);
+                cut = true;
+                writer.SetLength(journal.Legacy || obsolete ? 0 : WalPadding.AlignedLength(journal.Position));
                 SyncLogBarrier(writer);
                 _checksums.JournalBytes = 0;
                 _recoveredHeader = null;
             }
-            finally { _logPool.Return(reader); }
+            finally
+            {
+                // Its buffer can still have what the log held before it was cut.
+                if (cut) _logPool.Close(reader);
+                else _logPool.Return(reader);
+            }
         }
 
         private void ReadRecoveredHeader(byte[] bytes, long position, FileOrigin origin)

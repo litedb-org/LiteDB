@@ -37,6 +37,7 @@
       "gate": "advisory",
       "reason": "Focused SharedOneFileRetryHandoff tests force real abandoned-thread conflicts and native byte release/timeout. Default-mode fuzz does not enable ABI-2 or retain dead-thread native handles."
     },
+    "BeforeReaperStart": {"gate": "advisory", "reason": "TESTING-only seam: SharedLeaseFileFaults_Tests.Reads_go_on_when_the_cleanup_timer_cannot_start throws from it. The timer starts once in a process, so fuzz emits the marker at most once and injects no failure."},
     "BeforeTransactionRegistration": {
       "gate": "advisory",
       "reason": "Deterministic mapped and legacy retry tests install this exception hook; default-mode fuzz does not inject failed registration. Cross-process mapped retry coverage retains complete cold payload/index/sentinel oracles."
@@ -85,6 +86,10 @@
     "wal-rebase-before-rewrite": {
       "gate": "advisory",
       "reason": "Deterministic WalWriteFailureWindow_Tests exercise actual I/O faults here; the generic oracle smoke does not force legacy WAL rebasing or every safepoint boundary."
+    },
+    "log-after-buffer-flush": {
+      "gate": "advisory",
+      "reason": "Issue2821CommitInDoubt_Tests throw here deterministically; the generic oracle smoke does not fill the disk at the write before it."
     },
     "wal-before-batch-flush": {
       "gate": "advisory",
@@ -188,6 +193,20 @@
       "reason": "Q2: a connection that opted out of durable commits goes idle next to the WAL its tenure synced and published; the stamp covers that WAL."
     },
     {
+      "name": "refusal:foreign-wal",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Engine/Disk/DiskService.ForeignWal.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Regressions/ForeignWal_Tests.cs#Log_of_another_database_is_kept_and_refused"
+      ],
+      "doc": "docs/page-and-wal-checksums.md",
+      "gate": "advisory",
+      "gateReason": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
+      "reason": "A log whose commits belong to another file or copy, and are not in this data file, rejects the open."
+    },
+    {
       "name": "refusal:linger-log-stamp-mismatch",
       "kind": "refusal",
       "paths": ["LiteDB/Client/Shared/SharedIdleStamp.cs"],
@@ -222,6 +241,20 @@
       ],
       "doc": "docs/shared-one-file-prototype.md",
       "reason": "A mapped writer whose fence only its opted-out commits set syncs its WAL and directory and publishes, at tenure end or before a checkpoint (Q1)."
+    },
+    {
+      "name": "refusal:orphaned-wal",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Engine/Disk/DiskService.ForeignWal.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Regressions/ForeignWal_Tests.cs#Log_without_its_data_file_is_kept_and_no_database_is_created"
+      ],
+      "doc": "docs/page-and-wal-checksums.md",
+      "gate": "advisory",
+      "gateReason": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
+      "reason": "A missing or empty data file beside a log with commits is not replaced by a new database."
     },
     {
       "name": "refusal:shared-opt-out-repair-declined",
@@ -349,6 +382,32 @@
         "LiteDB.Tests/Issues/NativeFileSync_Tests.cs#Failed_commit_sync_is_reported_to_the_writer"
       ],
       "reason": "A completing commit failed after the engine had already been stopped by a fatal error or close on another path."
+    },
+    {
+      "name": "maintenance:close-failure-reported",
+      "kind": "maintenance",
+      "paths": [
+        "LiteDB/Client/Shared/CloseReports.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Direct_dispose_reports_the_failed_checkpoint_once_and_the_log_recovers_every_commit"
+      ],
+      "reason": "Closing the database files failed; Dispose does not throw and raises CloseFailed, or AutomaticCheckpointFailed for the end of one Shared call (#3047).",
+      "gate": "advisory",
+      "gateReason": "Reached only when a close step fails; the guard tests inject that failure, the smoke campaign does not."
+    },
+    {
+      "name": "maintenance:commit-saved-checkpoint-failed",
+      "kind": "maintenance",
+      "paths": [
+        "LiteDB/Engine/Engine/Transaction.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Issues/Issue2821SavedCommit_Tests.cs#Direct_insert_succeeds_and_the_next_call_reports_the_failed_checkpoint"
+      ],
+      "gate": "advisory",
+      "gateReason": "The listed tests fail the checkpoint after the commit on every run; no smoke fuzz target injects a failure into an automatic checkpoint.",
+      "reason": "The automatic checkpoint after a saved commit failed; the call reports the commit as saved and raises AutomaticCheckpointFailed (#2821)."
     },
     {
       "name": "maintenance:fatal-during-commit",

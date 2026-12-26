@@ -80,10 +80,34 @@ namespace LiteDB.Engine
             if (IntentOnly && !published)
                 for (var i = 0; i < PAGE_SIZE; i++)
                 {
-                    if ((i >= BasePage.P_TRANSACTION_ID && i < BasePage.P_IS_CONFIRMED) || (i >= P_MAGIC && i < P_BODY_CRC + 4)) continue;
+                    if ((i >= BasePage.P_TRANSACTION_ID && i <= BasePage.P_IS_CONFIRMED) || (i >= P_MAGIC && i < P_BODY_CRC + 4)) continue;
                     if (header[i] != Header[i]) throw new PageChecksumException(FileOrigin.Data, 0);
                 }
             return published;
+        }
+
+        /// <summary>
+        /// Whether these legacy records are what the conversion of <paramref name="header"/>'s own file
+        /// leaves in the log: they carry its creation time and nothing else was appended. A footer that
+        /// confirms no backup is from a checkpoint of a 5.x log and follows real commits.
+        /// </summary>
+        internal bool IsConversionOf(BufferSlice header, long length) =>
+            (IntentOnly || (ConfirmsLegacyBackup && (Prepared || Position + Size == length))) &&
+            new BufferSlice(Header, 0, PAGE_SIZE).ReadInt64(HeaderPage.P_CREATION_TIME) == header.ReadInt64(HeaderPage.P_CREATION_TIME);
+
+        /// <summary>
+        /// The header to write into the data file. The records number and mark their copy of a 5.x header. In the data file
+        /// it is again one that no transaction wrote, which tells it from a damaged header (<see cref="LegacyPrimaryLayout"/>).
+        /// </summary>
+        internal byte[] RestorePrimary()
+        {
+            var bytes = (byte[])Header.Clone();
+            if (!Legacy) return bytes;
+            var page = new BufferSlice(bytes, 0, PAGE_SIZE);
+            page.Write(uint.MaxValue, BasePage.P_TRANSACTION_ID);
+            page.Write(false, BasePage.P_IS_CONFIRMED);
+            page.Clear(P_MAGIC, P_BODY_CRC + 4 - P_MAGIC);
+            return bytes;
         }
 
         internal static HeaderJournal Read(Stream stream)
@@ -166,6 +190,57 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// The position of a checkpoint's footer, also of one that is half damaged or that a longer log of the next
+        /// generation left in the middle, or null. The descriptor or the copy of the header identifies it.
+        /// </summary>
+        internal static long? FindFooter(Stream stream)
+        {
+            var bytes = new byte[Size];
+            for (var position = stream.Length / PAGE_SIZE * PAGE_SIZE - Size; position >= 0; position -= PAGE_SIZE)
+                if (IsFooter(stream, position, bytes) && !HoldsFrame(stream, position)) return position;
+            return null;
+        }
+
+        /// <summary>
+        /// Whether this is the log of a checkpoint that had no frames to keep. The header copy alone does not tell, and a
+        /// document can put the magic into page 1 of a database, which has that ID. A descriptor has none.
+        /// </summary>
+        internal static bool StartsWithFooter(Stream stream)
+        {
+            if (stream.Length < Size) return false;
+            var bytes = new byte[PAGE_SIZE];
+            stream.Position = PAGE_SIZE;
+            stream.ReadRequired(bytes, 0, bytes.Length);
+            var descriptor = new BufferSlice(bytes, 0, PAGE_SIZE);
+            return descriptor.ReadInt64(P_MAGIC) == Magic && descriptor.ReadInt64(P_POSITION) == 0 &&
+                descriptor.ReadUInt32(BasePage.P_PAGE_ID) == 0 && descriptor.ReadByte(BasePage.P_PAGE_TYPE) == 0;
+        }
+
+        // The content of a page can look like a footer. A real one is behind the frames of its generation.
+        private static bool HoldsFrame(Stream stream, long position)
+        {
+            var bytes = new byte[WalChecksum.FrameSize];
+            for (var i = position / WalChecksum.FrameSize; i * WalChecksum.FrameSize < position + Size && (i + 1) * WalChecksum.FrameSize <= stream.Length; i++)
+            {
+                stream.Position = i * WalChecksum.FrameSize;
+                stream.ReadRequired(bytes, 0, bytes.Length);
+                if (WalChecksum.IsFrame(bytes, i * PAGE_SIZE)) return true;
+            }
+            return false;
+        }
+
+        private static bool IsFooter(Stream stream, long position, byte[] bytes)
+        {
+            stream.Position = position;
+            stream.ReadRequired(bytes, 0, bytes.Length);
+            var descriptor = new BufferSlice(bytes, PAGE_SIZE, PAGE_SIZE);
+            if (descriptor.ReadInt64(P_MAGIC) == Magic && descriptor.ReadInt64(P_POSITION) == position) return true;
+            var header = new BufferSlice(bytes, 0, PAGE_SIZE);
+            return header.ReadString(HeaderPage.P_HEADER_INFO, HeaderPage.HEADER_INFO.Length) == HeaderPage.HEADER_INFO &&
+                header.ReadUInt32(BasePage.P_TRANSACTION_ID) == PageChecksum.Compute(header);
+        }
+
+        /// <summary>
         /// The second page of the journal a drain appended to the legacy log at <paramref name="position"/>.
         /// 5.x never writes page 0 with type 0, and an unconfirmed page is not redo, so its magic and
         /// position identify it even when the write of the journal was torn. The first page is an
@@ -239,7 +314,10 @@ namespace LiteDB.Engine
                 // Use a fresh, unconfirmed ID: legacy checkpoint must never copy
                 // the footer, nor may a future transaction accidentally commit it.
                 transactionID = conversion ? 1 : checked(transactionID + 1);
-                new BufferSlice(bytes, 0, PAGE_SIZE).Write(transactionID, BasePage.P_TRANSACTION_ID);
+                var copy = new BufferSlice(bytes, 0, PAGE_SIZE);
+                copy.Write(transactionID, BasePage.P_TRANSACTION_ID);
+                // The header of a rebuild by 5.0.9 to 5.0.17 is confirmed. Its copy, also a torn one, is no commit.
+                copy.Write(false, BasePage.P_IS_CONFIRMED);
                 descriptor.Write(transactionID, BasePage.P_TRANSACTION_ID);
             }
             descriptor.Write(conversion, BasePage.P_IS_CONFIRMED);

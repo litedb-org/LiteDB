@@ -56,7 +56,14 @@ namespace LiteDB.Tests.Internals
                     fail();
                     complete = () => { if (phase == "commit") db.Commit(); else db.Rollback(); };
                 }
-                complete.Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(injected);
+                if (phase == "automatic rollback")
+                {
+                    // The statement's own error is thrown and carries the rollback's (#2803).
+                    var duplicate = complete.Should().Throw<LiteException>().Which;
+                    duplicate.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+                    duplicate.Data["LiteDB.StatementRollback"].Should().BeSameAs(injected);
+                }
+                else complete.Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(injected);
                 engine.GetMonitor().Transactions.Should().BeEmpty();
                 Action insert = () => rows.Insert(new BsonDocument { ["_id"] = 3 });
                 insert.Should().Throw<LiteException>().Which.InnerException.Should().BeSameAs(injected);

@@ -24,7 +24,7 @@ namespace LiteDB.Engine
         private readonly bool _rationClose;
 
         private readonly Dictionary<uint, List<KeyValuePair<int, long>>> _index = new Dictionary<uint, List<KeyValuePair<int, long>>>();
-        private readonly ReaderWriterLockSlim _indexLock = new ReaderWriterLockSlim();
+        private readonly ReadWriteLock _indexLock = new ReadWriteLock();
 
         private readonly HashSet<uint> _confirmTransactions = new HashSet<uint>();
         private readonly Func<object> _getCommitLock;
@@ -199,7 +199,7 @@ namespace LiteDB.Engine
             // their synchronous flush in WriteLogDisk.
             if (_disk.CommitGroup == null)
             {
-                if (_signals is IWriteAdmissionSignals) _disk.PublishDurableCommit(visible);
+                if (_signals is IWriteAdmissionSignals) _disk.PublishCompletedCommit(visible);
                 else _signals?.Committed(visible);
             }
         }
@@ -363,6 +363,21 @@ namespace LiteDB.Engine
         // Moving the log away and going on without it would drop the commits only the log holds.
         private const string KEEP_BOTH_FILES =
             "Nothing was changed. Keep both files: the log can hold committed transactions that the data file does not have. ";
+
+        /// <summary>
+        /// A rebuild reads every committed page of a 5.x log. Before an automatic one, refuse a log that commits the header
+        /// of another database. The other pages that <see cref="RestoreIndex"/> refuses can also be damage of the own
+        /// log, for which a rebuild is; it keeps both files as a backup.
+        /// </summary>
+        internal static void RefuseForeignLegacyLog(DiskService disk, HeaderPage header)
+        {
+            if (disk.ChecksumsEnabled) return;
+            var created = header.Buffer.ReadInt64(HeaderPage.P_CREATION_TIME);
+            foreach (var page in disk.ReadFull(FileOrigin.Log))
+                if (!page.IsBlank() && !HeaderJournal.IsDrainDescriptor(page, page.Position) && page.ReadUInt32(BasePage.P_PAGE_ID) == 0 &&
+                    page.ReadByte(BasePage.P_PAGE_TYPE) == (byte)PageType.Header && page.ReadBool(BasePage.P_IS_CONFIRMED) &&
+                    page.ReadInt64(HeaderPage.P_CREATION_TIME) != created) throw LegacyForeignLog();
+        }
 
         private static LiteException LegacyForeignLog() => new LiteException(LiteException.INVALID_DATABASE,
             "Cannot open this database: its log file commits the header of another database (created at another " +

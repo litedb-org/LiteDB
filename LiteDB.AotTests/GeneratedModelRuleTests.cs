@@ -29,6 +29,8 @@ public sealed class GeneratedModelRuleTests
     [DataRow("public class KeyAttribute : BsonIdAttribute { } " + Annotated + " { [Key] public int A { get; set; } }", "LDBSG002", "is marked with 'KeyAttribute', a derived attribute")]
     [DataRow("public class ColumnAttribute : BsonFieldAttribute { public ColumnAttribute() : base(\"x\") { } } " + Annotated + " { [Column] public int A { get; set; } }", "LDBSG002", "is marked with 'ColumnAttribute', a derived attribute")]
     [DataRow("public class LinkAttribute : BsonRefAttribute { } " + Annotated + " { public int Id { get; set; } [Link] public string A { get; set; } = \"\"; }", "LDBSG002", "uses BsonRef")]
+    [DataRow("public class Base { public virtual string Name { get; set; } = \"\"; } " + Annotated + " : Base { public int Id { get; set; } public override string Name => base.Name; }", "LDBSG002", "property 'Name' overrides a property with a setter but declares only a getter")]
+    [DataRow("public class Base { public virtual int A { get; set; } } public class Middle : Base { public override int A => 1; } " + Annotated + " : Middle { public override int A => 2; }", "LDBSG002", "property 'A' overrides a property with a setter")]
     public void UnsupportedModel_GetsADiagnostic(string source, string id, string message)
     {
         var problems = Analyze(Compile(source));
@@ -56,14 +58,35 @@ public sealed class GeneratedModelRuleTests
         AssertCompiles(ignored);
     }
 
-    private static CSharpCompilation Compile(string source) =>
-        CSharpCompilation.Create("Consumer", [CSharpSyntaxTree.ParseText("using System; using LiteDB;\n" + source, path: "Model.cs")],
+    /// <summary>A getter that computes its value is still not stored, and an ignored one is never.</summary>
+    [DataTestMethod]
+    [DataRow("public abstract class Base { public abstract int A { get; } } " + Annotated + " : Base { public int Id { get; set; } public override int A => 1; }")]
+    [DataRow("public class Base { public virtual int A { get; set; } } " + Annotated + " : Base { public int Id { get; set; } [BsonIgnore] public override int A => 1; }")]
+    [DataRow("public class Base { [BsonIgnore] public virtual int A { get; set; } } " + Annotated + " : Base { public int Id { get; set; } public override int A => 1; }")]
+    public void GetterThatStoresNothing_IsAccepted(string source)
+    {
+        var compilation = Compile(source);
+        Assert.AreEqual("", Analyze(compilation));
+        AssertCompiles(compilation);
+    }
+
+    /// <summary>C# 8 is the default of .NET Core 3 and the first version with nullable annotations.</summary>
+    [TestMethod]
+    public void GeneratedCode_NeedsNoLaterLanguageThanCSharp8()
+    {
+        var compilation = Compile("public enum Level { Low } " + Annotated + " { public int Id { get; set; } public string Name { get; set; } = \"\"; public Level Level { get; set; } public long? Maybe { get; set; } public System.Collections.Generic.List<string> Texts { get; set; } = new System.Collections.Generic.List<string>(); public DateTime At { get; set; } }",
+            new CSharpParseOptions(LanguageVersion.CSharp8));
+        AssertCompiles(compilation);
+    }
+
+    private static CSharpCompilation Compile(string source, CSharpParseOptions? options = null) =>
+        CSharpCompilation.Create("Consumer", [CSharpSyntaxTree.ParseText("using System; using LiteDB;\n" + source, options, path: "Model.cs")],
             GeneratorDiagnosticTests.GetMetadataReferences(),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
     private static void AssertCompiles(CSharpCompilation compilation)
     {
-        CSharpGeneratorDriver.Create(new BsonSourceGenerator()).RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+        CSharpGeneratorDriver.Create([new BsonSourceGenerator().AsSourceGenerator()], parseOptions: (CSharpParseOptions)compilation.SyntaxTrees[0].Options).RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
         Assert.AreEqual(2, output.SyntaxTrees.Count());
         Assert.AreEqual("", string.Join("\n", output.GetDiagnostics().Where(static problem => problem.Severity >= DiagnosticSeverity.Warning)));
     }

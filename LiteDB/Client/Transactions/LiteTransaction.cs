@@ -13,8 +13,8 @@ namespace LiteDB
     {
         private readonly object _gate = new object();
         private TransactionContext _transaction;
-        private SharedEngine.SharedHandleLease _shared;
-        private SharedEngine.SharedHandleLease _sharedOperation;
+        private SharedEngine.SharedHandleLease _shared, _sharedOperation;
+        private readonly Client.Shared.SharedCallFailure _failures;
         private bool _sharedEntered;
         private volatile LiteTransactionState _outcome;
         private LiteDatabaseContext _client;
@@ -29,6 +29,7 @@ namespace LiteDB
         {
             _readers = new HandleReaders(_gate);
             _handles = handles;
+            _failures = engine.CallFailure;
             _transaction = engine.BeginHandleTransaction();
             _client = new LiteDatabaseContext(new TransactionEngine(this), mapper);
         }
@@ -38,30 +39,28 @@ namespace LiteDB
             _readers = new HandleReaders(_gate);
             _handles = handles;
             _shared = shared;
+            _failures = shared.CallFailure;
             _transaction = _shared.Context;
             _client = new LiteDatabaseContext(new TransactionEngine(this), mapper);
         }
+
+        /// <summary>A call of this handle failed in the client.</summary>
+        internal void Failed(Exception error) => _failures.Failed(error);
 
         internal HandleCallScope Calls => _calls;
         public LiteTransactionState State => _transaction?.Outcome ?? _outcome;
         internal LiteEngine Storage => _transaction?.Engine ?? throw new InvalidOperationException("The transaction has completed.");
 
         /// <summary>Whether a call of this handle executes on the current thread.</summary>
-        internal bool IsExecutingOnCurrentThread
-        {
-            get { using (UninterruptedLock.Enter(_gate)) return ReferenceEquals(_executing, Thread.CurrentThread); }
-        }
+        internal bool IsExecutingOnCurrentThread { get { using (UninterruptedLock.Enter(_gate)) return ReferenceEquals(_executing, Thread.CurrentThread); } }
 
         /// <summary>Whether a call of this handle executes on any thread.</summary>
-        internal bool IsExecuting
-        {
-            get { using (UninterruptedLock.Enter(_gate)) return _executing != null; }
-        }
+        internal bool IsExecuting { get { using (UninterruptedLock.Enter(_gate)) return _executing != null; } }
 
         /// <summary>Wait up to <paramref name="milliseconds"/> for an executing call to return.</summary>
         internal void WaitForCallExit(int milliseconds)
         {
-            using (UninterruptedLock.Enter(_gate)) if (_executing != null) Monitor.Wait(_gate, milliseconds);
+            using (UninterruptedLock.Enter(_gate)) if (_executing != null) UninterruptedLock.WaitOn(_gate, TimeSpan.FromMilliseconds(milliseconds));
         }
 
         /// <summary>Database close: refuse calls not yet admitted; an idle handle then stays idle.</summary>
@@ -75,6 +74,32 @@ namespace LiteDB
         {
             if (_shared != null) Client.Shared.TransactionHolderContext.Validate();
             // Before any side effect: the handle stays usable from a non-impersonating thread.
+            try
+            {
+                if (!Admit(step)) return false;
+            }
+            catch (Exception refusal) { _failures.Failed(refusal); throw; }
+            try
+            {
+                EnterStorageCall();
+                EnterShared();
+                return true;
+            }
+            catch (Exception error)
+            {
+                try
+                {
+                    // Once its storage call is admitted, nobody else rolls this transaction back. A precaution: what refuses now has ended it.
+                    if (_storageCall != null) Abort(error);
+                    else if (_transaction != null) { _transaction.Outcome = LiteTransactionState.Failed; ReleaseResources(error); }
+                }
+                finally { Exit(error); }
+                throw;
+            }
+        }
+
+        private bool Admit(bool step)
+        {
             using (UninterruptedLock.Enter(_gate))
             {
                 if (step && ReferenceEquals(_executing, Thread.CurrentThread) && _calls.InClientCode) return false;
@@ -88,25 +113,7 @@ namespace LiteDB
                 if (State != LiteTransactionState.Active)
                     throw new InvalidOperationException("The transaction has completed and its bound objects cannot be reused.");
                 _executing = Thread.CurrentThread;
-            }
-            try
-            {
-                EnterStorageCall();
-                EnterShared();
                 return true;
-            }
-            catch (Exception error)
-            {
-                try
-                {
-                    if (_transaction != null)
-                    {
-                        _transaction.Outcome = LiteTransactionState.Failed;
-                        ReleaseResources(error);
-                    }
-                }
-                finally { Exit(); }
-                throw;
             }
         }
 
@@ -139,9 +146,16 @@ namespace LiteDB
             _sharedEntered = true;
         }
 
-        private void Exit()
+        /// <summary>An error of leaving is attached to what the call throws (#2803). A completed one ends the way of an earlier error.</summary>
+        private void Exit(Exception failure = null, bool completed = false)
         {
+            if (failure != null) _failures.Failed(failure); else if (completed) _failures.Succeeded();
             try { if (_sharedEntered) { _sharedEntered = false; var operation = _sharedOperation; _sharedOperation = null; operation.Exit(); } }
+            catch (Exception cleanup)
+            {
+                if (failure == null) { _failures.Failed(cleanup); throw; }
+                failure.Attach(SecondaryFailure.SharedRelease, cleanup);
+            }
             finally
             {
                 var call = _storageCall;
@@ -172,8 +186,8 @@ namespace LiteDB
             }
             // Child lifetime misuse is an admission refusal, not a statement failure.
             try { validate?.Invoke(); }
-            catch { Exit(); throw; }
-            return RunCore(state, action);
+            catch (Exception error) { Exit(error); throw; }
+            return RunCore(state, action, true);
         }
 
         /// <summary>
@@ -196,12 +210,23 @@ namespace LiteDB
                 _executing = Thread.CurrentThread;
             }
             if (nested) { release(); return; }
-            try { EnterStorageCall(); EnterShared(); } catch { Exit(); throw; }
-            RunCore(release, HandleCallScope.Invoke);
+            // The refused call that ends the loop over this result stays the error of the caller (#2803).
+            var first = _failures.Current;
+            try
+            {
+                try { EnterStorageCall(); EnterShared(); } catch (Exception error) { Exit(error); throw; }
+                RunCore(release, HandleCallScope.Invoke);
+            }
+            catch (Exception error) when (first != null)
+            {
+                first.Attach("LiteDB.TransactionCleanupError", error);
+                _failures.Failed(first);
+            }
         }
 
-        private T RunCore<TState, T>(TState state, Func<TState, T> action)
+        private T RunCore<TState, T>(TState state, Func<TState, T> action, bool statement = false)
         {
+            Exception failure = null;
             try
             {
                 using var budget = _calls.Budget(_transaction.Engine);
@@ -223,10 +248,11 @@ namespace LiteDB
                     // failure, or one whose engine transaction was rolled back, ends the handle.
                     if (!TransactionIntact || _calls.NestedFailed || (!(error is TransactionCapabilityException) && !(error is TransactionWaitRefusedException) &&
                         !(_transaction.Engine.IsHandleReadOnly && error is System.IO.IOException))) Abort(error);
+                    failure = error;
                     throw;
                 }
             }
-            finally { Exit(); }
+            finally { Exit(failure, statement); }
         }
 
         // The handle's engine transaction is still current and active: nothing completed it.
@@ -260,7 +286,7 @@ namespace LiteDB
             catch (Exception cleanup)
             {
                 if (failure == null) failure = cleanup;
-                else failure.Data["LiteDB.TransactionReleaseError"] = cleanup;
+                else failure.Attach("LiteDB.TransactionReleaseError", cleanup);
             }
             var handles = _handles;
             var shared = _shared;
@@ -269,7 +295,7 @@ namespace LiteDB
             catch (Exception cleanup)
             {
                 if (failure == null) failure = cleanup;
-                else failure.Data["LiteDB.SharedHandleCleanup"] = cleanup;
+                else failure.Attach("LiteDB.SharedHandleCleanup", cleanup);
             }
             finally
             {
@@ -292,7 +318,7 @@ namespace LiteDB
             {
                 CloseReadersAndRollback(onlyIfActive: true);
             }
-            catch (Exception cleanup) { cause.Data["LiteDB.TransactionCleanupError"] = cleanup; }
+            catch (Exception cleanup) { cause.Attach("LiteDB.TransactionCleanupError", cleanup); }
             finally { _transaction.Outcome = LiteTransactionState.Failed; ReleaseResources(cause); }
         }
 
@@ -313,7 +339,7 @@ namespace LiteDB
             catch (Exception error)
             {
                 if (failure == null) throw;
-                failure.Data["LiteDB.TransactionRollback"] = error;
+                failure.Attach("LiteDB.TransactionRollback", error);
             }
             if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
         }
@@ -322,13 +348,13 @@ namespace LiteDB
         {
             Utils.Reachability.Sometimes("api:ILiteTransaction.Commit");
             Enter();
+            Exception failure = null;
             try
             {
                 using var binding = TransactionContext.Enter(_transaction);
                 try { _readers.DisposeDeferred(); }
-                catch (Exception error) { Abort(error); throw; }
-                if (_readers.Count != 0) throw new InvalidOperationException("Close transaction-bound readers before committing.");
-                Exception failure = null;
+                catch (Exception error) { failure = error; Abort(error); throw; }
+                if (_readers.Count != 0) throw failure = new InvalidOperationException("Close transaction-bound readers before committing.");
                 try
                 {
                     // An engine that has already stopped commits nothing.
@@ -367,7 +393,7 @@ namespace LiteDB
                     {
                         _transaction.Outcome = LiteTransactionState.Failed;
                         try { CloseReadersAndRollback(onlyIfActive: true); }
-                        catch (Exception cleanup) { error.Data["LiteDB.TransactionCleanupError"] = cleanup; }
+                        catch (Exception cleanup) { error.Attach("LiteDB.TransactionCleanupError", cleanup); }
                         finally { _transaction.Outcome = LiteTransactionState.Failed; }
                     }
                     else if (_transaction.Outcome == LiteTransactionState.Active)
@@ -377,7 +403,8 @@ namespace LiteDB
                 }
                 finally { if (_transaction.Outcome != LiteTransactionState.Active) ReleaseResources(failure); }
             }
-            finally { Exit(); }
+            catch (Exception error) { failure = failure ?? error; throw; }
+            finally { Exit(failure, true); }
         }
 
         public void Rollback()
@@ -388,7 +415,8 @@ namespace LiteDB
                 if (_executing == null && (State == LiteTransactionState.Failed || State == LiteTransactionState.RolledBack)) return;
             Enter();
             try { RollbackCore(); }
-            finally { Exit(); }
+            catch (Exception error) { Exit(error); throw; }
+            Exit();
         }
 
         private void RollbackCore(bool onlyIfActive = false)
@@ -407,60 +435,6 @@ namespace LiteDB
                 throw;
             }
             finally { ReleaseResources(failure); }
-        }
-
-        // Database close owns rollback once it reaches this handle (or waits for its call).
-        // Cleanup is idempotent across that handoff; a close that never got here leaves an
-        // idle handle that its own disposal still rolls back.
-        // Normal overlapping/reentrant user operations remain invalid.
-        private bool EnterCleanup()
-        {
-            if (_shared != null) Client.Shared.TransactionHolderContext.Validate();
-            using (UninterruptedLock.Enter(_gate))
-            {
-                if (_disposed || State != LiteTransactionState.Active) return false;
-                if (_executing != null)
-                {
-                    if (_closing) return false;
-                    throw new InvalidOperationException("Overlapping transaction disposal is not supported.");
-                }
-                _executing = Thread.CurrentThread;
-                return true;
-            }
-        }
-
-        public void Dispose()
-        {
-            using (UninterruptedLock.Enter(_gate))
-                if (State != LiteTransactionState.Active) { _disposed = true; return; }
-            if (!EnterCleanup()) return;
-            try { if (EnterCleanupStorage()) { EnterShared(); DisposeCore(); } }
-            catch (Exception error) { Abort(error); throw; }
-            finally { Exit(); }
-        }
-
-        /// <summary>
-        /// Close on behalf of the owning database: refuse new calls, wait for an executing call
-        /// of another thread to return, then roll back an active transaction.
-        /// </summary>
-        internal void CloseForDatabase()
-        {
-            using (UninterruptedLock.Enter(_gate))
-            {
-                _closing = true;
-                UninterruptedLock.WaitUntil(_gate, () => _executing == null);
-                if (_disposed) return;
-                _executing = Thread.CurrentThread;
-            }
-            try { if (EnterCleanupStorage()) { EnterShared(); DisposeCore(); } }
-            catch (Exception error) { Abort(error); throw; }
-            finally { Exit(); }
-        }
-
-        private void DisposeCore()
-        {
-            try { if (State == LiteTransactionState.Active) RollbackCore(onlyIfActive: true); }
-            finally { using (UninterruptedLock.Enter(_gate)) _disposed = true; }
         }
 
         [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(AotCompatibility.RuntimeModelMapping)]

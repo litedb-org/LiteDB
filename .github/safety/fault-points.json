@@ -1826,6 +1826,19 @@
     },
     {
       "family": "process-crash",
+      "name": "log-after-buffer-flush",
+      "protocol": "WAL sync barrier",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Issues/Issue2821CommitInDoubt_Tests.cs#Opted_out_commit_and_a_failed_write_before_the_sync_of_the_checkpoint",
+          "model": "exception",
+          "proves": "A failure after the write of the buffered log and before its device sync is no failed sync: the engine stops, the unsynced commit before it is reported as saved, and two reopens find it."
+        }
+      ],
+      "gap": "Exception evidence only: this marker has no process-death or modeled-power-loss campaign claim."
+    },
+    {
+      "family": "process-crash",
       "name": "wal-before-batch-flush",
       "protocol": "WAL batch consistency",
       "evidence": [
@@ -1978,6 +1991,17 @@
           "test": "LiteDB.Tests/Internals/SharedOneFileBootstrap_Tests.cs#Interrupted_native_allocation_retries_without_changing_database_bytes",
           "model": "exception",
           "proves": "On Darwin two reached exceptions after ftruncate(0) leave zero length, release all authority ownership, preserve DB bytes and recover indexed data twice. Native bounded APFS process-death coverage is additionally registered in contracts.json."
+        }
+      ]
+    },
+    {
+      "name": "BeforeReaperStart",
+      "protocol": "start of the timer that collects abandoned Shared readers",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Engine/SharedLeaseFileFaults_Tests.cs#Reads_go_on_when_the_cleanup_timer_cannot_start",
+          "model": "exception",
+          "proves": "A timer that cannot start, as without free file handles, fails no read, is tried again by the next reader, and starts once the fault is gone."
         }
       ]
     },
@@ -2154,7 +2178,7 @@
         {
           "test": "LiteDB.Tests/Internals/GroupCommitUnsupported_Tests.cs#Downgrade_completes_issued_tickets_and_exposes_every_acknowledged_commit",
           "model": "exception",
-          "proves": "EINVAL and EROFS downgrade while a confirmed follower is paused; zero-error controls retain device durability and every acknowledged row is immediately visible on every facade."
+          "proves": "EINVAL and ENOTSUP downgrade while a confirmed follower is paused; zero-error controls retain device durability and every acknowledged row is immediately visible on every facade."
         }
       ]
     },
@@ -2934,6 +2958,7 @@
     }
   ],
   "observers": {
+    "WrittenAgain": "Reports what DiskService writes to a file again after a failed sync; FailedGroupSync_Tests models a system cache that drops the pages of a failed sync, and uses it to know which of them are dirty again.",
     "BeforeHostRegistry": "Pauses a Direct open between its native admission and the host registry; DirectHostAdmissionStrength_Tests forces the last close, or a failed replacement, of the host it found and checks from other processes that the new host holds an admission of its own strength.",
     "BeforeHostConstruction": "Pauses a reserved Direct cold open outside the registry; DirectProcessHostLifecycle_Tests.Cold_open_releases_registry_and_wakes_same_file_waiters_after_success_or_failure proves unrelated progress and same-file cleanup on success/failure.",
     "BeforeHostWait": "Observes a same-file opener queued behind cold construction; the lifecycle cold-open test proves wakeup after success or failure with file-backed sentinel preservation.",
@@ -2943,8 +2968,10 @@
     "HandoffPublication": "Carries the existing thread-local PublicationStage injector from an operation to its retained holder teardown; no additional publication boundary.",
     "AtCrashPoint": "Per-engine delivery of the process-crash family's named points (CrashPoint also calls SimulateProcessCrash); each name is registered under hooks with its own evidence, so this delegate adds no boundary of its own.",
     "BeforeCreatePipe": "Interleaving hook before the coordinator creates its pipe; no persistent state changes at this point.",
+    "LogRewritten": "Called after a failed log sync wrote a frame, or everything from a frame on, once more; it only observes and injects no fault. UnsyncedLogRewrite_Tests and Issue2821FailedSync_Tests check with it which part that was.",
     "BeforeEmptyLogDelete": "Interleaving hook after an engine teardown closed its streams, just before it deletes an empty WAL by its path; it pauses only and injects no fault. FatalCloseWalDelete_Tests holds a fatal close there to prove Dispose waits for it.",
     "BeforePageRead": "Observes page reads (position, origin) to force read interleavings; faults use SimulateDiskReadFail.",
+    "BeforeReadFirstPage": "Interleaving hook before the first page of a short encrypted WAL is read (a peer deleting it); no persistent state changes.",
     "BeforeReadLength": "Interleaving hook before a file length is read; no persistent state changes.",
     "BeforeValidationOpen": "Interleaving hook before a short WAL is opened read-only for format inspection (a peer deleting it); no persistent state changes.",
     "BeforeWaitOutHeartbeats": "Interleaving hook in coordinator status-page heartbeats; in-memory coordination only.",
@@ -2952,6 +2979,7 @@
     "CoordinationStage": "Observes in-process Shared admission stages (opening, pin-sampled, cached-pin, lease-published, admitted, expiring), including forced holder detachment between pin sampling and use; pin-sampled also forces peer commit/checkpoint in SharedWriterTenureCoordinatedAdmission_Tests; lease-file persistence is listed under unhookedTransitions.",
     "Contended": "Interleaving observer: reports that a blocking Shared lock-file acquisition found the flock held by another mutex domain, so a process test can prove real contention before checking exclusion; it never injects a fault.",
     "Created": "Observer: DatabaseFileRights has created a file beside a database (log, sort file, coordination or lock file) and not given it the rights of the data file yet; DatabaseFileRights_Tests asserts that it never grants more than the data file. No persistent state changes.",
+    "Refused": "Observer: AdmissionDirectory was denied the creation of a lock file and is about to look whether to try again; AwaitedRights_Tests acts there as the account that has just created the directory. No persistent state changes.",
     "Looking": "Observer: an open that waits for another process (SharedOpenWait) is about to look whether the files of the database changed; SharedOpenWait_Tests changes one there to prove that visible work is waited for. No persistent state changes.",
     "CopyingOpenCursors": "Interleaving hook inside a copy of a transaction's open-cursor list, between sizing and filling it; TransactionOpenCursors_Tests.Removal_during_the_owners_copy_waits_for_the_copy forces a concurrent removal there. In-memory only.",
     "ExclusiveWaitBegun": "Interleaving signal raised when an exclusive caller (a waiting checkpoint attempt or rebuild) starts waiting for admitted readers; it only reports the wait and injects no fault. Issue2814Backoff_Tests uses it to release a reader a fixed time after the wait began.",

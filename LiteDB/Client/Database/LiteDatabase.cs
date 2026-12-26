@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using LiteDB.Engine;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -300,9 +301,9 @@ namespace LiteDB
 
             var tokenizer = new Tokenizer(commandReader);
             var sql = new SqlParser(_context.Engine, tokenizer, parameters);
-            var reader = sql.Execute();
-
-            return reader;
+            try { return sql.Execute(); }
+            // Also one that cannot be parsed (#2803).
+            catch (Exception error) { _context.Engine.Report(error); throw; }
         }
 
         /// <summary>
@@ -312,7 +313,8 @@ namespace LiteDB
         {
             if (command == null) throw new ArgumentNullException(nameof(command));
 
-            return this.ExecuteSql(command, parameters);
+            try { return this.ExecuteSql(command, parameters); }
+            catch (Exception error) { _context.Engine.Report(error); throw; }
         }
 
         /// <summary>
@@ -447,32 +449,22 @@ namespace LiteDB
             // the database stays open and usable (phase 4).
             _transactionHandles.ThrowIfClosingFromHandleCall();
             Exception failure = null;
+            var refused = _transactionHandles.Refused;
             // False past the close's bound: the thread that finishes the close then releases the engine.
             var settled = false;
             // An engine that stays open keeps its ordinary transactions: they are the engine owner's.
             var endOrdinary = _disposeOnClose && _engine is LiteEngine direct ? direct.EndOrdinaryTransactions : (Action)null;
             try { settled = _transactionHandles.Close(this.ReleaseAfterClose, _closeName, endOrdinary); }
-            catch (Exception error) { failure = error; settled = true; throw; }
-            finally { if (settled && _disposeOnClose) this.ReleaseEngine(failure); }
-        }
-
-        private void ReleaseAfterClose(Exception failure)
-        {
-            if (_disposeOnClose) this.ReleaseEngine(failure);
-        }
-
-        // The engine is released even when settling the transaction handles threw (Shared linger design
-        // v2.3 section 8, D8). A Shared connection is then disposed for real and never parked for another
-        // database; the settling failure stays the one reported.
-        private void ReleaseEngine(Exception failure)
-        {
-            if (failure == null) { _engine.Dispose(); return; }
-            try
+            catch (Exception error)
             {
-                if (_engine is Client.Shared.SharedConnectionLease lease) lease.DisposeWithoutParking();
-                else _engine.Dispose();
+                failure = error;
+                settled = true;
             }
-            catch (Exception cleanup) { failure.Data["LiteDB.EngineDisposeError"] = cleanup; }
+            var released = !settled || !_disposeOnClose || this.ReleaseEngine(failure);
+            if (failure == null) return;
+            // As the Dispose of the handle: when only a rollback failed, the failed call can be why this using block ends (#2803).
+            if (refused == null || !released) failure.Rethrow();
+            refused.Attach("LiteDB.TransactionCleanupError", failure);
         }
     }
 }

@@ -143,7 +143,7 @@ the file for every Shared operation and so went on with the new one.
 | Connection that was open | What happens |
 | --- | --- |
 | Shared, default (one-file) | Nothing more is written to the old file, and no write is confirmed there. The next commit, checkpoint or rebuild throws `IOException` ("The database file … was replaced, moved or deleted while a Shared connection had it open"); an open transaction is discarded. All further calls throw until every connection of the process to the file is closed. Reads can return the old data for up to the `shared linger` interval (1 second by default, 0.1 seconds without linger), and an open result can be read to its end |
-| Shared with `Shared One File=false` | Goes on with the file now at the path, as 5.0.21 did, together with the other such connections of the process. An open explicit transaction fails |
+| Shared with `Shared One File=false` | Goes on with the file now at the path, as 5.0.21 did, together with the other such connections of the process. While the `-log` file of the old database still holds commits, its calls are refused (see below). An open explicit transaction fails |
 | Direct | Keeps the old file until it is closed, as 5.0.21 did |
 
 The same process cannot open the new file while a connection still has the old one:
@@ -156,10 +156,15 @@ One-file Shared does not follow the new file, because the coordination file
 (`<database>-shm`) and other processes can still belong to the old one.
 
 A `-log` file of the old database that stays behind is not applied to another v6
-database. Next to a file of LiteDB 5.x it makes the open fail, and neither file
-changes. Only one case is not noticed: a backup of the same database, taken since its
-log was last emptied, matches the log, and the commits in the log are applied to it.
-Delete the old `-log` with the old database.
+database. If it holds commits that the file at the path does not have, every open is refused
+with `INVALID_DATABASE`, also read-only (or `NOT_ENCRYPTED` or `INVALID_PASSWORD`,
+if its password differs). If it holds commits and there is no file at the path, every writable
+open is refused; an empty data file can appear there. Nothing else changes
+([logs of another generation](page-and-wal-checksums.md#logs-of-another-generation)). Move
+the old `-log` away together with the old database, and keep it as long as you may need its
+commits. The main case that is not noticed: a backup of the same database, taken since its log
+was last emptied, matches the log, and the commits in the log are applied to it, or the open is
+refused if a checkpoint has moved some of them out of the log. The link lists the others.
 
 What the check does not cover: a file whose content is overwritten in place is still
 the same file, a replacement in the moment between the check and the write counts as
@@ -199,7 +204,8 @@ holding the mutex.
 Deployment requirements on Unix:
 
 - **Several accounts.** Every file that LiteDB creates beside a database (`-shm`,
-  `-lock`, the log, the sort file, and on macOS the lock files in
+  `-lock`, the log, the sort file, the `-shared-*` files and `-readers` of two-file
+  Shared, and on macOS the lock files in
   `.litedb-admission`) gets the read and write bits, the group and, on Linux, the
   access list of the data file, whatever the umask of the account that comes first.
   Root also hands it to the owner of the data file. So:
@@ -213,13 +219,44 @@ Deployment requirements on Unix:
     writer without pauses. It needs read access to the log and to `<database>-lock`.
     `-shm` is never opened to such accounts, because whoever may write it can disturb
     the writers.
-  - An account cannot give a file to a group that it is not a member of. The group of
-    the new file then gets no more than everybody gets. Let the accounts share the
-    group of the data file, or use a directory with the setgid bit.
-  - Only new files are touched. After you change the rights of a data file, change
-    those of the files beside it too, for example `chmod 660 test.db* test-log.db`,
-    on macOS also `.litedb-admission/*`. That also helps with files that an earlier v6
-    prerelease has left behind.
+  - An account cannot give a file to another owner or to a group that it is not a
+    member of. On Linux the access list of the new file then names the owner and the
+    group of the data file, with their rights to it, so they do not lose the database
+    to the account that came first. This also holds for a rebuild, after which the
+    data file belongs to the account that ran it, and for `.litedb-admission`. A later
+    `chmod g-w` or `chmod 600` limits these names too, because the group bits are the
+    mask of the list. A name stays when another account rebuilds the database later. So
+    an account that has rebuilt it once keeps its own right to the file after it leaves
+    the group, if it can still enter the directory. Look with `getfacl test.db*
+    test-log.db` and take the right away with `setfacl -x u:<account>`.
+  - Without access lists (macOS, some network and FAT volumes, or a directory with a
+    default access list for `.litedb-admission`) nobody can be named. The new file then
+    gives its group and everybody no more than the data file gives both its group and
+    everybody, so the owner of the data file can lose access. Let all accounts,
+    the owner included, share the group of the data file, or use a directory with the
+    setgid bit, and rebuild with the account that owns the database.
+  - In a **sticky** directory (mode `1777`, such as `/tmp`) an account can delete only its
+    own files. One-file Shared deletes none. Two-file Shared removes what a closed or killed
+    process left: `-readers` and its leases, and `-shared-state`. The files of another
+    account stay, so the log is not emptied, and the default Shared mode refuses to open
+    until the account that owns them, or root, has opened the database once. Do not use
+    two-file Shared with several accounts there.
+  - A log that is already there, for example from 5.x, only loses rights: a writable
+    open, Direct or Shared, takes away what the log grants beyond the data file. If the
+    log has another group than the data file, it gets the group of the data file, with
+    no more than everybody could do before. Root also returns a log that everybody could
+    read to the owner of the data file. Only the owner of the log or root may change its
+    rights; for any other account the log stays as it is. The database still opens if
+    that account may write the log. If it may not, a writable open is refused
+    (`UnauthorizedAccessException`, Direct and Shared) until the owner of the log or root
+    opens the database first or runs `chmod`; `readonly=true` still reads if the
+    account may read the log. A
+    symbolic link, or a log with a second hard link, is left alone, and so is everything
+    on a read-only open.
+  - No other existing file is touched, and rights are never added to one. After you
+    change the rights of a data file, change those of the files beside it too, for
+    example `chmod ug=rwX,o= test.db* test-log.db`, on macOS also `.litedb-admission/*`. That
+    also helps with files that an earlier v6 prerelease has left behind.
   - A rebuild keeps the rights of the data file.
 - The first connection creates `<database>-lock` (it is never deleted), so the
   first account to open the database needs permission to create files in its

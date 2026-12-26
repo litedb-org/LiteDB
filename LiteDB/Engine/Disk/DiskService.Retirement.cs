@@ -16,7 +16,14 @@ namespace LiteDB.Engine
         /// The log's writer. Its first use opens it, and a second thread waits for that on a lock of
         /// <see cref="Lazy{T}"/>: a commit must not end there.
         /// </summary>
-        private Stream WalWriter => _writer.IsValueCreated ? _writer.Value : UninterruptedLock.Finish(() => _writer.Value);
+        private Stream WalWriter
+        {
+            get
+            {
+                var writer = _walWriterOpened ? _writer.Value : this.OpenWalWriter();
+                return _foreignLogFile == null ? writer : throw _foreignLogFile;
+            }
+        }
 
         internal WalRetirement Retirement => _checksums.Retirement;
 
@@ -44,7 +51,10 @@ namespace LiteDB.Engine
             {
                 Root = Retirement.Root, RootCrc = Retirement.RootCrc, Sequence = _checksums.Sequence
             };
-            var raw = ((ChecksummedWalStream)_writer.Value).RawStream;
+            var raw = ((ChecksummedWalStream)this.WalWriter).RawStream;
+            // A power loss must not keep a record without the frames that it names: the next open would take a lost frame
+            // for a slot that was used again (ForeignWal.IsContinued).
+            if (this.HasUnsyncedFrames) SyncLogBarrier(raw);
             for (var start = 0; start < witnesses.Count; start += WalRetirement.Capacity)
             {
                 var bytes = new byte[WalChecksum.FrameSize];
@@ -52,7 +62,7 @@ namespace LiteDB.Engine
                 var metadata = new BufferSlice(bytes, PAGE_SIZE, WalChecksum.MetadataSize);
                 var position = Interlocked.Add(ref _logLength, PAGE_SIZE);
                 page[BasePage.P_PAGE_FORMAT] = PageChecksum.Checksummed;
-                page.Write(WalRetirement.Magic, 32);
+                page.Write(WalRetirement.Magic, WalRetirement.PageMarkerPosition);
                 page.Write(result.Root, 36);
                 page.Write(result.RootCrc, 44);
                 var count = Math.Min(WalRetirement.Capacity, witnesses.Count - start);
@@ -84,7 +94,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal void CompletePartialCheckpoint(WalRetirement pending)
         {
-            var raw = ((ChecksummedWalStream)_writer.Value).RawStream;
+            var raw = ((ChecksummedWalStream)this.WalWriter).RawStream;
             if (pending != null)
             {
                 var data = _dataPool.Writer.Value;
@@ -112,7 +122,7 @@ namespace LiteDB.Engine
                     CheckpointStage("retirement-before-header-write");
                     data.Write(header.Array, 0, PAGE_SIZE);
                     CheckpointStage("retirement-after-header-write");
-                    data.FlushToDisk();
+                    SyncPublishedHeader(data);
                     CheckpointStage("retirement-header-flushed");
                 }
                 FileVersion = header[HeaderPage.P_FILE_VERSION];

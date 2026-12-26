@@ -125,6 +125,21 @@ namespace LiteDB
             }
         }
 
+        /// <summary>
+        /// Reads a member by reflection. A boxed <see cref="Nullable{T}"/> is its value or null, and Native AOT has no code
+        /// to read its own members from there.
+        /// </summary>
+        internal static object ReadMember(MemberInfo member, object target)
+        {
+            if (member is FieldInfo field) return field.GetValue(target);
+            if (member.DeclaringType.IsGenericType && member.DeclaringType.GetGenericTypeDefinition() == typeof(Nullable<>))
+            {
+                if (member.Name == nameof(Nullable<int>.HasValue)) return target != null;
+                return target ?? throw new InvalidOperationException("Nullable object must have a value.");
+            }
+            return ((PropertyInfo)member).GetValue(target);
+        }
+
         internal static object Evaluate(Expression expression, params Type[] validTypes)
         {
             object value;
@@ -135,7 +150,7 @@ namespace LiteDB
             else if (expression is MemberExpression member)
             {
                 var target = member.Expression == null ? null : Evaluate(member.Expression);
-                value = member.Member is FieldInfo field ? field.GetValue(target) : ((PropertyInfo)member.Member).GetValue(target);
+                value = ReadMember(member.Member, target);
             }
             else
             {

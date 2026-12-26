@@ -92,7 +92,7 @@ namespace LiteDB
                 if (!_settings.SharedOneFile) SharedParticipantRegistry.ReleaseIdleBeforeExclusive(_settings);
 #endif
                 // Another connection of this process reads that way already: join it, and do not try to attach.
-                var protectedReads = this.MayReadProtected && NativeAdmission.HasProtectedReaders(_settings.Filename);
+                var protectedReads = this.MayReadProtected && (NativeAdmission.HasProtectedReaders(_settings.Filename) || this.WouldLockOutWriters());
                 if (!protectedReads && NativeAdmission.IsFile(_settings))
                 {
                     try { _settings.SharedAdmission = _admission = this.OpenAdmission(); }
@@ -131,12 +131,13 @@ namespace LiteDB
                 }
 #endif
             }
-            catch
+            catch (Exception error)
             {
-                _readers?.Dispose();
-                _admission?.Dispose();
-                _handles?.Dispose();
-                _mutex.Dispose();
+                foreach (var part in new IDisposable[] { _readers, _admission, _handles, _mutex })
+                {
+                    try { part?.Dispose(); }
+                    catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
+                }
                 throw;
             }
         }
@@ -161,15 +162,15 @@ namespace LiteDB
                         if (writing) this.ValidateMappedWriter();
                         else if (!_transactionRunning) _engine.RequireAdmittedFile(); // a write is checked at its commit
                     }
-                    catch { this.CloseDatabase(pin); throw; }
+                    catch (Exception error) { this.CloseAfter(error, pin); throw; }
                     return pin;
                 }
                 // Another thread needs the mutex: end the pin at its next idle moment.
                 if (!ReferenceEquals(pin.Owner, Thread.CurrentThread)) pin.RequestRelease(force: false);
             }
 
-            if (this.UsesMappedTenure && !_owner.IsOwnedByCurrentThread && !_transactionRunning)
-                return this.StartPin();
+            if (this.UsesMappedTenure && !_owner.IsOwnedByCurrentThread && !_transactionRunning) return this.StartPin();
+            this.RefuseBesideStoppedRead(pin);
 
             // A write uses this connection's participant from here until it is admitted. Dispose, which
             // detaches the participant, waits for it as for a starting pin.
@@ -184,10 +185,10 @@ namespace LiteDB
                 // A Dispose that did not see this write above may have detached the participant already.
                 if (writing && Volatile.Read(ref _disposed) != 0) throw RefusedAfterDispose();
                 RejectAbandonedTransaction();
-                if (writing) tookTurn = this.EnterMappedWriter(recoveredAbandonedOwner);
+                if (writing) tookTurn = this.EnterMappedWriter();
                 this.AtOwnershipStage("before-admission");
             }
-            catch { this.GiveBack(tookTurn); throw; }
+            catch (Exception error) { this.GiveBack(tookTurn, error); throw; }
 
             // Check, open and count under one lock. A reader disposed on another thread
             // closes the engine in CloseDatabase once the count reaches zero; between a
@@ -195,7 +196,7 @@ namespace LiteDB
             using (UninterruptedLock.Enter(_useLock))
             {
                 try { this.AdmitLocked(); }
-                catch { this.GiveBack(tookTurn); throw; }
+                catch (Exception error) { this.GiveBack(tookTurn, error); throw; }
                 // Don't create a new engine while a transaction is running.
                 if (!_transactionRunning && _engine == null)
                 {
@@ -203,7 +204,7 @@ namespace LiteDB
                     {
                         this.OpenEngine(recoveredAbandonedOwner, writing: writing);
                     }
-                    catch { this.GiveBack(tookTurn); throw; }
+                    catch (Exception error) { this.GiveBack(tookTurn, error); throw; }
                 }
 #if DEBUG || TESTING
                 this.BeforeCountingUser?.Invoke();
@@ -211,16 +212,6 @@ namespace LiteDB
                 _databaseUsers++;
             }
             return null;
-        }
-
-        private void GiveBack(bool turn)
-        {
-            try { if (turn) this.ExitMappedWriter(false); }
-            finally
-            {
-                this.EndWriterPressure();
-                _owner.Exit();
-            }
         }
 
         private LiteEngine CreateEngine(bool recoveredAbandonedOwner, EngineSettings settings = null)
@@ -265,16 +256,22 @@ namespace LiteDB
             {
                 this.CaptureHandoffPublication();
                 // A stopped core cannot linger or publish from a later idle close.
-                var stopped = _engine?.StorageUncertain == true;
+                var stopping = _engine?.StorageUncertain == true;
+                var stopped = stopping || use.CoreStopped;
                 if (stopped) use.RequestRelease(force: true);
                 // This write is done, and an idle tenure is no reason for the readers of the cache to make room.
                 if (!hold && this.UsesMappedTenure) this.EndWriterPressure();
                 // The pin keeps the engine; its holder closes it.
                 use.Exit(hold);
-                if (stopped && waitForStopped && use.CanWaitFrom(Thread.CurrentThread)) use.WaitReleased();
+                // The holder itself, in a callback of its close, cannot wait for its own end.
+                if (stopped && waitForStopped && !use.IsHolder(Thread.CurrentThread) && this.CanWaitFor(use) &&
+                    // The end of a result, or of a transaction, does not wait long for a close that already runs, nor
+                    // does it report again what a call has reported.
+                    (!hold || !use.Reported && (stopping || use.WaitEnded(DisposeCallWait)))) use.WaitReleased();
                 return;
             }
 
+            Exception failure = null;
             try
             {
                 using (UninterruptedLock.Enter(_useLock))
@@ -290,12 +287,17 @@ namespace LiteDB
                     }
                 }
             }
+            catch (Exception error) { failure = error; throw; }
             finally
             {
-                this.ForgetEndedTransactionThread();
-                // Every OpenDatabase call acquires a recursion, even when it borrows.
-                // Any thread may end it, for example when disposing a reader.
-                _owner.Exit(generation);
+                try
+                {
+                    this.ForgetEndedTransactionThread();
+                    // Every OpenDatabase call acquires a recursion, even when it borrows.
+                    // Any thread may end it, for example when disposing a reader.
+                    _owner.Exit(generation);
+                }
+                catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
             }
         }
 
@@ -429,7 +431,8 @@ namespace LiteDB
                     ThreadPool.QueueUserWorkItem(_ => { try { this.Dispose(true); } catch { } });
                 return;
             }
-            // Dispose inside a call of another database waits by this one's rules.
+            // Dispose inside a call of another database waits by this one's rules. Its reports go out after _disposeDone.
+            using var reports = CloseReports.Defer();
             using var own = TransactionWaitBudget.Of(_mutexName);
             // A later Dispose returns only once the first has closed the connection.
             if (Volatile.Read(ref _disposed) != 0) { this.AwaitDisposeCompletion(); return; }
@@ -445,8 +448,7 @@ namespace LiteDB
             if (Interlocked.Exchange(ref _disposed, 1) != 0) { this.AwaitDisposeCompletion(); return; }
             _disposingThread = Thread.CurrentThread;
             var deferred = false;
-            // Whatever ends this Dispose, a later one stops waiting; unless the close was handed
-            // to the outermost call, which signals when it has finished.
+            // Whatever ends this Dispose, a later one stops waiting, unless the outermost call closes and signals.
             try { deferred = this.DisposeFirst(); }
             finally { if (!deferred) UninterruptedLock.Set(_disposeDone); }
         }
@@ -455,31 +457,26 @@ namespace LiteDB
         private bool DisposeFirst()
         {
             this.RetireCoordinatedReads();
-            // Any thread can end a pin; its holder closes the engine and releases. Read
-            // under the lock that orders a starting pin's publication with this Dispose.
+            // Any thread can end a pin. Read under the lock that orders a starting pin's publication with this Dispose.
             SharedMutexPin pin;
             using (UninterruptedLock.Enter(_useLock)) pin = _pin;
             this.MarkDisposeOverlaps(pin);
             this.CaptureHandoffPublication();
             if (pin != null)
             {
-                pin.RequestRelease(force: true);
+                using var waiting = pin.BeginRelease(force: true);
                 if (!pin.CanWaitFrom(Thread.CurrentThread) || this.AdmittedDepth() != 0)
                 {
-                    // The pin's holder still closes its engine; its streams close on return.
+                    // The pin's holder still closes its engine; its streams close when the outermost call returns.
                     this.DeferNativeRelease();
-                    // The outermost call of this thread waits for that close when it returns.
+                    _deferredWait = pin.BeginRelease(force: true);
                     Volatile.Write(ref _deferredPin, pin);
                     Volatile.Write(ref _disposeAfterCall, Thread.CurrentThread);
                     return true;
                 }
+                this.AtOwnershipStage("dispose-waits-for-pin");
                 try { pin.WaitReleased(); }
-                catch
-                {
-                    this.WaitForAdmittedCalls();
-                    this.DisposeOwnedResources();
-                    throw;
-                }
+                catch (Exception error) { this.DisposeAfter(error); throw; }
             }
 
             if (this.AdmittedDepth() != 0)

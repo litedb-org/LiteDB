@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       tier:
-        description: Coverage tier (pr or full)
+        description: Coverage tier (linux, platforms or full), see docs/rules/safety-evidence.md#ci-tiers
         required: false
         type: string
         default: full
@@ -64,7 +64,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: python .github/scripts/net_proof.py validate
   # docs/legacy-file-validation.md: pinned databases from every stable v4/v5 writer.
-  # The PR tier covers ICU and NLS; the full tier adds Windows/ICU and macOS/ICU.
+  # The linux tier covers ICU, the platforms tier adds NLS and macOS, the full tier Windows/ICU.
   released-file-compatibility:
     name: Released databases (${{ matrix.os }}, ${{ matrix.globalization }})
     runs-on: ${{ matrix.os }}
@@ -72,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJson(inputs.tier == 'full' && '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"NLS","use-nls":"1"},{"os":"macos-latest","globalization":"ICU","use-nls":"0"}]' || '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"NLS","use-nls":"1"}]') }}
+        include: ${{ fromJson(inputs.tier == 'full' && '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"NLS","use-nls":"1"},{"os":"macos-latest","globalization":"ICU","use-nls":"0"}]' || inputs.tier == 'platforms' && '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"NLS","use-nls":"1"},{"os":"macos-latest","globalization":"ICU","use-nls":"0"}]' || '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"}]') }}
     env:
       DOTNET_SYSTEM_GLOBALIZATION_USENLS: ${{ matrix.use-nls }}
 
@@ -221,7 +221,10 @@ jobs:
       - name: Extract build artifacts
         run: tar -xzf tests-build-linux.tar.gz
 
-      - name: Run all test partitions with verified runtime and architecture
+      # Linux needs 35-40 min for all partitions and hit the 40-min step limit (docs/ci-partition-capacity.md).
+      # As on Windows, two steps with the unchanged limit run disjoint halves; the second runs even after a
+      # failure of the first.
+      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
         shell: pwsh
         timeout-minutes: 40
         env:
@@ -230,7 +233,19 @@ jobs:
           ./scripts/run-ci-tests.ps1
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
-          -PartitionSuite
+          -PartitionSuite -PartitionShard 1/2
+
+      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        env:
+          LITEDB_EVIDENCE_MATRIX: ${{ toJSON(matrix) }}
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.item.runtimeMajor }}
+          -Framework "${{ matrix.item.framework }}"
+          -PartitionSuite -PartitionShard 2/2
 
       - name: Upload test partition results
         if: always()
@@ -286,6 +301,7 @@ jobs:
   # Windows runs every Shared test as Native AOT (Unix refuses them up front) and needs three shards to keep
   # headroom; the other systems use two.
   aot-parity:
+    if: inputs.tier == 'full'
     name: Native AOT parity (${{ matrix.os }}, ${{ matrix.tfm }}, shard ${{ matrix.shard }}/${{ matrix.os == 'windows-latest' && 3 || 2 }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -353,6 +369,7 @@ jobs:
   # musl is a separate runtime identifier with its own native toolchain and libc, and Alpine is the usual base
   # image for small Native AOT containers.
   aot-parity-alpine:
+    if: inputs.tier == 'full'
     name: Native AOT parity (alpine, ${{ matrix.tfm }}, shard ${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     container:
@@ -405,7 +422,7 @@ jobs:
             artifacts/aot-test-suite/*/*.names
 
   build-macos:
-    if: inputs.tier == 'full'
+    if: inputs.tier != 'linux'
     name: Build (macOS)
     runs-on: macos-latest
 
@@ -441,14 +458,14 @@ jobs:
           path: tests-build-macos.tar.gz
 
   test-macos:
-    if: inputs.tier == 'full'
+    if: inputs.tier != 'linux'
     name: Test (macOS ${{ matrix.item.display }})
     runs-on: macos-latest
     needs: build-macos
     strategy:
       fail-fast: false
       matrix:
-        item: ${{ fromJson(inputs.sdk-matrix) }}
+        item: ${{ fromJson(inputs.tier == 'full' && inputs.sdk-matrix || '[{"display":".NET 10","runtimeMajor":10,"sdk":"10.0.x","framework":"net10.0","includePrerelease":false}]') }}
 
     steps:
       - name: Check out repository
@@ -512,6 +529,7 @@ jobs:
           if-no-files-found: warn
 
   build-windows:
+    if: inputs.tier != 'linux'
     name: Build (Windows)
     runs-on: windows-latest
 
@@ -561,6 +579,7 @@ jobs:
         run: python scripts/test-strong-name-compatibility.py
 
   test-windows:
+    if: inputs.tier != 'linux'
     name: Test (Windows ${{ matrix.os }} - ${{ matrix.arch }} - ${{ matrix.item.display }})
     runs-on: ${{ matrix.os }}
     needs: build-windows
@@ -707,6 +726,7 @@ jobs:
           if-no-files-found: warn
 
   test-windows-framework:
+    if: inputs.tier != 'linux'
     name: Test (Windows ${{ matrix.framework }} ${{ matrix.session }})
     runs-on: windows-2022
     # The Framework runner (xunit.console) runs the assembly in three sessions, one
@@ -842,7 +862,8 @@ jobs:
       - name: Extract build artifacts
         run: tar -xzf tests-build-linux.tar.gz
 
-      - name: Run all test partitions with verified runtime and architecture
+      # Two steps, as in the other jobs that run every partition.
+      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
         shell: pwsh
         timeout-minutes: 40
         env:
@@ -852,7 +873,20 @@ jobs:
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
           -Architecture arm64
-          -PartitionSuite
+          -PartitionSuite -PartitionShard 1/2
+
+      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        env:
+          LITEDB_EVIDENCE_MATRIX: ${{ toJSON(matrix) }}
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.item.runtimeMajor }}
+          -Framework "${{ matrix.item.framework }}"
+          -Architecture arm64
+          -PartitionSuite -PartitionShard 2/2
 
       # Hosted ARM64 cores have LSE atomics, where the JIT never emits the code that lost a lease (#3206).
       # Without them it emits what a Raspberry Pi 4 and every Native AOT build for Linux and Windows run.
@@ -1030,7 +1064,7 @@ jobs:
         shell: bash
         run: |
           failed=0
-          native="FullyQualifiedName!~_storage_&FullyQualifiedName!~Unsupported_platform&FullyQualifiedName!~Explicit_one_file&FullyQualifiedName!~takes_shared_native_admission&FullyQualifiedName!~retains_same_file_exclusion&FullyQualifiedName!~keeps_admission_at_every_rekey_stage"
+          native="FullyQualifiedName!~_storage_&FullyQualifiedName!~Unsupported_platform&FullyQualifiedName!~Explicit_one_file&FullyQualifiedName!~takes_shared_native_admission&FullyQualifiedName!~retains_same_file_exclusion&FullyQualifiedName!~keeps_admission_at_every_rekey_stage&FullyQualifiedName!~DirectHostAdmissionStrength_Tests"
           sessions=(
             "FullyQualifiedName~AdmissionEnvironment_Tests"
             "(FullyQualifiedName~LiteDB.Tests.Engine.DirectProcessHost|FullyQualifiedName~LiteDB.Tests.Engine.DirectHost)&$native"
@@ -1062,8 +1096,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runs on the full tier only, like the other macOS jobs.
-        item: ${{ fromJson(inputs.tier == 'full' && '[{"name":"linux","os":"ubuntu-latest"},{"name":"windows-smb","os":"windows-latest"},{"name":"macos-exfat","os":"macos-latest"}]' || '[{"name":"linux","os":"ubuntu-latest"},{"name":"windows-smb","os":"windows-latest"}]') }}
+        # Windows and macOS wait for the platforms tier, like the other jobs on them.
+        item: ${{ fromJson(inputs.tier != 'linux' && '[{"name":"linux","os":"ubuntu-latest"},{"name":"windows-smb","os":"windows-latest"},{"name":"macos-exfat","os":"macos-latest"}]' || '[{"name":"linux","os":"ubuntu-latest"}]') }}
 
     steps:
       - name: Check out repository
@@ -1110,6 +1144,7 @@ jobs:
   # D-27 (owner decision 2026-12-21): 32-bit ARM Linux takes native admission. The admission, classification
   # and cross-process subset runs in an arm32v7 container under QEMU, on glibc (Debian) and musl (Alpine).
   storage-linux-arm32:
+    if: inputs.tier != 'linux'
     name: Storage admission (linux-arm, ${{ matrix.libc }})
     runs-on: ubuntu-latest
     timeout-minutes: 40

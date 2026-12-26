@@ -253,6 +253,34 @@ namespace LiteDB.Internals
             MappedPlatformTestNative.ReadAllBytes(Filename).Should().Equal(before);
         }
 
+        /// <summary>
+        /// The file had its full length but no blocks after a failed allocation. The next open wrote through a map
+        /// of it, and on a full disk the system ends the process for that.
+        /// </summary>
+        [OneFileFact]
+        public void A_full_disk_leaves_no_file_without_blocks_and_says_what_to_do()
+        {
+            var settings = Settings();
+            using var admission = NativeAdmission.Open(settings, true);
+            var full = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows) ? 112 : 28;
+            // What a process leaves that is killed between the two steps.
+            File.WriteAllBytes(Filename + "-shm", new byte[0]);
+            using (var sparse = new FileStream(Filename + "-shm", FileMode.Open)) sparse.SetLength(1 << 20);
+            for (var repeat = 0; repeat < 2; repeat++)
+            {
+                SharedMemoryAuthority.AllocateFile = (file, size) => full;
+                try
+                {
+                    Action open = () => { using var authority = Open(settings, admission); };
+                    open.Should().Throw<IOException>().WithMessage("*disk is full*Connection=Direct*");
+                }
+                finally { SharedMemoryAuthority.AllocateFile = null; }
+                new FileInfo(Filename + "-shm").Length.Should().Be(0);
+            }
+            using (var authority = Open(settings, admission)) authority.Map.Load(SharedMemoryLayout.Control).Should().Be(1);
+            Validate(settings, admission);
+        }
+
         [OneFileFact]
         public void Allocation_and_mapping_failures_preserve_storage_and_release_bootstrap()
         {

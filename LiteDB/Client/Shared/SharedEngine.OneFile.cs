@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -71,6 +72,17 @@ namespace LiteDB
             }
         }
 
+        // Created by an account that may not write the database, -shm would belong to that account, and the
+        // accounts that do write could not open it. One that is there already is used or refused as usual.
+        private bool WouldLockOutWriters()
+        {
+#if NET8_0_OR_GREATER
+            return !File.Exists(SharedMemoryAuthority.PathFor(_settings.Filename)) && DatabaseFileRights.IsReaderOnly(_settings.Filename);
+#else
+            return false;
+#endif
+        }
+
         // Darwin keeps admission in <directory>/.litedb-admission/<identity>.lock, so in a directory
         // without create rights the default read-only open fails at admission, before the mapped
         // authority (UnauthorizedAccess, or EACCES/EROFS/EPERM from the lock file). It keeps the
@@ -115,6 +127,7 @@ namespace LiteDB
             var retained = _pin;
             if (retained == null || !this.TryEnterPin(retained)) return null;
             var transferred = false;
+            Exception failure = null;
             try
             {
                 if (_engine.HasActiveTransaction) return null;
@@ -123,7 +136,12 @@ namespace LiteDB
                 transferred = true;
                 return this.QuerySnapshot(collection, query, snapshot, retained);
             }
-            finally { if (!transferred) this.CloseDatabase(retained); }
+            catch (Exception error) { failure = error; throw; }
+            finally
+            {
+                try { if (!transferred) this.CloseDatabase(retained); }
+                catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+            }
         }
 
         private void ReleaseSnapshotUse(SharedMutexPin use)

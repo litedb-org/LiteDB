@@ -84,9 +84,9 @@ namespace LiteDB.Engine
 #if TESTING
                             LoadingWaiterWaiting?.Invoke();
 #endif
-                            Monitor.Wait(_sync);
+                            UninterruptedLock.WaitOn(_sync);
 #if TESTING
-                            LoadingWaiterResuming?.Invoke(() => Monitor.Wait(_sync));
+                            LoadingWaiterResuming?.Invoke(() => UninterruptedLock.WaitOn(_sync));
 #endif
                             this.ThrowIfDisposedLocked();
                             continue;

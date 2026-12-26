@@ -101,6 +101,12 @@ internal static class BsonModelAnalyzer
                     return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' {accessorError}");
                 }
 
+                // The object holds a value that somebody set through the base class, so it is no computed one.
+                if (OverridesSetter(property))
+                {
+                    return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' overrides a property with a setter but declares only a getter, so its value would not be stored; declare the setter too or mark it with BsonIgnore");
+                }
+
                 continue;
             }
 
@@ -214,5 +220,16 @@ internal static class BsonModelAnalyzer
         }
 
         return !MappingAttributes.Has(property, MappingAttributes.BsonId) && !MappingAttributes.Has(property, MappingAttributes.BsonField);
+    }
+
+    private static bool OverridesSetter(IPropertySymbol property)
+    {
+        while (property.OverriddenProperty is { } overridden)
+        {
+            if (overridden.SetMethod is not null) return true;
+            property = overridden;
+        }
+
+        return false;
     }
 }

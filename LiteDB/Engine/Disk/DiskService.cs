@@ -76,6 +76,7 @@ namespace LiteDB.Engine
             {
                 _dataFactory = settings.CreateDataFactory();
                 _logFactory = new ChecksummedWalFactory(settings.CreateLogFactory(), _checksums);
+                _logDirectorySynced = !((ChecksummedWalFactory)_logFactory).IsFile;
 
                 _dataPool = new StreamPool(_dataFactory, false);
                 _logPool = new StreamPool(_logFactory, true);
@@ -86,6 +87,7 @@ namespace LiteDB.Engine
 
                 if (isNew)
                 {
+                    settings.RequireLogName();
                     if (settings.ReadOnly)
                     {
                         // Open missing sources only to preserve the underlying path error.
@@ -98,16 +100,18 @@ namespace LiteDB.Engine
                             "Database '{0}' is empty and cannot be initialized in read-only mode.",
                             settings.Filename ?? _dataFactory.Name);
                     }
+                    if (!settings.RebuildCandidate) this.RefuseOrphanedWal();
                     LOG($"creating new database: '{Path.GetFileName(_dataFactory.Name)}'", "DISK");
 
                     using var structural = new StructuralScope(_signals);
+                    if (_dataFactory.Exists()) ResumeEncryptedCreation(_dataPool.Writer.Value);
                     this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
                         settings.CompactStorage == CompactStorageMode.Auto);
                     dataLength = _dataFactory.GetLength();
                 }
 
                 if (dataLength < PAGE_SIZE) throw LiteException.InvalidDatabase();
-                if (!isNew) this.ValidateExistingData();
+                if (!isNew) this.ExpectUnsyncedHeader(this.ValidateExistingData());
                 // Compact writes first promote the file format, which storage that cannot be written cannot take.
                 CompactStorage = settings.CompactStorage != CompactStorageMode.Legacy && !_readOnlyStorage;
 
@@ -118,6 +122,10 @@ namespace LiteDB.Engine
 
                 _dataTrailingLength = dataLength % PAGE_SIZE;
                 _dataLength = dataLength - _dataTrailingLength - PAGE_SIZE;
+
+                // Unix: a log that 5.x left behind can be readable for more accounts than the data file.
+                if (settings.LogStream == null && _dataFactory is FileStreamFactory && !settings.ReadOnly && !_readOnlyStorage)
+                    LiteDB.Client.Shared.DatabaseFileRights.Narrow(FileHelper.GetLogFile(settings.Filename), settings.Filename);
 
                 if (_logFactory.Exists())
                 {
@@ -261,7 +269,7 @@ namespace LiteDB.Engine
                     this.MarkHeaderInvalid(new BufferSlice(buffer, 0, PAGE_SIZE));
                     stream.Position = 0;
                     stream.Write(buffer, 0, PAGE_SIZE);
-                    stream.FlushToDisk();
+                    SyncPublishedHeader(stream);
                 }
                 finally
                 {
@@ -361,7 +369,7 @@ namespace LiteDB.Engine
                 else this.WriteDataPages(stream, pages);
 
                 this.CrashPoint("checkpoint-before-data-flush");
-                stream.FlushToDisk();
+                SyncPublishedHeader(stream);
                 this.CrashPoint("checkpoint-after-data-flush");
                 this.CheckpointStage("data-flushed");
             }
@@ -403,6 +411,7 @@ namespace LiteDB.Engine
             if (origin == FileOrigin.Log)
             {
                 Interlocked.Exchange(ref _logLength, length - PAGE_SIZE);
+                this.LogCut(length);
                 if (length == 0)
                 {
                     _freeLogPositions.Clear();

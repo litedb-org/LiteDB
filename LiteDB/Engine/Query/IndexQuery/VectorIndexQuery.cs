@@ -119,6 +119,8 @@ namespace LiteDB.Engine
             return document;
         }
 
+        public RemovedAddresses TrackRemovals() => _snapshot.TrackRemovals();
+
         internal bool Matches(VectorScoreProjection projection)
         {
             return VectorExpressionIdentity.HasSameSource(Expression, projection.Field) &&
