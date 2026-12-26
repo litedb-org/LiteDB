@@ -99,10 +99,10 @@ class CoverageRegressionTests(unittest.TestCase):
         self.assertIn("fault-evidence-removed: injector:SimulateDiskWriteFail", output)
 
     def test_shrinking_a_regression_proof_guard_is_a_finding(self):
-        proofs = ".github/safety/regression-proofs.json"
+        proofs = ".github/safety/regression-proofs/Issue_1.json"
         guard = [f"{TESTS}#Keeps", f"{TESTS}#Removed"]
-        base = {proofs: json.dumps({"proofs": [{"repro": "Issue_1", "permanentGuard": guard}]})}
-        head = {proofs: json.dumps({"proofs": [{"repro": "Issue_1", "permanentGuard": guard[:1]}]})}
+        base = {proofs: json.dumps({"repro": "Issue_1", "permanentGuard": guard})}
+        head = {proofs: json.dumps({"repro": "Issue_1", "permanentGuard": guard[:1]})}
         code, output = self.run_check(base, head)
         self.assertEqual(code, 1)
         self.assertIn(f"proof-guard-removed: Issue_1 ({TESTS}#Removed)", output)

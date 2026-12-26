@@ -1,0 +1,12 @@
+{
+  "repro": "SharedSelfTeardownRelease",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.319"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Engine/SharedSelfCloseCallback_Tests.cs#Self_call_during_core_close_cannot_wait_or_release_native_ownership",
+    "LiteDB.Tests/Engine/SharedSelfCloseCallback_Tests.cs#Ordinary_same_connection_getter_recursion_still_completes",
+    "LiteDB.Tests/Engine/SharedSelfCloseCallback_Tests.cs#Other_database_remains_callable_during_core_close"
+  ]
+}

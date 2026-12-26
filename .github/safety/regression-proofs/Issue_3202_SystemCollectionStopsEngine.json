@@ -1,0 +1,12 @@
+{
+  "repro": "Issue_3202_SystemCollectionStopsEngine",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Issues/Issue3202_Tests.cs#Query_of_an_ending_transaction_leaves_engine_and_file_healthy",
+    "LiteDB.Tests/Issues/Issue3202_Tests.cs#Snapshot_list_goes_on_when_its_transaction_opens_another_snapshot",
+    "LiteDB.Tests/Issues/Issue3202_Tests.cs#Queries_beside_a_busy_writer_all_succeed"
+  ]
+}

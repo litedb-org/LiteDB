@@ -1,0 +1,12 @@
+{
+  "repro": "VectorIndexPageSpace",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#Index_takes_inserts_deletes_and_updates",
+    "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#File_of_a_prerelease_takes_inserts_again",
+    "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#Pages_that_are_too_full_leave_the_list_one_after_the_other"
+  ]
+}
