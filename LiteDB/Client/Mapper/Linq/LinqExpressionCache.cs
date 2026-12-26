@@ -10,16 +10,23 @@ namespace LiteDB
         // Four templates per bucket reduce collision churn at the same 256-entry
         // bound. Published buckets are immutable, and hits allocate no cache state.
         private readonly Entry[][] _buckets = new Entry[64][];
+        private readonly bool _generated;
         private int _count;
         internal int Count => Volatile.Read(ref _count);
+
+        // A cache belongs to one mapper and one way of mapping: source-generated or at runtime.
+        internal LinqExpressionCache(bool generated = false) => _generated = generated;
+
+        private BsonExpression Translate(BsonMapper mapper, LambdaExpression expression, bool predicate) =>
+            new LinqExpressionTranslator(mapper, expression, useGeneratedMappers: _generated).Resolve(predicate);
 
         internal BsonExpression Resolve(BsonMapper mapper, LambdaExpression expression, bool predicate)
         {
 #if DEBUG || TESTING
-            if (!BsonExpression.CacheEnabled) return new LinqExpressionTranslator(mapper, expression).Resolve(predicate);
+            if (!BsonExpression.CacheEnabled) return Translate(mapper, expression, predicate);
 #endif
 #if TESTING
-            if (BsonExpression.DisableCompilationCache) return new LinqExpressionTranslator(mapper, expression).Resolve(predicate);
+            if (BsonExpression.DisableCompilationCache) return Translate(mapper, expression, predicate);
 #endif
             var shape = LinqQueryShape.Rent();
             try
@@ -32,7 +39,7 @@ namespace LiteDB
 
         private BsonExpression Resolve(BsonMapper mapper, LambdaExpression expression, bool predicate, LinqQueryShape shape)
         {
-            if (!shape.Supported) return new LinqExpressionTranslator(mapper, expression).Resolve(predicate);
+            if (!shape.Supported) return Translate(mapper, expression, predicate);
             var bucket = GetBucket(shape.Hash);
             var entries = Volatile.Read(ref _buckets[bucket]);
             if (entries != null)
@@ -40,16 +47,17 @@ namespace LiteDB
                 foreach (var cached in entries)
                 {
                     if (!cached.Matches(shape, mapper.EnumAsInteger, predicate)) continue;
+                    if (!cached.Reusable) return Translate(mapper, expression, predicate);
                     try { return cached.Bind(mapper, shape); }
                     catch (Exception)
                     {
                         // A value cannot be computed. The translator decides whether the query fails now or only for
                         // a document that needs the value.
-                        return new LinqExpressionTranslator(mapper, expression).Resolve(predicate);
+                        return Translate(mapper, expression, predicate);
                     }
                 }
             }
-            var translator = new LinqExpressionTranslator(mapper, expression, true);
+            var translator = new LinqExpressionTranslator(mapper, expression, true, _generated);
             var result = translator.Resolve(predicate);
             var slots = new int[translator.Bindings.Count];
             for (var i = 0; i < slots.Length; i++)
@@ -59,12 +67,20 @@ namespace LiteDB
                 // invoked lambdas), or reuse one binding node at multiple positions.
                 // Keep their existing translation path rather than aliasing slots.
                 if (slots[i] < 0 || translator.Bindings[i] == null ||
-                    shape.Expressions.IndexOf(translator.Bindings[i], slots[i] + 1) >= 0) return result;
+                    shape.Expressions.IndexOf(translator.Bindings[i], slots[i] + 1) >= 0)
+                {
+                    // Remember that, so that repeating such a generated query does not pay for recording it again.
+                    if (_generated && !shape.IsCollectible()) Publish(bucket, new Entry(shape.Tokens.ToArray(), mapper.EnumAsInteger, predicate), shape, mapper.EnumAsInteger, predicate);
+                    return result;
+                }
             }
+            // An entry holds the shape's types and members, and would keep an unloadable assembly in memory.
+            if (shape.IsCollectible()) return result;
             var wallClock = translator.WallClockBindings.Count == 0 ? null : new bool[slots.Length];
             foreach (var index in translator.WallClockBindings) wallClock[index] = true;
             var entry = new Entry(shape.Tokens.ToArray(), slots, wallClock, translator.MemberGuards.ToArray(),
-                result.Bind(new BsonDocument()), mapper.EnumAsInteger, predicate, shape);
+                result.Bind(new BsonDocument()), mapper.EnumAsInteger, predicate, shape,
+                LinqExpressionTranslator.GetCapturedMapping(_generated, expression.Parameters[0].Type));
             Publish(bucket, entry, shape, mapper.EnumAsInteger, predicate);
             return result;
         }
@@ -110,10 +126,24 @@ namespace LiteDB
             private readonly BsonExpression _template;
             private readonly bool _enumAsInteger;
             private readonly bool _predicate;
+            // Kept here because reading a lambda's parameter list allocates it on every new tree.
+            private readonly LinqExpressionTranslator.CapturedMapping _capturedMapping;
+
+            // An entry without a template marks a shape whose translation cannot be reused.
+            internal bool Reusable => _template != null;
+
+            internal Entry(LinqQueryShape.Token[] tokens, bool enumAsInteger, bool predicate)
+            {
+                _tokens = tokens;
+                _members = Array.Empty<LinqMemberGuard>();
+                _enumAsInteger = enumAsInteger;
+                _predicate = predicate;
+            }
 
             internal Entry(LinqQueryShape.Token[] tokens, int[] slots, bool[] wallClock, LinqMemberGuard[] members,
-                BsonExpression template, bool enumAsInteger, bool predicate, LinqQueryShape shape)
+                BsonExpression template, bool enumAsInteger, bool predicate, LinqQueryShape shape, LinqExpressionTranslator.CapturedMapping capturedMapping)
             {
+                _capturedMapping = capturedMapping;
                 _tokens = tokens;
                 _slots = slots;
                 _wallClock = wallClock;
@@ -138,8 +168,6 @@ namespace LiteDB
                 return true;
             }
 
-            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
-                Justification = "Queries that carry no warning use SerializeDocumentConstant; typed runtime queries enter through annotated BsonMapper LINQ APIs. Generated queries bypass this cache.")]
             internal BsonExpression Bind(BsonMapper mapper, LinqQueryShape shape)
             {
                 var parameters = new BsonDocument();
@@ -150,9 +178,7 @@ namespace LiteDB
                     var value = _evaluators[i] == null ? LinqExpressionTranslator.Evaluate(shape.Expressions[_slots[i]]) :
                         _evaluators[i].Value(shape.Expressions);
                     if (_wallClock != null && _wallClock[i]) value = LinqExpressionTranslator.WallClock(value);
-                    parameters[_names[i]] = value == null ? BsonValue.Null : value is BsonValue bson ? bson : value is string text ?
-                        new BsonValue(text) : shape.Expressions[0] is LambdaExpression lambda && LinqExpressionTranslator.RejectsApplicationObjects(lambda.Parameters[0].Type) ?
-                        mapper.SerializeDocumentConstant(value) : mapper.Serialize(value.GetType(), value);
+                    parameters[_names[i]] = LinqExpressionTranslator.SerializeCaptured(mapper, value, _capturedMapping);
                 }
                 return _template.Bind(parameters);
             }

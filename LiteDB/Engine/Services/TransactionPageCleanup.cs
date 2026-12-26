@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace LiteDB.Engine
 {
@@ -16,9 +15,11 @@ namespace LiteDB.Engine
             {
                 if (snapshot.Mode == LockMode.Write)
                 {
-                    var pages = snapshot.GetWritablePages(true, true)
-                        .Concat(snapshot.GetWritablePages(false, true));
-                    foreach (var page in pages)
+                    foreach (var page in snapshot.GetWritablePages(true, true))
+                    {
+                        ReleasePage(page, cache, true, ref errors);
+                    }
+                    foreach (var page in snapshot.GetWritablePages(false, true))
                     {
                         ReleasePage(page, cache, true, ref errors);
                     }

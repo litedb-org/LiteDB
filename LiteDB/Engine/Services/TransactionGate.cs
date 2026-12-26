@@ -87,7 +87,7 @@ namespace LiteDB.Engine
         internal bool TryEnterReadLock(TimeSpan timeout, object owner)
         {
             if (owner == null) throw new ArgumentNullException(nameof(owner));
-            var elapsed = Stopwatch.StartNew();
+            var started = Stopwatch.GetTimestamp();
             var thread = owner;
             lock (_sync)
             {
@@ -95,7 +95,7 @@ namespace LiteDB.Engine
                 while (_writer != null || (_waitingWriters != 0 && !_readers.ContainsKey(thread) &&
                     !this.HasExecutingReader(beforeWriterWait: true)))
                 {
-                    if (!Wait(timeout, elapsed)) return false;
+                    if (!Wait(timeout, started)) return false;
                 }
                 if (!_readers.TryGetValue(thread, out var lease)) lease.WriterWait = _writerWait;
                 lease.Count++;
@@ -132,7 +132,7 @@ namespace LiteDB.Engine
         /// <param name="refusable">Whether <see cref="RefuseWriterWait"/> ends the wait.</param>
         public bool TryEnterWriteLock(TimeSpan timeout, bool refusable = false)
         {
-            var elapsed = Stopwatch.StartNew();
+            var started = Stopwatch.GetTimestamp();
             var thread = Thread.CurrentThread;
             lock (_sync)
             {
@@ -151,7 +151,7 @@ namespace LiteDB.Engine
                     while (_writer != null || _readerCount != 0)
                     {
                         if (refusable && _writerWaitRefused) throw LiteException.EngineDisposed();
-                        if (!Wait(timeout, elapsed)) return false;
+                        if (!Wait(timeout, started)) return false;
                     }
                     // Also when the last lease was given back before this thread woke up.
                     if (refusable && _writerWaitRefused) throw LiteException.EngineDisposed();
@@ -178,10 +178,11 @@ namespace LiteDB.Engine
             }
         }
 
-        private bool Wait(TimeSpan timeout, Stopwatch elapsed)
+        private bool Wait(TimeSpan timeout, long started)
         {
             if (this.HasExecutingReader(beforeWriterWait: false)) throw new TransactionWaitRefusedException(null);
-            var remaining = timeout - elapsed.Elapsed;
+            var elapsed = Stopwatch.GetTimestamp() - started;
+            var remaining = timeout - TimeSpan.FromTicks((long)(elapsed * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency)));
             var budget = TransactionWaitBudget.Remaining(timeout);
             if (budget < remaining) remaining = budget;
             if (remaining <= TimeSpan.Zero) return false;

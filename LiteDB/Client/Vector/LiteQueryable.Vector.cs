@@ -200,7 +200,7 @@ namespace LiteDB
                 ? _deserialize(projected)
                 : _isSimpleType || typeof(T) == typeof(BsonDocument)
                     ? (T)_mapper.Deserialize(typeof(T), value)
-                    : _mapper.ToObject<T>(projected);
+                    : _mapper.ToQueryObject<T>(projected);
             return new VectorSearchResult<T>(document,
                 result["Score"].IsNull ? (double?)null : result["Score"].AsDouble,
                 (VectorDistanceMetric)result["Metric"].AsInt32);

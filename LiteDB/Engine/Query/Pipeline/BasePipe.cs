@@ -42,6 +42,19 @@ namespace LiteDB.Engine
             }
         }
 
+        // load what the query returns, which is not a document for a generated collection
+        protected IEnumerable<BsonDocument> LoadResults(IEnumerable<IndexNode> nodes, DatafileLookup lookup)
+        {
+            foreach (var node in nodes)
+            {
+                ENSURE(node.DataBlock != PageAddress.Empty, "data block must be a valid block address");
+
+                yield return lookup.LoadResult(node.DataBlock);
+
+                _transaction.Safepoint();
+            }
+        }
+
         /// <summary>
         /// INCLUDE: Do include in result document according path expression - Works only with DocumentLookup
         /// </summary>
@@ -251,7 +264,7 @@ namespace LiteDB.Engine
 
                     LOG($"sort {sorter.Count} keys in {sorter.Containers.Count} containers", "SORT");
 
-                    foreach (var doc in this.LoadSorted(sorter.Sort().Skip(offset).Take(limit).Select(x => x.Value))) yield return doc;
+                    foreach (var doc in this.LoadSorted(sorter.Sort().Skip(offset).Take(limit).Select(x => x.Value), _lookup.Load)) yield return doc;
                 }
             }
             else
@@ -277,7 +290,7 @@ namespace LiteDB.Engine
 
                     LOG($"sort {sorter.Count} keys in {sorter.Containers.Count} containers", "SORT");
 
-                    foreach (var doc in this.LoadSorted(sorter.Sort().Skip(offset).Take(limit).Select(x => x.Value))) yield return doc;
+                    foreach (var doc in this.LoadSorted(sorter.Sort().Skip(offset).Take(limit).Select(x => x.Value), _lookup.Load)) yield return doc;
                 }
             }
         }
@@ -286,7 +299,7 @@ namespace LiteDB.Engine
         /// Load the documents of a sorted result. Only their addresses were kept: skip those that the reader of the
         /// result removed in the meantime.
         /// </summary>
-        private IEnumerable<BsonDocument> LoadSorted(IEnumerable<PageAddress> addresses)
+        private IEnumerable<BsonDocument> LoadSorted(IEnumerable<PageAddress> addresses, Func<PageAddress, BsonDocument> load)
         {
             using var removed = _lookup.TrackRemovals();
 
@@ -294,7 +307,7 @@ namespace LiteDB.Engine
             {
                 if (removed != null && removed.Contains(address)) continue;
 
-                yield return _lookup.Load(address);
+                yield return load(address);
                 _transaction.Safepoint();
             }
         }
@@ -316,7 +329,7 @@ namespace LiteDB.Engine
 
                 LOG($"sort {sorter.Count} borrowed keys in {sorter.Containers.Count} containers", "SORT");
 
-                foreach (var doc in this.LoadSorted(sorter.Sort().Skip(offset).Take(limit).Select(x => x.Value))) yield return doc;
+                foreach (var doc in this.LoadSorted(sorter.Sort().Skip(offset).Take(limit).Select(x => x.Value), lookup.LoadResult)) yield return doc;
             }
         }
 

@@ -71,7 +71,7 @@ namespace LiteDB
             // if T is BsonDocument, just return them
             if (type == typeof(BsonDocument)) return doc;
 
-            return this.Deserialize(type, doc.IsProjectionValue ? doc[doc.Keys.First()] : doc);
+            return this.Deserialize(type, doc.IsUnwrappedByQuery ? doc[doc.Keys.First()] : doc);
         }
 
         /// <summary>
@@ -82,6 +82,26 @@ namespace LiteDB
         public virtual T ToObject<T>(BsonDocument doc)
         {
             return (T)this.ToObject(typeof(T), doc);
+        }
+
+        /// <summary>
+        /// Create the object of a typed query from its row. A selected value that is not a document comes wrapped in one,
+        /// which is unwrapped here only: the same row given to a caller maps like any other document.
+        /// </summary>
+        [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(AotCompatibility.RuntimeModelMapping)]
+        [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(AotCompatibility.RuntimeTypeConstruction)]
+        internal T ToQueryObject<T>(BsonDocument row)
+        {
+            row.IsUnwrappedByQuery = row.IsProjectionValue;
+            try
+            {
+                return this.ToObject<T>(row);
+            }
+            finally
+            {
+                // The object can be the row itself, or an override can keep it.
+                row.IsUnwrappedByQuery = false;
+            }
         }
 
         /// <summary>

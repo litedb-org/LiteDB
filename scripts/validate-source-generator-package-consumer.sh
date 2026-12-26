@@ -21,6 +21,11 @@ fail_on_il_diagnostics() {
   fi
 }
 
+# Built with the usual package cache, because it takes no part in what the packages must prove.
+readonly OTHER_GENERATOR_PROJECT="$ROOT_DIRECTORY/LiteDB.SourceGenerator.PackageConsumer.OtherGenerator/LiteDB.SourceGenerator.PackageConsumer.OtherGenerator.csproj"
+readonly OTHER_GENERATOR="$ROOT_DIRECTORY/artifacts/source-generator-package-other-generator/LiteDB.SourceGenerator.PackageConsumer.OtherGenerator.dll"
+dotnet build "$OTHER_GENERATOR_PROJECT" --configuration Release --nologo -p:GitVersionEnabled=false --output "$(dirname "$OTHER_GENERATOR")"
+
 printf '%s\n' '[PACKAGE-CONSUMER] Preparing a clean local package feed and NuGet cache.'
 rm -rf "$FEED_DIRECTORY" "$PACKAGE_CACHE_DIRECTORY" "$GENERATED_DIRECTORY" "$PUBLISH_DIRECTORY" "$TRIMMED_DIRECTORY" "$CONSUMER_DIRECTORY/bin" "$CONSUMER_DIRECTORY/obj"
 mkdir -p "$FEED_DIRECTORY" "$PACKAGE_CACHE_DIRECTORY"
@@ -83,6 +88,16 @@ for api in 'DefaultTypeNameBinder.GetType' 'ITypeNameBinder.GetType'; do
     exit 1
   }
 done
+
+printf '%s\n' '[PACKAGE-CONSUMER] Requiring an error for a property that another source generator adds.'
+other_generator_log="$FEED_DIRECTORY/other-generator-probe.log"
+if dotnet build "$CONSUMER_PROJECT" --configuration Release --no-restore --nologo \
+  -p:GitVersionEnabled=false -p:OtherGenerator="$OTHER_GENERATOR" > "$other_generator_log" 2>&1 ||
+  ! grep -F 'error LDBSG004:' "$other_generator_log" | grep -F "'Title'" > /dev/null; then
+  cat "$other_generator_log" >&2
+  printf '%s\n' '[PACKAGE-CONSUMER] FAILED: the packaged analyzer did not report the unmapped property.' >&2
+  exit 1
+fi
 
 printf '%s\n' '[PACKAGE-CONSUMER] Building the restored consumer and verifying generated mapper output.'
 dotnet build "$CONSUMER_PROJECT" \

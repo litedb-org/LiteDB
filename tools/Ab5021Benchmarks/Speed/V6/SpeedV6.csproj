@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Speed report against a v6 checkout. The library and its source generator come from the same CandidateRoot. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>SpeedV6</AssemblyName>
+    <RootNamespace>SpeedReport</RootNamespace>
+    <DefineConstants>$(DefineConstants);DEV</DefineConstants>
+    <NoWarn>$(NoWarn);CS0618;CS8620;IL2026;IL3050</NoWarn>
+    <CandidateRoot Condition="'$(CandidateRoot)' == ''">$(MSBuildThisFileDirectory)../../../../</CandidateRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/*.cs" />
+    <Compile Include="../../Allocations/Shared/Entities.cs;../../Allocations/Shared/Queries.cs" />
+    <ProjectReference Include="$(CandidateRoot)LiteDB/LiteDB.csproj" />
+    <ProjectReference Include="$(CandidateRoot)LiteDB.SourceGenerator/LiteDB.SourceGenerator.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="TargetFrameworks" />
+  </ItemGroup>
+</Project>

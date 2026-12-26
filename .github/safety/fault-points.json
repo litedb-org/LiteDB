@@ -2119,6 +2119,17 @@
       ]
     },
     {
+      "name": "SimulateNewPageFail",
+      "protocol": "page allocation from the end of the file",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Engine/NewPageFailure_Tests.cs#A_failed_buffer_request_leaves_the_header_and_the_rollback_as_without_it",
+          "model": "exception",
+          "proves": "A new page whose buffer request fails after 0, 1 or 3 allocated pages leaves LastPageID, the free list, the snapshot's pages and the pages returned by the rollback exactly as in a transaction that never made the request, also after reopening."
+        }
+      ]
+    },
+    {
       "name": "SimulateDiskReadFail",
       "protocol": "page reads",
       "evidence": [

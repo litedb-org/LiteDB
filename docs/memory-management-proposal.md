@@ -948,8 +948,11 @@ The memory fix and a compatibility decision, kept apart:
    false). Callers who compose by string, log the text, or hand it to
    `Execute(string)` would break silently. Therefore:
    - The existing `Query.*` helpers keep producing literal text. With the
-     cap in place they cost a parse and compile per distinct value, not
-     memory.
+     cap in place they cost a parse per distinct value, not memory. A literal is
+     never compiled, and a comparison only when a document is evaluated
+     against it, so an index lookup usually compiles nothing. An
+     exception is `[1, 2] ANY = $._id`: converting the literal list for `ANY`
+     compiles two functions per new list.
    - The opt-in entry point (`Query.Parameterized`, comparison
      method set: `EQ, GT, GTE, LT, LTE, Not, Between, StartsWith, EndsWith,
      Contains, In`, and `Any()` variants) produces

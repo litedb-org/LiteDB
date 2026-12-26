@@ -45,14 +45,14 @@ namespace LiteDB.Engine
             return hash;
         }
 
-        internal bool Matches(string[] fields)
+        internal bool Matches(KeyValuePair<string, BsonValue>[] elements, int count)
         {
             var next = 0;
             foreach (var field in Fields)
             {
-                if (next < fields.Length && field == fields[next]) next++;
+                if (next < count && field == elements[next].Key) next++;
             }
-            return next == fields.Length;
+            return next == count;
         }
 
         internal static StorageSchema Read(BinaryReader reader)

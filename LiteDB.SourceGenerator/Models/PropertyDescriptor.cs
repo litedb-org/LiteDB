@@ -3,12 +3,16 @@ namespace LiteDB.SourceGenerator.Models;
 internal sealed record PropertyDescriptor(
     string Name,
     string Identifier,
-    string TypeName,
     string FieldName,
-    PropertyKind Kind,
-    ScalarConversionKind ScalarKind,
-    ScalarConversionKind EnumUnderlyingKind,
-    string ScalarTypeName,
-    bool IsNullableScalar,
+    ValueDescriptor Value,
     bool AutoId,
-    bool IsId);
+    bool IsId,
+    SetterKind Setter,
+    string DeclaringTypeName,
+    bool IsBound = false)
+{
+    public PropertyKind Kind => Value.Kind;
+
+    /// <summary>Whether a stored value reaches the entity: through a constructor parameter, the setter, or both.</summary>
+    public bool IsRead => IsBound || Setter != SetterKind.None;
+}

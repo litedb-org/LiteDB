@@ -19,6 +19,7 @@ namespace LiteDB
         protected readonly Query _query;
         private readonly Func<BsonDocument, T> _deserialize;
         private readonly bool _useGeneratedMappers;
+        private readonly MappedFields _mappedFields; // null unless _deserialize accepts mapped rows
 
         protected ILiteEngine _engine => _context.Engine;
 
@@ -39,13 +40,14 @@ namespace LiteDB
         {
         }
 
-        internal LiteQueryable(LiteDatabaseContext context, string collection, Query query, Func<BsonDocument, T> deserialize, bool useGeneratedMappers)
+        internal LiteQueryable(LiteDatabaseContext context, string collection, Query query, Func<BsonDocument, T> deserialize, bool useGeneratedMappers, MappedFields mappedFields = null)
         {
             _context = context;
             _collection = collection;
             _query = query;
             _deserialize = deserialize;
             _useGeneratedMappers = useGeneratedMappers;
+            _mappedFields = mappedFields;
         }
 
         /// <summary>
@@ -293,14 +295,13 @@ namespace LiteDB
             Func<BsonDocument, K> deserialize = null;
             if (_useGeneratedMappers)
             {
-                if (_mapper.TryGetGeneratedExecutionMap<K>(out var map))
-                {
-                    var options = _mapper.ValidateGeneratedExecutionConfiguration(map);
-                    deserialize = document => map.Deserialize(document, options);
-                }
-                else if (GeneratedScalarConverter.CanConvert(typeof(K)))
+                if (GeneratedScalarConverter.CanConvert(typeof(K)))
                 {
                     deserialize = document => GeneratedScalarConverter.Convert<K>(document[document.Keys.First()]);
+                }
+                else if (_mapper.TryGetGeneratedProjection<K>(out var projection))
+                {
+                    deserialize = projection;
                 }
                 else
                 {
@@ -354,11 +355,13 @@ namespace LiteDB
         /// <summary>
         /// Execute query and returns resultset as generic BsonDataReader
         /// </summary>
-        public IBsonDataReader ExecuteReader()
+        public IBsonDataReader ExecuteReader() => this.ExecuteReader(null);
+
+        private IBsonDataReader ExecuteReader(MappedFields mappedFields)
         {
             _query.ExplainPlan = false;
 
-            return _engine.Query(_collection, _query);
+            return UnboundEngine.Query(_engine, _collection, _query, mappedFields);
         }
 
         /// <summary>
@@ -366,17 +369,11 @@ namespace LiteDB
         /// </summary>
         public IEnumerable<BsonDocument> ToDocuments()
         {
-            // The projection marker is for typed materialization only. A document handed to the
-            // caller must map like any other document (BsonMapper.ToObject is public).
             return this.ReadDocuments(doc => doc);
         }
 
-        private IEnumerable<K> ReadDocuments<K>(Func<BsonDocument, K> map) => new QueryResults<K>(this.ExecuteReader, value =>
-        {
-            var doc = value as BsonDocument;
-            doc.IsProjectionValue = false;
-            return map(doc);
-        });
+        private IEnumerable<K> ReadDocuments<K>(Func<BsonDocument, K> map, MappedFields mappedFields = null) =>
+            new QueryResults<K>(() => this.ExecuteReader(mappedFields), value => map(value as BsonDocument));
 
         /// <summary>
         /// Execute query and return resultset as IEnumerable of T. If T is a ValueType or String, return values only (not documents)
@@ -385,7 +382,8 @@ namespace LiteDB
         {
             if (_deserialize != null)
             {
-                return this.ReadDocuments(_deserialize);
+                // What a generated map creates its entities from: mapped rows or documents
+                return this.ReadDocuments(_deserialize, _mappedFields);
             }
 
             this.EnsureRuntimeMappingAllowed();
@@ -401,7 +399,7 @@ namespace LiteDB
             }
             else
             {
-                return new QueryResults<T>(this.ExecuteReader, x => _mapper.ToObject<T>(x as BsonDocument));
+                return this.ReadDocuments(x => _mapper.ToQueryObject<T>(x));
             }
         }
 

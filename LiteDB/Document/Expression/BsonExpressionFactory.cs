@@ -84,7 +84,7 @@ namespace LiteDB
                 result.IsImmutable &= parameter.IsImmutable;
                 result.IsVolatile |= parameter.IsVolatile;
                 result.UseSource |= parameter.UseSource;
-                result.Fields = new HashSet<string>(target.Fields, StringComparer.OrdinalIgnoreCase).AddRange(parameter.Fields);
+                result.Fields = new HashSet<string>(target.UsedFields, StringComparer.OrdinalIgnoreCase).AddRange(parameter.UsedFields);
             }
             return result;
         }
@@ -132,7 +132,7 @@ namespace LiteDB
                 IsImmutable = children.All(x => x.IsImmutable), UseSource = children.Any(x => x.UseSource),
                 IsVolatile = children.Any(x => x.IsVolatile),
                 IsScalar = true,
-                Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(children.SelectMany(x => x.Fields)),
+                Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(children.SelectMany(x => x.UsedFields)),
                 Expression = expression, Source = source
             };
         }
@@ -150,7 +150,7 @@ namespace LiteDB
             {
                 Type = expression.Type, Parameters = expression.Parameters,
                 IsImmutable = expression.IsImmutable, UseSource = expression.UseSource, IsVolatile = expression.IsVolatile,
-                IsScalar = expression.IsScalar, IsANY = expression.IsANY, Fields = expression.Fields,
+                IsScalar = expression.IsScalar, IsANY = expression.IsANY, Fields = expression.ShareFields(),
                 Expression = expression.Expression, Left = expression.Left, Right = expression.Right,
                 Source = expression.Source
             };

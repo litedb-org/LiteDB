@@ -25,7 +25,7 @@ public sealed class GeneratedModelRuleTests
 
     [DataTestMethod]
     [DataRow(Annotated + " { [BsonId] public int A { get; set; } [BsonId] public int B { get; set; } }", "LDBSG003", "multiple properties are marked with BsonId")]
-    [DataRow("public class Person { public int ModelId => 42; } " + Annotated + " : Person { public string Name { get; set; } = \"\"; }", "LDBSG002", "property 'ModelId' must have public non-init getter and setter accessors")]
+    [DataRow("public class Person { public int ModelId => 42; } " + Annotated + " : Person { public string Name { get; set; } = \"\"; }", "LDBSG002", "property 'ModelId' must be public, with a public getter and with a setter or a constructor parameter")]
     [DataRow("public class KeyAttribute : BsonIdAttribute { } " + Annotated + " { [Key] public int A { get; set; } }", "LDBSG002", "is marked with 'KeyAttribute', a derived attribute")]
     [DataRow("public class ColumnAttribute : BsonFieldAttribute { public ColumnAttribute() : base(\"x\") { } } " + Annotated + " { [Column] public int A { get; set; } }", "LDBSG002", "is marked with 'ColumnAttribute', a derived attribute")]
     [DataRow("public class LinkAttribute : BsonRefAttribute { } " + Annotated + " { public int Id { get; set; } [Link] public string A { get; set; } = \"\"; }", "LDBSG002", "uses BsonRef")]

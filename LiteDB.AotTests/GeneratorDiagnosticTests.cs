@@ -62,7 +62,7 @@ namespace LiteDB.AotTests
         }
 
         [TestMethod]
-        public void BsonSourceGenerationAnalyzer_RecordClassWithInitOnlyProperty_ReportsLdbsg002OnRecordIdentifier()
+        public void BsonSourceGenerationAnalyzer_RecordClassWithGetterOnlyId_ReportsLdbsg002OnRecordIdentifier()
         {
             const string source = """
                 using LiteDB;
@@ -72,7 +72,7 @@ namespace LiteDB.AotTests
                 [BsonSourceGenerated]
                 public sealed record InvalidRecordDiagnostic
                 {
-                    public int Id { get; init; }
+                    public int Id { get; }
                 }
                 """;
 
@@ -81,7 +81,7 @@ namespace LiteDB.AotTests
                 "InvalidRecordDiagnostic.cs",
                 "LDBSG002",
                 "InvalidRecordDiagnostic",
-                "public non-init getter and setter");
+                "with a setter or a constructor parameter");
         }
 
         [TestMethod]
@@ -124,7 +124,7 @@ namespace LiteDB.AotTests
                 public sealed class InvalidDirectPropertyRecord
                 {
                     public int Id { get; set; }
-                    public int[] UnsupportedValues { get; set; } = System.Array.Empty<int>();
+                    public int[,] UnsupportedValues { get; set; } = new int[0, 0];
                 }
                 """;
 
@@ -146,7 +146,7 @@ namespace LiteDB.AotTests
 
                 public class UnsupportedBaseRecord
                 {
-                    public int[] UnsupportedValues { get; set; } = System.Array.Empty<int>();
+                    public int[,] UnsupportedValues { get; set; } = new int[0, 0];
                 }
 
                 [BsonSourceGenerated]
@@ -187,7 +187,7 @@ namespace LiteDB.AotTests
                 "GetterOnlyPropertyRecord.cs",
                 "LDBSG002",
                 "GetterOnlyPropertyRecord",
-                "public non-init getter and setter");
+                "with a setter or a constructor parameter");
         }
 
         [DataTestMethod]
@@ -235,7 +235,7 @@ namespace LiteDB.AotTests
                     public string Name { get; set; }
                 }
                 """;
-            AssertDiagnostic(source, "Employee.cs", "LDBSG002", "Employee", "public non-init getter and setter");
+            AssertDiagnostic(source, "Employee.cs", "LDBSG002", "Employee", "with a setter or a constructor parameter");
         }
 
         [TestMethod]
@@ -279,6 +279,102 @@ namespace LiteDB.AotTests
             var result = driver.GetRunResult().Results.Single();
             Assert.AreEqual(0, result.GeneratedSources.Length);
             Assert.IsFalse(result.Diagnostics.Any(static diagnostic => diagnostic.Id.StartsWith("LDBSG", StringComparison.Ordinal)));
+        }
+
+        /// <summary>Every refused shape has a diagnostic that names the member and says why.</summary>
+        [DataTestMethod]
+        [DataRow("int[,] Value", "only arrays with one dimension")]
+        [DataRow("sbyte[] Value", "use List<sbyte>")]
+        [DataRow("List<int[,]> Value", "it contains 'int[*,*]': only arrays with one dimension")]
+        [DataRow("IEnumerable<byte> Value", "binary data or text")]
+        [DataRow("IList<char> Value", "binary data or text")]
+        [DataRow("Dictionary<int, string> Value", "only string keys")]
+        [DataRow("IDictionary<string, object> Value", "the type of the instance would have to be stored")]
+        [DataRow("SortedDictionary<string, int> Value", "of the collection types")]
+        [DataRow("IReadOnlyDictionary<string, int> Value", "of the collection types")]
+        [DataRow("Queue<int> Value", "of the collection types")]
+        [DataRow("OwnList Value", "of the collection types")]
+        [DataRow("object Value", "the type of the instance would have to be stored")]
+        [DataRow("List<object> Value", "it contains 'object'")]
+        [DataRow("dynamic Value", "it is not a class")]
+        [DataRow("IThing Value", "the type of the instance would have to be stored")]
+        [DataRow("AbstractThing Value", "the type of the instance would have to be stored")]
+        [DataRow("Point Value", "structs are not supported")]
+        [DataRow("Point? Value", "structs are not supported")]
+        [DataRow("(int, int) Value", "structs are not supported")]
+        [DataRow("Generic<int> Value", "only non-generic classes")]
+        [DataRow("GenericChild Value", "is generic")]
+        [DataRow("Action Value", "only non-generic classes")]
+        [DataRow("TimeSpan Value", "structs are not supported")]
+        [DataRow("Uri Value", "no public parameterless constructor")]
+        [DataRow("Version Value", "nothing could be read back")]
+        [DataRow("BsonDocument Value", "of the collection types")]
+        [DataRow("BsonValue Value", "BSON values are supported in Dictionary<string, object> only")]
+        [DataRow("WithoutConstructor Value", "no public parameterless constructor")]
+        [DataRow("WithoutConstructor Value", "no public constructor whose parameters all have the name and type of a mapped property")]
+        [DataRow("OtherParameterType Value", "no public constructor whose parameters")]
+        [DataRow("NonPublicConstructor Value", "no public constructor whose parameters")]
+        [DataRow("IgnoredMember Value", "no public constructor whose parameters")]
+        [DataRow("SameMemberTwice Value", "two parameters of its constructor take the value of the same property")]
+        [DataRow("WithPrivateGetter Value", "its property 'Text' must have a public getter")]
+        [DataRow("WithReference Value", "its property 'Other' uses BsonRef")]
+        [DataRow("WithTypeField Value", "its property 'Text' has a name or BSON field name")]
+        [DataRow("WithHiddenMember Value", "its property 'Text' has a name or BSON field name")]
+        [DataRow("WithFieldsThatDifferInCase Value", "its property 'Second' has a name or BSON field name")]
+        [DataRow("Secret Value", "'Consumer.Model.Secret' must be public or internal")]
+        [DataRow("List<Outer> Value", "it contains 'Consumer.Outer': its property 'Inner' has an unsupported type 'Consumer.WithPrivateGetter': its property 'Text'")]
+        [DataRow("Dictionary<string, Outer[]> Value", "it contains 'Consumer.Outer[]': it contains 'Consumer.Outer': its property 'Inner'")]
+        [DataRow("[BsonId] public Fine Value", "is the ID and must be a scalar")]
+        [DataRow("[BsonId] public List<int> Value", "is the ID and must be a scalar")]
+        public void RefusedShape_ReportsLdbsg002WithTheMemberAndTheReason(string member, string reason)
+        {
+            var source = $$"""
+                #nullable disable
+                using System;
+                using System.Collections.Generic;
+                using LiteDB;
+
+                namespace Consumer
+                {
+                    [BsonSourceGenerated]
+                    public sealed class Model
+                    {
+                        public int Number { get; set; }
+                        {{(member.StartsWith('[') ? member : "public " + member)}} { get; set; }
+                        private class Secret { public string Text { get; set; } }
+                    }
+
+                    public class Fine { public string Text { get; set; } }
+                    public class OwnList : List<int> { }
+                    public interface IThing { int Number { get; set; } }
+                    public abstract class AbstractThing { public int Number { get; set; } }
+                    public struct Point { public int X { get; set; } }
+                    public class Generic<T> { public T Item { get; set; } }
+                    public class GenericChild : Generic<int> { }
+                    public class WithoutConstructor { public WithoutConstructor(int number) { } public string Text { get; set; } }
+                    public class OtherParameterType { public OtherParameterType(object text) { } public string Text { get; set; } }
+                    public class NonPublicConstructor { [BsonCtor] internal NonPublicConstructor(string text) { } public string Text { get; set; } }
+                    public class IgnoredMember { public IgnoredMember(int number) { } [BsonIgnore] public int Number { get; set; } public string Text { get; set; } }
+                    public class SameMemberTwice { public SameMemberTwice(string text, string stored) { } [BsonField("stored")] public string Text { get; set; } }
+                    public class WithPrivateGetter { public string Text { private get; set; } }
+                    public class WithReference { [BsonRef("others")] public Fine Other { get; set; } }
+                    public class WithTypeField { [BsonField("_type")] public string Text { get; set; } }
+                    public class WithHiddenMember : Fine { public new int Text { get; set; } }
+                    public class WithFieldsThatDifferInCase { [BsonField("a")] public string First { get; set; } [BsonField("A")] public string Second { get; set; } }
+                    public class Outer { public WithPrivateGetter Inner { get; set; } }
+                }
+                """;
+            AssertDiagnostic(source, "Model.cs", "LDBSG002", "Model", reason);
+            AssertDiagnostic(source, "Model.cs", "LDBSG002", "Model", "property 'Value'");
+            Assert.AreEqual(0, Generate(source).Count(text => text.Contains("typeof(global::Consumer.Model)", StringComparison.Ordinal)), "A refused type must not be generated.");
+        }
+
+        internal static string[] Generate(string source)
+        {
+            var compilation = CSharpCompilation.Create("Consumer", [CSharpSyntaxTree.ParseText(source)], GetMetadataReferences(),
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            return CSharpGeneratorDriver.Create(new BsonSourceGenerator().AsSourceGenerator()).RunGenerators(compilation)
+                .GetRunResult().GeneratedTrees.Select(tree => tree.ToString()).ToArray();
         }
 
         private static void AssertDiagnostic(

@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -25,8 +26,14 @@ namespace LiteDB.Engine
         private readonly StreamPool _dataPool;
         private readonly StreamPool _logPool;
 
-        private readonly Lazy<Stream> _dataStream;
-        private readonly Lazy<Stream> _logStream;
+        // Rented with the first read of each file and kept for the reader's lifetime.
+        private Stream _dataStream;
+        private Stream _logStream;
+        // The first failure to rent a stream. Later reads of that file report the same one.
+        private ExceptionDispatchInfo _dataFailure;
+        private ExceptionDispatchInfo _logFailure;
+        private Action<long, BufferSlice> _read;
+
         private int _disposed;
         private readonly object _end = new object();
         private volatile bool _abandoned;
@@ -39,9 +46,6 @@ namespace LiteDB.Engine
             _dataPool = dataPool;
             _logPool = logPool;
             _checksums = checksums;
-
-            _dataStream = new Lazy<Stream>(() => _dataPool.Rent());
-            _logStream = new Lazy<Stream>(() => _logPool.Rent());
         }
 
         public PageBuffer ReadPage(long position, bool writable, FileOrigin origin)
@@ -49,17 +53,21 @@ namespace LiteDB.Engine
             if (_abandoned || Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(DiskReader));
             ENSURE(position % PAGE_SIZE == 0, "invalid page position");
 
-            var stream = origin == FileOrigin.Data ?
-                _dataStream.Value :
-                _logStream.Value;
+            // rent the stream even if the page is in cache
+            if (origin == FileOrigin.Data)
+            {
+                if (_dataStream == null) Rent(_dataPool, ref _dataStream, ref _dataFailure);
+            }
+            else if (_logStream == null) Rent(_logPool, ref _logStream, ref _logFailure);
+            var factory = _read ??= this.ReadStream;
 
 #if DEBUG || TESTING
             _state.BeforePageRead?.Invoke(position, origin);
 #endif
 
             var page = writable ?
-                _cache.GetWritablePage(position, origin, (pos, buf) => this.ReadStream(stream, pos, buf)) :
-                _cache.GetReadablePage(position, origin, (pos, buf) => this.ReadStream(stream, pos, buf));
+                _cache.GetWritablePage(position, origin, factory) :
+                _cache.GetReadablePage(position, origin, factory);
 
             // The closing checkpoint may have overwritten this page of the data file with a newer version
             // before it was read. It starts after Abandon, so a page read before that is always the right one.
@@ -87,11 +95,29 @@ namespace LiteDB.Engine
             return page;
         }
 
-        /// <summary>
-        /// Read bytes from stream into buffer slice
-        /// </summary>
-        private void ReadStream(Stream stream, long position, BufferSlice buffer)
+        private static void Rent(StreamPool pool, ref Stream stream, ref ExceptionDispatchInfo failure)
         {
+            failure?.Throw();
+            try
+            {
+                // Dispose can run on another thread: it must see the stream it returns completely.
+                Volatile.Write(ref stream, pool.Rent());
+            }
+            catch (Exception ex)
+            {
+                failure = ExceptionDispatchInfo.Capture(ex);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Read bytes from the rented stream of the page's file into its buffer. The cache sets the
+        /// origin of a page before it loads it.
+        /// </summary>
+        private void ReadStream(long position, BufferSlice buffer)
+        {
+            var stream = ((PageBuffer)buffer).Origin == FileOrigin.Data ? _dataStream : _logStream;
+
             // can't test "Length" from out-to-date stream
             // ENSURE(stream.Length <= position - PAGE_SIZE, "can't be read from beyond file length");
 
@@ -125,11 +151,13 @@ namespace LiteDB.Engine
             }
             try
             {
-                if (_dataStream.IsValueCreated) _dataPool.Return(_dataStream.Value);
+                var stream = Volatile.Read(ref _dataStream);
+                if (stream != null) _dataPool.Return(stream);
             }
             finally
             {
-                if (_logStream.IsValueCreated) _logPool.Return(_logStream.Value);
+                var stream = Volatile.Read(ref _logStream);
+                if (stream != null) _logPool.Return(stream);
             }
         }
 
@@ -154,11 +182,13 @@ namespace LiteDB.Engine
         {
             try
             {
-                if (_dataStream.IsValueCreated) _dataPool.Close(_dataStream.Value);
+                var stream = Volatile.Read(ref _dataStream);
+                if (stream != null) _dataPool.Close(stream);
             }
             finally
             {
-                if (_logStream.IsValueCreated) _logPool.Close(_logStream.Value);
+                var stream = Volatile.Read(ref _logStream);
+                if (stream != null) _logPool.Close(stream);
             }
         }
     }

@@ -27,17 +27,37 @@ namespace LiteDB.Engine
 
         private Func<SchemaCatalog> _readSchemas;
 
+        /// <summary>Schema catalog of the collection, loaded only when a compact document needs it.</summary>
+        internal Func<SchemaCatalog> ReadSchemas => _readSchemas ??= () =>
+        {
+            this.IsReadingPage = true;
+            var schemas = _snapshot.Schemas;
+            this.IsReadingPage = false;
+            return schemas;
+        };
+
+        /// <summary>
+        /// Whether pages are being read for a document. It stays true when that fails, which tells the failure from a
+        /// value that cannot be decoded: the exceptions can be the same.
+        /// </summary>
+        internal bool IsReadingPage { get; private set; }
+
+        internal string CollectionName => _snapshot.CollectionName;
+
         internal RemovedAddresses TrackRemovals() => _snapshot.TrackRemovals();
 
         internal Result<BsonDocument> ReadDocument(BufferReader reader, HashSet<string> fields, bool utcDate, PageAddress address) =>
-            DocumentStorageCodec.Read(reader, fields, _readSchemas ??= () => _snapshot.Schemas, utcDate, _snapshot.CollectionName, address);
+            DocumentStorageCodec.Read(reader, fields, this.ReadSchemas, utcDate, this.CollectionName, address);
+
+        internal void ReadMapped(BufferReader reader, MappedValues values, bool utcDate, PageAddress address) =>
+            DocumentStorageCodec.ReadMapped(reader, values, this.ReadSchemas, utcDate, this.CollectionName, address);
 
         /// <summary>
         /// Insert BsonDocument into new data pages
         /// </summary>
         public PageAddress Insert(BsonDocument doc)
         {
-            var plan = DocumentStorageCodec.PrepareWrite(doc, _snapshot);
+            using var plan = DocumentStorageCodec.PrepareWrite(doc, _snapshot);
             var bytesLeft = plan.EncodedLength;
             _snapshot.CheckVectorVersion(doc);
 
@@ -88,7 +108,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void Update(CollectionPage col, PageAddress blockAddress, BsonDocument doc)
         {
-            var plan = DocumentStorageCodec.PrepareWrite(doc, _snapshot);
+            using var plan = DocumentStorageCodec.PrepareWrite(doc, _snapshot);
             var bytesLeft = plan.EncodedLength;
             _snapshot.CheckVectorVersion(doc);
 
@@ -177,11 +197,11 @@ namespace LiteDB.Engine
 
                 var dataPage = _snapshot.GetPage<DataPage>(address.PageID);
 
-                var block = dataPage.GetBlock(address.Index);
+                var buffer = dataPage.ReadBlock(address.Index, out var nextBlock);
 
-                yield return block.Buffer;
+                yield return buffer;
 
-                address = block.NextBlock;
+                address = nextBlock;
             }
         }
 
@@ -196,15 +216,18 @@ namespace LiteDB.Engine
                 return false;
             }
 
+            this.IsReadingPage = true;
+
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
             ENSURE(counter++ < maxItemsCount, "Detected loop in data Read({0})", address);
 
             var dataPage = _snapshot.GetPage<DataPage>(address.PageID);
-            var block = dataPage.GetBlock(address.Index);
 
-            buffer = block.Buffer;
-            address = block.NextBlock;
+            buffer = dataPage.ReadBlock(address.Index, out var nextBlock);
+            address = nextBlock;
+
+            this.IsReadingPage = false;
             return true;
         }
 

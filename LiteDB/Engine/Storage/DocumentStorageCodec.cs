@@ -9,18 +9,24 @@ namespace LiteDB.Engine
     /// <summary>The private DataBlock format boundary; public BSON never uses this codec.</summary>
     internal static class DocumentStorageCodec
     {
-        internal sealed class WritePlan
+        /// <summary>
+        /// A prepared document. It owns the rented compact payload, so dispose it when the write has
+        /// finished or failed. Copies share that payload, whose disposal is idempotent.
+        /// </summary>
+        internal readonly struct WritePlan : IDisposable
         {
             internal BsonDocument Document { get; }
-            internal byte[] Payload { get; }
+            internal CompactDocumentBuffer Payload { get; }
             internal int EncodedLength { get; }
 
-            internal WritePlan(BsonDocument document, int length, byte[] payload = null)
+            internal WritePlan(BsonDocument document, int length, CompactDocumentBuffer payload = null)
             {
                 Document = document;
                 Payload = payload;
                 EncodedLength = length;
             }
+
+            public void Dispose() => Payload?.Dispose();
         }
 
         internal static WritePlan PrepareWrite(BsonDocument document, Snapshot snapshot)
@@ -29,17 +35,18 @@ namespace LiteDB.Engine
             if (length > MAX_DOCUMENT_SIZE) throw new LiteException(0, "Document size exceed {0} limit", MAX_DOCUMENT_SIZE);
             if (snapshot.ShouldPrepareCompact(document, length))
             {
-                using (var encoder = new CompactDocumentWriter(snapshot.Schemas, snapshot.ObserveShape))
+                using (var encoder = new CompactDocumentWriter(snapshot.Schemas, snapshot.ObserveShape, length))
                 {
-                    byte[] payload;
-                    try { payload = encoder.Encode(document); }
-                    catch (NotSupportedException) { payload = null; }
-                    catch (System.Text.EncoderFallbackException) { payload = null; }
-                    if (payload != null && payload.Length + 8 < length)
+                    bool encoded;
+                    var encodedLength = 0;
+                    try { encoded = encoder.TryEncode(document, out encodedLength); }
+                    catch (NotSupportedException) { encoded = false; }
+                    catch (System.Text.EncoderFallbackException) { encoded = false; }
+                    if (encoded && encodedLength + 8 < length)
                     {
                         snapshot.ObserveCompactResult(true);
                         snapshot.CommitSchemas(encoder.Pending);
-                        return new WritePlan(document, payload.Length, payload);
+                        return new WritePlan(document, encodedLength, encoder.DetachBuffer());
                     }
                     snapshot.ObserveCompactResult(false);
                 }
@@ -50,7 +57,7 @@ namespace LiteDB.Engine
         internal static void Write(WritePlan plan, BufferWriter writer)
         {
             if (plan.Payload == null) writer.WriteDocument(plan.Document, false);
-            else writer.Write(plan.Payload, 0, plan.Payload.Length);
+            else plan.Payload.CopyTo(writer);
         }
 
         internal static Result<BsonDocument> Read(BufferReader reader, HashSet<string> fields = null,
@@ -58,22 +65,32 @@ namespace LiteDB.Engine
         {
             var discriminator = reader.ReadInt32();
             if (discriminator >= 5) return reader.ReadDocument(fields, storedLength: discriminator);
-            CompactDocumentReader decoder = null;
-            try
+            var decoder = new CompactDocumentDecoder(fields);
+            reader.Compact.Read(discriminator, catalog, utcDate, collection, address, ref decoder);
+            return decoder.Result;
+        }
+
+        /// <summary>Read the mapped fields of a document. Refuses what <see cref="Read"/> refuses for the whole document.</summary>
+        internal static void ReadMapped(BufferReader reader, MappedValues values,
+            Func<SchemaCatalog> catalog, bool utcDate, string collection, PageAddress address)
+        {
+            var discriminator = reader.ReadInt32();
+            if (discriminator >= 5)
             {
-                if (discriminator != CompactDocumentWriter.Magic || reader.ReadByte() != 1 || reader.ReadByte() != 0)
-                    throw new InvalidDataException("Invalid compact magic/version/flags.");
-                var length = reader.ReadInt32();
-                if (length < 16 || length > MAX_DOCUMENT_SIZE) throw new InvalidDataException("Invalid compact document length.");
-                decoder = new CompactDocumentReader(reader.ReadBytes(length - 10), catalog, utcDate);
-                return decoder.Decode(fields);
+                MappedBsonDecoder.Read(reader, discriminator, utcDate, values);
+                return;
             }
-            catch (Exception ex) when (ex is InvalidDataException || ex is LiteException || ex is IOException || ex is ArgumentException || ex is InvalidOperationException || ex is InvalidCastException || ex is NullReferenceException || ex is IndexOutOfRangeException)
-            {
-                Reachability.Sometimes("refusal:compact-document-corrupt");
-                throw new LiteException(LiteException.CORRUPT_DOCUMENT, ex, "Corrupt compact document in collection '{0}', schema {1}, address {2}: {3}", collection, decoder?.SchemaId ?? 0, address, ex.Message);
-            }
-            finally { decoder?.Dispose(); }
+            var decoder = new MappedCompactDecoder(values);
+            reader.Compact.Read(discriminator, catalog, utcDate, collection, address, ref decoder);
+        }
+
+        /// <summary>Failures that mean the stored payload, its schema or its blocks cannot be read.</summary>
+        internal static bool IsDamage(Exception ex) => ex is InvalidDataException || ex is LiteException || ex is IOException || ex is ArgumentException || ex is InvalidOperationException || ex is InvalidCastException || ex is NullReferenceException || ex is IndexOutOfRangeException;
+
+        internal static LiteException Corrupt(Exception ex, string collection, uint schema, PageAddress address)
+        {
+            Reachability.Sometimes("refusal:compact-document-corrupt");
+            return new LiteException(LiteException.CORRUPT_DOCUMENT, ex, "Corrupt compact document in collection '{0}', schema {1}, address {2}: {3}", collection, schema, address, ex.Message);
         }
     }
 }

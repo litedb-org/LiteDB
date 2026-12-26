@@ -18,7 +18,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\LiteDB.Tests\Utils\ThreadAllocation.cs" Link="ThreadAllocation.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\LiteDB\LiteDB.csproj" />
+    <ProjectReference Include="..\LiteDB.AotTests.Library\LiteDB.AotTests.Library.csproj" />
     <ProjectReference Include="..\LiteDB.SourceGenerator\LiteDB.SourceGenerator.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="true" />

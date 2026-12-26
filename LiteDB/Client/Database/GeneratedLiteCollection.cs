@@ -44,6 +44,25 @@ namespace LiteDB
             _autoId = ResolveAutoId(_id, autoId);
         }
 
+        /// <summary>The collection of a database or transaction whose mapper has a usable generated map for the entity.</summary>
+        internal static GeneratedLiteCollection<T> Create(string name, BsonAutoId autoId, LiteDatabaseContext context)
+        {
+            var mapper = context.Mapper;
+            if (mapper.HasGeneratedEntityMapper(typeof(T)) == false)
+            {
+                throw new InvalidOperationException($"No source-generated entity mapper is registered for '{typeof(T).FullName}'.");
+            }
+
+            if (mapper.TryGetGeneratedExecutionMap<T>(out var map) == false)
+            {
+                throw new InvalidOperationException($"No source-generated execution map is registered for '{typeof(T).FullName}'.");
+            }
+
+            mapper.ValidateGeneratedExecutionConfiguration(map);
+            return new GeneratedLiteCollection<T>(name, autoId, context, mapper.GetGeneratedEntityMapper(typeof(T)), map,
+                () => mapper.ValidateGeneratedExecutionConfiguration(map));
+        }
+
         public BsonValue Insert(T entity)
         {
             var options = _getExecutionOptions();
@@ -72,7 +91,7 @@ namespace LiteDB
             var query = new Query { Limit = 1 };
             query.Where.Add(BsonExpression.Create("_id = @0", id));
 
-            return new QueryResults<T>(() => _engine.Query(_collection, query), found => _map.Deserialize(found.AsDocument, options)).FirstOrDefault();
+            return new QueryResults<T>(() => UnboundEngine.Query(_engine, _collection, query, _map.MappedFields), found => _map.Deserialize(found.AsDocument, options)).FirstOrDefault();
         }
 
         public bool Delete(BsonValue id)
@@ -384,7 +403,7 @@ namespace LiteDB
         {
             var options = _getExecutionOptions();
             if (query == null) throw new ArgumentNullException(nameof(query));
-            return new LiteQueryable<T>(_context, _collection, query, document => _map.Deserialize(document, options), true);
+            return new LiteQueryable<T>(_context, _collection, query, document => _map.Deserialize(document, options), true, _map.MappedFields);
         }
 
         private K ToAggregate<K>(BsonValue value)

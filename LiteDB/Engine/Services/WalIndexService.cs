@@ -49,7 +49,13 @@ namespace LiteDB.Engine
             // Recovery and legacy migration can replace the header during open.
             // Resolve the same header monitor used by the resulting transactions.
             _getCommitLock = getCommitLock ?? (() => this);
+            this.TransactionIDSource = this.NextTransactionID;
         }
+
+        /// <summary>
+        /// <see cref="NextTransactionID"/> as one delegate for every write of this engine
+        /// </summary>
+        internal Func<uint> TransactionIDSource { get; }
 
         /// <summary>
         /// Get current read version for all new transactions
@@ -169,7 +175,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Add transactionID in confirmed list and update WAL index with all pages positions
         /// </summary>
-        public void ConfirmTransaction(uint transactionID, ICollection<PagePosition> pagePositions, long headerPosition = long.MaxValue)
+        public void ConfirmTransaction(uint transactionID, PageTable<PagePosition> pagePositions, long headerPosition = long.MaxValue)
         {
             int visible;
             // must lock commit operation to update WAL-Index (memory only operation)
@@ -177,26 +183,14 @@ namespace LiteDB.Engine
             {
                 // Confirmation frames always append. Their physical sequence is
                 // stable even after obsolete transactions are removed from the WAL.
-                var confirmation = headerPosition == long.MaxValue
-                    ? pagePositions.Max(page => page.Position) : headerPosition;
+                var confirmation = headerPosition == long.MaxValue ? LastPosition(pagePositions) : headerPosition;
                 _currentReadVersion = checked((int)(confirmation / PAGE_SIZE + 1));
                 _confirmationPositions[_currentReadVersion] = confirmation;
                 _confirmTransactions.Add(transactionID);
 
                 // update wal-index
-                foreach (var pos in headerPosition == long.MaxValue ? pagePositions :
-                    pagePositions.Concat(new[] { new PagePosition(0, headerPosition) }))
-                {
-                    if (_index.TryGetValue(pos.PageID, out var slot) == false)
-                    {
-                        slot = new List<KeyValuePair<int, long>>();
-
-                        _index.Add(pos.PageID, slot);
-                    }
-
-                    // add version/position into pageID slot
-                    slot.Add(new KeyValuePair<int, long>(_currentReadVersion, pos.Position));
-                }
+                foreach (var pos in pagePositions.Values) this.AddPageVersion(pos);
+                if (headerPosition != long.MaxValue) this.AddPageVersion(new PagePosition(0, headerPosition));
                 visible = _currentReadVersion;
             }
             // A grouped writer has only appended the confirmation here. Its
@@ -208,6 +202,27 @@ namespace LiteDB.Engine
                 if (_signals is IWriteAdmissionSignals) _disk.PublishCompletedCommit(visible);
                 else _signals?.Committed(visible);
             }
+        }
+
+        // Add the current version/position into pageID slot. The caller holds the index write lock.
+        private void AddPageVersion(PagePosition page)
+        {
+            if (_index.TryGetValue(page.PageID, out var slot) == false)
+            {
+                slot = new List<KeyValuePair<int, long>>();
+
+                _index.Add(page.PageID, slot);
+            }
+
+            slot.Add(new KeyValuePair<int, long>(_currentReadVersion, page.Position));
+        }
+
+        private static long LastPosition(PageTable<PagePosition> pages)
+        {
+            ENSURE(pages.Count > 0, "a confirmed transaction must have written a page");
+            var last = long.MinValue;
+            foreach (var page in pages.Values) last = Math.Max(last, page.Position);
+            return last;
         }
 
         /// <summary>

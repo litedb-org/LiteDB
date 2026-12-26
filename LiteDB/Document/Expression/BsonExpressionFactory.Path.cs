@@ -19,7 +19,7 @@ namespace LiteDB
                 result.IsImmutable &= filter.IsImmutable;
                 result.IsVolatile |= filter.IsVolatile;
                 result.UseSource |= filter.UseSource;
-                result.Fields = new HashSet<string>(target.Fields, StringComparer.OrdinalIgnoreCase).AddRange(filter.Fields);
+                result.Fields = new HashSet<string>(target.UsedFields, StringComparer.OrdinalIgnoreCase).AddRange(filter.UsedFields);
             }
             return result;
         }
@@ -32,7 +32,7 @@ namespace LiteDB
                 new BsonExpression[0], context, target.Parameters);
             result.IsImmutable &= selector.IsImmutable;
             result.UseSource |= selector.UseSource;
-            if (target.Type == BsonExpressionType.Source) result.Fields = new HashSet<string>(selector.Fields, StringComparer.OrdinalIgnoreCase);
+            if (target.Type == BsonExpressionType.Source) result.Fields = new HashSet<string>(selector.UsedFields, StringComparer.OrdinalIgnoreCase);
             return result;
         }
     }

@@ -163,27 +163,25 @@ namespace LiteDB.Engine
         /// </summary>
         private void DefineQueryFields()
         {
-            // load only query fields (null return all document)
-            var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // load only query fields (an empty set loads the whole document)
+            var fields = _queryPlan.Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // once the whole document is selected, no other expression can add a field
+            if (_query.Select.UsedFields.Contains("$")) return;
 
             // include all fields detected in all used expressions
-            fields.AddRange(_query.Select.Fields);
-            fields.AddRange(_terms.SelectMany(x => x.Fields));
-            fields.AddRange(_query.Includes.SelectMany(x => x.Fields));
-            fields.AddRange(_query.GroupBy?.Fields);
-            fields.AddRange(_query.Having?.Fields);
-            if (_query.OrderBy.Count > 0)
-            {
-                fields.AddRange(_query.OrderBy.SelectMany(x => x.Expression.Fields));
-            }
+            fields.AddRange(_query.Select.UsedFields);
+            foreach (var term in _terms) fields.AddRange(term.UsedFields);
+            foreach (var include in _query.Includes) fields.AddRange(include.UsedFields);
+            fields.AddRange(_query.GroupBy?.UsedFields);
+            fields.AddRange(_query.Having?.UsedFields);
+            foreach (var order in _query.OrderBy) fields.AddRange(order.Expression.UsedFields);
 
             // if contains $, all fields must be deserialized
             if (fields.Contains("$"))
             {
                 fields.Clear();
             }
-
-            _queryPlan.Fields = fields;
         }
 
         #endregion
@@ -241,14 +239,17 @@ namespace LiteDB.Engine
 
             // if is only 1 field to deserialize and this field are same as index, use IndexKeyOnly = rue
             // Legacy-ordered keys may also be stale, so a LegacyIndexScan reads documents.
-            if (_indexesOrdered && !(_queryPlan.Index is VectorIndexQuery) && _queryPlan.Fields.Count == 1 && IsFieldIndex(_queryPlan.IndexExpression, _queryPlan.Fields.First()))
+            if (_indexesOrdered && !(_queryPlan.Index is VectorIndexQuery) && _queryPlan.Fields.Count == 1 && IsFieldIndex(_queryPlan.IndexExpression, _queryPlan.Fields.OnlyItem()))
             {
                 // best choice - no need lookup for document (use only index)
                 _queryPlan.IsIndexKeyOnly = true;
             }
 
             // fill filter using all expressions (remove selected term used in Index)
-            _queryPlan.Filters.AddRange(_terms.Where(x => x != selected && (consumed == null || !consumed.Contains(x))));
+            foreach (var term in _terms)
+            {
+                if (term != selected && (consumed == null || !consumed.Contains(term))) _queryPlan.Filters.Add(term);
+            }
             if (_constantFalse) this.UseEmptyInput();
         }
 
@@ -271,7 +272,11 @@ namespace LiteDB.Engine
                 return;
             }
 
-            var segments = _query.OrderBy.Select(x => new OrderByItem(x.Expression, x.Order)).ToArray();
+            var segments = new OrderByItem[_query.OrderBy.Count];
+            for (var i = 0; i < segments.Length; i++)
+            {
+                segments[i] = new OrderByItem(_query.OrderBy[i].Expression, _query.OrderBy[i].Order);
+            }
             if (_vectorOrderConsumed) return;
 
             if (_vectorPrimaryOrderMatched)
@@ -335,8 +340,13 @@ namespace LiteDB.Engine
 
             if (_queryPlan.OrderBy != null)
             {
-                _queryPlan.OrderBy = new OrderBy(_queryPlan.OrderBy.Segments
-                    .Select(x => new OrderByItem(IsolateParameters(x.Expression), x.Order)));
+                var segments = new OrderByItem[_queryPlan.OrderBy.Segments.Count];
+                for (var i = 0; i < segments.Length; i++)
+                {
+                    var segment = _queryPlan.OrderBy.Segments[i];
+                    segments[i] = new OrderByItem(IsolateParameters(segment.Expression), segment.Order);
+                }
+                _queryPlan.OrderBy = new OrderBy(segments);
             }
 
             _queryPlan.GroupBy = new GroupBy(expression, select, having, groupOrderBy);
@@ -363,11 +373,11 @@ namespace LiteDB.Engine
             foreach(var include in _query.Includes)
             {
                 // includes always has one single field
-                var field = include.Fields.Single();
+                var field = include.UsedFields.OnlyItem();
 
                 // test if field are using in any filter or orderBy
-                var used = _queryPlan.Filters.Any(x => x.Fields.Contains(field)) ||
-                    (_queryPlan.OrderBy?.ContainsField(field) ?? false);
+                var used = _queryPlan.OrderBy?.ContainsField(field) ?? false;
+                foreach (var filter in _queryPlan.Filters) used |= filter.UsedFields.Contains(field);
 
                 if (used)
                 {

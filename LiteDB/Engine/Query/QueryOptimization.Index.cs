@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -21,15 +20,9 @@ namespace LiteDB.Engine
             // key's level-zero chain and filter/sort every term in memory instead.
             if (!_indexesOrdered) return null;
 
-            var indexes = _snapshot.CollectionPage.GetCollectionIndexes()
-                .Where(x => x.IndexType == 0 &&
-                    !_query.Includes.Any(include => IncludeChangesIndex(include, x.BsonExpr)))
-                .ToArray();
+            var indexes = this.GetScalarIndexes();
 
-            // if query contains a single field used, give preferred if this index exists
-            var preferred = fields.Count == 1 && !IsIncludedRootField(fields.First()) ? GetFieldIndexExpression(fields.First()) : null;
-
-            // otherwise, check for lowest index cost
+            // check for lowest index cost
             IndexCost lowest = this.ChooseDisjunctionIndex(indexes);
             var combined = this.ChooseConstraintIndex(indexes, out var covered);
             if (combined != null && (lowest == null || combined.Cost <= lowest.Cost)) lowest = combined;
@@ -60,13 +53,16 @@ namespace LiteDB.Engine
             }
 
             // if no index found, try use same index in orderby/groupby/preferred
-            if (lowest == null && (_query.OrderBy.Count > 0 || _query.GroupBy != null || preferred != null))
+            if (lowest == null)
             {
+                // if query contains a single field used, give preferred if this index exists
+                var single = fields.Count == 1 ? fields.OnlyItem() : null;
+                var preferred = single != null && !IsIncludedRootField(single) ? GetFieldIndexExpression(single) : null;
                 var orderByExpr = _query.OrderBy.Count > 0 ? _query.OrderBy[0].Expression : null;
                 var index =
-                    indexes.FirstOrDefault(x => MatchesStoredIndex(x.Expression, _query.GroupBy)) ??
-                    indexes.FirstOrDefault(x => MatchesStoredIndex(x.Expression, orderByExpr)) ??
-                    indexes.FirstOrDefault(x => preferred != null && string.Equals(x.Expression, preferred, StringComparison.OrdinalIgnoreCase));
+                    FindStoredIndex(indexes, _query.GroupBy) ??
+                    FindStoredIndex(indexes, orderByExpr) ??
+                    FindPreferredIndex(indexes, preferred);
 
                 if (index != null)
                 {
@@ -79,6 +75,40 @@ namespace LiteDB.Engine
             }
 
             return lowest;
+        }
+
+        /// <summary>
+        /// Get indexes this query may use, in collection page order: that order decides between equal costs
+        /// </summary>
+        private CollectionIndex[] GetScalarIndexes()
+        {
+            var stored = _snapshot.CollectionPage.GetCollectionIndexes();
+            var indexes = new CollectionIndex[stored.Count];
+            stored.CopyTo(indexes, 0);
+
+            var count = 0;
+            foreach (var index in indexes)
+            {
+                if (index.IndexType == 0 && !this.IsChangedByInclude(index)) indexes[count++] = index;
+            }
+
+            if (count < indexes.Length) Array.Resize(ref indexes, count);
+            return indexes;
+        }
+
+        private bool IsChangedByInclude(CollectionIndex index)
+        {
+            foreach (var include in _query.Includes)
+                if (IncludeChangesIndex(include, index.BsonExpr)) return true;
+            return false;
+        }
+
+        private static CollectionIndex FindPreferredIndex(CollectionIndex[] indexes, string preferred)
+        {
+            if (preferred == null) return null;
+            foreach (var index in indexes)
+                if (string.Equals(index.Expression, preferred, StringComparison.OrdinalIgnoreCase)) return index;
+            return null;
         }
 
         private CollectionIndex FindPredicateIndex(CollectionIndex[] indexes, BsonExpression expression, out BsonExpression value)

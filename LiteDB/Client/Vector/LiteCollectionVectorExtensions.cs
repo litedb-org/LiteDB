@@ -32,7 +32,7 @@ namespace LiteDB.Vector
             return Unwrap(collection).EnsureVectorIndex(name, keySelector, options);
         }
 
-        private static LiteCollection<T> Unwrap<T>(ILiteCollection<T> collection)
+        internal static LiteCollection<T> Unwrap<T>(ILiteCollection<T> collection)
         {
             if (collection is null)
             {

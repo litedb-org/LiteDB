@@ -31,18 +31,21 @@ namespace LiteDB.Engine
                 return null;
             }
 
+            return ReadValue(reader, type, utcDate, containerDepth, containerEnd);
+        }
+
+        /// <summary>
+        /// Reads the value of an element whose type and name were already read
+        /// </summary>
+        internal static BsonValue ReadValue(BufferReader reader, byte type, bool utcDate, int containerDepth, long containerEnd)
+        {
             if (type == 0x01) // Double
             {
                 return reader.ReadDouble();
             }
             else if (type == 0x02) // String
             {
-                var length = reader.ReadInt32();
-                ENSURE(length >= 1 && length <= MAX_DOCUMENT_SIZE, "string length exceeds the document limit");
-                ENSURE(length <= containerEnd - reader.Position, "string payload exceeds its container boundary");
-                var value = reader.ReadString(length - 1);
-                ENSURE(reader.ReadByte() == 0, "string must end with a null terminator");
-                return value;
+                return ReadString(reader, containerEnd);
             }
             else if (type == 0x03) // Document
             {
@@ -74,15 +77,7 @@ namespace LiteDB.Engine
             }
             else if (type == 0x09) // DateTime
             {
-                var ts = reader.ReadInt64();
-
-                // MaxValue / MinValue sentinels #19; a damaged value beyond them clamps so the document stays readable #2930
-                if (ts >= 253402300800000) return DateTime.MaxValue;
-                if (ts <= -62135596800000) return DateTime.MinValue;
-
-                var date = BsonValue.UnixEpoch.AddMilliseconds(ts);
-
-                return utcDate ? date : date.ToLocalTime();
+                return ReadDateTime(reader, utcDate);
             }
             else if (type == 0x0A) // Null
             {
@@ -114,6 +109,29 @@ namespace LiteDB.Engine
             }
 
             throw new NotSupportedException("BSON type not supported");
+        }
+
+        internal static string ReadString(BufferReader reader, long containerEnd)
+        {
+            var length = reader.ReadInt32();
+            ENSURE(length >= 1 && length <= MAX_DOCUMENT_SIZE, "string length exceeds the document limit");
+            ENSURE(length <= containerEnd - reader.Position, "string payload exceeds its container boundary");
+            var value = reader.ReadString(length - 1);
+            ENSURE(reader.ReadByte() == 0, "string must end with a null terminator");
+            return value;
+        }
+
+        internal static DateTime ReadDateTime(BufferReader reader, bool utcDate)
+        {
+            var ts = reader.ReadInt64();
+
+            // MaxValue / MinValue sentinels #19; a damaged value beyond them clamps so the document stays readable #2930
+            if (ts >= 253402300800000) return DateTime.MaxValue;
+            if (ts <= -62135596800000) return DateTime.MinValue;
+
+            var date = BsonValue.UnixEpoch.AddMilliseconds(ts);
+
+            return utcDate ? date : date.ToLocalTime();
         }
 
         internal static void SkipValue(BufferReader reader, byte type, int containerDepth, long containerEnd)

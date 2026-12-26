@@ -14,14 +14,14 @@ namespace LiteDB
         {
             if (convertScalarLeftToEnumerable && left.IsScalar) left = ConvertToEnumerable(left);
             var args = new List<Expression> { context.Root, context.Collation, context.Parameters, left.Expression };
-            var fields = new HashSet<string>(left.Fields, StringComparer.OrdinalIgnoreCase);
+            var fields = new HashSet<string>(left.UsedFields, StringComparer.OrdinalIgnoreCase);
             var isImmutable = left.IsImmutable;
             var isVolatile = left.IsVolatile;
             var useSource = left.UseSource;
             if (right != null)
             {
                 args.Add(NestedTemplate(right));
-                fields.AddRange(right.Fields);
+                fields.AddRange(right.UsedFields);
                 isVolatile |= right.IsVolatile;
             }
             foreach (var argument in arguments)
@@ -30,7 +30,7 @@ namespace LiteDB
                 isImmutable &= argument.IsImmutable;
                 isVolatile |= argument.IsVolatile;
                 useSource |= argument.UseSource;
-                fields.AddRange(argument.Fields);
+                fields.AddRange(argument.UsedFields);
             }
             if (type == BsonExpressionType.VectorSim && (args.Count != 5 || arguments.Count != 1))
             {

@@ -1,0 +1,173 @@
+name: Allocation report
+
+# Report-only allocation measurements (tools/Ab5021Benchmarks/Allocations/README.md).
+# Never a required check; no thresholds.
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_ref:
+        description: 'Optional library SHA/ref to measure (empty uses this branch); the harness always comes from the workflow ref'
+        required: false
+        type: string
+      baseline_ref:
+        description: 'Optional before SHA/ref (same repository as the candidate); adds a same-job after/before table'
+        required: false
+        type: string
+      candidate_repository:
+        description: 'Repository for candidate_ref and baseline_ref (empty uses this repository)'
+        required: false
+        type: string
+      filter:
+        description: 'Optional regex over api/entity/scenario, e.g. "generated/small/"'
+        required: false
+        type: string
+      trace:
+        description: 'Also record EventPipe allocation traces and attribute them to call sites'
+        required: false
+        type: boolean
+        default: true
+      storage:
+        description: 'Also measure the candidate with CompactStorage=Legacy (documents stored as BSON)'
+        required: false
+        type: boolean
+        default: false
+  # Bootstrap dispatch on the fork without installing this workflow on its default branch.
+  push:
+    branches: ['v6/wip-perf-alloc*']
+
+permissions:
+  contents: read
+
+jobs:
+  allocations:
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'JKamsker/LiteDB'
+    name: Allocations (${{ matrix.framework }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [net8.0, net10.0]
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      ALLOC_FILTER: ${{ inputs.filter }}
+      ALLOC_TRACE: ${{ github.event_name == 'push' || inputs.trace }}
+      ALLOC_LEGACY: ${{ github.event_name == 'push' || inputs.storage }}
+    steps:
+      - name: Check out harness
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out candidate library
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.candidate_repository || github.repository }}
+          ref: ${{ inputs.candidate_ref || github.sha }}
+          path: artifacts_temp/candidate
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out before library
+        if: inputs.baseline_ref != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.candidate_repository || github.repository }}
+          ref: ${{ inputs.baseline_ref }}
+          path: artifacts_temp/before
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Build production harnesses
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=tools/Ab5021Benchmarks/Allocations
+          common=(-c Release -f '${{ matrix.framework }}' -p:TestingEnabled=false -p:GitVersionEnabled=false --nologo)
+          echo "ALLOC_HARNESS_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "CANDIDATE_SHA=$(git -C artifacts_temp/candidate rev-parse HEAD)" >> "$GITHUB_ENV"
+          dotnet build "$root/V5/AllocV5.csproj" "${common[@]}" -o out/v5
+          dotnet build "$root/V6/AllocV6.csproj" "${common[@]}" "-p:CandidateRoot=$GITHUB_WORKSPACE/artifacts_temp/candidate/" -o out/v6
+          if [ -d artifacts_temp/before ]; then
+            echo "BEFORE_SHA=$(git -C artifacts_temp/before rev-parse HEAD)" >> "$GITHUB_ENV"
+            mkdir -p "$root/V6Before"
+            cp "$root/V6/AllocV6.csproj" "$root/V6Before/AllocV6.csproj"
+            dotnet build "$root/V6Before/AllocV6.csproj" "${common[@]}" "-p:CandidateRoot=$GITHUB_WORKSPACE/artifacts_temp/before/" -o out/before
+          fi
+          dotnet build "$root/Analyzer/AllocAnalyzer.csproj" -c Release --nologo -o out/analyzer
+      - name: Measure (one process per library and API, two rounds)
+        env:
+          # Optimized code from the first call: tier-0 code keeps boxes and allocations the JIT removes later.
+          DOTNET_TieredCompilation: '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          filter=()
+          if [ -n "$ALLOC_FILTER" ]; then filter=(--filter "$ALLOC_FILTER"); fi
+          run() {
+            local output=$1 library=$2 api=$3 sha=$4 storage=$5 exe=AllocV6
+            if [ "$library" = v5 ]; then exe=AllocV5; fi
+            echo "measuring $output"
+            ALLOC_LIBRARY_SHA=$sha dotnet "out/$library/$exe.dll" --library "$library" --api "$api" --storage "$storage" \
+              --runs 3 --out "results/$output.json" "${filter[@]}" > "results/$output.log"
+          }
+          for round in 1 2; do
+            for api in doc mapped generated; do
+              if [ "$api" != generated ]; then run "v5-$api-p$round" v5 "$api" 5.0.21 BSON; fi
+              if [ -d out/before ]; then run "before-$api-p$round" before "$api" "$BEFORE_SHA" Auto; fi
+              run "v6-$api-p$round" v6 "$api" "$CANDIDATE_SHA" Auto
+              if [ "$ALLOC_LEGACY" = true ]; then run "legacy-$api-p$round" v6 "$api" "$CANDIDATE_SHA" Legacy; fi
+            done
+          done
+      - name: Trace and attribute
+        if: env.ALLOC_TRACE == 'true'
+        env:
+          DOTNET_TieredCompilation: '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          filter=()
+          if [ -n "$ALLOC_FILTER" ]; then filter=(--filter "$ALLOC_FILTER"); fi
+          for target in v5-doc v5-mapped v6-doc v6-mapped v6-generated; do
+            library=${target%-*}
+            api=${target#*-}
+            dir="$RUNNER_TEMP/traces/$target"
+            mkdir -p "$dir"
+            case $library in v5) exe=AllocV5; sha=5.0.21;; v6) exe=AllocV6; sha=$CANDIDATE_SHA;; esac
+            # Sampled allocation events need the keyword at process start (see Shared/Measurement.cs).
+            DOTNET_EnableEventPipe=1 DOTNET_EventPipeOutputPath="$dir/process.nettrace" \
+              DOTNET_EventPipeConfig='Microsoft-Windows-DotNETRuntime:0x1280000:5' ALLOC_LIBRARY_SHA=$sha \
+              dotnet "out/$library/$exe.dll" --library "$library" --api "$api" --runs 0 --trace "$dir" "${filter[@]}" > "results/trace-$target.log"
+            dotnet out/analyzer/AllocAnalyzer.dll "$dir" "results/attribution-$target.json"
+            rm -rf "$dir"
+          done
+      - name: Report
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--out report)
+          for f in results/v5-*.json; do args+=(--v5 "$f"); done
+          for f in results/v6-*.json; do args+=(--v6 "$f"); done
+          for f in results/before-*.json; do [ -e "$f" ] && args+=(--before "$f"); done
+          for f in results/legacy-*.json; do [ -e "$f" ] && args+=(--legacy "$f"); done
+          for f in results/attribution-*.json; do [ -e "$f" ] && args+=(--attribution "$f"); done
+          python tools/Ab5021Benchmarks/Allocations/report.py "${args[@]}"
+          head -c 900000 report/allocations.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve results and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allocation-report-${{ matrix.framework }}
+          path: |
+            results/
+            report/
+          if-no-files-found: warn
+          retention-days: 30

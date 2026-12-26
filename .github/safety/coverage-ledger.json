@@ -2584,6 +2584,75 @@
       ]
     },
     {
+      "id": "compact-borrowed-evaluation-full-scan-counts",
+      "kind": "assertions-reduced",
+      "subjects": [
+        "LiteDB.Tests.QueryTest.FullDocumentScan_Tests.Full_scan_and_borrowed_write_cursor_match_expression_oracle"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The full-scan and borrowed write-cursor results still equal the expression oracle for every storage mode, collation and predicate, and the exact number of borrowed predicate executions and materialized documents is still asserted for each. No assertion is removed.",
+      "reason": "Only the expected counters for the Nested.Value predicate change, in Compact and Auto mode. Borrowed evaluation used to fall back to a full decode for compact documents, so the scan stayed owning: 32 borrowed executions and every document materialized. Compact documents are now evaluated in place like BSON, so all three modes expect the counts Legacy already had: 64 borrowed executions and 40 materialized documents.",
+      "coveredBy": [
+        "LiteDB.Tests/Query/FullDocumentScan_Tests.cs",
+        "LiteDB.Tests/Engine/CompactBorrowedRead_Tests.cs",
+        "LiteDB.Tests/Engine/CompactDecoderParity_Tests.cs"
+      ]
+    },
+    {
+      "id": "perf-s4-expression-field-inventory",
+      "kind": "harness-changed",
+      "subjects": [
+        "LiteDB.Tests/Expressions/ExpressionCacheControl_Tests.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every instance field of BsonExpression is either copied by BindCore or listed with the reason it is not. Any other new field still fails the test.",
+      "reason": "Fields is no longer an auto-property. Its storage is now _sharedFields, which bound copies share, and _callerFields, the copy a caller gets from the public property and may change. The inventory lists the first as copied and the second as caller-owned. The assertion itself is unchanged; ExpressionFieldSet_Tests checks that a caller's change stays with its own expression.",
+      "coveredBy": [
+        "LiteDB.Tests/Expressions/ExpressionFieldSet_Tests.cs"
+      ]
+    },
+    {
+      "id": "perf-s10-expression-field-inventory",
+      "kind": "harness-changed",
+      "subjects": [
+        "LiteDB.Tests/Expressions/ExpressionCacheControl_Tests.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every field of BsonExpression is still listed as copied by BindCore or as parse-only, and the test still fails for any other field. No assertion is removed.",
+      "reason": "_funcScalar and _funcEnumerable, of which only one was ever used, are now one field, _function, which can also hold a comparison that is not compiled yet. BindCore copies it, so the copied list names it instead of the two. That copies share it and compile once is asserted by the new tests.",
+      "coveredBy": [
+        "LiteDB.Tests/Expressions/ExpressionDeferral_Tests.cs"
+      ]
+    },
+    {
+      "id": "perf-s8a-unsupported-property-example",
+      "kind": "harness-changed",
+      "subjects": [
+        "LiteDB.AotTests/GeneratorDiagnosticTests.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A direct or inherited property of an unsupported type is reported as LDBSG002 on the annotated class, by the analyzer and by the generator.",
+      "reason": "The two tests used int[] as their unsupported type. Generated mappings support it now, so they use int[,]. No assertion changes, and RefusedShape_ReportsLdbsg002WithTheMemberAndTheReason adds every other refused shape with the member and the reason its message must name.",
+      "coveredBy": [
+        "LiteDB.AotTests/GeneratorDiagnosticTests.cs"
+      ]
+    },
+    {
+      "id": "perf-s8b-constructors-and-init-only-properties",
+      "kind": "harness-changed",
+      "subjects": [
+        "LiteDB.AotTests/GeneratorDiagnosticTests.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A property that generated code cannot fill, and a class it cannot create like the runtime mapper, are reported as LDBSG002 with the member and the reason.",
+      "reason": "Init-only, required and non-publicly settable properties and constructors with parameters are supported now. The rows and the record test that expected them to be refused use shapes that still are: a getter-only ID, a private getter, constructors that match no property. The message no longer says that a setter must not be init-only. That the former examples now map like the runtime mapper is asserted by ConstructedMappingTests and GeneratedConstructorSourceTests.",
+      "coveredBy": [
+        "LiteDB.AotTests/GeneratorDiagnosticTests.cs",
+        "LiteDB.AotTests/ConstructedMappingTests.cs",
+        "LiteDB.AotTests/GeneratedConstructorSourceTests.cs"
+      ]
+    },
+    {
       "id": "v6-review-sort-file-name",
       "kind": "test-removed",
       "subjects": [

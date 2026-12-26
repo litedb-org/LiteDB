@@ -82,6 +82,21 @@ namespace LiteDB.Engine
 
         internal RowAggregate RowAggregate { get; set; }
 
+        /// <summary>The fields a generated collection wants instead of whole documents, or null.</summary>
+        internal MappedFields MappedFields { get; set; }
+
+        /// <summary>
+        /// The query returns whole stored documents and nothing on the way needs one: filters and sort keys
+        /// read the stored bytes, and there is no include, projection, grouping or score.
+        /// </summary>
+        internal bool ReturnsMappedRows =>
+            this.MappedFields != null && this.Fields.Count == 0 && this.GroupBy == null &&
+            this.Select.Expression.Source == "$" && !this.Select.All &&
+            this.RowAggregate == null && this.VectorScore == null &&
+            this.IncludeBefore.Count == 0 && this.IncludeAfter.Count == 0 &&
+            (this.Filters.Count == 0 || this.BorrowedFilter != null) &&
+            (this.OrderBy == null || this.BorrowedOrderBy != null);
+
         internal bool UseIndexAggregate { get; set; }
 
         /// <summary>
@@ -145,7 +160,7 @@ namespace LiteDB.Engine
                 // changes an update meanwhile replaces the index node, but never the address of the document.
                 if (this.IsIndexKeyOnly && !(snapshot.Mode == LockMode.Write && (this.OrderBy != null || this.GroupBy != null)))
                 {
-                    lookup = new IndexLookup(indexer, this.Fields.Single(), new DatafileLookup(data, true, this.Fields), pragmas.UtcDate);
+                    lookup = new IndexLookup(indexer, this.Fields.OnlyItem(), new DatafileLookup(data, true, this.Fields), pragmas.UtcDate);
                 }
                 else
                 {

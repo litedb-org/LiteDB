@@ -31,7 +31,12 @@ namespace LiteDB
 
         internal static int Compare(BsonValue left, BsonValue right)
         {
-            return Compare(left.IsDouble, left.IsDouble ? left.AsDouble : 0d, left.IsDouble ? 0m : Convert.ToDecimal(left.RawValue),
+            return Compare(left.IsDouble, left.IsDouble ? left.AsDouble : 0d, left.IsDouble ? 0m : Convert.ToDecimal(left.RawValue), right);
+        }
+
+        internal static int Compare(bool leftIsDouble, double leftDouble, decimal leftExact, BsonValue right)
+        {
+            return Compare(leftIsDouble, leftDouble, leftExact,
                 right.IsDouble, right.IsDouble ? right.AsDouble : 0d, right.IsDouble ? 0m : Convert.ToDecimal(right.RawValue));
         }
 
