@@ -139,7 +139,9 @@ Some losses cannot be avoided:
   the operators `&&` and `||`. The same applies if a file has very many different expressions
   with many operators. Create such an index again in the syntax of this version.
 - An index of v3 on a field whose name has a space or an operator, such as
-  `First Name`, is reported and not created.
+  `First Name`, is reported and not created. An index of v3 on a field inside the documents
+  of an array, such as `items.name`, found them, and in this version it does not. Create it
+  again as `$.items[*].name`.
 - The name of an index keeps only the letters a to z and digits. An index of whose name nothing
   stays, or whose name then starts with a digit or is that of another index of the collection, is
   not created, and a row names it.

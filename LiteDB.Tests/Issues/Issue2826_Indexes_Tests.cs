@@ -274,6 +274,28 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
+        /// The old documents of a page were deleted, so it has few blocks with high indexes
+        /// </summary>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(5)]
+        [InlineData(18)]
+        public void Damaged_block_does_not_hide_others_with_high_indexes(int damaged)
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs(20, 5000));
+            builder.Build();
+            for (var i = 0; i < 20; i++)
+            {
+                BitConverter.GetBytes((ushort)(100 + i)).CopyTo(builder[rows[i].Page], rows[i].BlockOffset);
+                BitConverter.GetBytes((ushort)(100 + i)).CopyTo(builder[rows[i].NodePage], rows[i].LinkOffset + 4);
+            }
+            for (var i = 0; i < 8; i++) builder[rows[damaged].Page][rows[damaged].BlockOffset + i] ^= 0x5a;
+
+            Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").Count().Should().BeGreaterOrEqualTo(19);
+        }
+
+        /// <summary>
         /// The end of the name "count", its zero and a number have the form of a block that names an extend page
         /// </summary>
         [Theory]
@@ -307,6 +329,8 @@ namespace LiteDB.Tests.Issues
         [InlineData("First Name")]
         [InlineData("price/unit")]
         [InlineData("a*b")]
+        [InlineData("a[0]")]
+        [InlineData("n\n")]
         public void Index_of_v3_on_a_field_that_is_no_path_is_reported(string field) =>
             UpgradeWith((field, true)).Messages().Should().ContainSingle(x => x.Contains("its field is not valid"));
 

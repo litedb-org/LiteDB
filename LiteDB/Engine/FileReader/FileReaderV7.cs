@@ -144,7 +144,7 @@ namespace LiteDB.Engine
                 var isField = index.Expression == "$." + index.Name;
                 string error = null;
 
-                if (isField && Regex.IsMatch(index.Name, @"^[\w$-]+(\[(\*|\d+)\])*(\.[\w$-]+(\[(\*|\d+)\])*)*$") == false) error = "its field is not valid as an expression";
+                if (isField && Regex.IsMatch(index.Name, @"^[\w$-]+(\[\*\])*(\.[\w$-]+(\[\*\])*)*\z") == false) error = "its field is not valid as an expression";
 
                 if (error != null || _indexCheck.TryCheck(name, index, out error) == false)
                 {
@@ -168,7 +168,7 @@ namespace LiteDB.Engine
                     _report.Add(collection, page.PageID, PageType.Collection, $"Index `{name}` of collection `{collection}` was created without a check for unique keys, because the mark for it is damaged: it is {index.UniqueFlag} instead of 0 or 1");
                 }
 
-                if (isField == false && Regex.IsMatch(index.Name, @"^[\w.$-]+$") == false)
+                if (isField == false && Regex.IsMatch(index.Name, @"^[\w.$-]+\z") == false)
                 {
                     _report.Add(collection, page.PageID, PageType.Collection, $"Index `{name}` of collection `{collection}` can have another name, because v4 does not allow the one in the file: `{ReportV7.Shorten(index.Name)}`");
                 }

@@ -17,6 +17,9 @@ namespace LiteDB.Engine
         private const int TYPE_POSITION = 4;
         private const int COUNT_POSITION = 13;
 
+        // type of the field in a document
+        private const byte BSON_INT64 = 0x12;
+
         // a block has at least 8 bytes
         private const int MAX_BLOCKS = PageV7.EXTEND_DATA_SIZE / 8;
 
@@ -316,15 +319,16 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The last character of a field name, the zero behind it and an Int64 look like a block that names an extend page. Its index
-        /// is the character, and v4 seldom has such an index in a page with few blocks, because it uses free ones again.
+        /// The last character of the name of an Int64 field, the zero behind it and the number look like a block that names an extend
+        /// page. In front of a real block is the end of another one.
         /// </summary>
         private static bool IsNumber(byte[] buffer, int position)
         {
-            var index = BitConverter.ToUInt16(buffer, position);
-            var count = BitConverter.ToUInt16(buffer, COUNT_POSITION);
+            if (buffer[position] < ' ' || buffer[position + 1] != 0) return false;
 
-            return index >= '0' && index <= byte.MaxValue && buffer[TYPE_POSITION] == PageV7.TYPE_DATA && count > 0 && index > 2 * count;
+            while (position > PageV7.PAGE_HEADER_SIZE && buffer[position] >= ' ') position--;
+
+            return buffer[position] == BSON_INT64;
         }
 
         private static bool IsExtendBlock(byte[] buffer, int position, Func<uint, bool> isExtendStart) =>
@@ -367,7 +371,7 @@ namespace LiteDB.Engine
 
                 var extend = BitConverter.ToUInt32(buffer, position + 2);
 
-                if (extend != uint.MaxValue && (isExtendStart(extend) == false || IsNumber(buffer, position))) continue;
+                if (extend != uint.MaxValue && isExtendStart(extend) == false) continue;
 
                 next[position] = behind;
                 counts[position] = 1 + (behind < end ? counts[behind] : 0);
@@ -377,15 +381,15 @@ namespace LiteDB.Engine
                 if (first < 0 || counts[position] >= counts[first]) first = position;
             }
 
+            // only a number at the end of a damaged document can be such a block, and nothing in front of it is one
+            if (first >= 0 && BitConverter.ToUInt32(buffer, first + 2) != uint.MaxValue && IsNumber(buffer, first)) first = next[first] < end ? next[first] : -1;
+
             // the damage reaches the end, or the zeros behind it have a changed bit
             if (first < 0 && isStartLost == false)
             {
                 var last = items[items.Count - 1];
-                var reached = Math.Max(last, GetNextBlock(buffer, last, -1, 0, 0));
-
-                // a number in a document can look like such a block. A real one is near the damage or has a low index.
                 var single = Enumerable.Range(last + 1, Math.Max(0, end - last - 1))
-                    .Where(x => IsExtendBlock(buffer, x, isExtendStart) && (x < reached + 40 || BitConverter.ToUInt16(buffer, x) < '0'))
+                    .Where(x => IsExtendBlock(buffer, x, isExtendStart))
                     .Take(2).ToList();
 
                 if (single.Count == 1) return single;
