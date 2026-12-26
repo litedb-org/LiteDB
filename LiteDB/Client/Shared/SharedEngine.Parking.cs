@@ -104,7 +104,7 @@ namespace LiteDB
         private bool ParkableLocked()
         {
             if (Volatile.Read(ref _disposed) != 0 || _parked || _disposeAfterCall != null || Volatile.Read(ref _deferredPin) != null) return false;
-            if (_admittedCalls != 0 || _retainedReads != 0 || _releaseNativeAfterPin) return false;
+            if (_admittedCalls != 0 || _retainedReads.Count != 0 || _releaseNativeAfterPin) return false;
             if (_transactionRunning || _transactionUse != null || _localTransaction != null || _transactionLease != null) return false;
             // Rule 4 on the phase 4 line: an open handle keeps the connection from parking. A handle abandoned with its
             // tenure still bound to the pin (its release failed after it left the connection) is refused by the tenure

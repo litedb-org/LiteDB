@@ -9,7 +9,32 @@ namespace LiteDB
     public partial class SharedEngine
     {
         private System.Threading.Thread _disposeAfterCall;
-        private int _retainedReads;
+        // The thread of each retained Read that runs, under _useLock.
+        private readonly System.Collections.Generic.List<System.Threading.Thread> _retainedReads = new System.Collections.Generic.List<System.Threading.Thread>();
+
+        /// <summary>
+        /// Whether the calling thread is inside a retained Read, so in a callback of it: a pin does not close before
+        /// that Read has returned.
+        /// </summary>
+        private bool InRetainedRead()
+        {
+            using (UninterruptedLock.Enter(_useLock)) return _retainedReads.Contains(System.Threading.Thread.CurrentThread);
+        }
+
+        /// <summary>As <see cref="SharedMutexPin.CanWaitFrom"/>, for a retained Read of the calling thread too.</summary>
+        private bool CanWaitFor(SharedMutexPin pin) => pin.CanWaitFrom(System.Threading.Thread.CurrentThread) && !this.InRetainedRead();
+
+        /// <summary>
+        /// A callback of a retained Read has stopped the core, and this is its next write. The pin keeps the mutex until
+        /// that Read has returned, so another one would never get it.
+        /// </summary>
+        private void RefuseBesideStoppedRead(SharedMutexPin pin)
+        {
+            if (pin == null || !pin.Forced || !this.InRetainedRead()) return;
+            if (System.Threading.Volatile.Read(ref _disposed) != 0) throw RefusedAfterDispose();
+            _engine?.ThrowIfHandleUnavailable();
+            throw LiteException.EngineDisposed();
+        }
 
         // A streamed retained reader executes user transforms after Query returned.
         // Count the complete Read just like a public operation, under the same gate
@@ -22,7 +47,7 @@ namespace LiteDB
                     (use == null && generation != _owner.Generation))
                     throw new System.ObjectDisposedException(nameof(SharedDataReader));
                 this.AdmitLocked();
-                _retainedReads++;
+                _retainedReads.Add(System.Threading.Thread.CurrentThread);
             }
             System.Exception failure = null;
             try { return reader.Read(); }
@@ -41,7 +66,7 @@ namespace LiteDB
                 {
                     using (UninterruptedLock.Enter(_useLock))
                     {
-                        _retainedReads--;
+                        _retainedReads.Remove(System.Threading.Thread.CurrentThread);
                         System.Threading.Monitor.PulseAll(_useLock);
                     }
                 }

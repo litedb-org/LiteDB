@@ -62,7 +62,7 @@ namespace LiteDB
             if (!this.UsesMappedTenure && pin != null && ReferenceEquals(pin.Owner, owner))
             {
                 using var waiting = pin.BeginRelease(force: false);
-                if (!pin.CanWaitFrom(Thread.CurrentThread))
+                if (!this.CanWaitFor(pin))
                 {
                     this.NoteReaderCleanup("pin-left-to-holder");
                     return;
@@ -133,6 +133,7 @@ namespace LiteDB
         /// </summary>
         private SharedMutexPin StartPin()
         {
+            this.RefuseBesideStoppedRead(_pin);
             this.ThrowIfForeignLocalTransaction();
             this.ThrowIfCallerRetainsOwnership();
             this.RetireCoordinatedReads();

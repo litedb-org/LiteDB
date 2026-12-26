@@ -4,7 +4,10 @@ name: Transaction handle compatibility
 # against the head's DLL (old ILiteDatabase/ILiteEngine implementations, legacy transactions,
 # caller-owned engines), legacy outcomes must match, CS0618 must fail only warnings-as-errors
 # consumers that have no WarningsNotAsErrors exception, and the new API must build warning-free.
+# Linux on a pull request, Windows too with the label "ci-platforms" or "full-ci" and after a merge to
+# dev (publish-prerelease.yml).
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       baseline_ref:
@@ -13,6 +16,7 @@ on:
         default: 'dev'
         type: string
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'LiteDB/LiteDB.csproj'
       - 'LiteDB/Client/Database/**'
@@ -37,18 +41,19 @@ permissions:
 
 concurrency:
   # A new push to a pull request replaces the run of its previous commit. Every other run has a group of its own.
-  group: transaction-handle-${{ github.event.pull_request.number || github.run_id }}
+  group: transaction-handle-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   compatibility:
+    if: github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'ci-platforms')
     name: Compatibility (${{ matrix.os }}, ${{ matrix.framework }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !contains(github.event.pull_request.labels.*.name, 'ci-platforms') && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
         framework: [net8.0, net10.0]
     steps:
       - uses: actions/checkout@v4
@@ -61,7 +66,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: parent
-          ref: ${{ github.event.pull_request.base.sha || inputs.baseline_ref || 'dev' }}
+          ref: ${{ github.event.pull_request.base.sha || inputs.baseline_ref || github.event.before || 'dev' }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@v4

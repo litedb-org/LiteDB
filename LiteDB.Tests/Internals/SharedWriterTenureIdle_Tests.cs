@@ -70,6 +70,8 @@ namespace LiteDB.Internals
                     clock.Elapsed.Should().BeLessThan(Generous);
                     Thread.Sleep(1);
                 }
+                // The owner is cleared a moment before the locks are free. A write that got them shows that the child let go.
+                db.GetCollection("docs").Update(Row(1, 4)).Should().BeTrue();
                 SharedProcessSignals.Stop(child.ProcessId);
                 try
                 {

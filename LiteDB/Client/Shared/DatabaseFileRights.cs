@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using LiteDB.Engine;
 using Microsoft.Win32.SafeHandles;
 
 namespace LiteDB.Client.Shared
@@ -36,7 +37,8 @@ namespace LiteDB.Client.Shared
                 "After a change of the rights of the data file, change theirs too";
             if (DatabaseFileIdentity.Windows) return text + ".";
             if (database.EndsWith("-shm", StringComparison.Ordinal)) database = database.Substring(0, database.Length - 4);
-            text += ", for example: chmod 660 '" + database + "'* '" + FileHelper.GetLogFile(database) + "'";
+            // X: two-file Shared has a directory beside the database.
+            text += ", for example: chmod ug=rwX,o= '" + database + "'* '" + FileHelper.GetLogFile(database) + "'";
             if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) text += " '" + Path.Combine(Path.GetDirectoryName(database), ".litedb-admission") + "/'*";
             return text;
         }
@@ -49,7 +51,7 @@ namespace LiteDB.Client.Shared
         {
             if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported) return;
             if (File.Exists(path)) { AwaitRights(path); return; }
-            using var data = Open(database, AdmissionDirectory.ReadOnlyFlags, 0);
+            using var data = OpenData(database);
             if (data.IsInvalid) return;
             var source = Rights.Of(data);
             if ((source.Mode & Kind) != Regular) return;
@@ -101,6 +103,8 @@ namespace LiteDB.Client.Shared
             using var data = Open(database, AdmissionDirectory.ReadOnlyFlags, 0);
             using var file = Open(path, AdmissionDirectory.ReadOnlyFlags, 0);
             if (data.IsInvalid || file.IsInvalid) return;
+            // Opened by its name again: root must not give away what somebody else put at that name meanwhile.
+            if ((Rights.Of(file).Mode & Kind) != Regular || AdmissionDirectory.Links(file) != 1) return;
             var source = Rights.Of(data);
             Apply(file, data, source, source.Mode & 0x1ff | OwnerReadWrite);
         }
@@ -190,6 +194,15 @@ namespace LiteDB.Client.Shared
             var api = DatabaseUnixNative.Api;
             api.ChangeOwner(created, api.EffectiveUser() == 0 ? source.Owner : Unchanged, source.Group);
             return Rights.Of(created).Group == source.Group;
+        }
+
+        // A rebuild that was cut off can leave no data file, only its marker, which has the same rights.
+        private static SafeFileHandle OpenData(string database)
+        {
+            var data = Open(database, AdmissionDirectory.ReadOnlyFlags, 0);
+            if (!data.IsInvalid || File.Exists(database)) return data;
+            data.Dispose();
+            return Open(RebuildRecovery.GetMarkerFilename(database), AdmissionDirectory.ReadOnlyFlags, 0);
         }
 
         private static SafeFileHandle Open(string path, int flags, int mode) =>

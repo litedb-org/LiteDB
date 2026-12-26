@@ -45,15 +45,6 @@ namespace LiteDB.Engine
             return error;
         }
 
-        // Exception.Data key: opening a stream failed because its device sync did.
-        private const string SyncDataKey = "LiteDB.FailedSync";
-
-        /// <summary>The device sync of a stream being opened failed.</summary>
-        internal static void MarkSync(Exception error) => error.Data[SyncDataKey] = true;
-
-        /// <summary>See <see cref="MarkSync"/>.</summary>
-        internal static bool IsSync(Exception error) => error.Data.Contains(SyncDataKey);
-
         /// <summary>
         /// The failure names the file whose write or sync failed (<see cref="InFile"/>): it is a write-side
         /// failure, recorded before the stop it causes. A failed read names none.

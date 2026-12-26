@@ -169,8 +169,8 @@ namespace LiteDB
                 if (!ReferenceEquals(pin.Owner, Thread.CurrentThread)) pin.RequestRelease(force: false);
             }
 
-            if (this.UsesMappedTenure && !_owner.IsOwnedByCurrentThread && !_transactionRunning)
-                return this.StartPin();
+            if (this.UsesMappedTenure && !_owner.IsOwnedByCurrentThread && !_transactionRunning) return this.StartPin();
+            this.RefuseBesideStoppedRead(pin);
 
             // A write uses this connection's participant from here until it is admitted. Dispose, which
             // detaches the participant, waits for it as for a starting pin.
@@ -264,8 +264,7 @@ namespace LiteDB
                 // The pin keeps the engine; its holder closes it.
                 use.Exit(hold);
                 // The holder itself, in a callback of its close, cannot wait for its own end.
-                var current = Thread.CurrentThread;
-                if (stopped && waitForStopped && !use.IsHolder(current) && use.CanWaitFrom(current) &&
+                if (stopped && waitForStopped && !use.IsHolder(Thread.CurrentThread) && this.CanWaitFor(use) &&
                     // The end of a result, or of a transaction, does not wait long for a close that already runs, nor
                     // does it report again what a call has reported.
                     (!hold || !use.Reported && (stopping || use.WaitEnded(DisposeCallWait)))) use.WaitReleased();

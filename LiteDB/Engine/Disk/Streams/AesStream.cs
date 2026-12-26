@@ -59,6 +59,7 @@ namespace LiteDB.Engine
             const int checkBufferSize = 32;
             byte[] checkBuffer = null;
             byte[] msBuffer = null;
+            var written = true;
 
             try
             {
@@ -156,18 +157,18 @@ namespace LiteDB.Engine
                         throw LiteException.InvalidPassword();
                     }
 
+                    written = _stream.Length < PAGE_SIZE;
                     AesPreamble.CompletePage(_stream);
                 }
 
                 _stream.Position = PAGE_SIZE;
-                // A reader has written nothing. If its sync got the report of lost writes, the writer's next one would
-                // succeed without them, and a reader could not write them again.
-                try { if (_stream.CanWrite) _stream.FlushToDisk(); }
-                catch (Exception ex)
+                // Only what this constructor wrote. A reader that syncs the writes of another engine takes the error of
+                // a failing device, and nobody writes them again (see DiskService.UnsyncedFiles.cs).
+                try { if (written) _stream.FlushToDisk(); }
+                catch (IOException)
                 {
-                    WriteFailure.MarkSync(ex);
                     // Now, because the cleanup below closes the stream.
-                    if (ex is IOException) syncFailed?.Invoke();
+                    syncFailed?.Invoke();
                     throw;
                 }
                 // Rented buffers are not zero-initialized. Derive the blank-page
@@ -198,9 +199,21 @@ namespace LiteDB.Engine
         /// </summary>
         public override int Read(byte[] array, int offset, int count)
         {
-            ENSURE(this.Position % 16 == 0, "AesRead: position must be AES block aligned. Position={0}, File={1}", this.Position, _name);
+            int r;
+            try
+            {
+                ENSURE(this.Position % 16 == 0, "AesRead: position must be AES block aligned. Position={0}, File={1}", this.Position, _name);
 
-            var r = _reader.ReadFully(array, offset, count);
+                r = _reader.ReadFully(array, offset, count);
+                // Or it ends early, which would look like a file that was cut off.
+                if (r < count && Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(AesStream));
+            }
+            catch (Exception ex) when (Volatile.Read(ref _disposed) != 0 && !(ex is ObjectDisposedException))
+            {
+                // Closed by another thread during the read (DiskReader.Abandon): a CryptoStream then fails with whatever
+                // its buffers make of it, not with this exception as a file does.
+                throw new ObjectDisposedException(nameof(AesStream), ex);
+            }
 
             // checks if the first 16 bytes of the page in the original stream are zero
             // this should never happen, but if it does, return a blank page

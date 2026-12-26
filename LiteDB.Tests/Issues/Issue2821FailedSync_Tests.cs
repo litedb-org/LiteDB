@@ -21,6 +21,8 @@ namespace LiteDB.Tests.Issues
     public class Issue2821FailedSync_Tests
     {
         private const int EIO = 5;
+        private const int EINVAL = 22;
+        private const int EROFS = 30;
 
         /// <summary>The frames, and the start of the rest, that were completely written again.</summary>
         private sealed class Rewritten
@@ -33,6 +35,174 @@ namespace LiteDB.Tests.Issues
                 if (all) Rest = Math.Min(Rest, position);
                 else Frames.Add(position);
             };
+        }
+
+        /// <summary>
+        /// An error of the device can make the system switch a file system to read-only. It then drops what it had not
+        /// written, so a sync of the log or its directory that answers EROFS is a failed one, not storage that cannot sync.
+        /// </summary>
+        [Theory]
+        [InlineData(null, ConnectionType.Direct, false)]
+        [InlineData("secret", ConnectionType.Direct, false)]
+        [InlineData(null, ConnectionType.Direct, true)]
+        [InlineData(null, ConnectionType.Shared, false)] // two files: an engine per call
+        public void Commit_on_storage_that_turned_read_only_fails(string password, ConnectionType connection, bool directory)
+        {
+            if (directory && Environment.OSVersion.Platform == PlatformID.Win32NT) return; // no directory syncs there
+            using var file = new SeededFile(password);
+            using var db = file.Open(connection, oneFile: false);
+            if (!directory)
+            {
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(Row(1));
+            }
+            try
+            {
+                if (directory) NativeFileSync.SimulateDirectoryErrno = path => EROFS;
+                using (new SyncErrno(path => !directory && path == file.Log ? EROFS : 0))
+                {
+                    Action insert = () => db.GetCollection("rows").Insert(Row(2));
+                    insert.Should().Throw<IOException>();
+                }
+            }
+            finally { NativeFileSync.SimulateDirectoryErrno = null; }
+        }
+
+        /// <summary>
+        /// The same when the caller opted out of syncs, and the checkpoint after the commit is the first to notice, by a
+        /// write or a sync. Control: storage that cannot sync, or is full, keeps the commit in its cache.
+        /// </summary>
+        [Theory]
+        [InlineData(EROFS, false, false)]
+        [InlineData(28, false, false)] // ENOSPC of a sync: what it was to store is lost, unlike after a full disk's write
+        [InlineData(EINVAL, true, true)]
+        [InlineData(EINVAL, false, true)]
+        [InlineData(EINVAL, true, true, true)]
+        [InlineData(EINVAL, false, true, true)]
+        public void Failed_checkpoint_after_a_refused_sync(int answer, bool durable, bool saved, bool data = false)
+        {
+            using var file = new SeededFile(null);
+            file.Seed();
+            using var engine = new LiteEngine(file.Settings(durable));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            if (!data) engine.SimulateDataWriteFail = page => throw CannotWrite("full");
+            using (new SyncErrno(path => path == file.Log || data ? answer : 0))
+            {
+                var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+                if (saved) insert.Should().BeNull();
+                else insert.Should().BeAssignableTo<IOException>();
+            }
+        }
+
+        [Theory]
+        [InlineData("read-only")]
+        [InlineData("gone")]
+        [InlineData("full")]
+        public void Opted_out_commit_when_another_thread_cannot_write(string storage)
+        {
+            using var file = new SeededFile(null);
+            file.Seed();
+            using var engine = new LiteEngine(file.Settings(durable: false));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var writer = Thread.CurrentThread;
+            TransactionService.AfterCommitStateSet = transaction =>
+            {
+                // Recorded, and its stop is still to come.
+                if (Thread.CurrentThread == writer) Disk(engine).RecordWriteFailure("A write", CannotWrite(storage));
+            };
+            try
+            {
+                var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+                if (storage is "read-only" or "gone") insert.Should().BeAssignableTo<IOException>();
+                else insert.Should().BeNull();
+            }
+            finally { TransactionService.AfterCommitStateSet = null; }
+        }
+
+        /// <summary>The same while the thread whose sync of the log failed has not recorded more than that yet.</summary>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)] // with a checkpoint of its own
+        public void Opted_out_commit_when_another_thread_cannot_sync(int checkpointSize)
+        {
+            using var file = new SeededFile(null);
+            file.Seed();
+            using var engine = new LiteEngine(file.Settings(durable: false));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.CheckpointSize = checkpointSize;
+            using var sync = new SyncErrno(path => path == file.Log ? EIO : 0);
+            using var noted = new ManualResetEventSlim();
+            // Time for the commit to look. Its own failure then waits for the lock that this thread holds. On a slower
+            // machine it finds the recorded failure instead.
+            Disk(engine).LogRewritten = (position, all) =>
+            {
+                if (noted.IsSet) return;
+                noted.Set();
+                Thread.Sleep(500);
+            };
+            var writer = Thread.CurrentThread;
+            Exception checkpoint = null;
+            var other = new Thread(() => checkpoint = Record.Exception(() => engine.Checkpoint()));
+            TransactionService.AfterCommitStateSet = transaction =>
+            {
+                if (Thread.CurrentThread != writer) return;
+                other.Start();
+                noted.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            };
+            try
+            {
+                var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+                insert.Should().BeAssignableTo<IOException>();
+            }
+            finally
+            {
+                TransactionService.AfterCommitStateSet = null;
+                other.Join();
+            }
+            checkpoint.Should().BeAssignableTo<IOException>();
+        }
+
+        /// <summary>What .NET reports for a write on a read-only file system.</summary>
+        internal static int ReadOnlyCode => Windows ? unchecked((int)0x80070013) : EROFS;
+
+        private static bool Windows => Environment.OSVersion.Platform == PlatformID.Win32NT;
+
+        /// <summary>What .NET reports for storage in this state.</summary>
+        internal static IOException CannotWrite(string storage) => new IOException("storage: " + storage, storage switch
+        {
+            "read-only" => ReadOnlyCode,
+            "gone" => Windows ? unchecked((int)0x80070651) : EIO, // ERROR_DEVICE_REMOVED
+            "handles" => Windows ? unchecked((int)0x80070004) : 24,
+            "cannot sync" => Windows ? unchecked((int)0x80070032) : EINVAL,
+            _ => Windows ? unchecked((int)0x80070070) : 28
+        });
+
+        [Theory]
+        [InlineData("read-only")]
+        [InlineData("gone")] // also its cache, and the first to notice is a read
+        [InlineData("wrapped")] // a lost connection of a caller's stream
+        [InlineData("denied")]
+        [InlineData("cannot sync")] // as a caller's stream or Windows reports it
+        [InlineData("full")]
+        [InlineData("wrapped full")]
+        [InlineData("handles")]
+        public void Opted_out_commit_when_the_checkpoint_cannot_write(string storage)
+        {
+            using var file = new SeededFile(null);
+            file.Seed();
+            using var engine = new LiteEngine(file.Settings(durable: false));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            Exception failure = storage switch
+            {
+                "wrapped" => new IOException("lost", new TimeoutException()),
+                "denied" => new UnauthorizedAccessException("denied"),
+                "wrapped full" => new IOException("cannot write", CannotWrite("full")),
+                _ => CannotWrite(storage)
+            };
+            engine.CheckpointStage = stage => { if (stage == "before-index-lock") throw failure; };
+            var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+            if (storage is not ("full" or "wrapped full" or "handles" or "denied" or "cannot sync")) insert.Should().BeSameAs(failure);
+            else insert.Should().BeNull();
         }
 
         [Theory]
@@ -141,28 +311,35 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
-        /// Opening an encrypted log for writing syncs it. When that fails, the log is written again before its stream
-        /// is closed: the next engine could sync it without what was lost.
+        /// An open does not sync a log that it did not write. The first commit does, for the killed process too: when
+        /// that fails, the whole log is written again, with the hidden page that holds its salt.
         /// </summary>
         [Fact]
-        public void Failed_sync_at_the_open_of_an_encrypted_log_writes_it_again()
+        public void Failed_first_sync_of_an_encrypted_log_writes_all_of_it_again()
         {
             using var file = Killed("secret");
-            var old = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-            File.SetLastWriteTimeUtc(file.Log, old);
+            var again = new List<(long Start, int Count)>();
             using (var engine = new LiteEngine(file.Settings(durable: true)))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
                 db.GetCollection("rows").Count().Should().Be(2);
-                File.GetLastWriteTimeUtc(file.Log).Should().Be(old, "otherwise this test proves nothing");
-                using (new SyncErrno(path => path == file.Log ? EIO : 0))
+                DiskService.WrittenAgain = (path, start, count) => { if (path == file.Log) again.Add((start, count)); };
+                try
                 {
+                    using var sync = new SyncErrno(path => path == file.Log ? EIO : 0);
                     Action insert = () => db.GetCollection("rows").Insert(Row(2));
                     insert.Should().Throw<IOException>();
                 }
+                finally { DiskService.WrittenAgain = null; }
             }
-            File.GetLastWriteTimeUtc(file.Log).Should().BeAfter(old);
-            file.VerifyRows(1);
+            var end = 0L;
+            foreach (var (start, count) in again)
+            {
+                start.Should().Be(end);
+                end += count;
+            }
+            end.Should().Be(new FileInfo(file.Log).Length);
+            file.VerifyRows(1, 2);
         }
 
         private static SeededFile Killed(string password)
