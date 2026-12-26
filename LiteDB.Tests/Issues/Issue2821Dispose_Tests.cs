@@ -188,13 +188,14 @@ namespace LiteDB.Tests.Issues
         [Theory]
         [InlineData("memory", false)]
         [InlineData("opted-out", false)]
+        [InlineData("read-only", false)] // found by a write, before any sync
         [InlineData("damage", false)]
         [InlineData("durable", true)]
         public void Checkpoint_of_a_Dispose_fails_while_that_of_the_commit_waits(string mode, bool saved)
         {
             using var file = new SeededFile(null);
             using var data = new LimitedStream(long.MaxValue);
-            using var engine = new LiteEngine(mode == "memory" ? new EngineSettings { DataStream = data } : file.Settings(durable: mode != "opted-out"));
+            using var engine = new LiteEngine(mode == "memory" ? new EngineSettings { DataStream = data } : file.Settings(durable: mode != "opted-out" && mode != "read-only"));
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             db.GetCollection("rows").Insert(Row(1));
             engine.Checkpoint();
@@ -214,6 +215,12 @@ namespace LiteDB.Tests.Issues
                 Fail();
                 throw mode == "memory" ? new IOException("disk full") : new LiteException(LiteException.CHECKSUM_MISMATCH, "injected damage");
             };
+            State(engine).AtCrashPoint = point =>
+            {
+                if (mode != "read-only" || Thread.CurrentThread != close || point != "log-after-buffer-flush") return;
+                Fail();
+                throw new IOException("read-only file system", Issue2821FailedSync_Tests.ReadOnlyCode);
+            };
             using var reached = new ManualResetEventSlim();
             engine.CheckpointStage = stage =>
             {
@@ -225,7 +232,7 @@ namespace LiteDB.Tests.Issues
             };
             using (new SyncErrno(path =>
             {
-                if (Thread.CurrentThread != close || path != file.Log || mode == "memory" || mode == "damage") return 0;
+                if (Thread.CurrentThread != close || path != file.Log || (mode != "opted-out" && mode != "durable")) return 0;
                 Fail();
                 return 5;
             }))

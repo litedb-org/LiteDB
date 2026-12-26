@@ -318,7 +318,7 @@ namespace LiteDB.Engine
             {
                 _walIndex.TryAutoCheckpoint();
                 // It does nothing when a close began meanwhile, whose own checkpoint may have failed.
-                if (state.Closing && state.CommitInDoubt(state.Failure, changed, unsaved)) state.ThrowCommitInDoubt();
+                if (changed && state.Closing && state.CommitInDoubt(state.Failure, changed, unsaved)) state.ThrowCommitInDoubt();
             }
         }
 

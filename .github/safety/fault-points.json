@@ -2167,7 +2167,7 @@
         {
           "test": "LiteDB.Tests/Internals/GroupCommitUnsupported_Tests.cs#Downgrade_completes_issued_tickets_and_exposes_every_acknowledged_commit",
           "model": "exception",
-          "proves": "EINVAL and EROFS downgrade while a confirmed follower is paused; zero-error controls retain device durability and every acknowledged row is immediately visible on every facade."
+          "proves": "EINVAL and ENOTSUP downgrade while a confirmed follower is paused; zero-error controls retain device durability and every acknowledged row is immediately visible on every facade."
         }
       ]
     },

@@ -23,23 +23,26 @@ namespace LiteDB.Tests.Issues
         private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
 
         [Theory]
-        [InlineData(false)]
+        [InlineData("read", true)]
         // What was synced before may be unreadable too.
-        [InlineData(true)]
-        public async Task Failure_that_ends_the_wait_of_the_checkpoint_decides(bool damage)
+        [InlineData("damage", false)]
+        // The system drops what it had not stored: only a synced commit is safe.
+        [InlineData("read-only", true)]
+        [InlineData("read-only", false)]
+        public async Task Failure_that_ends_the_wait_of_the_checkpoint_decides(string found, bool saved)
         {
             using var file = new SeededFile(null);
             file.Seed();
             using var events = new CheckpointEvents(file.Filename);
-            using (var engine = new LiteEngine(file.Settings(durable: true)))
+            using (var engine = new LiteEngine(file.Settings(durable: found != "read-only" || saved)))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             using (var reading = new ManualResetEventSlim())
             using (var waiting = new ManualResetEventSlim())
             {
                 Thread other = null;
-                Exception failure = damage
+                Exception failure = found == "damage"
                     ? new LiteException(LiteException.CHECKSUM_MISMATCH, "injected damage")
-                    : new IOException("injected read failure");
+                    : new IOException("injected failure", found == "read-only" ? Issue2821FailedSync_Tests.ReadOnlyCode : 0);
                 engine.SimulateDiskReadFail = page =>
                 {
                     if (Thread.CurrentThread != other) return;
@@ -61,9 +64,10 @@ namespace LiteDB.Tests.Issues
                 waiting.IsSet.Should().BeTrue("the checkpoint waited");
                 (await Task.WhenAny(update, Task.Delay(Bound))).Should().BeSameAs(update);
                 (await update).Should().NotBeNull();
-                if (damage)
+                if (!saved)
                 {
-                    commit.Should().BeSameAs(failure, "damage is never hidden");
+                    if (found == "damage") commit.Should().BeSameAs(failure, "damage is never hidden");
+                    else commit.Should().BeOfType<IOException>().Which.InnerException.Should().BeSameAs(failure);
                     events.Messages.Should().BeEmpty("the caller has the failure");
                 }
                 else

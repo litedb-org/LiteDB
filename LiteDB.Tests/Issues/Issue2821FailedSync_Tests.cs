@@ -115,13 +115,14 @@ namespace LiteDB.Tests.Issues
             finally { TransactionService.AfterCommitStateSet = null; }
         }
 
-        private static IOException CannotWrite(bool readOnly)
-        {
-            var windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
-            return readOnly
-                ? new IOException("read-only file system", windows ? unchecked((int)0x80070013) : EROFS)
-                : new IOException("no space left on device", windows ? unchecked((int)0x80070070) : 28);
-        }
+        /// <summary>What .NET reports for a write on a read-only file system.</summary>
+        internal static int ReadOnlyCode => Windows ? unchecked((int)0x80070013) : EROFS;
+
+        private static bool Windows => Environment.OSVersion.Platform == PlatformID.Win32NT;
+
+        private static IOException CannotWrite(bool readOnly) => readOnly
+            ? new IOException("read-only file system", ReadOnlyCode)
+            : new IOException("no space left on device", Windows ? unchecked((int)0x80070070) : 28);
 
         [Theory]
         [InlineData(true)]

@@ -70,12 +70,12 @@ namespace LiteDB.Engine
         /// A commit returned, and then <paramref name="failure"/> ended the checkpoint after it or stopped the
         /// engine: whether the commit may be lost. It is when the log or the data turned out damaged; and, for a
         /// transaction that <paramref name="changed"/> something, when another thread or a Dispose found that damage, when a sync
-        /// failed before any sync covered the commit, or when the log goes with the stopped engine and no checkpoint
+        /// failed or the storage turned read-only before any sync covered the commit, or when the log goes with the stopped engine and no checkpoint
         /// had copied the commit.
         /// </summary>
         internal bool CommitInDoubt(Exception failure, bool changed, long unsaved) => ShowsDamage(failure) ||
             (changed && (ShowsDamage(this.Failure) || ShowsDamage(this.CloseCheckpointFailure) ||
-                (this.Disk != null && this.Disk.MayBeLost(unsaved) && (this.Disk.LogSyncFailed || TurnedReadOnly(failure) || TurnedReadOnly(this.WriteFailure?.Cause) || (this.Disk.LogIsVolatile &&
+                (this.Disk != null && this.Disk.MayBeLost(unsaved) && (this.Disk.LogSyncFailed || this.StorageTurnedReadOnly(failure) || (this.Disk.LogIsVolatile &&
                     (this.Stopped || this.WriteFailure != null || this.CloseCheckpointFailure != null))))));
 
         /// <summary>For a commit in doubt: throw what put it there, or else <paramref name="seen"/>.</summary>
@@ -108,6 +108,9 @@ namespace LiteDB.Engine
         /// A write or sync found the file system read-only, although this engine had written to it: the system switched
         /// it after an error, and drops from its cache what it had not stored.
         /// </summary>
+        private bool StorageTurnedReadOnly(Exception seen) => TurnedReadOnly(seen) || TurnedReadOnly(this.Failure) ||
+            TurnedReadOnly(this.WriteFailure?.Cause) || TurnedReadOnly(this.CloseCheckpointFailure);
+
         private static bool TurnedReadOnly(Exception failure)
         {
             const int EROFS = 30, ERROR_WRITE_PROTECT = unchecked((int)0x80070013);

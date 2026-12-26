@@ -14,6 +14,7 @@ namespace LiteDB.Tests.Issues
         private static readonly bool _isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         private static readonly int _invalidFunction = _isWindows ? unchecked((int)0x80070001) : 22; // EINVAL
         private static readonly int _notSupported = _isWindows ? unchecked((int)0x80070032) : RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? 45 : 95; // ENOTSUP
+        private static readonly int _readOnly = _isWindows ? unchecked((int)0x80070013) : 30; // EROFS
         private static readonly int _diskFull = _isWindows ? unchecked((int)0x80070070) : 28; // ENOSPC
 
         /// <summary>
@@ -116,8 +117,10 @@ namespace LiteDB.Tests.Issues
             }
         }
 
-        [Fact]
-        public void Commit_still_stops_the_engine_when_the_durable_flush_fails_with_disk_full()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)] // the system stopped writing after an error: no storage that cannot sync
+        public void Commit_still_stops_the_engine_when_the_durable_flush_fails(bool readOnly)
         {
             using var dataFile = new TempFile();
             using var logFile = new TempFile();
@@ -129,7 +132,9 @@ namespace LiteDB.Tests.Issues
             var rows = db.GetCollection("rows");
             rows.Insert(new BsonDocument { ["_id"] = 1 });
             var plainBefore = log.PlainFlushes;
-            log.DurableFailure = new IOException("There is not enough space on the disk.", _diskFull);
+            log.DurableFailure = readOnly
+                ? new IOException("The media is write protected.", _readOnly)
+                : new IOException("There is not enough space on the disk.", _diskFull);
 
             Action write = () => rows.Insert(new BsonDocument { ["_id"] = 2 });
             Action nextWrite = () => rows.Insert(new BsonDocument { ["_id"] = 3 });
