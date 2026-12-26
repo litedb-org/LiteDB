@@ -113,7 +113,7 @@ namespace LiteDB.Engine
             var stopBegun = false;
             var stopOwned = false;
             var refused = false;
-            try { return TryCheckpointCore(rationed, drain, soleParticipant, closing, ref refused, ref stopBegun, ref stopOwned); }
+            try { return TryCheckpointCore(rationed, drain, soleParticipant, closing && _disk.LogIsVolatile, closing || drain, ref refused, ref stopBegun, ref stopOwned); }
             catch (Exception error)
             {
                 if (!refused) _disk.StopAfterCheckpointFailure(error, stopBegun, stopOwned);
@@ -135,9 +135,8 @@ namespace LiteDB.Engine
             return entered;
         }
 
-        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, bool closing, ref bool refused, ref bool stopBegun, ref bool stopOwned)
+        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, bool last, bool closing, ref bool refused, ref bool stopBegun, ref bool stopOwned)
         {
-            var last = closing && _disk.LogIsVolatile;
             // A commit that passed its last check may be writing its first frame just now. A log file would
             // keep it, but this is the last look at a log that goes with the engine: wait for the commit.
             if (!last && _disk.GetFileLength(FileOrigin.Log) == 0) return 0;
@@ -150,6 +149,9 @@ namespace LiteDB.Engine
             // Acquire transaction exclusion before the index lock. Snapshot disposal
             // needs the index lock, so waiting for transactions while holding it deadlocks.
             var readerWait = rationed ? _backoff.ClaimWaitingAttempt() : READER_WAIT_MILLISECONDS;
+#if DEBUG || TESTING
+            if (readerWait != 0) readerWait = _disk.ReaderWaitOverride ?? readerWait;
+#endif
             var wait = readerWait != 0;
             if (_signals is IOptOutRepairSignals repairable)
             {
@@ -231,6 +233,14 @@ namespace LiteDB.Engine
                 writer = UninterruptedLock.Enter(_disk.WalWriterLock);
                 // Admission may have passed before a failing WAL writer published its stop.
                 _disk.RequireNoWriteFailure();
+                // Not after a Dispose, or beside it: it closes the log, which a failed sync here could not write again.
+                if (!closing && _disk.EngineClosing)
+                {
+                    // The commit that asked for this one looks what became of it (LiteEngine.CheckpointAfterCommit).
+                    if (rationed) { outcome = "refused:closing"; return 0; }
+                    refused = true;
+                    throw LiteException.EngineDisposed();
+                }
                 if (last && _disk.GetFileLength(FileOrigin.Log) == 0) { outcome = "nothing:empty"; return 0; }
                 var live = last ? Array.Empty<int>() : this.LiveVersions(shared);
                 var target = live.Length == 0 ? _currentReadVersion : live[0];
@@ -328,7 +338,8 @@ namespace LiteDB.Engine
                     _backfillVersion = 0;
                     outcome = "truncated";
                 }
-                // For a log file, its syncs decide.
+                // For a log file, its syncs decide. Not before the header is synced too: such a database has no
+                // journal that would repair a torn one.
                 if (whole && _disk.LogIsVolatile) _disk.CommitsSaved();
                 return pages.Count;
             }

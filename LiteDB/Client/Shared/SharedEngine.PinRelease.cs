@@ -138,7 +138,7 @@ namespace LiteDB
                         // ReadTransform may run in a retained result after Query has
                         // returned. Its admission must drain before forced/owner-exit
                         // close, just like operations counted inside the pin itself.
-                        while (_retainedReads != 0) UninterruptedLock.WaitOn(_useLock);
+                        while (_retainedReads.Count != 0) UninterruptedLock.WaitOn(_useLock);
                         this.ClosePinEngine(pin, abandoned);
                     }
                 });

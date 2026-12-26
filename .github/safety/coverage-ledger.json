@@ -647,34 +647,6 @@
       "decision": "docs/wal-padding-corpus-disposition.md"
     },
     {
-      "id": "2821-encrypted-reader-sync-checksum-crash-4058733",
-      "kind": "corpus-repinned",
-      "subjects": [
-        "checksum-crash:4058733:111"
-      ],
-      "disposition": "intentional-change",
-      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
-      "reason": "Opening an encrypted stream for reading no longer issues a device sync: it wrote nothing, and its sync could take the report of lost writes from the log's writer (#2821). That removes modeled before/after-sync events and changes the number of recorded PRNG words. Re-pin input and trace hashes at unchanged seeds and counts after all target oracles completed; the old hashes stay in previousHashes and match again when that sync is restored. No oracle or expected-failure classification changes, and no sync after a write is removed.",
-      "decision": "docs/encrypted-reader-sync-corpus-disposition.md",
-      "coveredBy": [
-        "LiteDB.Tests/Issues/Issue2821FailedSync_Tests.cs#Readers_sync_nothing"
-      ]
-    },
-    {
-      "id": "2821-encrypted-reader-sync-checksum-crash-3163459",
-      "kind": "corpus-repinned",
-      "subjects": [
-        "checksum-crash:3163459:201"
-      ],
-      "disposition": "intentional-change",
-      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
-      "reason": "Opening an encrypted stream for reading no longer issues a device sync: it wrote nothing, and its sync could take the report of lost writes from the log's writer (#2821). That removes modeled before/after-sync events and changes the number of recorded PRNG words. Re-pin input and trace hashes at unchanged seeds and counts after all target oracles completed; the old hashes stay in previousHashes and match again when that sync is restored. No oracle or expected-failure classification changes, and no sync after a write is removed.",
-      "decision": "docs/encrypted-reader-sync-corpus-disposition.md",
-      "coveredBy": [
-        "LiteDB.Tests/Issues/Issue2821FailedSync_Tests.cs#Readers_sync_nothing"
-      ]
-    },
-    {
       "id": "p1-padding-compatibility-script",
       "kind": "harness-changed",
       "subjects": [
@@ -2642,6 +2614,65 @@
         "LiteDB.Tests/Regressions/PrimaryFormatEvidence_Tests.cs#Legacy_layout_identification_requires_that_no_page_is_modern_and_restores_position",
         "LiteDB.Tests/Regressions/ForeignWal_Tests.Primary.cs#Header_of_another_database_does_not_replace_that_of_a_5x_file"
       ]
+    },
+    {
+      "id": "ci-linux-default-tier",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "intentional-change",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3249",
+      "invariant": "Every commit on dev that is published as a prerelease passed the complete suite on Linux, Windows, .NET Framework and macOS, and the full matrix and the repros run on dev every night. No test, partition, filter, limit or guard changes.",
+      "reason": "A maintainer decided that pull requests test Linux only, to shorten the CI queue. Windows, .NET Framework and macOS now run after the merge, so a defect that only they show reaches dev and is found there: of 419 CI runs with results for both systems, 58 failed on Windows only. The run after a merge uses the platforms tier: the old pr tier plus macOS, without the complete Native AOT suite; the rest of the full tier (x86, ARM64, .NET 9, net462, the second Windows image, Windows on ICU, the complete Native AOT suite) and the repros moved from every merge to every night. The Native AOT smoke on Linux stays on every pull request. A failure on dev is reported in an issue that lists the commits since the last passing run, and a label runs either tier before a merge. In the linux tier a test that ran on no leg is a warning, because Windows-only tests cannot run there; the other tiers still fail."
+    },
+    {
+      "id": "unsupported-sync-existing-encrypted-log",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.IndexPromotionDurability_Tests.Unsupported_sync_still_rejects_an_encrypted_log_before_changing_the_data_file"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Fourth review of #3232, Shared mode finding H1 (orchestrating agent, 2026-12-25)",
+      "invariant": "Storage that cannot sync never gets a new encrypted log, and the data file stays as it is.",
+      "reason": "An open no longer syncs an encrypted log that is already complete: a reader that did so could take the only report of a failed sync, and nobody wrote the lost bytes again. So such a log opens on storage that cannot sync, as an unencrypted one always did, and $database reports durableLogFlush=false. The first test covers that for both kinds, the second the creation of a log.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/IndexPromotionDurability_Tests.cs#Unsupported_journal_sync_publishes_the_new_format_without_a_power_loss_claim",
+        "LiteDB.Tests/Engine/IndexPromotionDurability_Tests.cs#Unsupported_sync_still_rejects_a_new_encrypted_log"
+      ]
+    },
+    {
+      "id": "v6-failed-sync-checksum-crash-4058733",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "checksum-crash:4058733:111"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
+      "reason": "AesStream syncs only what its constructor wrote, and the recovery of a header journal syncs the journal and writes a published header again. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With both changes undone the former hashes come back.",
+      "decision": "docs/failed-sync-corpus-disposition.md"
+    },
+    {
+      "id": "v6-failed-sync-checksum-crash-3163459",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "checksum-crash:3163459:201"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
+      "reason": "AesStream syncs only what its constructor wrote, and the recovery of a header journal syncs the journal and writes a published header again. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With both changes undone the former hashes come back.",
+      "decision": "docs/failed-sync-corpus-disposition.md"
+    },
+    {
+      "id": "v6-failed-sync-compact-crash-2937",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "compact-crash:2937:64"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; compact interruption exposes only whole original/new transactions with stable membership through checkpoint.",
+      "reason": "AesStream syncs only what its constructor wrote, and the recovery of a header journal syncs the journal and writes a published header again. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With both changes undone the former hashes come back.",
+      "decision": "docs/failed-sync-corpus-disposition.md"
     }
   ]
 }

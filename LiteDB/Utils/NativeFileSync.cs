@@ -231,7 +231,6 @@ namespace LiteDB
     internal sealed class FileSyncException : IOException
     {
         private const int EINVAL = 22;
-        private const int EROFS = 30;
         private const int ENOTSUP_BSD = 45;
         private const int EOPNOTSUPP_BSD = 102;
         private const int ENOTSUP_LINUX = 95;
@@ -242,7 +241,7 @@ namespace LiteDB
                 : $"Device sync of '{path}' failed (errno {errno}).", errno)
         {
             Errno = errno;
-            IsUnsupported = errno == EINVAL || errno == EROFS ||
+            IsUnsupported = errno == EINVAL ||
                 (bsd ? errno == ENOTSUP_BSD || errno == EOPNOTSUPP_BSD : errno == ENOTSUP_LINUX);
         }
 
@@ -258,7 +257,9 @@ namespace LiteDB
         internal int Errno { get; }
 
         /// <summary>
-        /// True when the answer means "this file cannot be synced" (#2242), not that a sync failed.
+        /// True when the answer means "this file cannot be synced" (#2242), not that a sync failed. EROFS is a failure:
+        /// LiteDB syncs what it has just written, so the system made the file system read-only after an error, and
+        /// drops what it had not stored.
         /// </summary>
         internal bool IsUnsupported { get; }
     }

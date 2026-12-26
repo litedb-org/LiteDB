@@ -36,7 +36,8 @@ namespace LiteDB.Tests.Mapper
             x => x.Day >= (uint)_days,
             x => x.Fraction == (float)_days,
             x => x.Exact == (decimal)_days,
-            x => new[] { (int)_days, (int)_price }.Contains(x.Day),
+            // Not as an extension: since C# 14 that is a method with spans, which Native AOT cannot call in Compile below.
+            x => Enumerable.Contains(new[] { (int)_days, (int)_price }, x.Day),
             x => x.Days.Any(day => day == (int)_days)
         }.Select(x => new object[] { x });
 

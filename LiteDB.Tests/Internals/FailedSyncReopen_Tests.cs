@@ -24,11 +24,16 @@ namespace LiteDB.Internals
             // A file system does not show old bytes behind the point where the file was cut and grew again.
             private long _cut = long.MaxValue;
             internal Func<bool> Fail = () => false;
+            /// <summary>The process is gone: nothing it still does reaches the file.</summary>
+            internal bool Killed;
+            internal Action Written = () => { };
+
             internal Action BeforeSync = () => { };
 
             public void FlushToDisk()
             {
                 this.BeforeSync();
+                if (Killed) throw new IOException("The process was killed.");
                 var fail = this.Fail();
                 var image = new byte[this.Length];
                 Buffer.BlockCopy(_durable, 0, image, 0, (int)Math.Min(_cut, Math.Min(_durable.Length, image.Length)));
@@ -46,6 +51,8 @@ namespace LiteDB.Internals
 
             public override void Write(byte[] buffer, int offset, int count)
             {
+                if (Killed) throw new IOException("The process was killed.");
+                this.Written();
                 _dirty.Add((this.Position, count));
                 base.Write(buffer, offset, count);
             }
@@ -54,13 +61,14 @@ namespace LiteDB.Internals
             public override void Write(ReadOnlySpan<byte> buffer) => this.Write(buffer.ToArray(), 0, buffer.Length);
 #endif
 
-            public override void WriteByte(byte value) => this.Write(new[] { value }, 0, 1);
-
             public override void SetLength(long value)
             {
+                if (Killed) throw new IOException("The process was killed.");
                 _cut = Math.Min(_cut, value);
                 base.SetLength(value);
             }
+
+            public override void WriteByte(byte value) => this.Write(new[] { value }, 0, 1);
 
             internal MemoryStream AfterPowerLoss()
             {
@@ -237,6 +245,53 @@ namespace LiteDB.Internals
                 Work(20, 21, checkpoint: false);
             }
             Assert.True(reports > 5, $"only {reports} losses were reported");
+        }
+
+        /// <summary>
+        /// The process is killed as soon as a data sync of a checkpoint failed, so it cannot write the header again.
+        /// The next open reads the new header from the cache and removes its journal: it must write the header first.
+        /// </summary>
+        [Theory]
+        [InlineData(null, 4)]
+        [InlineData("secret", 4)]
+        [InlineData(null, 2)]
+        [InlineData("secret", 2)]
+        public void Commits_survive_a_kill_right_after_a_failed_data_sync(string password, int syncs)
+        {
+            var hits = 0;
+            for (var failedAt = 1; failedAt == hits + 1; failedAt++)
+            {
+                var data = new Device();
+                var log = new Device();
+                using (var db = Open(data, log, password, syncs)) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                var checkpointed = Open(data, log, password, syncs);
+                checkpointed.CheckpointSize = 0;
+                for (var i = 0; i < 9; i++) checkpointed.GetCollection("other_" + i).Insert(new BsonDocument { ["_id"] = 1 });
+                checkpointed.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
+                var count = 0;
+                data.Fail = () => ++count == failedAt && (log.Killed = data.Killed = true);
+                try { checkpointed.Checkpoint(); } catch (Exception) { }
+                if (data.Killed) hits++;
+                try { checkpointed.Dispose(); } catch (Exception) { }
+                data.Fail = () => false;
+                data.Killed = log.Killed = false;
+                // The killed process can have left the journal in the cache only, and it protects the header.
+                var journalSynced = false;
+                var early = false;
+                log.Fail = () => { journalSynced = true; return false; };
+                data.Written = () => early |= !journalSynced;
+
+                using (var db = Open(data, log, password, syncs))
+                {
+                    Assert.False(early, "the data file was written before the log was synced");
+                    db.CheckpointSize = 0;
+                    db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 3 });
+                    using var after = Open(data.AfterPowerLoss(), log.AfterPowerLoss(), password, 4);
+                    Assert.Equal(new[] { 1, 2, 3 }, after.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32));
+                    Assert.Equal(10, after.GetCollectionNames().Count());
+                }
+            }
+            Assert.True(hits > 0, "no failed sync was modeled");
         }
     }
 }

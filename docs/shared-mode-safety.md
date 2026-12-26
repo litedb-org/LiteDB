@@ -235,6 +235,12 @@ Deployment requirements on Unix:
     everybody, so the owner of the data file can lose access. Let all accounts,
     the owner included, share the group of the data file, or use a directory with the
     setgid bit, and rebuild with the account that owns the database.
+  - In a **sticky** directory (mode `1777`, such as `/tmp`) an account can delete only its
+    own files. One-file Shared deletes none. Two-file Shared removes what a closed or killed
+    process left: `-readers` and its leases, and `-shared-state`. The files of another
+    account stay, so the log is not emptied, and the default Shared mode refuses to open
+    until the account that owns them, or root, has opened the database once. Do not use
+    two-file Shared with several accounts there.
   - A log that is already there, for example from 5.x, only loses rights: a writable
     open, Direct or Shared, takes away what the log grants beyond the data file. If the
     log has another group than the data file, it gets the group of the data file, with
@@ -249,7 +255,7 @@ Deployment requirements on Unix:
     on a read-only open.
   - No other existing file is touched, and rights are never added to one. After you
     change the rights of a data file, change those of the files beside it too, for
-    example `chmod 660 test.db* test-log.db`, on macOS also `.litedb-admission/*`. That
+    example `chmod ug=rwX,o= test.db* test-log.db`, on macOS also `.litedb-admission/*`. That
     also helps with files that an earlier v6 prerelease has left behind.
   - A rebuild keeps the rights of the data file.
 - The first connection creates `<database>-lock` (it is never deleted), so the

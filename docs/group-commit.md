@@ -65,13 +65,14 @@ unknown-outcome contract for an interrupted or failed commit.
 
 A failure that stops the engine does not undo a sync (#2821). A waiting commit
 still succeeds when its group's own sync completed, or when the checkpoint that
-failed had already synced the log with the commit in it, whatever failed after that. It fails, with an unknown
-outcome, when neither did; when the WAL's directory entry still had to be synced;
+failed had already synced the log with the commit in it, whatever failed after that. A sync of the
+checkpoint that the storage refused does not count, and a commit whose own sync was refused is judged like one without a
+sync (release notes). It fails, with an unknown outcome, when neither did; when the WAL's directory entry still had to be synced;
 when a sync of the log failed before one covered the commit, or beside it, because the system
 reports lost writes only once per open file, so that a later sync of it can
 succeed without them; and when the failure shows a damaged file.
-`GroupCommitFailedCheckpoint_Tests` forces each of these orders except the pending
-directory sync, which `GroupCommitStop_Tests` covers.
+`GroupCommitFailedCheckpoint_Tests` forces each of these orders except the refused sync, which
+`GroupCommitCoveredSync_Tests` covers, and the pending directory sync, which `GroupCommitStop_Tests` covers.
 
 After unsupported device sync disables new grouped appends, completion still
 uses the existing group for every issued ticket, including zero-frame results,

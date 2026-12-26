@@ -125,10 +125,12 @@ namespace LiteDB.Tests.Issues
         {
             var first = new FormatException("the conversion failed");
             var release = new InvalidOperationException("injected failure of the source");
-            using var db = new LiteDatabase(new MemoryStream());
+            // A mapper of its own: the default one is shared with every other test.
+            var mapper = new BsonMapper();
+            mapper.RegisterType<Guid>(value => throw first, value => Guid.Empty);
+            using var db = new LiteDatabase(new MemoryStream(), mapper);
             db.GetCollection("mapped").Insert(new BsonDocument { ["_id"] = 1 });
             var mapped = db.GetCollection<Mapped>("mapped");
-            db.Mapper.RegisterType<Guid>(value => throw first, value => Guid.Empty);
             IEnumerable<Mapped> Input()
             {
                 try { yield return new Mapped { Id = 1 }; }

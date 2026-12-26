@@ -116,7 +116,14 @@ namespace LiteDB.Tests.Internals
             };
             NativeFileSync.SimulateErrno = path =>
             {
-                if (path != logPath || !commitThreads.ContainsKey(Thread.CurrentThread.ManagedThreadId)) return 0;
+                if (path != logPath) return 0;
+                if (!commitThreads.ContainsKey(Thread.CurrentThread.ManagedThreadId))
+                {
+                    // The checkpoint waits for the leader's sync now. The leader needs the log that the checkpoint
+                    // holds, so it still acknowledges nothing.
+                    release.Set();
+                    return 0;
+                }
                 if (Interlocked.Increment(ref syncs) != 1) return 0;
                 firstSync.Set();
                 release.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
@@ -141,7 +148,7 @@ namespace LiteDB.Tests.Internals
                 allAppended.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue("followers append while the leader syncs");
                 // The leader's barrier is held and no follower has one: nothing is acknowledged.
                 await Completes(Task.Run(() => engine.Checkpoint()));
-                release.Set();
+                release.IsSet.Should().BeTrue("the checkpoint syncs the log");
                 await Completes(Task.WhenAll(tasks));
             }
             finally

@@ -83,7 +83,7 @@ namespace LiteDB.Tests.Engine
             Count(db, 9000, 30).Should().Be(30);
         }
 
-        [Theory, MemberData(nameof(Changes))]
+        [OneFileTheory, MemberData(nameof(Changes))]
         public void A_kept_connection_refuses_to_write(string change)
         {
             this.MakeBackup();
@@ -101,7 +101,7 @@ namespace LiteDB.Tests.Engine
             this.RequireOutcome(change);
         }
 
-        [Theory, MemberData(nameof(Changes))]
+        [OneFileTheory, MemberData(nameof(Changes))]
         public void An_open_transaction_does_not_commit(string change)
         {
             this.MakeBackup();
@@ -117,7 +117,7 @@ namespace LiteDB.Tests.Engine
             this.RequireOutcome(change);
         }
 
-        [Theory, MemberData(nameof(Changes))]
+        [OneFileTheory, MemberData(nameof(Changes))]
         public void An_open_transaction_handle_does_not_commit(string change)
         {
             this.MakeBackup();
@@ -133,7 +133,7 @@ namespace LiteDB.Tests.Engine
             this.RequireOutcome(change);
         }
 
-        [Theory, MemberData(nameof(Changes))]
+        [OneFileTheory, MemberData(nameof(Changes))]
         public void Dispose_leaves_the_files_at_the_path_alone(string change)
         {
             this.MakeBackup();
@@ -146,7 +146,7 @@ namespace LiteDB.Tests.Engine
         }
 
         // A warm read looks at mapped memory only: it goes on with the old state until the cache looks at the path.
-        [Theory, MemberData(nameof(Changes))]
+        [OneFileTheory, MemberData(nameof(Changes))]
         public void Reads_end_with_the_same_refusal(string change)
         {
             this.MakeBackup();

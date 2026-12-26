@@ -16,6 +16,8 @@ namespace LiteDB.Internals
     [Collection("SharedOneFilePublication")]
     public class SharedOneFileGroupDowngrade_Tests
     {
+        private const int ENOTSUP = 95; // 45 on macOS
+
         /// <summary>
         /// A failure stops the engine between a commit's sync and its publication (#2821). The commit is saved and
         /// reported so; the stopped engine leaves its publication to the next opener's recovery.
@@ -24,7 +26,8 @@ namespace LiteDB.Internals
         [InlineData(null, true)]
         [InlineData("secret", true)] // no commit group
         [InlineData(null, false)]
-        public void Commit_written_before_a_failure_stops_the_engine_is_reported_as_saved(string password, bool durable)
+        [InlineData(null, true, true)] // another thread recorded it, and is about to stop the engine
+        public void Commit_written_before_a_failure_stops_the_engine_is_reported_as_saved(string password, bool durable, bool recorded = false)
         {
             using var files = new SharedOneFilePublicationFixture(password);
             var settings = files.Settings;
@@ -38,15 +41,19 @@ namespace LiteDB.Internals
                 using var db = new LiteDatabase(core, disposeOnClose: false);
                 db.CheckpointSize = 0;
                 var state = State(core);
-                var failure = new IOException("another thread's failure");
+                var failure = LiteDB.Tests.Issues.Issue2821FailedSync_Tests.CannotWrite("full") /* another thread's */;
                 var stopped = false;
                 state.AtCrashPoint = stage =>
                 {
                     if (stage == "wal-after-durable-flush" || stage == "wal-before-index-confirmation" && (password != null || !durable))
-                        stopped |= state.BeginStop(failure);
+                    {
+                        if (recorded) state.Disk.RecordWriteFailure("A write", failure);
+                        stopped |= recorded || state.BeginStop(failure);
+                    }
                 };
                 db.GetCollection("docs").Update(Row(1, 1)).Should().BeTrue();
                 stopped.Should().BeTrue();
+                if (recorded) state.BeginStop(failure);
                 state.CompleteStop(failure, true);
                 try { shared.Rollback(); } catch (IOException) { }
             }
@@ -57,7 +64,7 @@ namespace LiteDB.Internals
         [OneFileTheory]
         [InlineData(0, "follower", null)]
         [InlineData(22, "follower", null)]
-        [InlineData(30, "follower", null)]
+        [InlineData(ENOTSUP, "follower", null)]
         [InlineData(22, "noop", null)]
         [InlineData(22, "error", null)]
         [InlineData(22, "query", null)]
@@ -66,6 +73,7 @@ namespace LiteDB.Internals
         public void Issued_mapped_tickets_complete_after_downgrade_without_publishing_uncovered_versions(
             int errno, string completion, string failure)
         {
+            if (errno == ENOTSUP && System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX)) errno = 45;
             using var files = new SharedOneFilePublicationFixture();
             using (var engine = new SharedEngine(files.Settings))
             using (var shared = new LiteDatabase(engine, disposeOnClose: false))
