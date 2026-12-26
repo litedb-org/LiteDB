@@ -15,10 +15,12 @@ namespace LiteDB.Engine
             var transactions = new Dictionary<uint, List<PagePosition>>();
             var currentPosition = 0L;
             var pageInfo = new PageInfo { Origin = FileOrigin.Log };
+            var creation = this.ReadCreationTime();
+            var isForeign = false;
 
             _logStream.Position = 0;
 
-            while (_logStream.Position < _logStream.Length)
+            while (!isForeign && _logStream.Position < _logStream.Length)
             {
                 try
                 {
@@ -56,7 +58,11 @@ namespace LiteDB.Engine
                         transactions[transactionID] = new List<PagePosition> { position };
                     }
 
-                    if (isConfirmed)
+                    if (isConfirmed && pageID == 0 && IsHeader(buffer) && creation.HasValue && buffer.ReadInt64(HeaderPage.P_CREATION_TIME) != creation)
+                    {
+                        isForeign = true;
+                    }
+                    else if (isConfirmed)
                     {
                         // 5.x can use the ID of a finished transaction again after a crash, so finish each one here
                         foreach (var page in transactions[transactionID]) _logIndexMap[page.PageID] = page.Position;
@@ -72,7 +78,27 @@ namespace LiteDB.Engine
                     currentPosition += PAGE_SIZE;
                 }
             }
+
+            // As the open does: the pages of another database must not replace the documents
+            if (isForeign) throw WalIndexService.LegacyForeignLog();
         }
 
+        /// <summary>
+        /// When the database was created, or null if its header is damaged: then the log can still have a good one.
+        /// </summary>
+        private long? ReadCreationTime()
+        {
+            var header = new PageBuffer(new byte[PAGE_SIZE], 0, 0);
+
+            _dataStream.Position = 0;
+
+            return _dataStream.ReadFully(header.Array, 0, PAGE_SIZE) == PAGE_SIZE && IsHeader(header) ? header.ReadInt64(HeaderPage.P_CREATION_TIME) : (long?)null;
+        }
+
+        private static bool IsHeader(PageBuffer page)
+        {
+            return page.ReadUInt32(BasePage.P_PAGE_ID) == 0 && page.ReadByte(BasePage.P_PAGE_TYPE) == (byte)PageType.Header &&
+                page.ReadString(HeaderPage.P_HEADER_INFO, HeaderPage.HEADER_INFO.Length) == HeaderPage.HEADER_INFO;
+        }
     }
 }

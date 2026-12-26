@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FluentAssertions;
@@ -61,6 +62,76 @@ namespace LiteDB.Tests.Issues
             reopened.GetCollection("rows").FindById(1)["_id"].AsInt32.Should().Be(1);
         }
 
+        [Theory]
+        [InlineData(BasePage.P_IS_CONFIRMED, null)]
+        [InlineData(BasePage.P_PAGE_FORMAT, null)]
+        [InlineData(EnginePragmas.P_INDEX_ORDER_VERSION, null)]
+        [InlineData(BasePage.P_PAGE_FORMAT, "secret")]
+        public void A_process_that_ends_at_any_write_of_the_first_open_leaves_a_file_that_opens(int position, string password)
+        {
+            var source = new DamagedLegacyFile();
+            source.Header[position] = 1;
+            using var file = new TempFile();
+            source.Save(file.Filename, password);
+            var before = File.ReadAllBytes(file.Filename);
+            var writes = new List<Action<Stream, Stream>>();
+            using (var data = new RecordingStream(before, change => writes.Add((d, l) => change(d))))
+            using (var log = new RecordingStream(new byte[0], change => writes.Add((d, l) => change(l))))
+            using (new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = data, LogStream = log, Password = password })))
+            {
+                writes.Should().HaveCountGreaterThan(5);
+            }
+
+            for (var count = 1; count <= writes.Count; count++)
+            {
+                using var data = new MemoryStream();
+                using var log = new MemoryStream();
+                data.Write(before, 0, before.Length);
+                foreach (var write in writes.Take(count)) write(data, log);
+
+                using var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = data, LogStream = log, Password = password }));
+                db.GetCollection("rows").Count().Should().Be(DamagedLegacyFile.RowCount, "write {0} of {1} was the last", count, writes.Count);
+            }
+        }
+
+        [Theory]
+        [InlineData(null, true)]
+        [InlineData("secret", true)]
+        [InlineData(null, false)]
+        public void The_log_of_another_database_never_replaces_the_documents(string password, bool automatic)
+        {
+            var source = new DamagedLegacyFile();
+            var other = source.Header.ToArray();
+            new BufferSlice(other, 0, PAGE_SIZE).Write(DateTime.UtcNow.AddDays(-1).Ticks, HeaderPage.P_CREATION_TIME);
+            Confirm(other, 1);
+            if (automatic) source.Header[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            source.Save(file.Filename, password);
+            var log = FileHelper.GetLogFile(file.Filename);
+            Issue2953_Values_Tests.Save(log, password, other);
+            var before = File.ReadAllBytes(file.Filename);
+            var commits = File.ReadAllBytes(log);
+
+            for (var open = 0; open < 2; open++)
+            {
+                Action rebuild = () =>
+                {
+                    if (automatic) Issue2953_Tests.Open(file.Filename, password, ConnectionType.Direct, autoRebuild: true).Dispose();
+                    else new RebuildService(new EngineSettings { Filename = file.Filename }).Rebuild(new RebuildOptions(), Collation.Default);
+                };
+                rebuild.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
+                File.ReadAllBytes(file.Filename).Should().Equal(before);
+                File.ReadAllBytes(log).Should().Equal(commits);
+                File.Exists(backup.Name).Should().BeFalse();
+            }
+
+            // As the message says
+            File.Delete(log);
+            using var db = Issue2953_Tests.Open(file.Filename, password, ConnectionType.Direct, autoRebuild: true);
+            db.GetCollection("rows").Count().Should().Be(DamagedLegacyFile.RowCount);
+        }
+
         private static byte[] Read(string filename)
         {
             using var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -97,6 +168,36 @@ namespace LiteDB.Tests.Issues
         {
             new BufferSlice(page, 0, PAGE_SIZE).Write(transactionID, BasePage.P_TRANSACTION_ID);
             page[BasePage.P_IS_CONFIRMED] = 1;
+        }
+
+        private class RecordingStream : MemoryStream
+        {
+            private readonly Action<Action<Stream>> _record;
+
+            public RecordingStream(byte[] content, Action<Action<Stream>> record)
+            {
+                base.Write(content, 0, content.Length);
+                this.Position = 0;
+                _record = record;
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                var position = this.Position;
+                var bytes = buffer.Skip(offset).Take(count).ToArray();
+                _record(stream =>
+                {
+                    stream.Position = position;
+                    stream.Write(bytes, 0, bytes.Length);
+                });
+                base.Write(buffer, offset, count);
+            }
+
+            public override void SetLength(long value)
+            {
+                _record(stream => stream.SetLength(value));
+                base.SetLength(value);
+            }
         }
     }
 }

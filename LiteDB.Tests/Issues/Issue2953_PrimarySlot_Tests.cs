@@ -75,6 +75,31 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_list_of_indexes_can_fill_its_page(bool vector)
+        {
+            var page = new CollectionPage(new PageBuffer(new byte[PAGE_SIZE], 0, 0), 1);
+            page.InsertCollectionIndex("_id", "$._id", true);
+            // The page has 8096 bytes for the number of indexes, the indexes and the number of vector indexes
+            var rest = CollectionPage.P_INDEXES_COUNT - 2 - CollectionIndex.GetLength("_id", "$._id") - CollectionIndex.GetLength("i", "");
+            if (vector) rest -= "i".Length + 1 + VectorIndexMetadata.GetLength();
+            Action<string> insert = expression =>
+            {
+                if (vector) page.InsertVectorIndex("i", expression, 4, VectorDistanceMetric.Cosine);
+                else page.InsertCollectionIndex("i", expression, false);
+            };
+            var expected = "$." + new string('x', rest - 2);
+
+            insert.Invoking(x => x(expected + "x")).Should().Throw<LiteException>();
+            insert(expected);
+
+            var read = new CollectionPage(page.UpdateBuffer());
+            read.GetCollectionIndex("i").Expression.Should().Be(expected);
+            read.GetVectorIndexes().Should().HaveCount(vector ? 1 : 0);
+        }
+
+        [Theory]
         [InlineData("name")]
         [InlineData("group")]
         public void The_other_index_does_not_make_the_documents_look_changed(string index)

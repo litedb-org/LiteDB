@@ -22,6 +22,8 @@ namespace LiteDB.Tests.Issues
         internal static readonly string[] HarmlessToRead =
         {
             "index key: invalid text", "index key: invalid text in a secondary index", "index node: slot without index",
+            "index node: slot of another index", "index node: slot of the primary key", "primary key node: slot of another index",
+            "expression index node: slot of another index",
             "document's index nodes: loop", "document's index nodes: data page", "secondary index link: data page",
             "index page: type", "index page: page ID", "index page: other collection", "index page: no collection",
             "index page: page format", "collection page: index expression", "document link: another document",
@@ -61,6 +63,10 @@ namespace LiteDB.Tests.Issues
                 f.NodeBytes("name", Name)[0] = 200;
                 return Nothing;
             },
+            ["index node: slot of another index"] = f => Slot(f, "name", Name, "group"),
+            ["index node: slot of the primary key"] = f => Slot(f, "group", DamagedLegacyFile.Row(Victim)["group"], "_id"),
+            ["primary key node: slot of another index"] = f => Slot(f, "_id", Victim, "name"),
+            ["expression index node: slot of another index"] = f => Slot(f, "upper", Name.ToUpperInvariant(), "name"),
             ["index link: past the end of the file"] = f => Node(f, node => node.Write(new PageAddress(1_000_000, 0), NextLink)),
             ["index link: empty slot"] = f => Node(f, node => node.Write(new PageAddress(f.Node(Rows, "_id", Victim).Position.PageID, 250), NextLink)),
             ["index link: empty"] = f => Node(f, node => node.Write(PageAddress.Empty, NextLink)),
@@ -217,6 +223,12 @@ namespace LiteDB.Tests.Issues
         private static int[] Node(DamagedLegacyFile file, Action<BufferSlice> damage)
         {
             damage(file.NodeBytes("_id", Victim));
+            return Nothing;
+        }
+
+        private static int[] Slot(DamagedLegacyFile file, string index, BsonValue key, string other)
+        {
+            file.NodeBytes(index, key)[0] = file.Collection(Rows).GetCollectionIndex(other).Slot;
             return Nothing;
         }
 

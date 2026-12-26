@@ -78,10 +78,13 @@ namespace LiteDB.Engine
             // ordered writes keep conversion process-crash safe only.
             stream.FlushToDisk();
             SyncLogBarrier(log);
+            // 5.x does not use these bytes of the header, so nobody noticed when they are damaged. From now on they have a meaning.
+            buffer[BasePage.P_IS_CONFIRMED] = 0;
+            buffer[BasePage.P_PAGE_FORMAT] = PageChecksum.Legacy;
             HeaderJournal.BackupLegacyHeader(log, buffer.Array, SyncLogBarrier);
             BeginHeaderJournal(buffer.Array, conversion: true);
             buffer[HeaderPage.P_FILE_VERSION] = HeaderPage.CHECKSUM_FILE_VERSION;
-            // 5.x does not use this byte, so nobody noticed when it is damaged. From now on it has a meaning.
+            // The same for this byte. The copy above must still equal the header in the file.
             buffer[EnginePragmas.P_INDEX_ORDER_VERSION] = 0;
             _dataChecksums.InitializeMixed(header.LastPageID);
             _checksums.Reset(Guid.NewGuid().ToByteArray());

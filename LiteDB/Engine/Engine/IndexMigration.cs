@@ -59,8 +59,9 @@ namespace LiteDB.Engine
                         if (memberPath)
                         {
                             // Its nodes are reused: reach each one now, not after the file was converted
-                            foreach (var _ in indexer.FindAll(index, LiteDB.Query.Ascending))
+                            foreach (var node in indexer.FindAll(index, LiteDB.Query.Ascending))
                             {
+                                if (node.Slot != index.Slot) ENSURE(false, "index node {0} is in index '{1}', but belongs to slot {2}", node.Position, index.Name, node.Slot);
                                 indexNodes++;
                                 snapshot.Safepoint();
                             }
@@ -107,6 +108,7 @@ namespace LiteDB.Engine
                                 var pages = new HashSet<uint> { index.Head.PageID, index.Tail.PageID };
                                 foreach (var node in indexer.FindAll(index, LiteDB.Query.Ascending))
                                 {
+                                    if (node.Slot != index.Slot) ENSURE(false, "index node {0} is in index '{1}', but belongs to slot {2}", node.Position, index.Name, node.Slot);
                                     indexNodes++;
                                     pages.Add(node.Position.PageID);
                                     snapshot.Safepoint();

@@ -202,7 +202,7 @@ namespace LiteDB.Tests.Issues
             rebuilt.GetCollection("a").FindAll().Select(x => x["n"].AsInt32).Should().BeEquivalentTo(new[] { 11, 12, 13, 14 });
         }
 
-        private static void Save(string filename, string password, byte[] pages)
+        internal static void Save(string filename, string password, byte[] pages)
         {
             using var data = new MemoryStream();
             using (var factory = new StreamFactory(data, password))

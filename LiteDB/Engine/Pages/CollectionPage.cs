@@ -246,7 +246,7 @@ namespace LiteDB.Engine
 
             var totalLength = this.GetSerializedLength(CollectionIndex.GetLength(name, expr), 0);
 
-            if (_indexes.Count == 255 || totalLength >= P_INDEXES_COUNT) throw new LiteException(0, $"This collection has no more space for new indexes");
+            if (_indexes.Count == 255 || totalLength > P_INDEXES_COUNT) throw new LiteException(0, $"This collection has no more space for new indexes");
 
             var slot = this.GetFreeSlot();
 
@@ -268,7 +268,7 @@ namespace LiteDB.Engine
 
             var totalLength = this.GetSerializedLength(CollectionIndex.GetLength(name, expr), GetVectorMetadataLength(name));
 
-            if (_indexes.Count == 255 || totalLength >= P_INDEXES_COUNT) throw new LiteException(0, $"This collection has no more space for new indexes");
+            if (_indexes.Count == 255 || totalLength > P_INDEXES_COUNT) throw new LiteException(0, $"This collection has no more space for new indexes");
 
             var slot = this.GetFreeSlot();
 

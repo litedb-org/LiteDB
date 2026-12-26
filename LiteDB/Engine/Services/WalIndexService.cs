@@ -364,7 +364,7 @@ namespace LiteDB.Engine
             "the log is damaged or belongs to another data file. Replaying it would overwrite the data file with it. " +
             "Nothing was changed; move the log file aside to open the database without its uncheckpointed transactions.", pageID);
 
-        private static LiteException LegacyForeignLog() => new LiteException(LiteException.INVALID_DATABASE,
+        internal static LiteException LegacyForeignLog() => new LiteException(LiteException.INVALID_DATABASE,
             "Cannot open this database: its log file commits the header of another database (created at another " +
             "time), so the log belongs to another data file. Replaying it would overwrite the data file with that " +
             "database's pages. Nothing was changed; move the log file aside to open the database without its " +
