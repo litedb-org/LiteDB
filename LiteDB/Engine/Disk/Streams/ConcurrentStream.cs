@@ -117,6 +117,7 @@ namespace LiteDB.Engine
                     return;
                 }
                 var newPages = length > current;
+                var syncing = false;
                 try
                 {
                     byte[] page = null;
@@ -132,6 +133,7 @@ namespace LiteDB.Engine
                         this.WriteZeros(current, length, false);
                     }
                     // Almost every page has empty blocks. They are not worth a sync: a local file system refuses the write.
+                    syncing = newPages;
                     if (newPages) _stream.FlushToDisk();
                 }
                 catch
@@ -139,6 +141,9 @@ namespace LiteDB.Engine
                     _held?.Heard();
                     // Best effort: the next open trims part of a page, and the database never uses pages behind its last one.
                     try { if (_stream.Length > current) _stream.SetLength(current); } catch (Exception) { }
+                    // The failed sync can have lost earlier bytes that only the cache still has, and the next one
+                    // succeeds without them. See DiskService.SyncPublishedHeader.
+                    if (syncing) DiskService.RewriteQuietly(_stream, 0, long.MaxValue);
                     throw;
                 }
                 if (newPages) _held?.Flushed();
