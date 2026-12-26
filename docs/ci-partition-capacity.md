@@ -289,3 +289,12 @@ into `engine`. The aborted run would have given about 163 s and 135 s plus the c
 that had not run. `-VerifyPartitions` reports 2,916 methods, 0 outside exactly one
 partition. Tests with `shared` in their name stay in `engine-shared`, as before.
 Every session keeps its 300-second limit.
+
+## engine-dates split (Windows 300-second abort)
+
+`engine`, windows-latest x64 .NET 10, job
+[160333201940](https://github.com/litedb-org/LiteDB/actions/runs/51857441170/job/160333201940) aborted
+at the 300-second limit with 421 cases passed and none failed. In the previous run of the same pull request
+the session took 239 s, 139 s of them in `RepeatedLocalHour_Tests`. That class is now the session
+`engine-dates`, split off `engine-migration` above, which keeps `ComputedIndex`. On .NET Framework the same class took 664 s of the
+2,028 s run, mostly in an assertion that compared arrays of bytes; it now compares text.

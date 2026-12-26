@@ -166,6 +166,8 @@ The earlier negative control remains: removing the lease file makes
 - Mixed participants are unsupported (see above), and so are cross-user and cross-machine access.
 - `Rebuild` is not supported. Vector index creation must run in the coordinator process. Vector
   queries inside a client transaction are not supported.
+- A client does not apply `RejectInvalidLocalTime`: it sends dates as UTC, so a local time that summer
+  time skips is stored as the hour after it. Only the coordinator process refuses its own.
 - Only the IPC grant fallback stalls writers (for one read-only engine open). A cached snapshot
   or a long reader holds back WAL reclamation like any leased reader.
 - The status page carries a heartbeat that the coordinator renews every 100 ms with the
@@ -210,7 +212,8 @@ The earlier negative control remains: removing the lease file makes
 - **Not exercised:**
   - killing at every protocol boundary with several simultaneous takeover contenders;
   - an independent exhaustive Unix socket cleanup fault campaign.
-- **The IPC protocol is not versioned.** It changed within #3003 (the grant acknowledgement).
+- **The IPC protocol is not versioned.** It changed within #3003 (the grant acknowledgement), and messages
+  can now name the dates that are UTC.
   Processes running different LiteDB versions must not be mixed; nothing detects or refuses it
   yet.
 

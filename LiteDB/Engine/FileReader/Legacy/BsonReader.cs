@@ -118,7 +118,7 @@ namespace LiteDB
 
                 var date = BsonValue.UnixEpoch.AddMilliseconds(ts);
 
-                return _utcDate ? date : date.ToLocalTime();
+                return _utcDate ? date : BsonValue.FromStoredDate(date);
             }
             else if (type == 0x0A) // Null
             {

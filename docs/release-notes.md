@@ -23,20 +23,29 @@ from a stream: close it, save the stream as a file (and a log stream that is not
 `-log` file next to it), run `Rebuild()` on that file, and use its content from then on. After
 the rebuild, do not open the file in an older prerelease.
 
-**Use `UtcDate = true` if you need every instant exactly.** Without it, documents are read with local
-dates, and local time cannot name every instant. Reading a document and writing it back now keeps the
-repeated hour in most zones, such as Vienna, London, New York and Sydney. It still loses
+Without `UtcDate`, documents are read with local dates, and local time cannot name every instant. So
+`DeleteMany` could delete, and `Update` could overwrite, the document of the other pass if the `_id` was
+such a date. `UpdateMany`, SQL `UPDATE` and `SELECT ... INTO` could move dates that they should only copy,
+and filters, `ORDER BY` and `GROUP BY` without an index could mix two instants up. A `BsonValue` that was
+read from a database now keeps its exact instant beside the local `DateTime`, and is compared, indexed and
+written by it. This also works for a `BsonDocument` that you read, change and write back, for `DateTimeOffset`
+members of mapped classes, and for a date in a query text that names its instant, as `Query.EQ` writes it.
+Text with `Z` or an offset close to the ends of the range, such as `DateTime.MaxValue` or `default(DateTimeOffset)`
+in JSON, could be refused or read a day late, and is now read exactly if the instant exists. `$date` with
+`9999-12-31T23:59:59`, without fractions, is now stored as that second and not as `DateTime.MaxValue`.
+
+**Use `UtcDate = true` if you map documents to classes and need every instant exactly.** A `DateTime`
+property, or a date in an `object` property, holds only the local time. Writing it back keeps the repeated hour in most zones, such as Vienna,
+London, New York and Sydney. It still loses
 
 - the repeated hour in zones where .NET cannot tell its two passes apart. Which ones depends on the
   time zone data of the machine: with the data of 2026, Vancouver, Edmonton and Winnipeg up to 2025;
 - the hour that repeats because a zone changed its UTC offset (Moscow, 2014-10-26);
 - dates close to the ends of the range.
 
-This also applies to SQL `UPDATE`, `UpdateMany` and `SELECT ... INTO`, and to filters, `ORDER BY` and
-`GROUP BY` that do not use an index on the date. If the `_id` is such a date, `Update` and `DeleteMany`
-can change or delete the document of the other pass. Index expressions that compute with a date, make
-text, or use `+` or `-`, such as `HOUR($.t)`, `DATEADD(...)` or `STRING(...)`, read local dates when
-the index is built, whatever `UtcDate` says.
+If the `_id` is such a date, `Update(entity)` can then still change the document of the other pass. Dates that
+an expression computes, such as `$.t + 1` or `DATEADD(...)`, also hold only the local time, and so does the
+upload date of a file in `FileStorage`, which `SetMetadata` writes back.
 
 ## Shared mode excludes processes with different named mutexes on Unix
 
