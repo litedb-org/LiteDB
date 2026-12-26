@@ -74,6 +74,20 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   Look no further than the end of the scan, or a query that seeks many values gets
   quadratic. A loop guard on such a scan must use the current page count and allow
   for both the old and the new entries of the changed documents.
+- Any other change under an open query goes through `OpenRows`. Before a write call changes, deletes or
+  inserts a row, or drops an index, it calls `Snapshot.BeforeUpdate`, `BeforeDelete` or
+  `BeforeInsertOrDropIndex`, before it holds a page. Unless only the returned row changes, each open query
+  of that write snapshot then reads the rest of its result as data-block addresses, after its filters,
+  offset and limit (a sorted one has them already). So membership, order and window are those of the start.
+  Groups and aggregates are computed to the end instead. A new way to change rows or indexes needs this
+  call; a new query stage that keeps addresses or loads rows late needs `OpenRows`.
+- A row read ahead is left out if it was deleted (its address may belong to a new row) and tested again
+  if it was updated. The conditions of the index are tested at the update, with the document that its keys
+  are made from (the stored one can have dates of another kind), the filters when the row is reached. Both
+  use a copy of the parameters. If an included collection changed, every later row is tested again, for a sorted query
+  also when its own collection is on a read snapshot. See `Issue3195_Model_Tests`.
+- Errors of the query wait for the loop; storage failures prevent the change. Exception types do not tell
+  them apart: code that reads or decodes a file marks what it throws with `ReadFailure`.
 - Deduplication and range rewinding must agree with the active collation.
   Distinct source values can still seek the same collation-equivalent key.
 
@@ -87,7 +101,8 @@ necessary, so retain the original OR filter if it still reads resolved reference
 Resolve parent references before nested children and preserve these semantics in
 projections, scored queries, and aggregate replay.
 
-Replay addresses are loader-specific: `IndexLookup` uses an index-node position;
+Replay addresses are loader-specific: `IndexLookup` uses an index-node position, which `OpenRows`
+turns into a data-block address before another row changes, because index nodes can go;
 `DatafileLookup` uses a data-block address. Keep `RawId` consistent with the loader
 that receives it during sort/aggregate replay.
 

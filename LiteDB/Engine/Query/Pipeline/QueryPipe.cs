@@ -28,6 +28,8 @@ namespace LiteDB.Engine
         /// </summary>
         public override IEnumerable<BsonDocument> Pipe(IEnumerable<IndexNode> nodes, QueryPlan query)
         {
+            _plan = query;
+
             var nodeSource = nodes;
             var borrowed = false;
             var datafile = _lookup as DatafileLookup;
@@ -79,7 +81,7 @@ namespace LiteDB.Engine
                     if (query.Limit < int.MaxValue) nodeSource = nodeSource.Take(query.Limit);
                 }
 
-                return this.ProjectBorrowed(nodeSource, datafile, query.BorrowedProjection,
+                return this.ProjectBorrowed(this.FollowAddresses(nodeSource), datafile, query.BorrowedProjection,
                     query.Select.Expression);
             }
 
@@ -104,7 +106,10 @@ namespace LiteDB.Engine
                     if (query.Limit < int.MaxValue) nodeSource = nodeSource.Take(query.Limit);
                 }
 
-                source = this.LoadDocument(nodeSource);
+                // rows are final here unless documents are still filtered or sorted
+                var followNodes = query.OrderBy == null && (paginateNodes || borrowed);
+
+                source = followNodes ? this.FollowNodes(nodeSource) : this.LoadDocument(nodeSource);
 
                 // do includes in result before filter
                 foreach (var path in query.IncludeBefore)
@@ -130,6 +135,8 @@ namespace LiteDB.Engine
 
                     // pipe: apply limit (no orderby)
                     if (!borrowed && !paginateNodes && query.Limit < int.MaxValue) source = source.Take(query.Limit);
+
+                    if (!followNodes) source = this.FollowDocuments(source);
                 }
             }
 

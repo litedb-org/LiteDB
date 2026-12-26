@@ -216,7 +216,12 @@ namespace LiteDB.Engine
             }
 
             // if page is not in local cache, get from disk (log/wal/data)
-            page = this.ReadPage<T>(pageID, out origin, out position, out walVersion, useLatestVersion);
+            try
+            {
+                page = this.ReadPage<T>(pageID, out origin, out position, out walVersion, useLatestVersion);
+            }
+            catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
+
             page.SetSnapshotOwnership(this);
 
             // add into local pages

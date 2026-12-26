@@ -1,0 +1,28 @@
+{
+  "id": "Issue_3195_DeleteAheadInLoop",
+  "title": "Deleting later rows inside a loop stops the engine or skips rows",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3195"
+  ],
+  "failingSince": "5.0.21",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: one loop stopped the engine and the other skipped rows"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED: both loops returned every row that still exists"
+    }
+  }
+}

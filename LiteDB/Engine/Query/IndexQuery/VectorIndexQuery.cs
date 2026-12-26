@@ -97,12 +97,27 @@ namespace LiteDB.Engine
             {
                 var document = this.Load(node.DataBlock);
                 _snapshot.Safepoint();
-                if (!_hasScore) continue;
-                var matches = _metadata.Metric == VectorDistanceMetric.DotProduct
-                    ? _maxDistance == double.MaxValue || double.IsPositiveInfinity(_maxDistance) || _score >= _maxDistance
-                    : _score <= _maxDistance;
-                if (matches) yield return (document, _score);
+                if (this.IsNear()) yield return (document, _score);
             }
+        }
+
+        /// <summary>
+        /// Test the document that was loaded last
+        /// </summary>
+        private bool IsNear()
+        {
+            if (!_hasScore) return false;
+
+            return _metadata.Metric == VectorDistanceMetric.DotProduct
+                ? _maxDistance == double.MaxValue || double.IsPositiveInfinity(_maxDistance) || _score >= _maxDistance
+                : _score <= _maxDistance;
+        }
+
+        internal bool IsNear(PageAddress rawId)
+        {
+            this.Load(rawId);
+
+            return this.IsNear();
         }
 
         public BsonDocument Load(IndexNode node)

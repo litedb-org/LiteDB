@@ -229,6 +229,9 @@ namespace LiteDB.Engine
                 // no index, no drop
                 if (index == null) return false;
 
+                // an open query of this transaction may still have to read this index
+                snapshot.BeforeInsertOrDropIndex();
+
                 if (index.IndexType == 1)
                 {
                     var metadata = col.GetVectorIndexMetadata(name);

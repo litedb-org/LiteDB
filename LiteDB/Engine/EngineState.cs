@@ -200,9 +200,7 @@ namespace LiteDB.Engine
             // Another database that the caller reads from can be damaged; that says nothing about this one
             if (ex is LiteException && CallerItems.Failed(ex) && !this.Stopped) return true;
 
-            if (ex is IOException ||
-                (ex is LiteException lex && !lex.PreserveStorageOnRefusal &&
-                    (lex.ErrorCode == LiteException.INVALID_DATAFILE_STATE || lex.ErrorCode == LiteException.CHECKSUM_MISMATCH)))
+            if (IsFatal(ex))
             {
                 this.StopAfter("A write", ex);
 
@@ -211,6 +209,13 @@ namespace LiteDB.Engine
 
             return true;
         }
+
+        /// <summary>
+        /// An I/O failure or a damaged file
+        /// </summary>
+        internal static bool IsFatal(Exception ex) => ex is IOException ||
+            (ex is LiteException lex && !lex.PreserveStorageOnRefusal &&
+                (lex.ErrorCode == LiteException.INVALID_DATAFILE_STATE || lex.ErrorCode == LiteException.CHECKSUM_MISMATCH));
 
         /// <summary>
         /// Stop the engine after <paramref name="ex"/>. An I/O failure of a write or sync (one that names its
