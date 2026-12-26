@@ -112,6 +112,41 @@ namespace LiteDB.Tests.Engine
             errors.Count(x => x.PageID == collection && !x.Message.Contains("were recovered from")).Should().Be(reported, "the same damage is reported only when the file is opened");
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Damaged_vector_metadata_prevents_stale_references_from_hiding_documents(bool afterOpening)
+        {
+            ReplaceTwoVectors(External * sizeof(float), outdatedIndex: true);
+            var bytes = File.ReadAllBytes(Filename);
+            var collection = PagesOf(PageType.Collection).Single();
+            if (!afterOpening) ClearDimensions(bytes, collection);
+
+            var errors = new System.Collections.Generic.List<FileReaderError>();
+            using var stream = new MemoryStream(bytes);
+            using var log = new MemoryStream();
+            using var reader = new FileReaderV8(new EngineSettings { DataStream = stream, LogStream = log }, errors);
+            reader.Open();
+            if (afterOpening) ClearDimensions(bytes, collection);
+
+            reader.GetDocuments("rows").Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(
+                new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 });
+            errors.Should().ContainSingle(x => x.PageID == collection && !x.Message.Contains("were recovered from"))
+                .Which.Message.Should().Contain(afterOpening ? "the entry of 'v' stores 0 dimensions" : "'v' has no vector metadata");
+            errors.Should().ContainSingle(x => x.Message.Contains("were recovered from data blocks without a clear owner"));
+        }
+
+        /// <summary>The checksum stays valid, and the page can still be read as a collection.</summary>
+        private static void ClearDimensions(byte[] bytes, uint collection)
+        {
+            var page = new BufferSlice(bytes, (int)collection * PAGE_SIZE, PAGE_SIZE);
+            // the vector section follows the list of indexes: name, slot, dimensions
+            var name = Enumerable.Range(CollectionPage.P_INDEXES, PAGE_SIZE - CollectionPage.P_INDEXES - 5)
+                .Last(i => page.ReadByte(i) == 'v' && page.ReadByte(i + 1) == 0 && page.ReadUInt16(i + 3) == External);
+            page.Write((ushort)0, name + 3);
+            PageChecksum.Write(page);
+        }
+
         [Fact]
         public void Collection_checksum_failure_after_open_prevents_stale_references_from_hiding_documents()
         {

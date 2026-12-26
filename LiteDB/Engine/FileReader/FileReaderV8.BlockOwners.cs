@@ -181,6 +181,16 @@ namespace LiteDB.Engine
             {
                 var page = new CollectionPage(result.Value.Buffer);
 
+                // damaged entries do not throw: the page leaves them out
+                if (page.HasDamagedVectorMetadata)
+                {
+                    _hasUnreadablePages = true;
+                    owners.SetDimensionsUnknown();
+
+                    // LoadIndexes names each index without metadata, unless the page was intact at that time
+                    if (!_errors.Any(x => x.PageID == colID)) this.HandleError($"Damaged vector metadata: {page.VectorMetadataFault}", pageInfo);
+                }
+
                 foreach (var index in page.GetVectorIndexes()) owners.AddDimensions(index.Metadata.Dimensions);
 
                 return page.GetCollectionIndexes().Any(x => x.IndexType == 1);
