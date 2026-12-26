@@ -18,12 +18,6 @@ namespace LiteDB.Engine
     /// </summary>
     internal class FileReaderV7 : IFileReader
     {
-        private const int MAX_EXPRESSION_SYMBOLS = 300;
-
-        // about 10 seconds, or 30 for the slowest operators. The most indexes that a file can have (255 x 15) stay below it with up to 11
-        // symbols in each expression.
-        private const int MAX_EXPRESSION_COST = 500000;
-
         // of v4, for the names and pages of all collections in the header
         private const int MAX_COLLECTIONS_SIZE = 3000;
 
@@ -42,9 +36,7 @@ namespace LiteDB.Engine
 
         private readonly HashSet<string> _finished = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        private readonly HashSet<string> _expressions = new HashSet<string>();
-        private int _expressionCost;
-        private int _expressionParts;
+        private readonly IndexCheckV7 _indexCheck = new IndexCheckV7();
 
         private bool _isComplete;
         private bool _disposedValue;
@@ -148,7 +140,7 @@ namespace LiteDB.Engine
                     name = name.Substring(0, INDEX_NAME_MAX_LENGTH);
                 }
 
-                if (TryCheckIndex(name, index, out var error) == false)
+                if (_indexCheck.TryCheck(name, index, out var error) == false)
                 {
                     _report.Add(collection, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` of collection `{collection}` was not created: {error}");
                     continue;
@@ -442,64 +434,6 @@ namespace LiteDB.Engine
         private static bool IsSameName(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
         private static bool IsValidName(string name) => CollectionPageRepairV7.IsValidName(name);
-
-        private bool TryCheckIndex(string name, CollectionIndexV7 index, out string error)
-        {
-            error = null;
-
-            // parsing a long damaged expression would take the time or the stack
-            var symbols = index.Expression.Count(x => char.IsLetterOrDigit(x) == false);
-
-            if (symbols > MAX_EXPRESSION_SYMBOLS)
-            {
-                error = "its expression is too complex";
-                return false;
-            }
-
-            // each part of an expression is compiled with all parts in front of it
-            var cost = _expressions.Contains(index.Expression) ? 0 : symbols * symbols;
-
-            if (_expressionCost + cost > MAX_EXPRESSION_COST)
-            {
-                error = "the file has too many complex expressions";
-                return false;
-            }
-
-            _expressionCost += cost;
-
-            // the engine keeps the last 128 expressions and 1000 of their parts, and compiles others again
-            if (_expressions.Contains(index.Expression) == false)
-            {
-                if (_expressionParts + symbols + 5 > 500)
-                {
-                    _expressions.Clear();
-                    _expressionParts = 0;
-                }
-
-                _expressions.Add(index.Expression);
-                _expressionParts += symbols + 5;
-            }
-
-            try
-            {
-                // a hostile file could make these run for minutes or fill the memory
-                error = ExpressionGuardV7.FindReasonAgainst(index.Expression);
-
-                if (error != null) return false;
-
-                var expression = BsonExpression.Create(index.Expression);
-
-                if (name.IsWord() == false) error = "its name is not valid";
-                else if (expression.IsIndexable == false) error = $"`{ReportV7.Shorten(index.Expression)}` cannot be indexed";
-                else if (expression.IsScalar == false && index.IsUnique) error = "an index with many keys for each document cannot be unique";
-            }
-            catch (Exception ex) when (ex is OutOfMemoryException == false)
-            {
-                error = ReportV7.Shorten(ex.Message);
-            }
-
-            return error == null;
-        }
 
         protected virtual void Dispose(bool disposing)
         {
