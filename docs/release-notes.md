@@ -4,8 +4,9 @@
 
 An `IOException` from the caller's own document source or read transform, an external
 `$file` that cannot be read and a pragma value of the wrong type each stopped the engine
-until it was reopened. Now only the operation fails and is rolled back. A failure of the
-database's own files still stops the engine.
+until it was reopened. Now the operation fails and the database stays usable. As for every
+failed write, an explicit transaction is rolled back as a whole, with its earlier writes, and
+has ended. A failure of the database's own files still stops the engine.
 
 The same goes for such an error inside `$query(...)`.
 
@@ -46,7 +47,8 @@ or disposed, and then replaces both together. If the new metadata is refused, th
 ends or a write fails, the old file stays. After a failed write the stream stores nothing
 any more: open a new one. As for every write, an error of the automatic checkpoint right after
 the commit, for example on a full disk, is reported although the new
-content is stored, and the database has to be reopened.
+content is stored, and the database has to be reopened. A `Write` with invalid arguments is
+not a failed write: it changes nothing, and `Dispose` still stores what was written before it.
 
 The last writer that opens a file wins. If another writer has opened or replaced the file
 since, or it was deleted, or a rollback removed the new content, the next `Write` that stores
@@ -78,7 +80,9 @@ the limit of a key, could store an empty file with `OpenWrite` before and is now
 flush. Before, it counted the chunks that were written.
 
 Inside a transaction of the caller, a replacement that the database refuses rolls that
-transaction back, as every other refused write does. A `Commit` that the mapper or the
+transaction back, as every other refused write does. Metadata that `OpenWrite` or `Upload`
+refuses before the first write, because it is too large or nested too deeply, leaves the
+transaction open: roll it back if its earlier writes must not stay. A `Commit` that the mapper or the
 read transform calls while a file is stored is refused, and a `Rollback` there makes the
 replacement fail.
 

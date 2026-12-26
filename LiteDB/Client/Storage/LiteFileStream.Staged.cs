@@ -34,6 +34,9 @@ namespace LiteDB
         // The record this stream stored, as the database returns it. Null before the first flush.
         private LiteFileInfo<TFileId> _published;
 
+        // The stored record itself, when the database could not return it because the caller's code failed.
+        private BsonDocument _unread;
+
         private bool _failed;
 
         private BsonValue ChunkId(int number) => new BsonDocument { ["f"] = _fileId, ["n"] = number };
@@ -65,9 +68,12 @@ namespace LiteDB
         /// Read a document as it is stored and lock its collection: without the ReadTransform of the caller, which
         /// would be applied twice to a copied chunk.
         /// </summary>
-        private static BsonDocument FindStored(ILiteCollection<BsonDocument> collection, BsonValue id)
+        private static BsonDocument FindStored(ILiteCollection<BsonDocument> collection, BsonValue id) =>
+            FindStored(collection, "_id = @0", id);
+
+        private static BsonDocument FindStored(ILiteCollection<BsonDocument> collection, string predicate, params BsonValue[] args)
         {
-            var query = collection.Query().Where("_id = @0", id);
+            var query = collection.Query().Where(predicate, args);
             (query as LiteQueryable<BsonDocument>)?.SkipReadTransform();
             return query.ForUpdate().FirstOrDefault();
         }
@@ -75,13 +81,19 @@ namespace LiteDB
         private bool OwnsMarker() => FindStored(_chunks, this.ChunkId(MARKER))?["w"] == _writer;
 
         /// <summary>
+        /// Whether no other writer or deletion has touched the chunks. Runs no code of the caller.
+        /// </summary>
+        private bool OwnsChunks() => _marked ? this.OwnsMarker() : FindStored(_chunks, CHUNK_RANGE, _fileId, MARKER, int.MaxValue) == null;
+
+        /// <summary>
         /// Whether the chunks and the record are still as this writer left them. The marker shows other writers and
         /// deletions, the record shows a rollback of what this stream has published.
         /// </summary>
         private bool IsUnchanged(LiteFileInfo<TFileId> current)
         {
-            if (!_marked) return !_chunks.ExistsCurrent(CHUNK_RANGE, _fileId, MARKER, int.MaxValue);
-            if (!this.OwnsMarker()) return false;
+            if (!this.OwnsChunks()) return false;
+            if (!_marked) return true;
+            if (_unread != null) return IsSameRecord(FindStored(_records, _fileId), _unread);
             if (_published == null) return _replaces || _exclusive || current == null;
             return IsSameContent(current, _published);
         }
@@ -319,7 +331,9 @@ namespace LiteDB
             // The ID as the chunks have it: the collection of LiteFileInfo would generate one for 0 or an empty Guid.
             var record = _db.Mapper.ToDocument(_file);
             // A stored file keeps its ID, which can differ from this one where the collation finds no difference.
-            record["_id"] = current == null ? _fileId : _records.FindCurrent(_fileId)?["_id"] ?? _fileId;
+            record["_id"] = FindStored(_records, _fileId)?["_id"] ?? _fileId;
+            // The code of the caller that ran since the first check can have stored or opened the same file.
+            if (!this.OwnsChunks()) throw this.NotReplaced();
             return record;
         }
 
@@ -345,6 +359,7 @@ namespace LiteDB
             _records.Upsert(record["_id"], record);
 
             // As a reader gets them. The name must not replace the given one, which the next flush stores again.
+            _unread = null;
             _published = RunCallerCode(_records, () =>
             {
                 try { return _files.FindCurrent(_fileId); }
@@ -352,12 +367,14 @@ namespace LiteDB
                 // database ends this operation.
                 catch (Exception)
                 {
+                    _unread = FindStored(_records, _fileId);
                     return new LiteFileInfo<TFileId> { UploadDate = _file.UploadDate, Length = _file.Length, Chunks = _file.Chunks, Filename = _file.Filename };
                 }
             });
             if (_published != null) (_file.StoredFilename, _file.UploadDate) = ((true, _published.Filename), _published.UploadDate);
 
-            if (_disposed && _marked) _chunks.Delete(this.ChunkId(MARKER));
+            // The code of the caller can have opened the next writer meanwhile, which has its own marker.
+            if (_disposed && _marked && this.OwnsMarker()) _chunks.Delete(this.ChunkId(MARKER));
         }
 
         private LiteException NotReplaced() => new LiteException(LiteException.INVALID_FORMAT,
@@ -365,6 +382,9 @@ namespace LiteDB
 
         private static bool IsSameContent(LiteFileInfo<TFileId> current, LiteFileInfo<TFileId> other) =>
             current != null && IsSameDate(current.UploadDate, other.UploadDate) && current.Length == other.Length && current.Chunks == other.Chunks;
+
+        private static bool IsSameRecord(BsonDocument current, BsonDocument other) =>
+            current != null && other != null && new[] { "uploadDate", "length", "chunks" }.All(x => current[x] == other[x]);
 
         // The pragma UTC_DATE decides in which kind the database returns a date.
         private static bool IsSameDate(DateTime first, DateTime second) => first.ToUniversalTime() == second.ToUniversalTime();
