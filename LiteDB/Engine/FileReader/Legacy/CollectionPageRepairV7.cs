@@ -12,9 +12,6 @@ namespace LiteDB.Engine
     /// </summary>
     internal sealed class CollectionPageRepairV7
     {
-        // more than the definition of an index can have in v4
-        private const int MAX_NAME_LENGTH = 612;
-
         // v4 writes other values behind the indexes
         private const int END = 4072;
 
@@ -22,6 +19,9 @@ namespace LiteDB.Engine
         public const int INDEX_SIZE = 1 + 6 + 6 + 4;
 
         private readonly byte[] _buffer;
+
+        // position => position of the next control character
+        private int[] _controls;
 
         public CollectionPageRepairV7(byte[] buffer)
         {
@@ -60,7 +60,7 @@ namespace LiteDB.Engine
 
             if (slot < 0) return null;
 
-            for (var length = 0; length <= MAX_NAME_LENGTH; length++)
+            for (var length = 0; length <= END - position; length++)
             {
                 if (this.ReadIndexes(ref slot, ref position, length)) return this.Create(position, length, "index name");
             }
@@ -116,6 +116,9 @@ namespace LiteDB.Engine
 
                 if (position >= end) counts[position] = 1;
                 else if (this.ReadIndex(1, ref next, -1) && counts[next] > 0) counts[position] = counts[next] + 1;
+
+                // the _id index is always the first one, so the end of the list is lost, and nothing tells the slots
+                if (counts[position] > 1 && this.IsIdName(position + 4, BitConverter.ToInt32(_buffer, position))) return -1;
 
                 var first = PageV7.COLLECTION_INDEXES - counts[position] + 1;
 
@@ -196,13 +199,43 @@ namespace LiteDB.Engine
             return true;
         }
 
+        /// <summary>
+        /// The name of the _id index, with or without an expression
+        /// </summary>
+        private bool IsIdName(int position, int length) =>
+            length >= 3 && _buffer[position] == '_' && _buffer[position + 1] == 'i' && _buffer[position + 2] == 'd' && (length == 3 || _buffer[position + 3] == '=');
+
+        /// <summary>
+        /// Names are checked at each position of the page, and v4 has no limit for the length of a path, so do not read them each time
+        /// </summary>
+        private bool HasControl(int start, int end)
+        {
+            if (_controls == null)
+            {
+                var next = _buffer.Length;
+
+                _controls = new int[_buffer.Length + 1];
+                _controls[_buffer.Length] = next;
+
+                for (var i = _buffer.Length - 1; i >= 0; i--)
+                {
+                    // U+0080 to U+009F have two bytes
+                    if (_buffer[i] < 0x20 || _buffer[i] == 0x7f || (_buffer[i] == 0xc2 && i + 1 < _buffer.Length && _buffer[i + 1] >= 0x80 && _buffer[i + 1] < 0xa0)) next = i;
+
+                    _controls[i] = next;
+                }
+            }
+
+            return _controls[start] < end;
+        }
+
         private bool ReadIndex(int slot, ref int position, int changedLength)
         {
             if (position + 4 > END) return false;
 
             var length = changedLength >= 0 ? changedLength : BitConverter.ToInt32(_buffer, position);
 
-            if (length < 0 || length > Math.Min(MAX_NAME_LENGTH, END - position - 4 - INDEX_SIZE)) return false;
+            if (length < 0 || length > END - position - 4 - INDEX_SIZE) return false;
 
             var unique = position + 4 + length;
 
@@ -215,10 +248,8 @@ namespace LiteDB.Engine
 
             if (isRight == false) return false;
 
-            var name = Encoding.UTF8.GetString(_buffer, position + 4, length);
-
-            if (slot == 0 && name != "_id" && name.StartsWith("_id=", StringComparison.Ordinal) == false) return false;
-            if (name.Any(char.IsControl)) return false;
+            if (slot == 0 && this.IsIdName(position + 4, length) == false) return false;
+            if (this.HasControl(position + 4, unique)) return false;
 
             position = unique + INDEX_SIZE;
 

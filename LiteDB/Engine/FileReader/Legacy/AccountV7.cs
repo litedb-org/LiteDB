@@ -192,7 +192,7 @@ namespace LiteDB.Engine
 
                     var id = content.Id;
 
-                    return x.Position + (id == null ? " (unreadable)" : $" (_id {ReportV7.Shorten(id)})");
+                    return x.Position + (id == null ? page.FindBlocks(x.Position.Index).Count > 1 ? " (unreadable, and another one has this number)" : " (unreadable)" : $" (_id {ReportV7.Shorten(id)})");
                 });
 
                 _report.Add(null, page.PageID, PageType.Data, $"{part.Count} document(s) on page {page.PageID} were not copied, because no index of a known collection leads to them: {string.Join(", ", names)}");

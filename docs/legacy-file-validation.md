@@ -132,6 +132,9 @@ Some losses cannot be avoided:
   not numbers or give 1000 or more together, filters with a path from the root (`$`), `*`
   as a value, more than 3 arrays or documents inside each other, more than 10 paths, and
   the operators `&&` and `||`. Create such an index again in the syntax of this version.
+- The name of an index keeps only the letters a to z and digits. An index of whose name nothing
+  stays, or whose name then starts with a digit or is that of another index of the collection, is
+  not created, and a row names it.
 - A document with more than 100,000 nested documents and arrays is reported, not copied. v4
   itself could only write one on a thread with a very large stack.
 - If the header is an old copy, the collections created later are not read, because an

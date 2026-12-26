@@ -117,6 +117,8 @@ namespace LiteDB.Engine
         {
             if (_collections.TryGetValue(collection, out var page) == false) yield break;
 
+            var expressions = new Dictionary<string, string>();
+
             foreach (var index in page.Indexes.Where(x => x.Slot > 0))
             {
                 var name = Regex.Replace(index.Name, @"[^a-z0-9]", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -129,6 +131,19 @@ namespace LiteDB.Engine
                 if (TryCheckIndex(name, index, out var error) == false)
                 {
                     _report.Add(collection, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` of collection `{collection}` was not created: {error}");
+                    continue;
+                }
+
+                var expression = BsonExpression.Create(index.Expression);
+
+                // the upgrade ignores the same index, and refuses another one with this name
+                if (expressions.TryGetValue(name, out var other) == false)
+                {
+                    expressions.Add(name, expression.ExactSource);
+                }
+                else if (IndexExpressionIdentity.WasStoredFor(other, expression, index.IsUnique) == false)
+                {
+                    _report.Add(collection, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` of collection `{collection}` was not created: another one has the name `{name}`");
                     continue;
                 }
 

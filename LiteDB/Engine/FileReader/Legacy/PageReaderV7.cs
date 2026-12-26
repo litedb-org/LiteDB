@@ -25,7 +25,8 @@ namespace LiteDB.Engine
         private readonly LostPartsV7 _lostParts;
         private readonly PagePlacesV7 _places;
 
-        private PageV7 _last;
+        // links often lead to the same few pages, and a damaged one takes long to read
+        private readonly PageV7[] _last = new PageV7[16];
 
         /// <summary>
         /// Called once for each page whose header does not name its position
@@ -144,7 +145,7 @@ namespace LiteDB.Engine
         {
             error = null;
 
-            if (_last != null && _last.PageID == pageID) return _last;
+            if (_last[pageID % _last.Length]?.PageID == pageID) return _last[pageID % _last.Length];
 
             var buffer = this.ReadContent(pageID) ?? _places.FindMissing(pageID);
 
@@ -156,7 +157,7 @@ namespace LiteDB.Engine
 
             if (pageID >= this.ExpectedPages) this.IsEndExceeded = true;
 
-            return _last = pageID == 0 ? new PageV7(pageID, buffer) : this.CreatePage(pageID, buffer);
+            return _last[pageID % _last.Length] = pageID == 0 ? new PageV7(pageID, buffer) : this.CreatePage(pageID, buffer);
         }
 
         /// <summary>
@@ -206,7 +207,9 @@ namespace LiteDB.Engine
 
             if (isNew)
             {
-                var found = PageRepairV7.FindStart(buffer, pageID, this.MaxPages, _lostParts.IsExtendStart, this.ReadContent) ?? PageRepairV7.Find(buffer, this.MaxPages);
+                var repairOfOne = new Lazy<PageRepairV7>(() => PageRepairV7.Find(buffer, this.MaxPages));
+                var isCollection = this.Header.Collections?.Any(x => x.Value == pageID) == true;
+                var found = PageRepairV7.FindStart(buffer, pageID, this.MaxPages, isCollection, repairOfOne, _lostParts.IsExtendStart, this.ReadContent) ?? repairOfOne.Value;
 
                 if (found != null) _repairs[pageID] = found;
             }
@@ -271,7 +274,7 @@ namespace LiteDB.Engine
             if ((page.NextPageID == uint.MaxValue) != (missing <= PageV7.EXTEND_DATA_SIZE)) return null;
 
             _repairs[pageID] = PageRepairV7.Type(type, PageV7.TYPE_EXTEND);
-            _last = null;
+            _last[pageID % _last.Length] = null;
             this.OnRepaired?.Invoke(page, $"Page {pageID} was repaired: {_repairs[pageID].Message}");
 
             return this.ReadPage(pageID, PageV7.TYPE_EXTEND, out error);

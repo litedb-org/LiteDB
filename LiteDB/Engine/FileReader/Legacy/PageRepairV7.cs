@@ -119,7 +119,7 @@ namespace LiteDB.Engine
         /// Find a page whose start is lost: neither the type nor the page id is right, but its content is that of a collection or an
         /// index, or blocks reach its end
         /// </summary>
-        public static PageRepairV7 FindStart(byte[] buffer, uint pageID, long pages, Func<uint, bool> isExtendStart, Func<uint, byte[]> read)
+        public static PageRepairV7 FindStart(byte[] buffer, uint pageID, long pages, bool isCollection, Lazy<PageRepairV7> repair, Func<uint, bool> isExtendStart, Func<uint, byte[]> read)
         {
             var type = buffer[TYPE_POSITION];
 
@@ -127,13 +127,14 @@ namespace LiteDB.Engine
             var isLost = type == 0 && BitConverter.ToUInt16(buffer, COUNT_POSITION) == 0;
 
             // The damage can start behind the number. No page but the first has such a type, and nothing else tells the right one.
-            var isTypeLost = (type < PageV7.TYPE_COLLECTION || type > PageV7.TYPE_EXTEND) && IsIntact(buffer, pages) == false && Find(buffer, pages) == null;
+            var isTypeLost = (type < PageV7.TYPE_COLLECTION || type > PageV7.TYPE_EXTEND) && IsIntact(buffer, pages) == false && repair.Value == null;
 
-            if (BitConverter.ToUInt32(buffer, 0) == pageID && isLost == false && isTypeLost == false) return FindOther(buffer, pageID, pages, isExtendStart, read);
+            if (BitConverter.ToUInt32(buffer, 0) == pageID && isLost == false && isTypeLost == false) return FindOther(buffer, pageID, pages, isCollection, repair, isExtendStart, read);
 
             // the type can be any number, and the list of indexes follows strict rules
-            if (type != PageV7.TYPE_COLLECTION && new CollectionPageRepairV7(buffer).FindIndexes(out _) >= 0) return Start(pageID, PageV7.TYPE_COLLECTION);
+            if (type != PageV7.TYPE_COLLECTION && IsCollection(buffer, false)) return Start(pageID, PageV7.TYPE_COLLECTION);
             if (type > 0 && type <= PageV7.TYPE_EXTEND && IsIntact(buffer, pages)) return null;
+            if (type != PageV7.TYPE_COLLECTION && isCollection && IsCollection(buffer, true)) return Start(pageID, PageV7.TYPE_COLLECTION);
 
             // the last link of an index page can look like a block, so this comes first
             var index = new IndexPageRepairV7(buffer, GetEnd(buffer), pages, pageID, read);
@@ -147,17 +148,23 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// The page has the list of indexes of a collection, or its end if the header names this page
+        /// </summary>
+        private static bool IsCollection(byte[] buffer, bool isNamed) =>
+            new CollectionPageRepairV7(buffer).FindIndexes(out var slot, isNamed) >= 0 && slot < PageV7.COLLECTION_INDEXES - 2;
+
+        /// <summary>
         /// By chance, a damaged type can be that of another kind of page. The own one must not match: then the page still has the items
         /// in front of the damage.
         /// </summary>
-        private static PageRepairV7 FindOther(byte[] buffer, uint pageID, long pages, Func<uint, bool> isExtendStart, Func<uint, byte[]> read)
+        private static PageRepairV7 FindOther(byte[] buffer, uint pageID, long pages, bool isCollection, Lazy<PageRepairV7> repair, Func<uint, bool> isExtendStart, Func<uint, byte[]> read)
         {
             var type = buffer[TYPE_POSITION];
 
-            if (type > PageV7.TYPE_DATA || IsIntact(buffer, pages) || Find(buffer, pages) != null) return null;
+            if (type > PageV7.TYPE_DATA || IsIntact(buffer, pages) || repair.Value != null) return null;
             if (type == PageV7.TYPE_COLLECTION && new CollectionPageRepairV7(buffer).HasStart()) return null;
             if (type == PageV7.TYPE_INDEX && new IndexPageRepairV7(buffer, GetEnd(buffer), pages, pageID).HasStart()) return null;
-            if (type != PageV7.TYPE_COLLECTION && new CollectionPageRepairV7(buffer).FindIndexes(out _) >= 0) return Start(pageID, PageV7.TYPE_COLLECTION);
+            if (type != PageV7.TYPE_COLLECTION && IsCollection(buffer, isCollection)) return Start(pageID, PageV7.TYPE_COLLECTION);
 
             if (type != PageV7.TYPE_INDEX)
             {
@@ -327,7 +334,8 @@ namespace LiteDB.Engine
 
             // without the page header, the first block can be the damaged one, and have the index of another one
             var isStartLost = buffer[TYPE_POSITION] != PageV7.TYPE_DATA || BitConverter.ToUInt16(buffer, COUNT_POSITION) == 0;
-            var start = isStartLost ? items[0] - 1 : items[items.Count - 1];
+            // blocks that were written over a part of the page can hide an intact one
+            var start = isStartLost ? items[0] - 1 : items[0];
 
             for (var position = end - 1; position > start; position--)
             {

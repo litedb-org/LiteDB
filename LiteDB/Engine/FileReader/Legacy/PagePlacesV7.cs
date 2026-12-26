@@ -133,7 +133,10 @@ namespace LiteDB.Engine
             var named = BitConverter.ToUInt32(buffer, 0);
             var other = named < 2 ? null : _reader.ReadPlace(named);
 
-            if (other == null || BitConverter.ToUInt32(other, 0) != place || other[4] != buffer[4]) return false;
+            if (other == null || BitConverter.ToUInt32(other, 0) != place) return false;
+
+            // a type that no page can have is damaged as well
+            if (other[4] != buffer[4] && buffer[4] >= PageV7.TYPE_COLLECTION && buffer[4] <= PageV7.TYPE_EXTEND) return false;
             if (PageRepairV7.IsIntact(other, _reader.MaxPages) == false || this.IsPage(other, named) == false) return false;
 
             // if only the headers of two extend pages were exchanged, one page has more content than its header counts, and the other less

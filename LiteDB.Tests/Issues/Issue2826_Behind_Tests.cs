@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text;
 using FluentAssertions;
+using LiteDB.Engine;
 using Xunit;
 
 namespace LiteDB.Tests.Issues
@@ -201,6 +204,128 @@ namespace LiteDB.Tests.Issues
                 result.Ids("rows").Should().BeEquivalentTo(Enumerable.Range(1, 60));
                 result.Messages().Should().NotContain(x => x.Contains("start of data page"));
             }
+        }
+
+        /// <summary>
+        /// A collection page with these indexes, as v4 writes it
+        /// </summary>
+        private static byte[] CollectionPage(params string[] indexes)
+        {
+            var page = new byte[V7Image.PageSize];
+
+            using (var writer = new BinaryWriter(new MemoryStream(page)))
+            {
+                writer.Write(7u);
+                writer.Write((byte)2);
+                writer.BaseStream.Position = 25;
+                writer.Write(4);
+                writer.Write(Encoding.ASCII.GetBytes("rows"));
+                writer.Write(0L);
+                writer.Write(V7Image.None);
+
+                for (var slot = 0; slot < 16; slot++)
+                {
+                    var name = Encoding.UTF8.GetBytes(slot < indexes.Length ? indexes[slot] : "");
+                    writer.Write(name.Length);
+                    writer.Write(name);
+                    writer.Write(slot == 0);
+                    for (var i = 0; i < 2; i++)
+                    {
+                        writer.Write(name.Length > 0 ? 8u : V7Image.None);
+                        writer.Write(name.Length > 0 ? (ushort)i : ushort.MaxValue);
+                    }
+                    writer.Write(V7Image.None);
+                }
+            }
+
+            return page;
+        }
+
+        private static readonly string[] AllIndexes = new[] { "_id" }.Concat(Enumerable.Range(1, 15).Select(i => $"index{i:d2}=UPPER($.field{i:d2})")).ToArray();
+
+        [Fact]
+        public void Lost_name_of_the_last_index_is_reported()
+        {
+            var page = CollectionPage(AllIndexes);
+            var last = Encoding.ASCII.GetString(page).IndexOf("index15");
+
+            new PageV7(7, page).Damage.Should().BeNull();
+            Array.Clear(page, last - 4, 16);
+            var read = new PageV7(7, page);
+
+            read.Damage.Should().NotBeNull();
+            read.Indexes.Should().HaveCount(15);
+        }
+
+        /// <summary>
+        /// Only the header still tells that this is a collection page
+        /// </summary>
+        [Fact]
+        public void Indexes_behind_a_lost_sector_of_a_collection_page_are_found()
+        {
+            var page = CollectionPage(AllIndexes);
+            Array.Clear(page, 0, 512);
+            PageRepairV7 Find(bool isNamed) => PageRepairV7.FindStart(page, 7, 100, isNamed, new Lazy<PageRepairV7>(() => PageRepairV7.Find(page, 100)), x => false, x => null);
+
+            Find(false).Should().BeNull();
+            Find(true).Apply(page);
+            var read = new PageV7(7, page);
+
+            read.PageType.Should().Be(2);
+            read.Indexes.Count.Should().BeInRange(3, 14);
+            // the slots prove which entries of an index page belong to which index
+            foreach (var index in read.Indexes) index.Name.Should().Be($"index{index.Slot:d2}");
+        }
+
+        [Fact]
+        public void Lost_end_of_the_list_of_indexes_does_not_move_the_others()
+        {
+            var page = CollectionPage("_id", "one", "two", "three");
+            var end = Encoding.ASCII.GetString(page).IndexOf("three") + 5 + 17;
+            Array.Clear(page, end, 512);
+
+            var read = new PageV7(7, page);
+
+            read.Indexes.Select(x => x.Slot + x.Name).Should().Equal("0_id", "1one", "2two", "3three");
+        }
+
+        /// <summary>
+        /// v4 has no limit for the length of a path
+        /// </summary>
+        [Fact]
+        public void Long_index_does_not_prevent_a_repair_of_the_collection_page()
+        {
+            var builder = new V7Builder { SecondIndex = "path=$." + string.Join(".", Enumerable.Repeat(new string('x', 100), 8)) };
+            builder.Add("rows", Docs("rows", 1, 10));
+            builder.Build();
+            Array.Clear(builder[builder.CollectionPage(0)], 16, 16);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Should().BeEquivalentTo(Enumerable.Range(1, 10));
+            result.Messages().Should().NotBeEmpty();
+        }
+
+        /// <summary>
+        /// The upgrade creates each name once
+        /// </summary>
+        [Fact]
+        public void Changed_name_of_an_index_does_not_fail_the_upgrade_if_another_one_has_it()
+        {
+            var image = new V7Image(encrypted: false);
+            var name = Corpus.Collections.First(x => image.Indexes(x).Count > 2);
+            var indexes = image.Indexes(name);
+            var page = image[image.CollectionPage(name)];
+            // the shorter name in the length of the longer one: characters that are not valid in a name are left out
+            var names = indexes.Skip(1).OrderBy(x => x.Name.Split('=')[0].Length).ToList();
+            var changed = names[names.Count - 1];
+            var other = names[0].Name.Split('=')[0];
+            Encoding.ASCII.GetBytes(other.PadRight(changed.Name.Split('=')[0].Length, '-')).CopyTo(page, changed.NameOffset);
+
+            var result = Issue2826_Fixture.Upgrade(image);
+
+            result.Lost.Should().BeEmpty();
+            result.Errors.Should().Contain(x => x.Contains("another one has the name"));
         }
     }
 }

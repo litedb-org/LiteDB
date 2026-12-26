@@ -245,6 +245,7 @@ namespace LiteDB.Engine
         {
             var wrong = 0;
             var damaged = -1;
+            var isNameLost = false;
 
             for (var slot = first; slot < COLLECTION_INDEXES; slot++)
             {
@@ -271,6 +272,8 @@ namespace LiteDB.Engine
                 // follows looks like free slots without the mark of a free slot.
                 if (field.Length == 0 ? index.Head.IsEmpty == false : index.Head.PageID < 2) wrong++;
 
+                isNameLost |= field.Length == 0 && index.Head.IsEmpty == false;
+
                 if (wrong <= 1 && field.IndexOf('\0') < 0 && (slot > 0 || index.Name == "_id")) continue;
 
                 // if all entries behind it are valid, its length is right, and only its own values are damaged
@@ -286,6 +289,9 @@ namespace LiteDB.Engine
             _areIndexesRead = true;
 
             if (damaged >= 0) throw Damaged($"entry {damaged + 1} in its list of indexes is not valid");
+
+            // without its length, the rest of a name is behind the list
+            if (isNameLost && new CollectionPageRepairV7(buffer).IsIntactFrom(COLLECTION_INDEXES, reader.Position) == false) throw Damaged("an entry in its list of indexes has no name");
         }
 
         /// <summary>
