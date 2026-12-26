@@ -27,7 +27,7 @@ internal static class Program
         {
             var reproduced = Reproduce(host, Path.Combine(directory, "repro.db"));
             host.SendResult(reproduced, reproduced ? "The bug reproduced." : "The bug did not reproduce.");
-            return reproduced ? 0 : 1;
+            return reproduced ? 0 : 10;
         }
         catch (Exception error)
         {

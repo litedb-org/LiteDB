@@ -114,11 +114,13 @@ internal sealed class ChecksumPageFuzzer : IFuzzTarget
                 Stamp(page, 0);
                 var corrupt = random.Next(2) == 0;
                 if (corrupt) page[random.Next(32, 8192)] ^= 1;
-                var expected = !wrongIdentity && (marker == 0 && mixed && id > 0 && id <= boundary ||
-                    marker == 0xA5 && !corrupt);
+                var legacy = marker == 0 && mixed && id > 0 && id <= boundary;
+                var expected = !wrongIdentity && (legacy || marker == 0xA5 && !corrupt);
+                // Damage of a page without a checksum is the one that AutoRebuild repairs.
+                var refusal = legacy ? LiteException.INVALID_DATAFILE_STATE : LiteException.CHECKSUM_MISMATCH;
                 var accepted = true;
                 try { policy.Validate(new BufferSlice(page, 0, page.Length), (long)id * 8192); }
-                catch (LiteException error) when (error.ErrorCode == LiteException.CHECKSUM_MISMATCH) { accepted = false; }
+                catch (LiteException error) when (error.ErrorCode == refusal) { accepted = false; }
                 context.Check(accepted == expected, "Page permission differs from the independent coverage/boundary model.");
             }
         }

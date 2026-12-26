@@ -100,7 +100,7 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// When the database was created, or null if its header is damaged: then the log can still have a good one.
+        /// When the database was created, or null if its header does not say it: then the log can still have a good one.
         /// </summary>
         private long? ReadCreationTime()
         {
@@ -108,13 +108,22 @@ namespace LiteDB.Engine
 
             _dataStream.Position = 0;
 
-            return _dataStream.ReadFully(header.Array, 0, PAGE_SIZE) == PAGE_SIZE && IsHeader(header) ? header.ReadInt64(HeaderPage.P_CREATION_TIME) : (long?)null;
+            // Other damaged fields do not make this one doubtful
+            if (_dataStream.ReadFully(header.Array, 0, PAGE_SIZE) != PAGE_SIZE || !HasSignature(header)) return null;
+
+            var ticks = header.ReadInt64(HeaderPage.P_CREATION_TIME);
+
+            return ticks > 0 && ticks <= DateTime.MaxValue.Ticks ? ticks : (long?)null;
         }
 
         private static bool IsHeader(PageBuffer page)
         {
-            return page.ReadUInt32(BasePage.P_PAGE_ID) == 0 && page.ReadByte(BasePage.P_PAGE_TYPE) == (byte)PageType.Header &&
-                page.ReadString(HeaderPage.P_HEADER_INFO, HeaderPage.HEADER_INFO.Length) == HeaderPage.HEADER_INFO;
+            return page.ReadUInt32(BasePage.P_PAGE_ID) == 0 && page.ReadByte(BasePage.P_PAGE_TYPE) == (byte)PageType.Header && HasSignature(page);
+        }
+
+        private static bool HasSignature(PageBuffer page)
+        {
+            return page.ReadString(HeaderPage.P_HEADER_INFO, HeaderPage.HEADER_INFO.Length) == HeaderPage.HEADER_INFO;
         }
     }
 }

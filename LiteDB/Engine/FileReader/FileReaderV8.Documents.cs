@@ -38,7 +38,7 @@ namespace LiteDB.Engine
 
             // Continuation blocks and the document that uses them
             public readonly Dictionary<PageAddress, BsonValue> BlockUsers = new Dictionary<PageAddress, BsonValue>();
-            public readonly List<PageAddress> Continuations = new List<PageAddress>();
+            public readonly HashSet<PageAddress> Continuations = new HashSet<PageAddress>();
 
             // The same as UniqueIDs in the collation of the new file, once a damaged _id is possible
             public SortedSet<BsonValue> CollatedIDs;
@@ -130,8 +130,7 @@ namespace LiteDB.Engine
 
                 var id = doc["_id"];
 
-                ENSURE(!(id == BsonValue.Null || id == BsonValue.MinValue || id == BsonValue.MaxValue), "Invalid _id value: {0}", id);
-                ENSURE(IndexNode.IsValidKey(id), "Invalid _id value of {0} bytes", IndexNode.GetKeyLength(id, true));
+                EnsureValidID(id);
 
                 var isConfirmed = scan.Keys.TryGetValue(address, out var key) && key == id.GetHashCode() || scan.Rewritten.Contains(address);
 
@@ -168,6 +167,12 @@ namespace LiteDB.Engine
 
                 return null;
             }
+        }
+
+        private static void EnsureValidID(BsonValue id)
+        {
+            ENSURE(!(id == BsonValue.Null || id == BsonValue.MinValue || id == BsonValue.MaxValue), "Invalid _id value: {0}", id);
+            ENSURE(IndexNode.IsValidKey(id), "Invalid _id value of {0} bytes", IndexNode.GetKeyLength(id, true));
         }
 
         /// <summary>

@@ -368,11 +368,9 @@ namespace LiteDB.Engine
             {
                 ENSURE(index == (byte)(this.HighestIndex + 1), "new index must be next highest index");
 
-                this.HighestIndex = index;
+                this.ClearNewSlot(index);
 
-                // Up to here these bytes were free space. 5.0.6 to 5.0.11 left some of them behind.
-                _buffer.Write((ushort)0, CalcPositionAddr(index));
-                _buffer.Write((ushort)0, CalcLengthAddr(index));
+                this.HighestIndex = index;
             }
 
             // get segment addresses
@@ -577,6 +575,8 @@ namespace LiteDB.Engine
             ENSURE(this.HighestIndex < byte.MaxValue, "there is no items in this page to run defrag");
 
             LOG($"defrag page #{this.PageID} (fragments: {this.FragmentedBytes})", "DISK");
+
+            this.EnsureCounters();
 
             // first get all segments inside this page sorted by position (position, index)
             var segments = new SortedList<ushort, byte>();

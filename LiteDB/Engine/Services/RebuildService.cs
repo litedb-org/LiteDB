@@ -172,6 +172,9 @@ namespace LiteDB.Engine
                     LOG($"the report of the rebuild was not stored: {ex.Message}", "ERROR");
                 }
             }
+
+            EngineDiagnostics.Warn($"The rebuild could not store its {options.Errors.Count} reports in the collection _rebuild_errors. " +
+                $"The original file is kept as the backup. The first report: {options.Errors[0].Message}");
         }
 
         /// <summary>

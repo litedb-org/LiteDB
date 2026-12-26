@@ -23,6 +23,42 @@ namespace LiteDB.Engine
             _segmentsChecked = true;
         }
 
+        /// <summary>
+        /// The bytes of a new slot were free space, where 5.x can have left some behind. When the highest index is
+        /// damaged they are the slot of a segment in use.
+        /// </summary>
+        private void ClearNewSlot(byte index)
+        {
+            var positionAddr = CalcPositionAddr(index);
+            var lengthAddr = CalcLengthAddr(index);
+
+            if (_buffer.ReadUInt16(positionAddr) == 0 && _buffer.ReadUInt16(lengthAddr) == 0) return;
+
+            this.EnsureCounters();
+
+            _buffer.Write((ushort)0, positionAddr);
+            _buffer.Write((ushort)0, lengthAddr);
+        }
+
+        /// <summary>A damaged highest index hides segments in use, which the counters of the page still include.</summary>
+        private void EnsureCounters()
+        {
+            int items = 0, bytes = 0;
+
+            for (var i = 0; i <= this.HighestIndex && i < byte.MaxValue; i++)
+            {
+                if (_buffer.ReadUInt16(CalcPositionAddr((byte)i)) == 0) continue;
+
+                items++;
+                bytes += _buffer.ReadUInt16(CalcLengthAddr((byte)i));
+            }
+
+            // Without a highest index the page is empty
+            if (this.HighestIndex == byte.MaxValue) items = bytes = 0;
+
+            ENSURE(items == this.ItemsCount && bytes == this.UsedBytes, "the slots of the page do not match its counters");
+        }
+
         /// <summary>The usual page, filled in the order of its slots, is right when each segment starts after the last one.</summary>
         private bool IsAscending()
         {

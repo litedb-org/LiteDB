@@ -405,6 +405,10 @@ namespace LiteDB.Engine
 
                 // An address can be damaged too, or its block can be in use by another document.
                 ENSURE(this.WereEqual(doc["_id"], id), "The primary key leads to document {0}", doc["_id"]);
+                EnsureValidID(id);
+
+                // The flag of its first block can be the damage
+                scan.Continuations.Remove(address);
 
                 return doc;
             }

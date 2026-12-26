@@ -144,7 +144,11 @@ namespace LiteDB.Tests.Issues
                     foreach (var collection in reader.GetCollections()) reader.GetDocuments(collection).Count();
                 });
 
-                if (!stream.Failed) break;
+                if (!stream.Failed)
+                {
+                    error.Should().BeNull();
+                    break;
+                }
 
                 error.Should().BeOfType<IOException>("read {0} failed", failures + 1);
             }
@@ -167,7 +171,11 @@ namespace LiteDB.Tests.Issues
                     db.GetCollection(Rows).FindAll().Count();
                 });
 
-                if (!stream.Failed) break;
+                if (!stream.Failed)
+                {
+                    error.Should().BeNull();
+                    break;
+                }
                 if (error == null) continue; // a read that the engine can do without
 
                 error.Should().BeOfType<IOException>("read {0} failed", read);

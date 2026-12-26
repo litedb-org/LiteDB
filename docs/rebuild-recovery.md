@@ -91,6 +91,9 @@ it. When a page in the log is in the place of another one, the documents of that
 come from the version before: they can lack their last changes, and each has an
 entry. An index whose expression fails on a damaged value is reported and left out;
 the documents stay, so create it again after that value is corrected.
+When the header has no space for the name `_rebuild_errors`, the documents are kept
+without the reports: a trace warning says how many there are, and the original file
+stays as the backup.
 
 A failure that says nothing about the stored bytes (an I/O error, missing rights,
 too little memory) stops the rebuild and leaves the original file. A damaged value

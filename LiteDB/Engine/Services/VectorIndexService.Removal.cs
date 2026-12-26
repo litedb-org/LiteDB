@@ -44,7 +44,7 @@ namespace LiteDB.Engine
             {
                 foreach (var neighbor in node.GetNeighbors(level))
                 {
-                    if (!neighbor.IsEmpty)
+                    if (!neighbor.IsEmpty && neighbor != address)
                     {
                         start = neighbor;
                         break;

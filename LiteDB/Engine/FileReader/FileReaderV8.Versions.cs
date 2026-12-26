@@ -290,6 +290,8 @@ namespace LiteDB.Engine
 
                     if (extend || !this.WereEqual(doc["_id"], id)) continue;
 
+                    EnsureValidID(id);
+
                     this.HandleError($"Document {id} at {address} is kept from an older version of its page: the last one in the log holds another page", pageInfo);
 
                     return doc;

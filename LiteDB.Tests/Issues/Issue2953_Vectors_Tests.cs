@@ -215,6 +215,26 @@ namespace LiteDB.Tests.Issues
             }
         }
 
+        [Fact]
+        public void A_root_that_links_to_itself_first_can_be_deleted()
+        {
+            const int documents = 5; // few enough to leave space for one more link
+            var bytes = Create(4, documents);
+            var page = Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => Page(bytes, (uint)x)).Single(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Collection);
+            var root = page.ReadPageAddress(DamagedLegacyFile.Find(page, "\u0001v\0\u0001\u0004\0") + 3 + 1 + 2 + 1);
+            var node = Segment(bytes, root);
+            var count = node[LEVEL_ZERO]++;
+            for (var i = count; i > 0; i--) node.Write(node.ReadPageAddress(LEVEL_ZERO + 1 + (i - 1) * PageAddress.SIZE), LEVEL_ZERO + 1 + i * PageAddress.SIZE);
+            node.Write(root, LEVEL_ZERO + 1);
+            using var file = new TempFile();
+            File.WriteAllBytes(file.Filename, bytes);
+
+            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+            var id = IdOf(bytes, node);
+            db.GetCollection("a").Delete(id).Should().BeTrue();
+            Nearest(db, id == 1 ? 2 : 1, 4).Should().HaveCount(documents - 1);
+        }
+
         private static int[] Ids(LiteDatabase db) => db.GetCollection("a").FindAll().Select(x => x["_id"].AsInt32).OrderBy(x => x).ToArray();
 
         /// <summary>The document of a vector node starts with its length and the _id.</summary>
@@ -225,11 +245,11 @@ namespace LiteDB.Tests.Issues
 
         private static float[] Vector(int id, int dimensions) => Enumerable.Range(0, dimensions).Select(x => (float)((id * 31 + x * 7) % 97)).ToArray();
 
-        private static byte[] Create(int dimensions) => Issue2953_Reports_Tests.Legacy(db =>
+        private static byte[] Create(int dimensions, int count = COUNT) => Issue2953_Reports_Tests.Legacy(db =>
         {
             var rows = db.GetCollection("a");
             rows.EnsureIndex("v", "$.v", new VectorIndexOptions((ushort)dimensions, VectorDistanceMetric.Euclidean));
-            rows.Insert(Enumerable.Range(1, COUNT).Select(x => new BsonDocument { ["_id"] = x, ["v"] = new BsonVector(Vector(x, dimensions)) }));
+            rows.Insert(Enumerable.Range(1, count).Select(x => new BsonDocument { ["_id"] = x, ["v"] = new BsonVector(Vector(x, dimensions)) }));
         }, Collation.Default);
 
         private static BufferSlice Page(byte[] bytes, uint pageID) => new BufferSlice(bytes, (int)pageID * PAGE_SIZE, PAGE_SIZE);
