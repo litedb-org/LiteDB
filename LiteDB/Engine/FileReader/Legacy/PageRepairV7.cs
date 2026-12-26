@@ -383,9 +383,9 @@ namespace LiteDB.Engine
                 var last = items[items.Count - 1];
                 var reached = Math.Max(last, GetNextBlock(buffer, last, -1, 0, 0));
 
-                // a number in a document can look like such a block, and a real one is near the damage
-                var single = Enumerable.Range(last + 1, Math.Max(0, Math.Min(end, reached + 40) - last - 1))
-                    .Where(x => IsExtendBlock(buffer, x, isExtendStart))
+                // a number in a document can look like such a block. A real one is near the damage or has a low index.
+                var single = Enumerable.Range(last + 1, Math.Max(0, end - last - 1))
+                    .Where(x => (x < reached + 40 || BitConverter.ToUInt16(buffer, x) < '0') && IsExtendBlock(buffer, x, isExtendStart))
                     .Take(2).ToList();
 
                 if (single.Count == 1) return single;
