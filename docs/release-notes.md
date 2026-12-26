@@ -422,6 +422,24 @@ space enouth for this new vector node") and stopped the engine for vectors of 36
 637 to 801 or 977 to 1646 dimensions, such as 512, 768, 1024 and 1536. This version inserts them, also
 into files written by those prereleases. The indexes need no rebuild.
 
+`Rebuild()` no longer reads vectors as documents. A vector of 1,997 values or more is stored outside its
+index node, in the data pages of the collection, and up to 6.0.0-prerelease.355 a rebuild tried to read each of
+them as a document. Usually that only added false entries to `_rebuild_errors`; bytes that happened to form a
+document were added to the collection or took the place of a stored document. In a collection with a vector index,
+documents that an index refers to now come first, and documents without a clear owner are counted in `_rebuild_errors`.
+
+A `BsonVector` can now be an `_id` or a key of an ordinary index (up to 255 values, as keys are limited to 1,023 bytes),
+a mapped `BsonVector` member can be read back, and `new BsonVector(null)` is a BSON null. Such a member reads only a
+BSON vector; for another stored form, or for a class derived from `BsonVector`, use `BsonMapper.RegisterType`.
+In a LINQ expression, `Values` of such a member is now refused instead of matching nothing; compare the member itself
+with a `BsonVector`. This includes members with a serializer of their own, and lambdas over a captured list of vectors
+(`vectors.Select(v => v.Values)`): compute such a value before the query. `Values` of a captured vector works.
+
+`Query.EQ`, `Query.Not`, `Query.In` and the other `Query` and `Query.Any()` helpers now compare with a vector that is
+passed to them, as a parameter; before, they compared with an array of its rounded values and selected wrong documents.
+A `float[]` that is passed to them becomes a vector. A mapped `float[]` member is stored as an array, so
+pass a `BsonArray` for it, or use LINQ.
+
 ## Shared mode on Unix: long and non-ASCII database paths
 
 On Linux and macOS, `Connection=shared` now opens databases whose URI-escaped

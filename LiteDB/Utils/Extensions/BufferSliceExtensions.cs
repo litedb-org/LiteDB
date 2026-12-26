@@ -132,6 +132,7 @@ namespace LiteDB
             buffer.EnsureReadable();
             var count = buffer.ReadUInt16(offset); 
             offset += 2; // move offset to first float
+            ENSURE(count * 4 <= buffer.Count - offset, "vector length exceeds the buffer segment");
             var vector = new float[count];
             for (var i = 0; i < count; i++)
             {
@@ -177,7 +178,20 @@ namespace LiteDB
         /// </summary>
         public static BsonValue ReadIndexKey(this BufferSlice buffer, int offset)
         {
-            ExtendedLengthHelper.ReadLength(buffer[offset++], buffer[offset], out var type, out var len);
+            var typeByte = buffer[offset++];
+
+            // Vector (100) does not fit in the 6 type bits used by string/binary lengths
+            if (typeByte == (byte)BsonType.Vector)
+            {
+                var vector = buffer.ReadVector(offset);
+
+                // an index node is allocated for exactly this key, so bytes left over mean a damaged length
+                ENSURE(offset + 2 + (vector.Length * 4) == buffer.Count, "vector length does not match the index node");
+
+                return vector;
+            }
+
+            ExtendedLengthHelper.ReadLength(typeByte, buffer[offset], out var type, out var len);
 
             switch (type)
             {
@@ -216,7 +230,6 @@ namespace LiteDB
 
                 case BsonType.MinValue: return BsonValue.MinValue;
                 case BsonType.MaxValue: return BsonValue.MaxValue;
-                case BsonType.Vector: return buffer.ReadVector(offset);
 
                 default: throw new NotImplementedException();
             }

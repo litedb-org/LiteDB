@@ -18,6 +18,9 @@ namespace LiteDB.Engine
         private const int P_VECTOR = P_LEVELS + (MaxLevels * LEVEL_STRIDE);
         private const int P_VECTOR_POINTER = P_VECTOR + 2;
 
+        /// <summary>The longest vector that is stored inside its node, see <see cref="GetLength"/>.</summary>
+        public const int MaxInlineDimensions = (PAGE_SIZE - PAGE_HEADER_SIZE - BasePage.SLOT_SIZE - P_VECTOR_POINTER) / sizeof(float);
+
         private readonly VectorIndexPage _page;
         private readonly BufferSlice _segment;
 
@@ -34,6 +37,17 @@ namespace LiteDB.Engine
         public bool HasInlineVector { get; }
 
         public PageAddress ExternalVector { get; }
+
+        /// <summary>
+        /// Reads where a node keeps a vector that is too long to be stored inside it, and the document of the vector.
+        /// </summary>
+        public static bool TryReadExternalVector(BufferSlice segment, out PageAddress address, out PageAddress document)
+        {
+            document = segment.ReadPageAddress(P_DATA_BLOCK);
+            address = segment.ReadUInt16(P_VECTOR) == 0 ? segment.ReadPageAddress(P_VECTOR_POINTER) : PageAddress.Empty;
+
+            return !address.IsEmpty;
+        }
 
         public VectorIndexNode(VectorIndexPage page, byte index, BufferSlice segment)
         {

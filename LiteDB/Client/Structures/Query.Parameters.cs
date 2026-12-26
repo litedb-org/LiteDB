@@ -7,6 +7,35 @@ namespace LiteDB
 {
     public partial class Query
     {
+        /// <summary>
+        /// Writes the values into the expression. Vectors have no literal: their text would be read as an array and
+        /// select other documents, so they are passed as parameters.
+        /// </summary>
+        internal static BsonExpression CreateLiteralQuery(string field, string operation, params BsonValue[] values)
+        {
+            if (values.Any(ContainsVector)) return CreateValueQuery(field, operation, values);
+
+            var literals = values.Select(x => (object)(x ?? BsonValue.Null).ToString()).ToArray();
+
+            return BsonExpression.Create(field + " " + string.Format(CultureInfo.InvariantCulture, operation, literals));
+        }
+
+        private static bool ContainsVector(BsonValue value)
+        {
+            if (value == null) return false;
+            if (!value.IsArray && !value.IsDocument) return value.IsVector;
+
+            var lowStack = NestingGuard.Enter();
+            try
+            {
+                return value.IsArray ? value.AsArray.Any(ContainsVector) : value.AsDocument.Values.Any(ContainsVector);
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
+        }
+
         internal static BsonExpression CreateValueQuery(string field, string operation, params BsonValue[] values)
         {
             // Field accepts an expression, so do not capture its existing unbound

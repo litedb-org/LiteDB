@@ -138,6 +138,13 @@ namespace LiteDB
             {
                 return value.AsArray;
             }
+            else if (type == typeof(BsonVector))
+            {
+                if (!value.IsVector) throw new LiteException(LiteException.MAPPING_ERROR, "A BSON {0} cannot be read as a BsonVector.", value.Type);
+
+                // new BsonValue(object) keeps a vector without being a BsonVector
+                return value as BsonVector ?? new BsonVector(value.AsVector);
+            }
             // raw values to native bson values
             else if (_bsonTypes.Contains(type))
             {

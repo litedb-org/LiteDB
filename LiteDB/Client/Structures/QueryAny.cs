@@ -23,7 +23,7 @@ namespace LiteDB
             if (arrayField.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(arrayField));
 
             if (_parameterized) return Query.CreateValueQuery(arrayField, "ANY = {0}", value);
-            return BsonExpression.Create($"{arrayField} ANY = {value ?? BsonValue.Null}");
+            return Query.CreateLiteralQuery(arrayField, "ANY = {0}", value);
         }
 
         /// <summary>
@@ -34,7 +34,7 @@ namespace LiteDB
             if (arrayField.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(arrayField));
 
             if (_parameterized) return Query.CreateValueQuery(arrayField, "ANY < {0}", value);
-            return BsonExpression.Create($"{arrayField} ANY < {value ?? BsonValue.Null}");
+            return Query.CreateLiteralQuery(arrayField, "ANY < {0}", value);
         }
 
         /// <summary>
@@ -45,7 +45,7 @@ namespace LiteDB
             if (arrayField.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(arrayField));
 
             if (_parameterized) return Query.CreateValueQuery(arrayField, "ANY <= {0}", value);
-            return BsonExpression.Create($"{arrayField} ANY <= {value ?? BsonValue.Null}");
+            return Query.CreateLiteralQuery(arrayField, "ANY <= {0}", value);
         }
 
         /// <summary>
@@ -56,7 +56,7 @@ namespace LiteDB
             if (arrayField.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(arrayField));
 
             if (_parameterized) return Query.CreateValueQuery(arrayField, "ANY > {0}", value);
-            return BsonExpression.Create($"{arrayField} ANY > {value ?? BsonValue.Null}");
+            return Query.CreateLiteralQuery(arrayField, "ANY > {0}", value);
 
         }
 
@@ -68,7 +68,7 @@ namespace LiteDB
             if (arrayField.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(arrayField));
 
             if (_parameterized) return Query.CreateValueQuery(arrayField, "ANY >= {0}", value);
-            return BsonExpression.Create($"{arrayField} ANY >= {value ?? BsonValue.Null}");
+            return Query.CreateLiteralQuery(arrayField, "ANY >= {0}", value);
         }
 
         /// <summary>
@@ -79,7 +79,7 @@ namespace LiteDB
             if (arrayField.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(arrayField));
 
             if (_parameterized) return Query.CreateValueQuery(arrayField, "ANY BETWEEN {0} AND {1}", start, end);
-            return BsonExpression.Create($"{arrayField} ANY BETWEEN {start ?? BsonValue.Null} AND {end ?? BsonValue.Null}");
+            return Query.CreateLiteralQuery(arrayField, "ANY BETWEEN {0} AND {1}", start, end);
         }
 
         /// <summary>
@@ -126,7 +126,7 @@ namespace LiteDB
             if (arrayField.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(arrayField));
 
             if (_parameterized) return Query.CreateValueQuery(arrayField, "ANY != {0}", value);
-            return BsonExpression.Create($"{arrayField} ANY != {value ?? BsonValue.Null}");
+            return Query.CreateLiteralQuery(arrayField, "ANY != {0}", value);
         }
     }
 }

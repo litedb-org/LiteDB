@@ -30,7 +30,7 @@ The generators were rebuilt from the recorded commands of the session that made 
 
 Later fixtures were written by the committed generator itself and are described there and in the
 README of the artifacts directory, not in the sections below: `tools/VectorFreePagesFixture` wrote
-`VectorFreePages_6_0_0_prerelease_355.zip`.
+`VectorFreePages_6_0_0_prerelease_355.zip` and `tools/VectorKeysFixture` wrote `VectorKeys_6_0_0_prerelease_355.zip`.
 
 ## Producers
 

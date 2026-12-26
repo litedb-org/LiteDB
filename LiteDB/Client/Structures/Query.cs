@@ -58,7 +58,7 @@ namespace LiteDB
         {
             if (field.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(field));
 
-            return BsonExpression.Create($"{field} = {value ?? BsonValue.Null}");
+            return CreateLiteralQuery(field, "= {0}", value);
         }
 
         /// <summary>
@@ -68,7 +68,7 @@ namespace LiteDB
         {
             if (field.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(field));
 
-            return BsonExpression.Create($"{field} < {value ?? BsonValue.Null}");
+            return CreateLiteralQuery(field, "< {0}", value);
         }
 
         /// <summary>
@@ -78,7 +78,7 @@ namespace LiteDB
         {
             if (field.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(field));
 
-            return BsonExpression.Create($"{field} <= {value ?? BsonValue.Null}");
+            return CreateLiteralQuery(field, "<= {0}", value);
         }
 
         /// <summary>
@@ -88,7 +88,7 @@ namespace LiteDB
         {
             if (field.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(field));
 
-            return BsonExpression.Create($"{field} > {value ?? BsonValue.Null}");
+            return CreateLiteralQuery(field, "> {0}", value);
         }
 
         /// <summary>
@@ -98,7 +98,7 @@ namespace LiteDB
         {
             if (field.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(field));
 
-            return BsonExpression.Create($"{field} >= {value ?? BsonValue.Null}");
+            return CreateLiteralQuery(field, ">= {0}", value);
         }
 
         /// <summary>
@@ -108,7 +108,7 @@ namespace LiteDB
         {
             if (field.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(field));
 
-            return BsonExpression.Create($"{field} BETWEEN {start ?? BsonValue.Null} AND {end ?? BsonValue.Null}");
+            return CreateLiteralQuery(field, "BETWEEN {0} AND {1}", start, end);
         }
 
         /// <summary>
@@ -152,7 +152,7 @@ namespace LiteDB
         {
             if (field.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(field));
 
-            return BsonExpression.Create($"{field} != {value ?? BsonValue.Null}");
+            return CreateLiteralQuery(field, "!= {0}", value);
         }
 
         /// <summary>
@@ -163,7 +163,7 @@ namespace LiteDB
             if (field.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(field));
             if (value == null) throw new ArgumentNullException(nameof(value));
 
-            return BsonExpression.Create($"{field} IN {value}");
+            return CreateLiteralQuery(field, "IN {0}", value);
         }
 
         /// <summary>

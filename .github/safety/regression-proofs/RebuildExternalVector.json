@@ -1,0 +1,11 @@
+{
+  "repro": "RebuildExternalVector",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Engine/RebuildExternalVector_Tests.cs#Rebuild_keeps_exactly_the_stored_documents",
+    "LiteDB.Tests/Engine/RebuildExternalVector_Tests.cs#Document_keeps_its_place_when_an_older_copy_without_index_entry_comes_first"
+  ]
+}

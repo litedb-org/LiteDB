@@ -1,0 +1,30 @@
+{
+  "id": "Issue_3190_VectorIndexKey",
+  "title": "An ordinary index on a field holding a BsonVector blocks the collection after the first insert",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3190"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "vector",
+    "index"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: the second insert cannot read the vector index key of the first"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 1,
+      "logContains": "FIXED: the collection with a vector in an ordinary index accepts insert, query, update, delete and DropIndex"
+    }
+  }
+}
