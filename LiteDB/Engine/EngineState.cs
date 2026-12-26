@@ -69,14 +69,15 @@ namespace LiteDB.Engine
         /// <summary>
         /// A commit returned, and then <paramref name="failure"/> ended the checkpoint after it or stopped the
         /// engine: whether the commit may be lost. It is when the log or the data turned out damaged; and, for a
-        /// transaction that <paramref name="changed"/> something, when another thread or a Dispose found that damage, when a sync
-        /// failed or the storage turned read-only before any sync covered the commit, or when the log goes with the stopped engine and no checkpoint
-        /// had copied the commit.
+        /// transaction that <paramref name="changed"/> something, when another thread or a Dispose found that damage,
+        /// when a sync failed or the storage may have dropped its cache before any sync covered the commit, or when
+        /// the log goes with the stopped engine and no checkpoint had completed since the commit.
         /// </summary>
         internal bool CommitInDoubt(Exception failure, bool changed, long unsaved) => ShowsDamage(failure) ||
             (changed && (ShowsDamage(this.Failure) || ShowsDamage(this.CloseCheckpointFailure) ||
-                (this.Disk != null && this.Disk.MayBeLost(unsaved) && (this.Disk.LogSyncFailed || this.StorageTurnedReadOnly(failure) || (this.Disk.LogIsVolatile &&
-                    (this.Stopped || this.WriteFailure != null || this.CloseCheckpointFailure != null))))));
+                (this.Disk != null && this.Disk.MayBeLost(unsaved) && (this.Disk.LogSyncFailed ||
+                    MayDropCache(failure) || MayDropCache(this.Failure) || MayDropCache(this.WriteFailure?.Cause) ||
+                    MayDropCache(this.CloseCheckpointFailure) || (this.Disk.LogIsVolatile && (this.Stopped || this.WriteFailure != null || this.CloseCheckpointFailure != null))))));
 
         /// <summary>For a commit in doubt: throw what put it there, or else <paramref name="seen"/>.</summary>
         internal void ThrowCommitInDoubt(Exception seen = null)
@@ -105,19 +106,18 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// A write or sync found the file system read-only, although this engine had written to it: the system switched
-        /// it after an error, and drops from its cache what it had not stored.
+        /// The storage failed in a way that can cost what it had not stored: a system that stops a file system after an
+        /// error, or loses its device, drops the cache, and then answers with one of many codes. So each counts, except
+        /// those that refuse one operation: no space, quota, size or file handle left, or a file that others hold.
         /// </summary>
-        private bool StorageTurnedReadOnly(Exception seen) => TurnedReadOnly(seen) || TurnedReadOnly(this.Failure) ||
-            TurnedReadOnly(this.WriteFailure?.Cause) || TurnedReadOnly(this.CloseCheckpointFailure);
-
-        private static bool TurnedReadOnly(Exception failure)
+        private static bool MayDropCache(Exception failure)
         {
-            const int EROFS = 30, ERROR_WRITE_PROTECT = unchecked((int)0x80070013);
-            var code = Environment.OSVersion.Platform == PlatformID.Win32NT ? ERROR_WRITE_PROTECT : EROFS;
-            for (var ex = failure; ex != null; ex = ex.InnerException)
-                if (ex is IOException && ex.HResult == code) return true;
-            return false;
+            while (failure?.InnerException != null) failure = failure.InnerException; // the engine wraps the cause
+            if (!(failure is IOException)) return false;
+            var code = failure.HResult & 0xffff;
+            return Environment.OSVersion.Platform == PlatformID.Win32NT
+                ? !(code is 4 or 32 or 33 or 39 or 112 or 223 or 1295) // open files, sharing, lock, disk full (2), size, quota
+                : !(code is 11 or 35 or 23 or 24 or 27 or 28 or 69 or 122); // EAGAIN (Linux, macOS), ENFILE, EMFILE, EFBIG, ENOSPC, EDQUOT (macOS, Linux)
         }
 
         private readonly LiteEngine _engine; // can be null for unit tests

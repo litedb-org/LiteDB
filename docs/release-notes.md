@@ -749,11 +749,11 @@ succeeds. The failure stays visible:
 
 The same holds for a commit on another thread that was waiting for its device sync when the checkpoint failed: it
 succeeds if a sync covered it. A call still throws when its commit may be lost: a sync of the log failed before any sync
-covered the commit (`DurableCommits=false`, or storage that cannot sync), the storage turned read-only before that, the
-header of a database that never had a
-checkpoint cannot be synced, the checkpoint, or another thread meanwhile, found a damaged file, or the log
-exists only in memory (a stream database without a log stream) and no checkpoint had copied the commit. A transaction
-handle is then `Indeterminate`. The exception is the last bullet above: with `DurableCommits=false`, a call on a two-file
+covered the commit (`DurableCommits=false`, or storage that cannot sync), the storage failed before that in any other
+way than a full disk (it may have turned read-only or be gone, and its cache with it), the header of a database that
+never had a checkpoint cannot be synced, the checkpoint, or another thread meanwhile, found a damaged file, or the log
+exists only in memory (a stream database without a log stream) and no checkpoint had completed since the commit. A
+transaction handle is then `Indeterminate`. The exception is the last bullet above: with `DurableCommits=false`, a call on a two-file
 Shared connection succeeds even when the checkpoint at its close cannot sync the log.
 
 Opening a file whose indexes must be rebuilt still throws when the checkpoint after the rebuild fails. The rebuilt

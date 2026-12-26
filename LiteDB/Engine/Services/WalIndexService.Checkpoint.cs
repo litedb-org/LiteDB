@@ -337,7 +337,8 @@ namespace LiteDB.Engine
                     _backfillVersion = 0;
                     outcome = "truncated";
                 }
-                // For a log file, its syncs decide.
+                // For a log file, its syncs decide. Not before the header is synced too: such a database has no
+                // journal that would repair a torn one.
                 if (whole && _disk.LogIsVolatile) _disk.CommitsSaved();
                 return pages.Count;
             }

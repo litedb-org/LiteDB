@@ -176,6 +176,7 @@ namespace LiteDB.Tests.Internals
             Assert.True(commit.Wait(Bound));
             _out.WriteLine($"commit: {commit.Result?.Message}; checkpoint: {checkpoint?.Message}");
             Assert.True(written.IsSet);
+            Assert.NotNull(checkpoint);
             Assert.IsAssignableFrom<IOException>(checkpoint);
             Assert.StartsWith("1:6,2:6,3:6", database.AfterPowerLoss());
         }

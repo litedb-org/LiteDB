@@ -335,12 +335,12 @@ namespace LiteDB.Tests.Issues
                 {
                     if (point != "log-after-buffer-flush") return;
                     hits++;
-                    throw new IOException("No space left on device");
+                    throw Issue2821FailedSync_Tests.CannotWrite("full");
                 };
                 db.GetCollection("rows").Insert(Row(1));
                 hits.Should().Be(1);
                 Action next = () => db.GetCollection("rows").Insert(Row(2));
-                next.Should().Throw<IOException>().WithMessage("*No space left on device*");
+                next.Should().Throw<IOException>().WithMessage("*storage: full*");
             }
             file.VerifyRows(1);
         }

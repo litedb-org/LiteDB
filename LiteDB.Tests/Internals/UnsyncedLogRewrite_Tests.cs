@@ -49,7 +49,7 @@ namespace LiteDB.Tests.Internals
             this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); });
             this.Locked(() => _disk.SlotWritten(PAGE_SIZE));
             this.GroupSyncFails();
-            _frames.Should().BeEquivalentTo(new long[] { 0, PAGE_SIZE });
+            _frames.OrderBy(x => x).Should().Equal(0, PAGE_SIZE);
             _rest.Should().Be(first);
         }
 

@@ -82,7 +82,7 @@ namespace LiteDB.Tests.Issues
             file.Seed();
             using var engine = new LiteEngine(file.Settings(durable));
             using var db = new LiteDatabase(engine, disposeOnClose: false);
-            engine.SimulateDataWriteFail = page => throw new IOException("read-only file system");
+            engine.SimulateDataWriteFail = page => throw CannotWrite("full");
             using (new SyncErrno(path => path == file.Log ? answer : 0))
             {
                 var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
@@ -92,9 +92,10 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void Opted_out_commit_when_another_thread_cannot_write(bool readOnly)
+        [InlineData("read-only")]
+        [InlineData("gone")]
+        [InlineData("full")]
+        public void Opted_out_commit_when_another_thread_cannot_write(string storage)
         {
             using var file = new SeededFile(null);
             file.Seed();
@@ -104,12 +105,12 @@ namespace LiteDB.Tests.Issues
             TransactionService.AfterCommitStateSet = transaction =>
             {
                 // Recorded, and its stop is still to come.
-                if (Thread.CurrentThread == writer) Disk(engine).RecordWriteFailure("A write", CannotWrite(readOnly));
+                if (Thread.CurrentThread == writer) Disk(engine).RecordWriteFailure("A write", CannotWrite(storage));
             };
             try
             {
                 var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
-                if (readOnly) insert.Should().BeAssignableTo<IOException>();
+                if (storage is "read-only" or "gone") insert.Should().BeAssignableTo<IOException>();
                 else insert.Should().BeNull();
             }
             finally { TransactionService.AfterCommitStateSet = null; }
@@ -120,23 +121,30 @@ namespace LiteDB.Tests.Issues
 
         private static bool Windows => Environment.OSVersion.Platform == PlatformID.Win32NT;
 
-        private static IOException CannotWrite(bool readOnly) => readOnly
-            ? new IOException("read-only file system", ReadOnlyCode)
-            : new IOException("no space left on device", Windows ? unchecked((int)0x80070070) : 28);
+        /// <summary>What .NET reports for storage in this state.</summary>
+        internal static IOException CannotWrite(string storage) => new IOException("storage: " + storage, storage switch
+        {
+            "read-only" => ReadOnlyCode,
+            "gone" => Windows ? unchecked((int)0x80070651) : EIO, // ERROR_DEVICE_REMOVED
+            "handles" => Windows ? unchecked((int)0x80070004) : 24,
+            _ => Windows ? unchecked((int)0x80070070) : 28
+        });
 
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void Opted_out_commit_when_the_checkpoint_cannot_write(bool readOnly)
+        [InlineData("read-only")]
+        [InlineData("gone")] // also its cache, and the first to notice is a read
+        [InlineData("full")]
+        [InlineData("handles")]
+        public void Opted_out_commit_when_the_checkpoint_cannot_write(string storage)
         {
             using var file = new SeededFile(null);
             file.Seed();
             using var engine = new LiteEngine(file.Settings(durable: false));
             using var db = new LiteDatabase(engine, disposeOnClose: false);
-            var failure = CannotWrite(readOnly);
+            var failure = CannotWrite(storage);
             engine.CheckpointStage = stage => { if (stage == "before-index-lock") throw failure; };
             var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
-            if (readOnly) insert.Should().BeSameAs(failure);
+            if (storage is "read-only" or "gone") insert.Should().BeSameAs(failure);
             else insert.Should().BeNull();
         }
 

@@ -262,6 +262,26 @@ namespace LiteDB.Tests.Issues
             recovered.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
         }
 
+        /// <summary>The same until its last sync of the data file: no journal would repair a torn header.</summary>
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void Commit_in_a_log_that_goes_with_the_engine_needs_the_whole_checkpoint(int failing)
+        {
+            using var file = new SeededFile(null);
+            using var data = new FileStream(file.Filename, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite);
+            using var db = new LiteDatabase(data);
+            db.CheckpointSize = 1;
+            db.GetCollection("rows").Insert(Row(1));
+            var syncs = 0;
+            using (new SyncErrno(path => ++syncs == failing ? EIO : 0))
+            {
+                Action insert = () => db.GetCollection("rows").Insert(Row(2));
+                insert.Should().Throw<IOException>();
+            }
+            syncs.Should().BeGreaterThanOrEqualTo(failing);
+        }
+
         /// <summary>The checkpoint finds the log damaged: the commit may not survive a reopen, and damage is never hidden.</summary>
         [Fact]
         public void Commit_fails_when_the_checkpoint_finds_a_damaged_log()
@@ -375,7 +395,7 @@ namespace LiteDB.Tests.Issues
                         {
                             if (stage != (failure == "reclaim" ? "before-reclaim" : "before-index-lock")) return;
                             Hits++;
-                            throw new IOException(Failure);
+                            throw new IOException(Failure, Issue2821FailedSync_Tests.CannotWrite("full").HResult);
                         };
                         break;
                     default:

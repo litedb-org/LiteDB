@@ -40,7 +40,7 @@ namespace LiteDB.Internals
                 using var db = new LiteDatabase(core, disposeOnClose: false);
                 db.CheckpointSize = 0;
                 var state = State(core);
-                var failure = new IOException("another thread's failure");
+                var failure = LiteDB.Tests.Issues.Issue2821FailedSync_Tests.CannotWrite("full") /* another thread's */;
                 var stopped = false;
                 state.AtCrashPoint = stage =>
                 {
