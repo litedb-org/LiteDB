@@ -75,14 +75,27 @@ jobs:
       - name: Build
         run: dotnet build LiteDB.sln --configuration Release --no-restore /p:TestingEnabled=true
 
-      - name: Run all test partitions with verified runtime and architecture
+      # Linux needs 35-40 min for all partitions and hit the 40-min step limit (docs/ci-partition-capacity.md).
+      # As on Windows, two steps with the unchanged limit run disjoint halves; the second runs even after a
+      # failure of the first.
+      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
         shell: pwsh
         timeout-minutes: 40
         run: >-
           ./scripts/run-ci-tests.ps1
           -RuntimeMajor ${{ matrix.runtimeMajor }}
           -Framework "${{ matrix.framework }}"
-          -PartitionSuite
+          -PartitionSuite -PartitionShard 1/2
+
+      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.runtimeMajor }}
+          -Framework "${{ matrix.framework }}"
+          -PartitionSuite -PartitionShard 2/2
 
       - name: Run the fuzz and repro-runner self-tests
         if: ${{ !cancelled() && matrix.runtimeMajor == 8 }}
