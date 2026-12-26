@@ -17,7 +17,10 @@ namespace LiteDB.Engine
         private const int TYPE_POSITION = 4;
         private const int COUNT_POSITION = 13;
 
-        // types of fields in a document that can end with a small number and zeros
+        // types of fields in a document that can have a small number, or the length of an empty value, and zeros
+        private const byte BSON_DOCUMENT = 0x03;
+        private const byte BSON_ARRAY = 0x04;
+        private const byte BSON_BINARY = 0x05;
         private const byte BSON_DATE = 0x09;
         private const byte BSON_INT32 = 0x10;
         private const byte BSON_INT64 = 0x12;
@@ -331,7 +334,7 @@ namespace LiteDB.Engine
 
             while (position > PageV7.PAGE_HEADER_SIZE && buffer[position] >= ' ') position--;
 
-            return buffer[position] is BSON_DATE or BSON_INT32 or BSON_INT64 or BSON_DECIMAL;
+            return buffer[position] is BSON_DOCUMENT or BSON_ARRAY or BSON_BINARY or BSON_DATE or BSON_INT32 or BSON_INT64 or BSON_DECIMAL;
         }
 
         private static bool IsExtendBlock(byte[] buffer, int position, Func<uint, bool> isExtendStart) =>
@@ -384,8 +387,14 @@ namespace LiteDB.Engine
                 if (first < 0 || counts[position] >= counts[first]) first = position;
             }
 
-            // only a number at the end of a damaged document can be such a block, and nothing in front of it is one
-            if (first >= 0 && BitConverter.ToUInt32(buffer, first + 2) != uint.MaxValue && IsNumber(buffer, first)) first = next[first] < end ? next[first] : -1;
+            // Only a number at the end of a damaged document can be such a block, and nothing in front of it is one. Blocks with
+            // indexes that follow each other are real.
+            if (first >= 0 && BitConverter.ToUInt32(buffer, first + 2) != uint.MaxValue && IsNumber(buffer, first))
+            {
+                var behind = next[first] < end ? next[first] : -1;
+
+                if (behind < 0 || BitConverter.ToUInt16(buffer, behind) != BitConverter.ToUInt16(buffer, first) + 1) first = behind;
+            }
 
             // the damage reaches the end, or the zeros behind it have a changed bit
             if (first < 0 && isStartLost == false)

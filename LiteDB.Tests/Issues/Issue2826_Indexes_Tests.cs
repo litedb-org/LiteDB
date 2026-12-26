@@ -291,6 +291,7 @@ namespace LiteDB.Tests.Issues
                 BitConverter.GetBytes((ushort)(100 + i)).CopyTo(builder[rows[i].NodePage], rows[i].LinkOffset + 4);
             }
             for (var i = 0; i < 16; i++) builder[rows[damaged].Page][rows[damaged].BlockOffset + i] ^= 0x5a;
+            builder[rows[damaged].Page][rows[damaged].BlockOffset + 15] = 0x10; // the type of an Int32, in front of an intact block
 
             Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").Count().Should().BeGreaterOrEqualTo(18);
         }
@@ -307,6 +308,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("nested", 1)]
         [InlineData("array", 0)]
         [InlineData("array", 1)]
+        [InlineData("empty", 1)]
         public void Number_in_a_damaged_document_is_not_a_block(string kind, int damaged)
         {
             BsonValue Number(int number) =>
@@ -314,6 +316,7 @@ namespace LiteDB.Tests.Issues
                 kind == "int" ? number :
                 kind == "decimal" ? new decimal(number, 0, 0, false, 0) :
                 kind == "date" ? new BsonValue(BsonValue.UnixEpoch.AddMilliseconds(number)) :
+                kind == "empty" ? new BsonArray() :
                 kind == "nested" ? new BsonDocument { ["number"] = number } :
                 (BsonValue)new BsonArray(3, number);
 
@@ -327,9 +330,12 @@ namespace LiteDB.Tests.Issues
                 builder = new V7Builder();
                 var large = builder.Add("large", Docs(1, 5000));
                 rows = builder.Add("rows", Docs(2).Select(x => { x["count"] = Number(number); return x; }).ToArray());
+                builder.Add("others", Docs(1)); // an empty array has 5 bytes, so the extend page has to be page 5
                 builder.Build();
                 number = (int)large[0].Extend;
             }
+
+            number.Should().Be(5);
 
             for (var i = 0; i < 16; i++) builder[rows[damaged].Page][rows[damaged].BlockOffset + i] ^= 0x5a;
 
