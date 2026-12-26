@@ -88,13 +88,14 @@ namespace LiteDB.Engine
                 // later writes evaluate the stored text, so the first keys must come from it too
                 var stored = index.BsonExpr;
                 var count = 0u;
+                var utcDate = IndexDateKind.IsIrrelevant(expression);
 
                 // read all objects (read from PK index)
                 foreach (var pkNode in new IndexAll("_id", LiteDB.Query.Ascending).Run(collectionPage, indexer))
                 {
-                    using (var reader = data.OpenReader(pkNode.DataBlock))
+                    using (var reader = data.OpenReader(pkNode.DataBlock, utcDate))
                     {
-                        var doc = data.ReadDocument(reader, expression.Fields, false, pkNode.DataBlock).GetValue();
+                        var doc = data.ReadDocument(reader, expression.Fields, utcDate, pkNode.DataBlock).GetValue();
 
                         // first/last node in this document that will be added
                         IndexNode last = null;
@@ -109,7 +110,16 @@ namespace LiteDB.Engine
                             _state.Validate();
 
                             // insert new index node
-                            var node = indexer.AddNode(index, key, pkNode.DataBlock, last);
+                            IndexNode node;
+                            try
+                            {
+                                node = indexer.AddNode(index, key, pkNode.DataBlock, last);
+                            }
+                            catch (LiteException ex) when (ex.ErrorCode == LiteException.INDEX_DUPLICATE_KEY && utcDate && key.IsDateTime)
+                            {
+                                // the documents may have been written with local times: let the error explain what daylight saving does to them #2357
+                                throw LiteException.IndexDuplicateKey(name, key, local: key.AsDateTime.ToLocalTime());
+                            }
 
                             if (first == null) first = node;
 

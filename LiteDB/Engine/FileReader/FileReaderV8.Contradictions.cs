@@ -130,7 +130,7 @@ namespace LiteDB.Engine
         /// <summary>Without the other blocks reading a document fails, but the _id comes first. Null when it cannot be read.</summary>
         private static BsonValue ReadFirstID(BufferSlice data)
         {
-            using var reader = new BufferReader(data);
+            using var reader = new BufferReader(data, true);
 
             return reader.ReadDocument(new HashSet<string> { "_id" }).Value["_id"];
         }

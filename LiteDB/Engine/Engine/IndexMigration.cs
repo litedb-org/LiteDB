@@ -119,7 +119,7 @@ namespace LiteDB.Engine
                         }
                     }
                     if (this.HasToRebuildVectorIndexes(snapshot, indexer, capacity)) vectors.Add(collection.Key);
-                    this.FindStaleMemberPathDocuments(snapshot, indexer, capacity, out var listedNodes);
+                    this.FindStaleMemberPathDocuments(snapshot, indexer, capacity, null, out var listedNodes);
                     if (this.HasIncompleteNodeLists(snapshot, indexer, capacity, indexNodes, listedNodes)) incomplete.Add(collection.Key);
                 }
                 capacity.Validate(validation.CreateSnapshot(LockMode.Read, "$migration_capacity", false), _header);
@@ -154,8 +154,9 @@ namespace LiteDB.Engine
                     var snapshot = transaction.CreateSnapshot(LockMode.Write, collection.Key, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
                     if (incomplete.Contains(collection.Key)) this.RebuildNodeLists(snapshot, indexer);
-                    this.RepairStaleMemberPathDocuments(snapshot, indexer,
-                        this.FindStaleMemberPathDocuments(snapshot, indexer, null, out _));
+                    var sameLength = new List<KeyValuePair<PageAddress, BsonValue>>();
+                    var stale = this.FindStaleMemberPathDocuments(snapshot, indexer, null, sameLength, out _);
+                    this.RepairStaleMemberPathDocuments(snapshot, indexer, stale, sameLength);
                     foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
                     {
                         if (index.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(index.BsonExpr))
@@ -200,11 +201,12 @@ namespace LiteDB.Engine
                 snapshot.Safepoint();
             }
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
+            var utcDate = IndexDateKind.IsIrrelevant(index.BsonExpr);
             foreach (var primary in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
                 var position = primary.Position;
                 var dataBlock = primary.DataBlock;
-                using (var reader = data.OpenReader(dataBlock))
+                using (var reader = data.OpenReader(dataBlock, utcDate))
                 {
                     var document = reader.ReadDocument().GetValue();
                     var last = indexer.GetNodeList(position).Last();
@@ -226,12 +228,13 @@ namespace LiteDB.Engine
             Snapshot snapshot, IndexService indexer, CollectionIndex index)
         {
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
+            var utcDate = IndexDateKind.IsIrrelevant(index.BsonExpr);
             foreach (var node in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
                 // Capture addresses before any safepoint can release this node.
                 var position = node.Position;
                 var dataBlock = node.DataBlock;
-                using (var reader = data.OpenReader(dataBlock))
+                using (var reader = data.OpenReader(dataBlock, utcDate))
                 {
                     var document = reader.ReadDocument().GetValue();
                     foreach (var key in this.EvaluateStored(index, dataBlock, () => index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation).ToArray()))

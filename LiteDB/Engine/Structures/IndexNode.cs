@@ -48,7 +48,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// The object value that was indexed (max 255 bytes value)
         /// </summary>
-        public BsonValue Key { get; }
+        public BsonValue Key { get; private set; }
 
         /// <summary>
         /// Reference for a datablock address
@@ -218,6 +218,21 @@ namespace LiteDB.Engine
             this.NextNode = value;
 
             _segment.Write(value, P_NEXT_NODE);
+
+            _page.IsDirty = true;
+        }
+
+        /// <summary>
+        /// Replace the key by another one of the same size, so the node keeps its place in the page. The caller must put
+        /// the node in the right order again
+        /// </summary>
+        public void SetKeyOfSameLength(BsonValue key)
+        {
+            ENSURE(GetKeyLength(this.Key, true) == GetKeyLength(key, true), "the new key must fit exactly");
+
+            this.Key = key;
+
+            _segment.WriteIndexKey(key, P_KEY);
 
             _page.IsDirty = true;
         }

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using LiteDB.Utils;
@@ -12,17 +13,23 @@ namespace LiteDB.Engine
         /// updated value, including the primary key of an updated document. That comparison
         /// rounded doubles to decimal and read a missing document field as null, so a
         /// document can hold 19.99m or {b:null} under a node keyed 19.99 or {a:null}. Old
-        /// equality only relaxed numbers and the containers that hold them, so other key
-        /// types always equal their documents and need no document read.
+        /// equality only relaxed numbers and the containers that hold them. EnsureIndex of
+        /// the same engines generated date keys from local time, so a date of a repeated
+        /// local hour can be stored under the key of another hour. Other key types always
+        /// equal their documents and need no document read.
         /// </summary>
-        private static bool MayHoldStaleKey(BsonValue key) => key.IsNumber || key.IsDocument || key.IsArray;
+        private static bool MayHoldStaleKey(BsonValue key) => key.IsNumber || key.IsDateTime || key.IsDocument || key.IsArray;
 
         /// <summary>
         /// Primary-key positions of documents whose primary or member-path keys no longer
         /// equal their document under the current comparer. Migration reuses member-path
         /// nodes by their stored keys, so these must be regenerated from the document.
+        /// If the right keys have the size of the stored ones, as with a wrong date,
+        /// <paramref name="sameLength"/> gets the nodes and those keys instead: they are
+        /// corrected in place and need no space.
         /// </summary>
-        private List<PageAddress> FindStaleMemberPathDocuments(Snapshot snapshot, IndexService indexer, IndexMigrationCapacity capacity, out long listedNodes)
+        private List<PageAddress> FindStaleMemberPathDocuments(Snapshot snapshot, IndexService indexer, IndexMigrationCapacity capacity,
+            List<KeyValuePair<PageAddress, BsonValue>> sameLength, out long listedNodes)
         {
             var collation = _header.Pragmas.Collation;
             var memberPaths = snapshot.CollectionPage.GetCollectionIndexes()
@@ -39,7 +46,7 @@ namespace LiteDB.Engine
 
             foreach (var primary in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
-                // Capture addresses and keys before any safepoint can release these nodes.
+                // Read the nodes before any safepoint can release these nodes.
                 var position = primary.Position;
                 var dataBlock = primary.DataBlock;
                 var stored = indexer.GetNodeList(position)
@@ -48,15 +55,25 @@ namespace LiteDB.Engine
                         if (IndexService.GetOwner(owners, x).IndexType == 0) listed++;
                         return slots.Contains(x.Slot) && (x.Slot != primarySlot || x.Position == position);
                     })
-                    .Select(x => new KeyValuePair<byte, BsonValue>(x.Slot, x.Key)).ToArray();
-                if (stored.Any(x => MayHoldStaleKey(x.Value)))
+                    .ToArray();
+                if (stored.Any(x => MayHoldStaleKey(x.Key)))
                 {
                     BsonDocument document;
-                    using (var reader = data.OpenReader(dataBlock))
+                    using (var reader = data.OpenReader(dataBlock, utcDate: true))
                         document = reader.ReadDocument().GetValue();
                     var keys = memberPaths.Select(index => new KeyValuePair<CollectionIndex, BsonValue[]>(
                         index, index.BsonExpr.GetIndexKeys(document, collation).ToArray())).ToArray();
-                    if (keys.Any(x => !SameKeys(stored.Where(s => s.Key == x.Key.Slot).Select(s => s.Value).ToArray(), x.Value, collation)))
+                    var changed = new List<KeyValuePair<PageAddress, BsonValue>>();
+                    if (keys.All(x => TryMatchKeys(stored.Where(s => s.Slot == x.Key.Slot).ToArray(), x.Value, collation, changed)))
+                    {
+                        if (changed.Count > 0)
+                        {
+                            // Never write a key into a damaged node
+                            foreach (var node in stored) node.EnsureLength();
+                        }
+                        sameLength?.AddRange(changed);
+                    }
+                    else
                     {
                         // The key can also differ because its node is damaged: never repair around links that are wrong
                         foreach (var node in indexer.GetNodeList(position)) node.EnsureLength();
@@ -82,23 +99,48 @@ namespace LiteDB.Engine
             return stale;
         }
 
-        private static bool SameKeys(BsonValue[] stored, BsonValue[] expected, Collation collation)
+        /// <summary>
+        /// Pairs the stored keys of one document in one index with the keys it should have. A key that can be
+        /// overwritten is added to <paramref name="sameLength"/>. False: the nodes must be replaced.
+        /// </summary>
+        private static bool TryMatchKeys(IndexNode[] stored, BsonValue[] expected, Collation collation, List<KeyValuePair<PageAddress, BsonValue>> sameLength)
         {
             if (stored.Length != expected.Length) return false;
-            var left = stored.OrderBy(x => x, collation).ToArray();
+            var left = stored.OrderBy(x => x.Key, collation).ToArray();
             var right = expected.OrderBy(x => x, collation).ToArray();
             for (var i = 0; i < left.Length; i++)
-                if (left[i].CompareTo(right[i], collation) != 0) return false;
+            {
+                var key = left[i].Key;
+                if (key.IsDateTime && right[i].IsDateTime && IsSameMillisecond(key.AsDateTime, right[i].AsDateTime)) continue;
+                if (key.CompareTo(right[i], collation) == 0) continue;
+                // not valid as keys: the caller refuses them
+                if (right[i].IsMinValue || right[i].IsMaxValue) return false;
+                if (IndexNode.GetKeyLength(key, true) != IndexNode.GetKeyLength(right[i], true)) return false;
+                sameLength.Add(new KeyValuePair<PageAddress, BsonValue>(left[i].Position, right[i]));
+            }
             return true;
         }
 
         /// <summary>
-        /// Replaces every primary and member-path node of the stale documents with keys
+        /// DateTime.MaxValue has ticks below a millisecond, which a key loses when it is read in a zone east of UTC.
+        /// Collecting all those keys would only cost memory and write the same bytes again.
+        /// </summary>
+        private static bool IsSameMillisecond(DateTime left, DateTime right) =>
+            left.ToUniversalTime().Ticks / TimeSpan.TicksPerMillisecond == right.ToUniversalTime().Ticks / TimeSpan.TicksPerMillisecond;
+
+        /// <summary>
+        /// Overwrites the keys whose size stays the same, then replaces every primary and member-path node of the stale documents with keys
         /// generated from the document. Other indexes are regenerated later. Nodes are
         /// linked into the still-unordered lists here; <see cref="ReorderIndex"/> orders them.
         /// </summary>
-        private void RepairStaleMemberPathDocuments(Snapshot snapshot, IndexService indexer, List<PageAddress> stale)
+        private void RepairStaleMemberPathDocuments(Snapshot snapshot, IndexService indexer, List<PageAddress> stale,
+            List<KeyValuePair<PageAddress, BsonValue>> sameLength)
         {
+            foreach (var item in sameLength)
+            {
+                indexer.GetNode(item.Key).SetKeyOfSameLength(item.Value);
+                snapshot.Safepoint();
+            }
             if (stale.Count == 0) return;
             var collation = _header.Pragmas.Collation;
             var col = snapshot.CollectionPage;
@@ -120,7 +162,7 @@ namespace LiteDB.Engine
             foreach (var dataBlock in blocks)
             {
                 BsonDocument document;
-                using (var reader = data.OpenReader(dataBlock))
+                using (var reader = data.OpenReader(dataBlock, utcDate: true))
                     document = reader.ReadDocument().GetValue();
                 var last = indexer.AddNode(col.PK, document["_id"], dataBlock, null);
                 foreach (var name in memberPaths)

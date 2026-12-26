@@ -86,17 +86,18 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Initialize reader based on Stream (if data was persisted in disk) or Buffer (if all data fit in only 1 container)
+        /// Initialize reader based on Stream (if data was persisted in disk) or Buffer (if all data fit in only 1 container).
+        /// Keys are only compared and never returned to the user, so their dates stay in UTC
         /// </summary>
-        public void InitializeReader(Stream stream, BufferSlice buffer, bool utcDate)
+        public void InitializeReader(Stream stream, BufferSlice buffer)
         {
             if (stream != null)
             {
-                _reader = new BufferReader(this.GetSourceFromStream(stream), utcDate);
+                _reader = new BufferReader(this.GetSourceFromStream(stream), true);
             }
             else
             {
-                _reader = new BufferReader(buffer, utcDate);
+                _reader = new BufferReader(buffer, true);
             }
 
             this.MoveNext();

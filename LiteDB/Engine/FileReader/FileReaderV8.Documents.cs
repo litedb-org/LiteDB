@@ -262,10 +262,10 @@ namespace LiteDB.Engine
                     isSound &= IsSoundSlot(holder, holderAddress);
                 }
 
-                // read all data array in bson document
-                using (var r = new BufferReader(mem.ToArray(), false) { DocumentAddress = address })
+                // read all data array in bson document. Dates stay in UTC: local time cannot name every instant
+                using (var r = new BufferReader(mem.ToArray(), true) { DocumentAddress = address })
                 {
-                    var result = DocumentStorageCodec.Read(r, null, () => ReadSchemas(colID), false, collection, address);
+                    var result = DocumentStorageCodec.Read(r, null, () => ReadSchemas(colID), true, collection, address);
 
                     // Another page can be in the place of one of the others
                     if ((result.Fail || !isSound) && !useReplaced && !_checksums.Enabled && visited.Any(x => x.PageID != address.PageID && _logIndexMap.ContainsKey(x.PageID)))

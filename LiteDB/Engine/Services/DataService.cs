@@ -31,11 +31,11 @@ namespace LiteDB.Engine
             DocumentStorageCodec.Read(reader, fields, _readSchemas ??= () => _snapshot.Schemas, utcDate, _snapshot.CollectionName, address);
 
         /// <summary>Read the document at this address. Bytes that no writer produces are reported as damage.</summary>
-        internal BufferReader OpenReader(PageAddress address)
+        internal BufferReader OpenReader(PageAddress address, bool utcDate = false)
         {
             ENSURE(address != PageAddress.Empty, "data block must be a valid block address");
 
-            return new BufferReader(this.Read(address)) { DocumentAddress = address, AllowDeeperNesting = true };
+            return new BufferReader(this.Read(address), utcDate) { DocumentAddress = address, AllowDeeperNesting = true };
         }
 
         /// <summary>

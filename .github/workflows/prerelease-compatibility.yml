@@ -7,6 +7,7 @@ on:
   schedule:
     - cron: '41 4 * * *'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'tools/PrereleaseCompatibility/**'
       - 'scripts/test-prerelease-compatibility.py'
@@ -24,6 +25,7 @@ permissions:
 
 jobs:
   check:
+    if: github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'ci-platforms')
     name: Open files written by published packages
     runs-on: ubuntu-latest
     timeout-minutes: 60
