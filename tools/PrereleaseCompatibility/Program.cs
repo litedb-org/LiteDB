@@ -34,6 +34,8 @@ foreach (var dirty in new[] { false, true })
         var rows = database.GetCollection("rows");
         rows.Insert(Documents(0));
         rows.EnsureIndex("bucket");
+        // Prereleases computed 2 for the lists of even ids, the current engine computes 1 (#3191).
+        rows.EnsureIndex("distinct", "COUNT(DISTINCT(MAP($.lists[*] => FIRST(@.values[*]))))");
         database.GetCollection("unrelated").Insert(Documents(7));
         database.Checkpoint();
         rows.Update(Documents(1));
@@ -102,6 +104,9 @@ static void VerifyContents(LiteDatabase database, BsonDocument added)
     foreach (var bucket in Enumerable.Range(0, 7))
         Verify(rows.Find(Query.EQ("bucket", bucket)).ToArray(),
             expected.Where(document => document["bucket"].AsInt32 == bucket).ToArray());
+    foreach (var odd in new[] { 0, 1 })
+        Verify(rows.Find($"COUNT(DISTINCT(MAP($.lists[*] => FIRST(@.values[*])))) = {odd + 1}").ToArray(),
+            Documents(1).Where(document => document["_id"].AsInt32 % 2 == odd).ToArray());
 }
 
 static LiteDatabase Open(string path, string password, bool readOnly) =>
@@ -113,8 +118,13 @@ static BsonDocument[] Documents(int generation) => Enumerable.Range(1, 48).Selec
     ["name"] = $"document-{id}-generation-{generation}",
     ["text"] = new string((char)('a' + id % 20), 400),
     ["nested"] = new BsonDocument { ["id"] = id, ["generation"] = generation },
-    ["binary"] = new byte[] { (byte)id, (byte)generation, 0, 255 }
+    ["binary"] = new byte[] { (byte)id, (byte)generation, 0, 255 },
+    ["lists"] = id % 2 == 0
+        ? new BsonArray { List(), List(BsonValue.Null) }
+        : new BsonArray { List(1), List(2) }
 }).ToArray();
+
+static BsonDocument List(params BsonValue[] values) => new BsonDocument { ["values"] = new BsonArray(values) };
 
 static void Verify(BsonDocument[] actual, BsonDocument[] expected)
 {

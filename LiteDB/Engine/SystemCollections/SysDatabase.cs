@@ -35,6 +35,7 @@ namespace LiteDB.Engine
                 ["durableLogFlush"] = _disk.IsLogFlushDurable,
                 ["checksums"] = _disk.ChecksumsEnabled,
                 ["checksumCoverage"] = _disk.ChecksumCoverage,
+                ["indexRebuildPending"] = this.ComputedIndexesOutdated,
                 ["legacyLastPageID"] = (long)_disk.LegacyLastPageID,
                 ["recoveryDiscardedWalBytes"] = RecoveryReport?.DiscardedBytes ?? 0,
                 ["recoveryInvalidWalTail"] = RecoveryReport?.InvalidTail ?? false,
