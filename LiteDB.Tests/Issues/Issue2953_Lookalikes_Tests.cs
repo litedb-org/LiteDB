@@ -102,6 +102,27 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void A_page_with_the_number_of_no_collection_moves_back()
+        {
+            byte[] Create(char letter) => Issue2953_Reports_Tests.Legacy(db =>
+                db.GetCollection("a").Insert(Enumerable.Range(1, 2).Select(x => Issue2953_Versions_Tests.Document(x, letter, 2500))), Collation.Default);
+            // The last commit changed every document of the page
+            var bytes = Create('z');
+            var page = Issue2953_Reports_Tests.DataPages(bytes).Single();
+            var old = Issue2953_Reports_Tests.DataPages(Create('a')).Single();
+
+            for (var bit = 0; bit < 32; bit++)
+            {
+                var log = Issue2953_Versions_Tests.Commit(page.ToArray());
+                log[BasePage.P_COL_ID + bit / 8] ^= (byte)(1 << bit % 8);
+
+                Issue2953_Versions_Tests.RebuildAll(bytes, log, out var rows, damage: x => Buffer.BlockCopy(old.Array, old.Offset, x, page.Offset, PAGE_SIZE));
+
+                rows.Should().HaveCount(2);
+            }
+        }
+
+        [Fact]
         public void The_documents_of_a_page_never_move_to_an_empty_collection()
         {
             byte[] Create(char letter) => Issue2953_Reports_Tests.Legacy(db =>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using static LiteDB.Constants;
 
@@ -153,7 +154,7 @@ namespace LiteDB.Engine
         /// </summary>
         private bool IsFromOtherPage(uint pageID, BasePage page, uint colID, uint claimedColID)
         {
-            if (_checksums.Enabled || !_logIndexMap.ContainsKey(pageID)) return false;
+            if (_checksums.Enabled || !_logIndexMap.ContainsKey(pageID) || !this.CanBeCollection(colID)) return false;
 
             var before = this.GetReplacedVersions(pageID, claimedColID).Select(x => x.Buffer).FirstOrDefault();
 
@@ -194,6 +195,35 @@ namespace LiteDB.Engine
             if (_collectionsIndexPages.ContainsKey(colID)) _strayDocuments.UnionWith(strays);
 
             return true;
+        }
+
+        /// <summary>
+        /// Most damaged collection numbers name a page that never was a collection page. A dropped collection leaves an empty one.
+        /// </summary>
+        private bool CanBeCollection(uint colID)
+        {
+            if (_collectionsIndexPages.ContainsKey(colID)) return true;
+
+            var positions = new List<(Stream Stream, long Position)> { (_dataStream, BasePage.GetPagePosition(colID)) };
+
+            if (_logIndexMap.TryGetValue(colID, out var last)) positions.Add((_logStream, last));
+            if (_replacedVersions.TryGetValue(colID, out var versions)) positions.AddRange(versions.Select(x => (_logStream, x)));
+
+            var bytes = new byte[PAGE_SIZE];
+
+            foreach (var item in positions)
+            {
+                item.Stream.Position = item.Position;
+
+                if (item.Stream.ReadFully(bytes, 0, PAGE_SIZE) != PAGE_SIZE) continue;
+
+                var page = new BufferSlice(bytes, 0, PAGE_SIZE);
+                var type = (PageType)page.ReadByte(BasePage.P_PAGE_TYPE);
+
+                if (page.ReadUInt32(BasePage.P_PAGE_ID) == colID && (type == PageType.Collection || type == PageType.Empty)) return true;
+            }
+
+            return false;
         }
 
         private SortedDictionary<BsonValue, PageAddress> GetAddresses(uint colID)
