@@ -177,7 +177,7 @@ namespace LiteDB.Engine
 
         private bool MoveNext(IEnumerator<BsonDocument> documents)
         {
-            ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 return documents.MoveNext();
@@ -185,9 +185,9 @@ namespace LiteDB.Engine
             catch (Exception ex)
             {
                 failure = NestingGuard.Capture(ex);
+                _state.Handle(ex);
             }
 
-            _state.Handle(failure.SourceException);
             failure.Throw();
             return false;
         }

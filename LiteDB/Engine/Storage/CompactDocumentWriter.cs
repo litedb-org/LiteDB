@@ -21,6 +21,10 @@ namespace LiteDB.Engine
             _writer = new BinaryWriter(_stream, StorageSchema.Utf8, true);
         }
 
+        /// <summary>
+        /// Returns null for a document that needs BSON. Limits found inside the recursion are returned, not thrown:
+        /// it runs up to 64 levels deep on whatever stack the caller left.
+        /// </summary>
         internal byte[] Encode(BsonDocument document)
         {
             _writer.Write(Magic);
@@ -35,19 +39,20 @@ namespace LiteDB.Engine
             return _stream.ToArray();
         }
 
-        private void WriteName(string name)
+        private bool WriteName(string name)
         {
             var bytes = StorageSchema.Utf8.GetBytes(name);
-            if (bytes.Length > ushort.MaxValue || name.IndexOf('\0') >= 0) throw new NotSupportedException("Compact field name limit.");
+            if (bytes.Length > ushort.MaxValue || name.IndexOf('\0') >= 0) return false;
             _writer.Write((ushort)bytes.Length);
             _writer.Write(bytes);
+            return true;
         }
 
         private bool WriteDocument(BsonDocument document, int depth)
         {
-            if (depth > 64) throw new NotSupportedException("Compact nesting limit.");
+            if (depth > 64 || !NestingGuard.HasStack()) return false;
             var elements = document.GetElements().ToArray();
-            if (elements.Length > ushort.MaxValue) throw new NotSupportedException("Compact field count limit.");
+            if (elements.Length > ushort.MaxValue) return false;
             var fields = elements.Select(e => e.Key).ToArray();
             var schema = _catalog.Select(fields, Pending, _admit);
             // Dynamic scalar dictionaries cannot save space without a reused shape.
@@ -59,8 +64,7 @@ namespace LiteDB.Engine
                 _writer.Write((ushort)elements.Length);
                 foreach (var element in elements)
                 {
-                    WriteName(element.Key);
-                    WriteValue(element.Value, depth + 1);
+                    if (!WriteName(element.Key) || !WriteValue(element.Value, depth + 1)) return false;
                 }
             }
             else
@@ -77,21 +81,28 @@ namespace LiteDB.Engine
                     }
                 }
                 _writer.Write(bitmap);
-                foreach (var element in elements) WriteValue(element.Value, depth + 1);
+                foreach (var element in elements)
+                {
+                    if (!WriteValue(element.Value, depth + 1)) return false;
+                }
             }
             return true;
         }
 
-        private void WriteValue(BsonValue value, int depth)
+        private bool WriteValue(BsonValue value, int depth)
         {
-            if (depth > 64) throw new NotSupportedException("Compact nesting limit.");
+            if (depth > 64) return false;
             _writer.Write((byte)value.Type);
             switch (value.Type)
             {
-                case BsonType.Document: WriteDocument(value.AsDocument, depth); break;
+                case BsonType.Document: return WriteDocument(value.AsDocument, depth);
                 case BsonType.Array:
+                    if (!NestingGuard.HasStack()) return false;
                     _writer.Write(value.AsArray.Count);
-                    foreach (var item in value.AsArray) WriteValue(item, depth + 1);
+                    foreach (var item in value.AsArray)
+                    {
+                        if (!WriteValue(item, depth + 1)) return false;
+                    }
                     break;
                 case BsonType.Int32: _writer.Write(value.AsInt32); break;
                 case BsonType.Int64: _writer.Write(value.AsInt64); break;
@@ -124,8 +135,9 @@ namespace LiteDB.Engine
                 case BsonType.Null:
                 case BsonType.MinValue:
                 case BsonType.MaxValue: break;
-                default: throw new NotSupportedException("Unsupported compact value.");
+                default: return false;
             }
+            return true;
         }
 
         public void Dispose()

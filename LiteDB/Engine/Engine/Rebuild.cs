@@ -42,7 +42,7 @@ namespace LiteDB.Engine
             var rebuilder = new RebuildService(_settings);
 
             long diff;
-            ExceptionDispatchInfo failure = null; // not rethrown in the catch block, see NestingGuard
+            ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
             try
             {
                 // return how many bytes of diference from original/rebuild version
@@ -50,21 +50,18 @@ namespace LiteDB.Engine
             }
             catch (Exception ex)
             {
-                failure = ExceptionDispatchInfo.Capture(ex);
-                diff = 0;
-            }
-
-            if (failure != null)
-            {
                 // SharedEngine retains this settings instance after disposing the
                 // failed inner engine. Match it to a replacement left at the live path.
-                if (failure.SourceException.Data[RebuildService.LiveStateDataKey] as string == RebuildService.LiveStateReplacement)
+                if (ex.Data[RebuildService.LiveStateDataKey] as string == RebuildService.LiveStateReplacement)
                 {
                     _settings.Password = password;
                     _settings.Collation = collation;
                 }
-                failure.Throw();
+                failure = ExceptionDispatchInfo.Capture(ex);
+                diff = 0;
             }
+
+            failure?.Throw();
 
             // SharedEngine retains this same settings instance for subsequent opens.
             _settings.Password = password;
@@ -93,7 +90,7 @@ namespace LiteDB.Engine
         {
             // begin transaction and get TransactionID
             var transaction = _monitor.GetTransaction(true, false, out _);
-            ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
 
             try
             {
@@ -146,9 +143,10 @@ namespace LiteDB.Engine
             catch (Exception ex)
             {
                 failure = ExceptionDispatchInfo.Capture(ex);
+
+                this.Close(ex);
             }
 
-            this.Close(failure.SourceException);
             failure.Throw();
         }
     }

@@ -49,7 +49,7 @@ namespace LiteDB
             _collection = collection;
             _source = values.GetEnumerator();
             _state = state;
-            ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
 
             try
             {
@@ -65,16 +65,16 @@ namespace LiteDB
             catch (Exception ex)
             {
                 failure = ExceptionDispatchInfo.Capture(ex);
+                try
+                {
+                    this.Dispose();
+                }
+                finally
+                {
+                    _state.Handle(ex);
+                }
             }
 
-            try
-            {
-                this.Dispose();
-            }
-            finally
-            {
-                _state.Handle(failure.SourceException);
-            }
             failure.Throw();
         }
 
@@ -113,7 +113,7 @@ namespace LiteDB
                 {
                     _state.Validate(); // checks if engine still open
 
-                    ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
+                    ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
                     try
                     {
                         var read = _source.MoveNext(); // can throw any error here
@@ -123,9 +123,9 @@ namespace LiteDB
                     catch (Exception ex)
                     {
                         failure = ExceptionDispatchInfo.Capture(ex);
+                        _state.Handle(ex);
                     }
 
-                    _state.Handle(failure.SourceException);
                     failure.Throw();
                 }
 

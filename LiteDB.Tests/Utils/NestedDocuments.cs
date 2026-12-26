@@ -91,8 +91,8 @@ namespace LiteDB.Tests
             var positions = new List<long>();
             EventHandler<FirstChanceExceptionEventArgs> thrown = (_, args) =>
             {
-                // files that are not there are handled on the way and are not part of the failure
-                if (Environment.CurrentManagedThreadId == thread && !(args.Exception is IOException)) positions.Add(StackPosition());
+                // files that are not there, and on .NET Framework the check for a low stack, are handled on the way
+                if (Environment.CurrentManagedThreadId == thread && !(args.Exception is IOException || args.Exception is InsufficientExecutionStackException)) positions.Add(StackPosition());
             };
             AppDomain.CurrentDomain.FirstChanceException += thrown;
             try { failing(); }

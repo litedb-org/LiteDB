@@ -38,6 +38,7 @@ namespace LiteDB
 
         internal BsonExpression Resolve(bool predicate)
         {
+            Exception failure;
             try
             {
                 ValidateCapturedRuntimeBranches(_expression);
@@ -58,10 +59,13 @@ namespace LiteDB
             {
                 throw;
             }
-            catch (Exception exception)
+            catch (Exception exception) when (!(exception is LiteException { StackExhausted: true }))
             {
-                throw new NotSupportedException($"Invalid BsonExpression when converted from Linq expression: {_expression} - {exception.Message}", exception);
+                failure = exception;
             }
+
+            // not in the catch block, see NestingGuard
+            throw new NotSupportedException($"Invalid BsonExpression when converted from Linq expression: {_expression} - {failure.Message}", failure);
         }
 
         internal BsonExpression Translate(Expression expression)

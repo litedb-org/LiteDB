@@ -11,7 +11,8 @@ namespace LiteDB
     /// are still read. Enter each container, and call <see cref="Exit"/> when <see cref="Enter"/> returned true.
     /// Code that can continue without recursion asks <see cref="HasStack"/> instead.
     /// A throw in a catch block, also a plain rethrow, starts on top of the stack that the caught exception still uses,
-    /// and a refusal leaves room for one. So code on the way out of a recursion throws after its catch blocks.
+    /// and a refusal leaves room for one. So code on the way out of a recursion throws after its catch blocks. It still
+    /// cleans up inside them: an aborted thread does not run what follows a catch block.
     /// </summary>
     internal static class NestingGuard
     {
@@ -52,9 +53,10 @@ namespace LiteDB
         /// <summary>
         /// Keep an exception to throw it after the catch block. A sort of the runtime wraps what its comparer throws in an
         /// InvalidOperationException: a refusal comes out of it with its own error code.
+        /// Types derived from it are errors of the caller, and stay.
         /// </summary>
         internal static ExceptionDispatchInfo Capture(Exception error) =>
-            ExceptionDispatchInfo.Capture(error is InvalidOperationException && error.InnerException is LiteException { StackExhausted: true } ? error.InnerException : error);
+            ExceptionDispatchInfo.Capture(error.GetType() == typeof(InvalidOperationException) && error.InnerException is LiteException { StackExhausted: true } ? error.InnerException : error);
 
 #if NETSTANDARD2_0
         // Missing from the netstandard2.0 contract and from .NET Framework, present in every .NET Core runtime.

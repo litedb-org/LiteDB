@@ -197,7 +197,7 @@ namespace LiteDB
             var installed = false;
             try
             {
-                ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
+                ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
                 try
                 {
                     lock (_snapshotGate)
@@ -222,14 +222,14 @@ namespace LiteDB
                 catch (Exception ex)
                 {
                     failure = ExceptionDispatchInfo.Capture(ex);
+                    if (!installed)
+                    {
+                        lock (_snapshotGate)
+                            if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
+                        snapshot.Close();
+                    }
                 }
 
-                if (!installed)
-                {
-                    lock (_snapshotGate)
-                        if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
-                    snapshot.Close();
-                }
                 failure.Throw();
                 return null;
             }
@@ -248,7 +248,7 @@ namespace LiteDB
             var released = false;
             try
             {
-                ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
+                ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
                 try
                 {
 #if DEBUG || TESTING
@@ -284,18 +284,18 @@ namespace LiteDB
                 catch (Exception ex)
                 {
                     failure = ExceptionDispatchInfo.Capture(ex);
+                    try { reader?.Dispose(); }
+                    finally
+                    {
+                        lock (_snapshotGate)
+                        {
+                            snapshot.Retired = true;
+                            if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
+                        }
+                        if (!released) this.ReleaseCached(snapshot, local);
+                    }
                 }
 
-                try { reader?.Dispose(); }
-                finally
-                {
-                    lock (_snapshotGate)
-                    {
-                        snapshot.Retired = true;
-                        if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
-                    }
-                    if (!released) this.ReleaseCached(snapshot, local);
-                }
                 failure.Throw();
                 return null;
             }

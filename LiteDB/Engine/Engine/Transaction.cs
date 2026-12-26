@@ -107,7 +107,7 @@ namespace LiteDB.Engine
                 throw new IOException("Cannot modify read-only storage without a caller-supplied writable log stream.");
 
             var transaction = _monitor.GetTransaction(true, false, out var isNew);
-            ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
 
             try
             {
@@ -122,13 +122,13 @@ namespace LiteDB.Engine
             catch(Exception ex)
             {
                 failure = NestingGuard.Capture(ex);
-            }
 
-            if (_state.Handle(failure.SourceException) && transaction.State == TransactionState.Active)
-            {
-                this.RollbackAndReleaseTransaction(transaction);
+                if (_state.Handle(ex) && transaction.State == TransactionState.Active)
+                {
+                    this.RollbackAndReleaseTransaction(transaction);
 
-                if (transaction.ExplicitTransaction) _monitor.MarkExplicitAbort();
+                    if (transaction.ExplicitTransaction) _monitor.MarkExplicitAbort();
+                }
             }
 
             failure.Throw();

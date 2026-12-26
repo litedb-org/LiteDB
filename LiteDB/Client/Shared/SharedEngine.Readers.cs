@@ -124,7 +124,7 @@ namespace LiteDB
             {
                 this.RemoveMutexWaiter();
             }
-            ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 // The holder owns the mutex on behalf of this thread.
@@ -146,11 +146,11 @@ namespace LiteDB
             catch (Exception ex)
             {
                 failure = ExceptionDispatchInfo.Capture(ex);
+                pin.Exit(hold: false);
+                pin.RequestRelease(force: false);
+                pin.WaitReleased();
             }
 
-            pin.Exit(hold: false);
-            pin.RequestRelease(force: false);
-            pin.WaitReleased();
             failure.Throw();
             return null;
         }

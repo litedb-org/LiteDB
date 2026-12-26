@@ -108,7 +108,7 @@ namespace LiteDB.Engine
 
             _systemCollections = new Dictionary<string, SystemCollection>(StringComparer.OrdinalIgnoreCase);
             _sequences = new ConcurrentDictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-            ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
 
             try
             {
@@ -211,11 +211,12 @@ namespace LiteDB.Engine
             catch (Exception ex)
             {
                 failure = NestingGuard.Capture(ex);
+
+                if (!(ex is ReadOnlyOpenRequiredException)) LOG(ex.Message, "ERROR");
+
+                this.Close(ex);
             }
 
-            if (!(failure.SourceException is ReadOnlyOpenRequiredException)) LOG(failure.SourceException.Message, "ERROR");
-
-            this.Close(failure.SourceException);
             failure.Throw();
             return false;
         }

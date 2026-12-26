@@ -71,21 +71,18 @@ namespace LiteDB.Engine
             var backupLogFilename = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_settings.Filename), "-backup", true);
             var tempFilename = FileHelper.GetSuffixFile(_settings.Filename, "-temp", true);
 
-            ExceptionDispatchInfo failure = null; // not rethrown in the catch block, see NestingGuard
+            ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
             try
             {
                 this.BuildReplacement(tempFilename, options, currentCollation);
             }
             catch (Exception buildException)
             {
+                DiscardReplacement(tempFilename, buildException);
                 failure = ExceptionDispatchInfo.Capture(buildException);
             }
 
-            if (failure != null)
-            {
-                DiscardReplacement(tempFilename, failure.SourceException);
-                failure.Throw();
-            }
+            failure?.Throw();
 
             return this.Install(backupFilename, backupLogFilename, tempFilename);
         }

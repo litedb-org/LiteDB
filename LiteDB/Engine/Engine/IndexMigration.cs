@@ -115,7 +115,7 @@ namespace LiteDB.Engine
             _header.EnsureVersion(HeaderPage.INDEX_FILE_VERSION);
 
             this.BeginTrans();
-            ExceptionDispatchInfo failure; // not rethrown in the catch block, see NestingGuard
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 var transaction = _monitor.GetTransaction(true, false, out _);
@@ -167,11 +167,12 @@ namespace LiteDB.Engine
             catch (Exception ex)
             {
                 failure = ExceptionDispatchInfo.Capture(ex);
+
+                // Never append rollback pages after a failed/torn migration write.
+                // Fatal I/O closes the engine; the next open restores committed WAL.
+                if (_state.Handle(ex) && !_state.Disposed) this.Rollback();
             }
 
-            // Never append rollback pages after a failed/torn migration write.
-            // Fatal I/O closes the engine; the next open restores committed WAL.
-            if (_state.Handle(failure.SourceException) && !_state.Disposed) this.Rollback();
             failure.Throw();
         }
 

@@ -114,7 +114,7 @@ namespace LiteDB
                 // Don't create a new engine while a transaction is running.
                 if (!_transactionRunning && _engine == null)
                 {
-                    ExceptionDispatchInfo failure = null; // not rethrown in the catch block, see NestingGuard
+                    ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
                     try
                     {
                         this.OpenEngine(recoveredAbandonedOwner, writing: writing);
@@ -122,13 +122,10 @@ namespace LiteDB
                     catch (Exception ex)
                     {
                         failure = ExceptionDispatchInfo.Capture(ex);
+                        this.EndWriterPressure(); _owner.Exit();
                     }
 
-                    if (failure != null)
-                    {
-                        this.EndWriterPressure(); _owner.Exit();
-                        failure.Throw();
-                    }
+                    failure?.Throw();
                 }
 #if DEBUG || TESTING
                 this.BeforeCountingUser?.Invoke();
