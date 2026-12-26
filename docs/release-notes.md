@@ -1,5 +1,7 @@
 # Release notes
 
+Notes that are not in this file yet: [release-notes/](release-notes/README.md).
+
 ## Shared mode excludes processes with different named mutexes on Unix
 
 .NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and

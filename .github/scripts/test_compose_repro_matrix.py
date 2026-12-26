@@ -48,27 +48,10 @@ class ReproMatrixTests(unittest.TestCase):
         retired = json.loads((ROOT / ".github/repro-ci.json").read_text())
         platforms = json.loads((ROOT / ".github/os-matrix.json").read_text())
         active = [repro for repro in self.inventory() if repro["name"] not in retired]
-        self.assertEqual({"Issue_2561_TransactionMonitor", "Issue_2722_MapperCloneAttributes",
-                          "Issue_2981_DeepDocument",
-                          "Issue_3193_OversizedVector",
-                          "VectorIndexPageSpace",
-                          "Issue_3082_AllocationPublication",
-                          "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore",
-                          "Issue_3124_LinqLiftedNulls", "Issue_3124_LinqSignedZero",
-                          "Issue_3124_ModernWalLegacyReplay", "Issue_3124_ModernJournalLegacyPrimary",
-                          "Issue_3194_MovedRowsUpdatedAgain", "Issue_3197_MultikeyChangeStopsScan",
-                          "Issue_3141_HnswConnectivity", "Issue_3142_DeferredAnn", "Issue_3142_AsymmetricDelete",
-                          "Issue_3141_IncomingOnlyDelete", "Issue_3141_DisconnectedDrop", "Issue_3142_ForeignPageCensus",
-                          "Issue_3192_SharedExpressionText",
-                          "Issue_3198_NestedOrAndOverflow", "Issue_3198_RebuiltFilterText",
-                          "Issue_3202_SystemCollectionStopsEngine",
-                          "Issue_3230_LogFileRights",
-                          "Issue_3137_TornPromotionJournal", "Issue_3137_DamagedPrimaryIdentity",
-                          "Issue_3137_PreparedJournalSuffix", "Issue_3137_MultifieldHeaderTear",
-                          "SharedSymlinkedTmpfsCoordination",
-                          "Issue_3135_WarmAbandonedReader", "Issue_3135_OffThreadCursorRemoval",
-                          "Issue_3124_ConvertedWalClearedMarker", "Issue_3213_SharedLostRelease"},
-                         {repro["name"] for repro in active})
+        # A repro runs until repro-ci.json retires it. Each has a proof, or is named here because it needs none.
+        proven = {path.stem for path in (ROOT / ".github/safety/regression-proofs").glob("*.json")}
+        self.assertEqual({"Issue_2561_TransactionMonitor"}, {repro["name"] for repro in active} - proven)
+        self.assertLessEqual(proven, {repro["name"] for repro in self.inventory()})
         for tier in ("pr", "full"):
             with self.subTest(tier=tier):
                 entries, skipped, _ = self.compose(self.inventory(), tier)

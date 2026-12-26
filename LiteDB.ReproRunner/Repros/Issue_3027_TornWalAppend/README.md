@@ -32,7 +32,7 @@ streams hold, which is what a killed process leaves. It runs two scenarios:
 - Any other outcome exits `2` and fails the proof.
 
 The permanent guards are `TornWalAppend_Tests` and `TornSlotRewrite_Tests`; see
-`.github/safety/regression-proofs.json` and `docs/rules/safety-evidence.md#regression-proofs`.
+`.github/safety/regression-proofs/` and `docs/rules/safety-evidence.md#regression-proofs`.
 
 ```bash
 dotnet run --project LiteDB.ReproRunner/LiteDB.ReproRunner.Cli -- run Issue_3027_TornWalAppend

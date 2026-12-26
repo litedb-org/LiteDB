@@ -1,0 +1,10 @@
+{
+  "repro": "Issue_3124_LinqSignedZero",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Mapper/LinqNumericSemantics_Tests.cs#Signed_zero_queries_match_CLR_after_BSON_roundtrip"
+  ]
+}

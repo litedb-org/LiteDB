@@ -18,4 +18,4 @@ known-bad state and preserving-refusal oracle.
 Fault model: synthetic corrupt/torn primary bytes with a retained valid journal,
 not hardware power loss. Substitution plus identity damage is unauthenticated,
 as on dev; ordinary data/index pages have no database identity. See
-`docs/rules/compatibility.md` and `.github/safety/regression-proofs.json`.
+`docs/rules/compatibility.md` and `.github/safety/regression-proofs/`.

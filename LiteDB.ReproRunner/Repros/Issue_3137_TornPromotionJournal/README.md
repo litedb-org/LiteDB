@@ -30,4 +30,4 @@ reset campaign or authentication of arbitrarily substituted damaged files.
 dotnet run --project LiteDB.ReproRunner/LiteDB.ReproRunner.Cli -- run Issue_3137_TornPromotionJournal
 ```
 
-See `.github/safety/regression-proofs.json` for the pinned proof and permanent guards.
+See `.github/safety/regression-proofs/` for the pinned proof and permanent guards.

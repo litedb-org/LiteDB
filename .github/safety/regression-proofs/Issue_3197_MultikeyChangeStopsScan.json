@@ -1,0 +1,11 @@
+{
+  "repro": "Issue_3197_MultikeyChangeStopsScan",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Issues/Issue3197_Tests.cs#Delete_by_array_items_deletes_every_match",
+    "LiteDB.Tests/Issues/Issue3197_Tests.cs#Update_of_array_items_skips_no_match"
+  ]
+}

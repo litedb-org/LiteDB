@@ -1,0 +1,12 @@
+{
+  "repro": "Issue_3027_StreamDatabaseDispose",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.319"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Regressions/StreamDatabaseDispose_Tests.cs#Second_dispose_does_not_throw",
+    "LiteDB.Tests/Regressions/StreamDatabaseDispose_Tests.cs#Dispose_with_an_open_transaction_rolls_back_and_releases_the_file",
+    "LiteDB.Tests/Regressions/StreamDatabaseDispose_Tests.cs#Opening_through_a_stream_does_not_persistently_change_the_checkpoint_pragma"
+  ]
+}

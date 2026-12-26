@@ -1,0 +1,12 @@
+{
+  "repro": "Issue_3135_OffThreadCursorRemoval",
+  "knownBad": {
+    "kind": "dev-commit",
+    "commit": "e80e43e6ed1d27ef307f7c3737b89df12db32a57",
+    "reason": "Confirmed on origin/dev e80e43e6e before this fix; #3135 made the Shared cleanup worker dispose transaction cursors off-thread and is in no published package."
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Engine/TransactionOpenCursors_Tests.cs#Cursors_disposed_on_another_thread_keep_the_transaction_count_exact",
+    "LiteDB.Tests/Engine/SharedAbandonedReader_Tests.cs#Collected_transaction_reader_does_not_change_open_cursors_under_its_owner"
+  ]
+}

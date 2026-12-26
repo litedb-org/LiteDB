@@ -15,6 +15,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SAFETY_DIR = ".github/safety"
+PROOFS_DIR = f"{SAFETY_DIR}/regression-proofs"
+# One shared file until every proof got its own. Older revisions (a PR's base, the known-bad side) still have it.
+OLD_PROOFS = f"{SAFETY_DIR}/regression-proofs.json"
 FUZZ_TARGETS_DIR = "LiteDB.Fuzz/Targets/"
 FUZZ_WORKFLOW = ".github/workflows/fuzz.yml"
 WORKFLOWS_DIR = ".github/workflows/"
@@ -53,6 +56,30 @@ def section(data, key, kind, report, path):
         report.error(f"{path}: every entry of '{key}' must be a JSON object", path)
         return [item for item in value if isinstance(item, dict)]
     return value
+
+
+def proof_path(repro):
+    return f"{PROOFS_DIR}/{repro}.json"
+
+
+def regression_proofs(tree, report):
+    """The regression proofs of a revision, from its file per proof and the former shared file."""
+    entries = []
+    for path in [path for path in tree.paths() if path.startswith(f"{PROOFS_DIR}/")] + [OLD_PROOFS]:
+        try:
+            data = tree.read_json(path)
+        except MalformedJson as error:
+            report.error(str(error), path)
+            continue
+        if path == OLD_PROOFS:
+            entries += section(data or {}, "proofs", list, report, path)
+        elif not isinstance(data, dict):
+            report.error(f"{path} must be a JSON object", path)
+        elif path != proof_path(data.get("repro")):
+            report.error(f"{path} must be named after its repro: {proof_path(data.get('repro'))}", path)
+        else:
+            entries.append(data)
+    return entries
 
 
 class Tree:

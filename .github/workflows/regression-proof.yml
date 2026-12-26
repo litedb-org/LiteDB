@@ -18,7 +18,7 @@ on:
     branches: [dev]
     paths:
       - 'LiteDB.ReproRunner/**'
-      - '.github/safety/regression-proofs.json'
+      - '.github/safety/regression-proofs/**'
       - '.github/scripts/regression_proof.py'
       - '.github/scripts/repro_scaffold.py'
       - '.github/scripts/proof_provenance.py'
