@@ -149,6 +149,8 @@ namespace LiteDB.Engine
                         // From here only a failure counts: the frames are on the device, also when a Dispose
                         // closed the engine during the sync. It waits for this commit (WaitForSync).
                         _state.ThrowIfStopped();
+                        // A closing engine is not stopped by a failed sync, which can have been told of frames of this one.
+                        if (_disk.LogSyncFailed) throw new IOException("Another sync of the log failed beside this one.");
                         _disk.GroupSyncEnded();
                         _durable = target;
                         var remove = 0;

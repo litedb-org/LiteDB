@@ -32,6 +32,13 @@ namespace LiteDB.Engine
         // sync only: another one beside it, or right after it, can succeed without the frames that were lost.
         private enum GroupSync { Captured, Running, Synced, Failed }
         private volatile GroupSync _groupSync;
+        private readonly object _groupCall = new object(); // pulsed when that call ended
+
+        /// <summary>
+        /// A sync of the log failed. A closing engine is not stopped by it, but the frames of a commit whose own sync
+        /// succeeded beside it can be the ones that were lost. Changes under the WAL writer lock.
+        /// </summary>
+        internal bool LogSyncFailed { get; private set; }
 
         private bool _dataHeaderUnproven;
 
@@ -51,11 +58,19 @@ namespace LiteDB.Engine
         {
             if (_groupSlots != null)
             {
+                // Its result says whether this success holds, and a checkpoint may not build on lost frames. The call
+                // needs no lock, and it waits for blocks that this sync has waited for too, so it ends soon.
+                if (_groupSync == GroupSync.Running)
+                    using (UninterruptedLock.Enter(_groupCall)) UninterruptedLock.WaitUntil(_groupCall, () => _groupSync != GroupSync.Running);
                 var group = _groupSync;
                 if (group == GroupSync.Failed) throw new IOException("The device sync of a commit that ran beside this one failed.");
-                // Its result says whether this success holds: until then everything that it can have lost is remembered.
-                if (group == GroupSync.Running) _groupSlots.UnionWith(_unsyncedSlots);
-                else _groupSlots = null;
+                if (group == GroupSync.Synced) _groupSlots = null;
+                else
+                {
+                    // Captured: this sync covered its frames, but its call can still take the error of later ones.
+                    _groupSlots.Clear();
+                    _groupBase = _checksums.LastConfirmedPosition;
+                }
             }
             _syncedConfirmation = _checksums.LastConfirmedPosition;
             _unsyncedSlots.Clear();
@@ -93,7 +108,14 @@ namespace LiteDB.Engine
                 MarkLogFlushDegraded(error);
                 result = GroupSync.Synced;
             }
-            finally { _groupSync = result; }
+            finally
+            {
+                using (UninterruptedLock.Enter(_groupCall))
+                {
+                    _groupSync = result;
+                    System.Threading.Monitor.PulseAll(_groupCall);
+                }
+            }
         }
 
         /// <summary>
@@ -118,6 +140,7 @@ namespace LiteDB.Engine
         /// </summary>
         private void RewriteUnsyncedLog()
         {
+            this.LogSyncFailed = true;
             try
             {
                 // A grouped sync beside this one can have succeeded only because this one got the error.
@@ -181,9 +204,10 @@ namespace LiteDB.Engine
         /// A header that was written over the old one under its journal. The next open trusts a published header that it
         /// can read and removes the journal, so after a failed sync the header is written again. The other pages of a
         /// checkpoint are still in the log, and the next checkpoint writes them. RecoverHeaderJournal does the same for a
-        /// process that was killed before it could.
+        /// process that was killed before it could. A log in memory goes with the engine: then nothing else has the pages,
+        /// and the whole file is written again.
         /// </summary>
-        private static void SyncPublishedHeader(Stream data)
+        private void SyncPublishedHeader(Stream data)
         {
             try
             {
@@ -192,7 +216,8 @@ namespace LiteDB.Engine
             catch (Exception)
             {
                 var hidden = data is AesStream ? PAGE_SIZE : 0;
-                RewriteQuietly(data, hidden, hidden + PAGE_SIZE);
+                if (LogIsVolatile) RewriteQuietly(data, 0, long.MaxValue);
+                else RewriteQuietly(data, hidden, hidden + PAGE_SIZE);
                 throw;
             }
         }

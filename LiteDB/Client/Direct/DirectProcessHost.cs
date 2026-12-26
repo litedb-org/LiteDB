@@ -337,7 +337,7 @@ namespace LiteDB.Client.Direct
             {
                 if (facade != null) facade.Ending = true;
                 // Only the last facade maintains, so the call is one of this facade.
-                if (_maintaining) Engine.RefuseExclusiveWait(true);
+                if (_maintaining && facade?.Released != true) Engine.RefuseExclusiveWait(true);
             }
         }
 
