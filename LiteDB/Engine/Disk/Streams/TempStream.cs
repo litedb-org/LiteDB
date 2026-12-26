@@ -76,11 +76,26 @@ namespace LiteDB.Engine
             // when offset pass limit first time, change current _stream from MemoryStrem to FileStream with TempFilename()
             if (position > _maxMemoryUsage && this.InMemory)
             {
+                var given = _filename;
                 var file = _filename != null ? Open(_filename, FileMode.CreateNew) : this.OpenBeside() ?? this.OpenTemporary();
 
                 // copy data from memory to disk
-                _stream.Position = 0;
-                _stream.CopyTo(file);
+                var current = _stream.Position;
+                try
+                {
+                    _stream.Position = 0;
+                    _stream.CopyTo(file);
+                    file.Flush();
+                }
+                catch
+                {
+                    // A full disk: go on in memory, and without a file that a later try could not create.
+                    _stream.Position = current;
+                    try { file.Dispose(); } catch (IOException) { }
+                    File.Delete(_filename);
+                    _filename = given;
+                    throw;
+                }
 
                 // dispose MemoryStream
                 _stream.Dispose();
@@ -115,9 +130,11 @@ namespace LiteDB.Engine
 
         private FileStream OpenTemporary()
         {
-            _filename = Path.Combine(Path.GetTempPath(), "litedb_" + Guid.NewGuid() + ".db");
-            DatabaseFileRights.CreatePrivate(_filename); // the temp folder is open to every account
-            return Open(_filename, FileMode.OpenOrCreate);
+            var filename = Path.Combine(Path.GetTempPath(), "litedb_" + Guid.NewGuid() + ".db");
+            DatabaseFileRights.CreatePrivate(filename); // the temp folder is open to every account
+            var file = Open(filename, FileMode.OpenOrCreate);
+            _filename = filename; // only now: a later try must not take it for the caller's
+            return file;
         }
 
         protected override void Dispose(bool disposing)

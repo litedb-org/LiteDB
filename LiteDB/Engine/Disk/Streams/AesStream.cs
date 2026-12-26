@@ -75,9 +75,12 @@ namespace LiteDB.Engine
                 {
                     this.Salt = NewSalt();
 
-                    // first byte =1 means this datafile is encrypted
-                    _stream.WriteByte(1);
-                    _stream.Write(this.Salt, 0, ENCRYPTION_SALT_SIZE);
+                    // first byte =1 means this datafile is encrypted. One write: a creation that was killed
+                    // between the byte and the salt could not be resumed.
+                    var marker = new byte[1 + ENCRYPTION_SALT_SIZE];
+                    marker[0] = 1;
+                    Buffer.BlockCopy(this.Salt, 0, marker, 1, ENCRYPTION_SALT_SIZE);
+                    _stream.Write(marker, 0, marker.Length);
                 }
                 else
                 {
@@ -270,6 +273,12 @@ namespace LiteDB.Engine
 
         // Encrypted page writes are complete blocks; preserve durable flush requests at the file boundary.
         internal void FlushToDisk() => _stream.FlushToDisk();
+
+        /// <summary>See <see cref="ConcurrentStream.Reserve"/>. The first page of the stream holds the salt.</summary>
+        internal void Reserve(long[] positions)
+        {
+            if (_stream is ConcurrentStream caller) caller.Reserve(Array.ConvertAll(positions, x => checked(x + PAGE_SIZE)));
+        }
 
         public override void Flush()
         {

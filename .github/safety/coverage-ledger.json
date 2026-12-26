@@ -1919,6 +1919,21 @@
       "reason": "Shared linger made the ownership partition run 90 sessions (every SharedOneFile suite on its own); on Windows S8 run 49386190029 reached session 81 of 90 at the 30-minute job limit with per-test time unchanged since the last green run (0.71 s against 0.76 s). The job limit is raised from 30 to 60 minutes; no test, filter, session timeout or leg is removed or narrowed."
     },
     {
+      "id": "linux-partition-shards",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml",
+        ".github/workflows/publish-release.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method still runs in exactly one partition on every Linux leg and in the release workflow, with the runtime/hook guards; each VSTest session keeps its 300-second limit and each test step its 40-minute limit.",
+      "reason": "The Linux x64 .NET 8 job needed 39:48 in a green run and hit the 40-minute step limit in CI 51900006194 while its last partitions were still running; no test failed. The limit is kept. The x64 and ARM64 jobs and the test job of publish-release.yml run -PartitionShard 1/2 and 2/2 as two steps with the Windows boundary and otherwise identical arguments; the second runs after a failure of the first. Every shard verifies and declares all partitions, and the upload and evidence-leg.json are unchanged, so Safety evidence still requires each result. No partition filter, test, case, assertion or timeout changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        ".github/scripts/test_run_ci_tests.py",
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
       "id": "p3-macos-partition-shards",
       "kind": "ci-test-config-changed",
       "subjects": [
@@ -2566,6 +2581,22 @@
       "coveredBy": [
         "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_without_write_access_to_the_authority_reads_next_to_a_writer",
         "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#A_reader_without_write_access_that_dies_during_a_read_leaves_the_writer_free"
+      ]
+    },
+    {
+      "id": "legacy-logs-5-0-6-to-5-0-21",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every fixture pinned before keeps its path, bytes and SHA-256; a database left with a 5.x log gets the whole content of that log on its first writable open.",
+      "reason": "Pin artifacts commit ba69203e0049d661e0d405a091730083384fada4, which adds only LegacyLogs_5_0_6_to_5_0_21.zip and its provenance to d2d34f3de6373953644b037248533530bbebb87b, and record the new archive in RegressionFixtures.md. Logs of 5.0.6, 5.0.9, 5.0.12 and 5.0.17 were not covered before, nor log-only indexes, deletes, dropped collections, stored files, a user version or pages of an open transaction. No entry was removed or changed.",
+      "coveredBy": [
+        "LiteDB.Tests/Regressions/LegacyLogFirstOpen_Tests.cs#First_open_brings_the_whole_log_into_the_database",
+        "LiteDB.Tests/Regressions/LegacyLogFirstOpen_Tests.cs#Every_crash_image_of_the_first_open_still_has_the_whole_log",
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs"
       ]
     },
     {

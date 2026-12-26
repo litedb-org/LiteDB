@@ -63,7 +63,8 @@ class ReproMatrixTests(unittest.TestCase):
                           "SharedSymlinkedTmpfsCoordination",
                           "Issue_3135_WarmAbandonedReader", "Issue_3135_OffThreadCursorRemoval",
                           "Issue_3146_SharedForeignResultReconcile", "Issue_3146_DefaultSharedConverts5xLog",
-                          "Issue_3124_ConvertedWalClearedMarker", "Issue_3213_SharedLostRelease"},
+                          "Issue_3124_ConvertedWalClearedMarker", "Issue_3213_SharedLostRelease",
+                          "Issue_3242_StreamFullDisk"},
                          {repro["name"] for repro in active})
         for tier in ("pr", "full"):
             with self.subTest(tier=tier):

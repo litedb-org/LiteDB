@@ -747,6 +747,25 @@ checkpoint size, also when the stream-based instance was never disposed). `Dispo
 can be called twice, and disposing with an open explicit transaction rolls it back
 and releases the engine's use of the caller-owned stream without disposing it.
 
+A full disk no longer destroys such a database. The log is in memory, so a copy into
+the stream that stopped halfway could not be repeated: after a refused insert, or a
+refused upgrade of a 5.x file, the database could not be opened again (5.0.21 did this
+too, silently in `Dispose`). The copy now gets its space first. When that fails,
+the stream keeps its last complete checkpoint, and the commit that ran the copy throws.
+Commits that returned while a reader or another transaction was open, and with
+`EngineSettings.DataStream` or a `MemoryStream` all commits since the last checkpoint,
+may not be in it yet: they are lost, and `Dispose` does not report it. A crash or a
+device error during the copy is still not repairable. Supply a log stream to keep the
+database and those commits. A full disk can still stop the copy where changed blocks need
+new space: on btrfs, ZFS and APFS clones, and with file system compression; and where the
+storage reports it only at a sync (some network file systems), for a `BufferedStream` and
+for a file that was copied with holes. A commit that makes the stream longer, or uses
+empty pages of `InitialSize`, writes its new pages twice and syncs once more. The first
+change to a page after opening also writes its empty parts again. A creation that a full
+disk refused leaves the stream as empty as it was, if it can be shortened (`SetLength`)
+and holds no bytes back. A `FileStream` or `BufferedStream` can keep refused bytes in its
+buffer: discard it after a refused creation, and delete the file.
+
 A caller's data or log stream that cannot be written (`LiteDatabase(Stream)` or
 `EngineSettings` streams, e.g. a `FileStream` opened with `FileAccess.Read`) opens as
 before while opening changes nothing. When opening would have to change a stream

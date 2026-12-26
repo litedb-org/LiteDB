@@ -17,6 +17,7 @@ namespace LiteDB.Engine
         private readonly EngineState _state;
         private readonly bool _readOnly;
         private readonly bool _readOnlyStorage;
+        private readonly bool _callerData;
         private readonly ICoordinationSignals _signals;
         private readonly bool _sharedMode;
         private readonly Action<int> _durableCommitPublication;
@@ -67,6 +68,7 @@ namespace LiteDB.Engine
             _checkpointSyncs = settings.EffectiveCheckpointSyncs();
             _sharedDurability = settings.SharedDurability;
             LogIsVolatile = settings.LogIsVolatile;
+            _callerData = settings.DataStream != null;
             _logMayBuffer = settings.LogStream != null && !(settings.LogStream is MemoryStream);
             _signals = settings.CoordinationSignals;
             _sharedMode = settings.SharedMode;
@@ -102,9 +104,20 @@ namespace LiteDB.Engine
                     LOG($"creating new database: '{Path.GetFileName(_dataFactory.Name)}'", "DISK");
 
                     using var structural = new StructuralScope(_signals);
-                    if (_dataFactory.Exists()) ResumeEncryptedCreation(_dataPool.Writer.Value);
-                    this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
-                        settings.CompactStorage == CompactStorageMode.Auto);
+                    var caller = settings.DataStream?.CanWrite == true ? settings.DataStream : null;
+                    var before = caller?.Length ?? 0; // more than 0 when an encrypted creation was interrupted
+                    try
+                    {
+                        if (_dataFactory.Exists()) ResumeEncryptedCreation(_dataPool.Writer.Value);
+                        this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
+                            settings.CompactStorage == CompactStorageMode.Auto);
+                    }
+                    catch when (caller != null)
+                    {
+                        // Part of a first page would never open again, and a salt page only with this password.
+                        try { if (caller.Length > before) caller.SetLength(before); } catch (Exception) { }
+                        throw;
+                    }
                     dataLength = _dataFactory.GetLength();
                 }
 
