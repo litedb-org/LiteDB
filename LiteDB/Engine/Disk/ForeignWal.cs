@@ -78,11 +78,14 @@ namespace LiteDB.Engine
             // record of it, and the record itself can be damaged.
             var reclaimed = end != null && HoldsRetirementRoot(log, end.Value);
             var firstIntact = false;
+            // Whether an intact frame is outside the pages of 5.x.
+            var framed = false;
             for (var i = 0L; i < frames; i++)
             {
                 Generation current = null;
                 var intact = ReadFrame(log, i, bytes);
                 if (i == 0) firstIntact = intact;
+                framed |= intact && !IsInReleasedPage(log, i);
                 var salt = Salt(bytes);
                 var own = IsOwn(salt);
                 if (intact && !own)
@@ -109,9 +112,8 @@ namespace LiteDB.Engine
                 if (IsRetirementRecord(bytes)) reclaimed = true;
                 else current.Slots.Add(ReadSlot(bytes, i * PAGE_SIZE));
             }
-            // No generation starts behind a page of 5.x or the header of a database. Such a page has no checksum with a random
-            // salt, so a document in it can hold a whole frame.
-            if (generations.Count == 0 || (!firstIntact && StartsWithReleasedPage(log)) || (!firstIntact && IsDatabase(log, header)))
+            // Nothing in a page of 5.x or in a database is random, so a document there can hold a whole frame.
+            if (!framed || (!firstIntact && IsDatabase(log, header)))
                 return footer == null && HoldsUnreadableCommits(log, header) ? Content.UnreadableCommits : Content.Ordinary;
 
             // A slot that was reclaimed and not used again is blank: it held no newest version. In a chain that ends before
@@ -202,11 +204,11 @@ namespace LiteDB.Engine
         {
             // A document in a database can hold the bytes of a trailer.
             if (IsEncrypted(log) || IsDatabase(log, own)) return true;
+            var released = StartsWithReleasedPage(log);
             // Torn frames of this engine: read as 5.x pages, a trailer can pass for a commit.
-            if (HoldsTrailer(log)) return false;
+            if (HoldsTrailer(log, released)) return false;
             // A 5.x log starts with a page of its own. If that one is damaged, the others have to prove more:
             // without any trailer, the content of a torn frame can pass for the header of a page.
-            var released = StartsWithReleasedPage(log);
             var bytes = new byte[PAGE_SIZE];
             for (var position = 0L; position + PAGE_SIZE <= log.Length; position += PAGE_SIZE)
             {
@@ -256,14 +258,17 @@ namespace LiteDB.Engine
                 new BufferSlice(bytes, PAGE_SIZE, PAGE_SIZE).ReadUInt32(BasePage.P_PAGE_ID) == 1;
         }
 
-        private static bool HoldsTrailer(Stream log)
+        // In a log that starts with a page of 5.x, a trailer elsewhere than in the place of a page header is content, also
+        // if the header of its page is damaged.
+        private static bool HoldsTrailer(Stream log, bool released)
         {
             var bytes = new byte[WalChecksum.TrailerIdentityBytes];
             for (var i = 0L; i * WalChecksum.FrameSize + PAGE_SIZE + bytes.Length <= log.Length; i++)
             {
                 log.Position = i * WalChecksum.FrameSize + PAGE_SIZE;
                 log.ReadRequired(bytes, 0, bytes.Length);
-                if (WalChecksum.IsTrailer(new BufferSlice(bytes, 0, bytes.Length), i * PAGE_SIZE) && !IsInReleasedPage(log, i)) return true;
+                if (WalChecksum.IsTrailer(new BufferSlice(bytes, 0, bytes.Length), i * PAGE_SIZE) &&
+                    (released ? (i * WalChecksum.FrameSize + PAGE_SIZE) % PAGE_SIZE == 0 : !IsInReleasedPage(log, i))) return true;
             }
             return false;
         }
@@ -278,8 +283,19 @@ namespace LiteDB.Engine
             return position % PAGE_SIZE != 0 && IsReleasedPage(log, position / PAGE_SIZE * PAGE_SIZE);
         }
 
-        /// <summary>Whether this is a log of 5.x. The first page in a frame has another format.</summary>
-        internal static bool StartsWithReleasedPage(Stream log) => log.Length >= PAGE_SIZE && IsReleasedPage(log, 0);
+        /// <summary>
+        /// Whether this is a log of 5.x. The first page in a frame has another format, and if that is damaged, its trailer
+        /// is where the next page of 5.x has its header.
+        /// </summary>
+        internal static bool StartsWithReleasedPage(Stream log)
+        {
+            if (log.Length < PAGE_SIZE || !IsReleasedPage(log, 0)) return false;
+            if (log.Length < PAGE_SIZE + WalChecksum.TrailerIdentityBytes) return true;
+            var trailer = new byte[WalChecksum.TrailerIdentityBytes];
+            log.Position = PAGE_SIZE;
+            log.ReadRequired(trailer, 0, trailer.Length);
+            return !WalChecksum.IsTrailer(new BufferSlice(trailer, 0, trailer.Length), 0);
+        }
 
         private static bool IsReleasedPage(Stream log, long position)
         {

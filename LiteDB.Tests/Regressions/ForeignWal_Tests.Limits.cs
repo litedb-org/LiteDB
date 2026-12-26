@@ -131,8 +131,12 @@ namespace LiteDB.Tests.Regressions
         public void Trailer_in_any_frame_shows_that_no_released_engine_wrote_the_log()
         {
             var second = new Frames().Add(OwnSalt, 1, 1, 1).Add(OwnSalt, 2, 1, 1).Tear(0).Tear(1).Log.ToArray();
-            Buffer.BlockCopy(LegacyPage(true), 0, second, 0, PAGE_SIZE);
-            Array.Clear(second, PAGE_SIZE, WalChecksum.MetadataSize);
+            // The first page is garbage, and bytes behind it can pass for a commit of 5.x.
+            for (var i = 0; i < PAGE_SIZE; i++) second[i] = 200;
+            Buffer.BlockCopy(LegacyPage(true), 0, second, PAGE_SIZE, WalChecksum.MetadataSize);
+            var control = second.ToArray();
+            Array.Clear(control, WalChecksum.FrameSize + PAGE_SIZE, WalChecksum.MetadataSize);
+            Unreadable(control).Should().BeTrue();
             Unreadable(second).Should().BeFalse();
         }
 

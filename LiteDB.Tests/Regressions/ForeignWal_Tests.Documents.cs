@@ -89,6 +89,66 @@ namespace LiteDB.Tests.Regressions
         }
 
         [Theory]
+        [InlineData(null, 0)]
+        [InlineData("wal-secret", 0)]
+        [InlineData(null, 512)]
+        [InlineData("wal-secret", 512)]
+        [InlineData(null, PAGE_SIZE)]
+        [InlineData(null, 2 * PAGE_SIZE + 512)]
+        public void Log_whose_start_looks_like_5x_keeps_its_other_commits(string password, int released)
+        {
+            var (_, wal) = Crash(password, 7);
+            wal = ConvertedWalFiles.Rewrite(wal, password, x =>
+            {
+                // Only the format of the first page, or the first pages of a 5.x log.
+                if (released == 0) x[BasePage.P_PAGE_FORMAT] = 0;
+                else Buffer.BlockCopy(ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain-log.db"), 0, x, 0, released);
+            });
+            using var files = new Pair(password);
+            foreach (var connection in Connections)
+            {
+                files.Install(Crash(password, 1, checkpoint: true).Data, wal);
+                files.RefusesTwice(connection);
+            }
+        }
+
+        [Theory]
+        [InlineData(0, true)]
+        [InlineData(PAGE_SIZE, true)]
+        [InlineData(12 * PAGE_SIZE, false)]
+        public void Damaged_page_and_a_document_with_a_frame_do_not_hide_a_5x_log(int damaged, bool whole)
+        {
+            var original = ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain-log.db");
+            var wal = Forge(original, confirmed: false);
+            if (!whole)
+            {
+                // The trailer alone, in the page that is damaged.
+                wal = original;
+                var trailer = new BufferSlice(wal, 11 * WalChecksum.FrameSize + PAGE_SIZE, WalChecksum.MetadataSize);
+                trailer.Write(WalChecksum.Magic, 0);
+                trailer.Write(11L * PAGE_SIZE, 24);
+            }
+            Array.Clear(wal, damaged, 512);
+            using var files = new Pair(null);
+            foreach (var data in new[] { null, Crash(null, 1, checkpoint: true).Data })
+            {
+                files.Install(data, wal);
+                files.RefusesTwice("direct");
+            }
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("wal-secret")]
+        public void Short_log_that_cannot_be_read_is_named(string data)
+        {
+            using var files = new Pair("wal-secret");
+            files.Install(data == null ? null : Crash(data, 1, checkpoint: true).Data, Crash("another", 1).Wal.Take(100).ToArray());
+            files.RefusesTwice("direct", LiteException.INVALID_PASSWORD);
+            files.Open("direct").Message.Should().Contain("'test-log.db'");
+        }
+
+        [Theory]
         [MemberData(nameof(Passwords))]
         public void Header_that_an_interrupted_conversion_repaired_is_not_replaced_by_another(string password)
         {
