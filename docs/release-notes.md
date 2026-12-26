@@ -1,5 +1,11 @@
 # Release notes
 
+## Temporary sort I/O errors
+
+A disk I/O error in a query's temporary sort file now aborts the query and
+leaves the database open for subsequent reads and writes. If opening the
+temporary sort writer fails, the next spilling query can try opening it again.
+
 ## Shared mode excludes processes with different named mutexes on Unix
 
 .NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and

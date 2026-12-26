@@ -79,6 +79,29 @@ namespace LiteDB.Internals
             stream.DisposeCount.Should().Be(1);
         }
 
+        [Fact]
+        public async Task Retryable_Writer_Publishes_One_Stream_After_An_Open_Failure()
+        {
+            var factory = new TrackingFactory();
+            var opens = 0;
+            factory.OnCreate = () =>
+            {
+                if (Interlocked.Increment(ref opens) != 1) return;
+                factory.Created.Dispose();
+                throw new IOException("temporary writer open failure");
+            };
+            using var pool = new StreamPool(factory, false);
+
+            Action open = () => pool.GetRetryableWriter();
+            open.Should().Throw<IOException>().WithMessage("temporary writer open failure");
+
+            var writers = await Task.WhenAll(Task.Run(pool.GetRetryableWriter), Task.Run(pool.GetRetryableWriter));
+            writers[0].Should().BeSameAs(writers[1]);
+            opens.Should().Be(2);
+            pool.Dispose();
+            factory.Created.DisposeCount.Should().Be(1);
+        }
+
         private sealed class TrackingFactory : IStreamFactory
         {
             public TrackingStream Created { get; private set; }
