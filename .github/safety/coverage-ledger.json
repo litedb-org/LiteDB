@@ -433,6 +433,31 @@
       "reason": "Windows engine (x64 .NET 10, run 51876141793) aborted at the 300-second session limit with no failed case, after 413 cases with 298 s. Split the new ComputedIndex* and RepeatedLocalHour* classes (163 s there) into engine-migration, the old filter AND two class prefixes; engine is the old filter AND NOT either, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier reports 2,916 methods, each in exactly one partition."
     },
     {
+      "id": "ci-split-storage-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "Windows remaining (x64 .NET 10, run 51903711622) aborted at the 300-second session limit after 1,636 of about 2,120 cases with no failed case; the FileStorage classes took 166 s of it. Split remaining into storage-caller-code, storage and a complement: the old filter AND (NOT) the class prefix LiteDB.Tests.Database.Storage, so together they select exactly the old set. No test, assertion, CI leg or timeout is removed or changed; the discovery verifier and per-leg evidence manifest account for every partition."
+    },
+    {
+      "id": "ci-framework-xunit-sessions",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml",
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every Framework test case runs in exactly one xunit.console session on every Framework leg, each session job keeps the 35-minute job limit and proves its runtime and architecture, and Safety evidence requires a clean result from every framework x session leg.",
+      "reason": "The single xunit.console session no longer fits the 35-minute job: net481 was cancelled at the limit after 6,609 cases without a failure (run 51903711622); other dev runs needed up to 1,862 s of 2,100 s. The assembly now runs as three jobs per framework, as on the v6 branches: -namespace LiteDB.Tests.Engine; -namespace LiteDB.Tests.QueryTest/Issues/Regressions; and the complement with -nonamespace for all four, so the sessions are disjoint and their union is the assembly, new namespaces included. The two jobs without the Engine namespace add a guard-only pass of TestHost_Tests. No timeout, test, case or assertion changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        ".github/scripts/check_test_evidence.py",
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
       "id": "3191-computed-index-revision-probes",
       "kind": "harness-changed",
       "subjects": [

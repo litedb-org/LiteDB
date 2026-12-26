@@ -106,7 +106,11 @@ if ($PartitionSuite) {
         shared = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName!~Process'
         mvcc = 'FullyQualifiedName~LiteDB.Internals.Mvcc'
         internals = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc'
-        remaining = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.'
+        # Windows x64 .NET 10 aborted remaining at the 300 s limit: the FileStorage classes took
+        # 166 s of it, half of that in StorageCallerCode (docs/ci-partition-capacity.md).
+        'storage-caller-code' = 'FullyQualifiedName~LiteDB.Tests.Database.StorageCallerCode_Tests'
+        storage = 'FullyQualifiedName~LiteDB.Tests.Database.Storage&FullyQualifiedName!~LiteDB.Tests.Database.StorageCallerCode_Tests'
+        remaining = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Tests.Database.Storage'
     }
     $results = Join-Path $repoRoot 'LiteDB.Tests/TestResults'
     New-Item -ItemType Directory -Force $results | Out-Null

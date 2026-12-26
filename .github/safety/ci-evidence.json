@@ -21,7 +21,8 @@
     },
     "test-windows-framework": {
       "tiers": ["platforms", "full"],
-      "legs": {"platforms": {"framework": ["net481"]}, "full": {"framework": ["net462", "net481"]}}
+      "legs": {"platforms": {"framework": ["net481"], "session": ["engine", "query-issues-regressions", "complement"]},
+               "full": {"framework": ["net462", "net481"], "session": ["engine", "query-issues-regressions", "complement"]}}
     },
     "test-macos": {
       "tiers": ["platforms", "full"],

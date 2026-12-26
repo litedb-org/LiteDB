@@ -1778,6 +1778,7 @@
     "BeforeEmptyLogDelete": "Interleaving hook after an engine teardown closed its streams, just before it deletes an empty WAL by its path; it pauses only and injects no fault. FatalCloseWalDelete_Tests holds a fatal close there to prove Dispose waits for it.",
     "BeforePageRead": "Observes page reads (position, origin) to force read interleavings; faults use SimulateDiskReadFail.",
     "BeforeReadLength": "Interleaving hook before a file length is read; no persistent state changes.",
+    "BeforeReply": "Interleaving hook after the coordinator ran an operation and before its reply is sent; a test cuts the connection or lets another thread run there. No persistent state changes at this point.",
     "BeforeValidationOpen": "Interleaving hook before a short WAL is opened read-only for format inspection (a peer deleting it); no persistent state changes.",
     "BeforeWaitOutHeartbeats": "Interleaving hook in coordinator status-page heartbeats; in-memory coordination only.",
     "CoreStage": "Ownership observer: reports the opened/closing/closed lifecycle of each Shared core that requires writer exclusion; it never injects a fault.",

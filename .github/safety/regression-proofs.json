@@ -656,6 +656,43 @@
         "LiteDB.Tests/Issues/Issue3192_Tests.cs#An_index_means_the_expression_it_was_created_with",
         "LiteDB.Tests/Expressions/ExactSource_Tests.cs#Random_expressions_mean_what_the_model_says"
       ]
+    },
+    {
+      "repro": "CallerErrorStopsEngine",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/CallerSourceFailure_Tests.cs#A_failing_source_rolls_back_and_the_database_goes_on",
+        "LiteDB.Tests/Engine/CallerSourceFailure_Tests.cs#A_storage_failure_inside_the_source_still_stops_the_database",
+        "LiteDB.Tests/Engine/CallerSourceFailure_Tests.cs#An_external_file_that_cannot_be_read_does_not_stop_the_database",
+        "LiteDB.Tests/Engine/PragmaArgument_Tests.cs#A_wrong_value_is_refused_and_changes_nothing",
+        "LiteDB.Tests/Engine/PageViewSnapshot_Tests.cs#A_page_view_beside_an_open_transaction_shows_only_its_snapshot"
+      ]
+    },
+    {
+      "repro": "FileStorageLosesFile",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Database/StorageReplacement_Tests.cs#A_refused_record_keeps_the_old_file",
+        "LiteDB.Tests/Database/StorageReplacement_Tests.cs#A_storage_failure_at_any_write_leaves_the_old_or_the_new_file",
+        "LiteDB.Tests/Database/StorageReplacement_Tests.cs#A_file_keeps_an_id_that_a_collection_would_generate"
+      ]
+    },
+    {
+      "repro": "CoordinatorSourceErrors",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/CoordinatorNestedCalls_Tests.cs#A_client_that_disconnects_during_a_write_does_not_stop_the_coordinator",
+        "LiteDB.Tests/Engine/CoordinatorNestedCalls_Tests.cs#File_storage_works_on_a_client"
+      ]
     }
   ]
 }

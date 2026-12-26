@@ -167,7 +167,9 @@ namespace LiteDB.Client.Coordinated
                 ["forUpdate"] = query.ForUpdate,
                 ["into"] = query.Into == null ? BsonValue.Null : query.Into,
                 ["intoAutoId"] = (int)query.IntoAutoId,
-                ["explain"] = query.ExplainPlan
+                ["explain"] = query.ExplainPlan,
+                // The client applies its own ReadTransform, as it does for a snapshot. It never sees what INTO copies.
+                ["stored"] = query.Into == null
             };
         }
 
@@ -183,7 +185,9 @@ namespace LiteDB.Client.Coordinated
                 ForUpdate = value["forUpdate"].AsBoolean,
                 Into = value["into"].IsNull ? null : value["into"].AsString,
                 IntoAutoId = (BsonAutoId)value["intoAutoId"].AsInt32,
-                ExplainPlan = value["explain"].AsBoolean
+                ExplainPlan = value["explain"].AsBoolean,
+                // Not left to the client: a copy keeps the transform of the coordinator.
+                SkipReadTransform = value["stored"] == true && value["into"].IsNull
             };
             query.Includes.AddRange(value["includes"].AsArray.Select(Expression));
             query.Where.AddRange(value["where"].AsArray.Select(Expression));
@@ -197,6 +201,27 @@ namespace LiteDB.Client.Coordinated
             using (reader)
             {
                 while (reader.Read()) rows.Add(reader.Current);
+            }
+            return rows;
+        }
+
+        /// <summary>One frame of a query reply.</summary>
+        internal static BsonDocument RowsFrame(BsonArray rows, bool more)
+        {
+            var frame = new BsonDocument { ["rows"] = rows, ["more"] = more };
+            // The mapper unwraps a projected value by a flag that the document format does not have.
+            var values = rows.Select(row => (byte)(row is BsonDocument document && document.IsProjectionValue ? 1 : 0)).ToArray();
+            if (values.Any(flag => flag != 0)) frame["values"] = values;
+            return frame;
+        }
+
+        internal static IEnumerable<BsonValue> RowsOf(BsonDocument frame)
+        {
+            var rows = frame["rows"].AsArray;
+            var values = frame["values"].AsBinary;
+            for (var i = 0; values != null && i < rows.Count; i++)
+            {
+                if (values[i] != 0) rows[i].AsDocument.IsProjectionValue = true;
             }
             return rows;
         }

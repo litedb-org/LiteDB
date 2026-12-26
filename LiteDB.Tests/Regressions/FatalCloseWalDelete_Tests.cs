@@ -56,7 +56,7 @@ namespace LiteDB.Tests.Regressions
                     // A plain I/O failure stops the engine: its close runs on this thread, outside Dispose.
                     failing = Task.Run(() =>
                     {
-                        Action insert = () => stale.Insert("col", FailingDocuments(), BsonAutoId.Int32);
+                        Action insert = () => stale.Insert("col", FailingDocuments(stale), BsonAutoId.Int32);
                         insert.Should().Throw<IOException>().WithMessage("injected I/O failure");
                     });
                     atDelete.Wait(Timeout).Should().BeTrue("the fatal close reaches the empty-WAL delete");
@@ -146,7 +146,7 @@ namespace LiteDB.Tests.Regressions
             var failing = new Thread(() =>
             {
                 inWrite.Wait(Timeout);
-                try { engine.Insert("b", FailingDocuments(), BsonAutoId.Int32); }
+                try { engine.Insert("b", FailingDocuments(engine), BsonAutoId.Int32); }
                 catch (IOException) { /* expected: the injected failure stops the engine */ }
             }) { IsBackground = true };
             writer.Start();
@@ -209,7 +209,7 @@ namespace LiteDB.Tests.Regressions
                 var failing = Background(() =>
                 {
                     inTemp.Wait(Timeout);
-                    engine.Insert("b", FailingDocuments(), BsonAutoId.Int32);
+                    engine.Insert("b", FailingDocuments(engine), BsonAutoId.Int32);
                 });
 
                 inTemp.Wait(Timeout).Should().BeTrue("the sort spills to the caller temp stream");
@@ -302,7 +302,7 @@ namespace LiteDB.Tests.Regressions
                     });
                     atRead.Wait(Timeout).Should().BeTrue("the query reaches an uncached page of the caller data stream");
 
-                    failing = Background(() => stale.Insert("b", FailingDocuments(), BsonAutoId.Int32));
+                    failing = Background(() => stale.Insert("b", FailingDocuments(stale), BsonAutoId.Int32));
                     atDelete.Wait(Timeout).Should().BeTrue("the fatal close reaches the empty-WAL delete");
 
                     Volatile.Write(ref armed, 1);
@@ -390,12 +390,15 @@ namespace LiteDB.Tests.Regressions
             }
         }
 
-        private static IEnumerable<BsonDocument> FailingDocuments()
+        /// <summary>The insert that takes this document fails in its next page read. An error of the source itself stops nothing.</summary>
+        private static IEnumerable<BsonDocument> FailingDocuments(LiteEngine engine)
         {
-            throw new IOException("injected I/O failure");
-#pragma warning disable CS0162 // makes this method an iterator: it throws inside the insert's transaction
-            yield break;
-#pragma warning restore CS0162
+            var thread = Environment.CurrentManagedThreadId;
+            engine.SimulateDiskReadFail = _ =>
+            {
+                if (Environment.CurrentManagedThreadId == thread) throw new IOException("injected I/O failure");
+            };
+            yield return new BsonDocument { ["_id"] = 99 };
         }
     }
 #endif

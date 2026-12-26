@@ -192,6 +192,23 @@ namespace LiteDB.Tests.Document
             });
         }
 
+        // The rollback runs on top of the stack that the refused document has used up. Each rethrow on the way costs some of
+        // the little that is left, so one too many ends the process.
+        [Theory]
+        [InlineData("INSERT INTO rows VALUES {_id: 2, v: ")]
+        [InlineData("INSERT INTO rows VALUES {_id: 2}, {_id: 3, v: ")]
+        public void A_statement_with_deep_json_is_rolled_back_on_the_stack_that_is_left(string statement)
+        {
+            NestedDocuments.RunWithStack(1024, () =>
+            {
+                using var db = new LiteDatabase(new MemoryStream());
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                Action execute = () => db.Execute(statement + new string('[', BeyondAnyStack) + "1" + new string(']', BeyondAnyStack) + "}");
+                execute.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+                db.GetCollection("rows").Count().Should().Be(1);
+            });
+        }
+
         // Encoding continues without recursion where the stack runs low: from the start on the low stack, never on the
         // large one, and somewhere in the middle on the others.
         [Fact]

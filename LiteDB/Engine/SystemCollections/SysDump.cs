@@ -40,6 +40,9 @@ namespace LiteDB.Engine
 
             for (uint i = start; i <= Math.Min(end, _header.LastPageID); i++)
             {
+                // The live LastPageID can name pages of commits this snapshot cannot see.
+                if (!snapshot.HasPage(i)) continue;
+
                 var page = snapshot.GetPage<BasePage>(i, out var origin, out var position, out var walVersion);
 
                 var doc = new BsonDocument
