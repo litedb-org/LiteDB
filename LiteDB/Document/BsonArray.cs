@@ -144,7 +144,7 @@ namespace LiteDB
 
                 // compare each element
                 for (; 0 == result && i < stop; i++)
-                    result = this[i].CompareTo(otherArray[i], collation);
+                    result = this[i].CompareNestedTo(otherArray[i], collation);
 
                 if (result != 0) return result;
                 if (i == this.Count) return i == otherArray.Count ? 0 : -1;

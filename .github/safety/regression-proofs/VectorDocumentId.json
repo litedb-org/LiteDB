@@ -1,0 +1,11 @@
+{
+  "repro": "VectorDocumentId",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Issues/VectorValue_Tests.cs#Collection_with_vector_ids_stays_usable",
+    "LiteDB.Tests/Issues/VectorValue_Tests.cs#Rebuild_keeps_vector_ids"
+  ]
+}

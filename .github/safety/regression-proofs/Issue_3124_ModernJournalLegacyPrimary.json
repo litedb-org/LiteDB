@@ -1,0 +1,11 @@
+{
+  "repro": "Issue_3124_ModernJournalLegacyPrimary",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Regressions/ModernHeaderJournalPair_Tests.cs#Modern_journal_beside_legacy_primary_refuses_before_repair_or_truncation",
+    "LiteDB.Tests/Regressions/ModernHeaderJournalPair_Tests.cs#Matching_modern_journal_recovers_committed_rows_and_modern_collection_twice"
+  ]
+}

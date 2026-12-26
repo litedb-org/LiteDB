@@ -1,5 +1,7 @@
 # Release notes
 
+Notes that are not in this file yet: [release-notes/](release-notes/README.md).
+
 ## Dates keep their value in upgrades and rebuilds
 
 Most time zones repeat a local hour, usually at the end of summer time. The v4 upgrade,
@@ -44,42 +46,6 @@ London, New York and Sydney. It still loses
 If the `_id` is such a date, `Update(entity)` can then still change the document of the other pass. Dates that
 an expression computes, such as `$.t + 1` or `DATEADD(...)`, also hold only the local time, and so does the
 upload date of a file in `FileStorage`, which `SetMetadata` writes back.
-
-## Indexes on dates agree with queries without an index
-
-- An index did not find `DateTime.MaxValue` east of UTC, and a unique index accepted it twice. Both work now,
-  also in existing files, with the exceptions in the next point. A 5.x file with a unique index that
-  already holds `MaxValue` twice is still refused at its first writable open, with a duplicate key error. If a 6.0
-  prerelease already stored it twice, the file opens, but `Rebuild()` needs one of the documents deleted first.
-- **Files of a 6.0 prerelease can hold index keys that no longer fit.** Computed indexes over dates, such as
-  `STRING($.t)`, `TO_UTC($.t)`, `TO_LOCAL($.t)` or `HOUR($.t)`, are rebuilt once at the first writable open. If a unique
-  index would then hold a key twice, for example `FORMAT($.t, 'yyyy-MM-dd HH:mm')` in a repeated hour, the file opens
-  without using such indexes until you drop that index. **Run `Rebuild()` once** if you stored `DateTimeOffset.MinValue` or
-  `MaxValue` in an indexed field together with dates within a day of them: until then the index can miss documents.
-  Files of 5.x are corrected at their first open. A 5.x file with a unique index as above is refused at its first
-  writable open and stays unchanged: drop the index with 5.x.
-- `DateTimeOffset.MaxValue`, `DateTimeOffset.MinValue` and `default` in a query did not match the same value in a
-  document, east or west of UTC. East of UTC, `DeleteMany(x => x.Expires < DateTimeOffset.MaxValue)` also deleted the documents
-  that never expire. Such values are now equal, whatever their `Kind`, and sort as local times: dates within one UTC
-  offset of the end of the range can still lie beyond them.
-- `TO_UTC` and `TO_LOCAL` (`ToUniversalTime()` and `ToLocalTime()` in LINQ) no longer move `DateTime.MinValue` and
-  `DateTime.MaxValue`. They became ordinary dates, so a filter such as `TO_UTC($.t) < @0` with `MaxValue` also found
-  the documents that hold it.
-- Indexes on parts of dates, such as `HOUR($.t)`, hold local time. The key of an inserted or updated document
-  came from the date as the caller passed it, so a UTC date was stored under its UTC hour, and `Find` and
-  `DeleteMany` could return or delete other documents than without the index. New keys are now always local.
-- With `UtcDate = true`, `HOUR($.t)` means the UTC hour. Queries therefore no longer use an index on `YEAR`,
-  `MONTH`, `DAY`, `HOUR`, `MINUTE`, `SECOND`, `DATEADD`, `DATEDIFF` or `FORMAT` unless the machine runs in UTC.
-  They return the right rows, but read every document, and `ORDER BY` an expression with several values per
-  document, which only an index can answer, is refused. For a fast search, compare the date itself, for example
-  `$.t BETWEEN @0 AND @1`, or name the time you mean: `HOUR(TO_UTC($.t))` and `HOUR(TO_LOCAL($.t))` still use
-  their indexes. The same applies to vector indexes on such an expression. An index on a sum such as `$.t + 1` is
-  only left out if the query compares it with a date or groups by it. Around a change of summer time, sorting by
-  such an index can still place a date one hour off, and an index on something made from the sum, such as
-  `STRING($.t + 1)`, can miss a document. `TO_UTC($.t) + 1` has no such limits.
-- Keys of `DateTime.MinValue`, `DateTime.MaxValue` and date parts still belong to the time zone that wrote them.
-  After moving a file to a machine in another zone, run `Rebuild()`. In exported JSON, `DateTime.MinValue` and
-  `MaxValue` are recognized only by a machine in UTC or in the zone that wrote them, unless they were UTC dates.
 
 ## Shared mode excludes processes with different named mutexes on Unix
 
@@ -464,6 +430,30 @@ Up to 6.0.0-prerelease.355, inserts into a vector index failed with error 999 ("
 space enouth for this new vector node") and stopped the engine for vectors of 365 to 378, 467 to 519,
 637 to 801 or 977 to 1646 dimensions, such as 512, 768, 1024 and 1536. This version inserts them, also
 into files written by those prereleases. The indexes need no rebuild.
+
+`Rebuild()` no longer reads vectors as documents. A vector of 1,997 values or more is stored outside its
+index node, in the data pages of the collection, and up to 6.0.0-prerelease.355 a rebuild tried to read each of
+them as a document. Usually that only added false entries to `_rebuild_errors`; bytes that happened to form a
+document were added to the collection or took the place of a stored document. In a collection with a vector index,
+documents that an index refers to now come first, and documents without a clear owner are counted in `_rebuild_errors`.
+
+A `BsonVector` can now be an `_id` or a key of an ordinary index (up to 255 values, as keys are limited to 1,023 bytes),
+a mapped `BsonVector` member can be read back, and `new BsonVector(null)` is a BSON null. Such a member reads only a
+BSON vector; for another stored form, or for a class derived from `BsonVector`, use `BsonMapper.RegisterType`.
+In a LINQ expression, `Values` of such a member is now refused instead of matching nothing; compare the member itself
+with a `BsonVector`. This includes members with a serializer of their own, and lambdas over a captured list of vectors
+(`vectors.Select(v => v.Values)`): compute such a value before the query. `Values` of a captured vector works.
+
+`Query.EQ`, `Query.Not`, `Query.In` and the other `Query` and `Query.Any()` helpers now compare with a vector that is
+passed to them, as a parameter; before, they compared with an array of its rounded values and selected wrong documents.
+A `float[]` that is passed to them becomes a vector. A mapped `float[]` member is stored as an array, so
+pass a `BsonArray` for it, or use LINQ. `EnsureIndex` refuses such an expression with a `float[]` or a vector,
+also if the index exists, because an index expression cannot have parameters: pass a `BsonArray` there as well.
+
+**Do not turn such an expression into a string.** The text holds only the name of the parameter, and a parameter without
+a value is read as null: `string s = Query.EQ("A", new[] { 1f, 2f }); rows.DeleteMany(s);` deletes the documents whose `A`
+is null. Pass the `BsonExpression` itself. The same has always applied to LINQ expressions and to
+`BsonExpression.Create("A = @0", value)`.
 
 ## Shared mode on Unix: long and non-ASCII database paths
 

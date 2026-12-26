@@ -1,6 +1,6 @@
 """Regression proofs: a fix must fail on a real known-bad state and pass on the candidate.
 
-Each entry in .github/safety/regression-proofs.json pins a ReproRunner repro to a
+Each file in .github/safety/regression-proofs/, named after its repro, pins a ReproRunner repro to a
 real state in which the bug existed, in order of preference:
 
 1. a published NuGet package (`package`, the strongest evidence);
@@ -18,7 +18,7 @@ revision, and afterwards the historical comparison retires: it only runs again
 when its entry or repro changes. The permanent guard named by each entry keeps
 the regression covered in the ordinary suites.
 
-Subcommands: validate, select, new, pack-known-bad, verify. A bug-fix PR (a label in
+Subcommands: validate, select, new, split, pack-known-bad, verify. A bug-fix PR (a label in
 BUG_LABELS) must add at least one proof (select --labels or --require-new-proof).
 """
 import argparse
@@ -36,7 +36,6 @@ import proof_provenance as provenance
 import repro_scaffold
 import safety_common as common
 
-LEDGER = f"{common.SAFETY_DIR}/regression-proofs.json"
 REPROS = "LiteDB.ReproRunner/Repros"
 # Changing any of this re-proves every entry. The scripts are the import closure of
 # this module: an imported module's top-level code runs on every proof.
@@ -78,34 +77,30 @@ def known_bad_version(bad):
 
 
 def load(tree, report):
-    try:
-        data = tree.read_json(LEDGER, {}) or {}
-    except common.MalformedJson as error:
-        report.error(str(error), LEDGER)
-        return []
-    return common.section(data, "proofs", list, report, LEDGER)
+    return common.regression_proofs(tree, report)
 
 
 def validate_entry(tree, entry, report):
     """Offline checks: the repro, its pin, its fixed-state expectations and its permanent guard."""
     repro = entry.get("repro") or "<missing repro>"
     label = f"Regression proof {repro}"
+    path = common.proof_path(repro)
     manifest = _json(tree, f"{REPROS}/{repro}/repro.json")
     if manifest is None:
-        report.error(f"{label}: {REPROS}/{repro}/repro.json does not exist", LEDGER)
+        report.error(f"{label}: {REPROS}/{repro}/repro.json does not exist", path)
         return
     bad = entry.get("knownBad") if isinstance(entry.get("knownBad"), dict) else {}
-    kind = provenance.check_shape(bad, label, report, LEDGER)
+    kind = provenance.check_shape(bad, label, report, path)
     if kind is None:
         return
     if kind != "package" and len((bad.get("reason") or "").strip()) < 20:
-        report.error(f"{label}: explain why no published package containing the bug can be used", LEDGER)
+        report.error(f"{label}: explain why no published package containing the bug can be used", path)
     pinned = _pinned_version(tree, repro)
     if pinned != known_bad_version(bad):
         report.error(f"{label}: the repro's LiteDBPackageVersion is {pinned!r}; the known-bad state requires "
                      f"{known_bad_version(bad)!r}", f"{REPROS}/{repro}")
-    _check_fixed_state(manifest, label, report)
-    _check_guard(tree, entry, label, report)
+    _check_fixed_state(manifest, label, report, path)
+    _check_guard(tree, entry, label, report, path)
 
 
 def _json(tree, path):
@@ -124,23 +119,23 @@ def _pinned_version(tree, repro):
     return None
 
 
-def _check_fixed_state(manifest, label, report):
+def _check_fixed_state(manifest, label, report, path):
     """Only a green repro whose package reproduces and whose latest does not can prove a fix."""
     if str(manifest.get("state", "")).lower() != "green":
-        report.error(f"{label}: the repro state must be 'green' (the candidate must not reproduce)", LEDGER)
+        report.error(f"{label}: the repro state must be 'green' (the candidate must not reproduce)", path)
     outcomes = manifest.get("expectedOutcomes") or {}
     package = str((outcomes.get("package") or {}).get("kind", "reproduce")).lower()
     latest = str((outcomes.get("latest") or {}).get("kind", "noRepro")).lower()
     if package not in ("reproduce", "hardfail"):
-        report.error(f"{label}: the known-bad variant must reproduce deterministically, not '{package}'", LEDGER)
+        report.error(f"{label}: the known-bad variant must reproduce deterministically, not '{package}'", path)
     if latest != "norepro":
-        report.error(f"{label}: the candidate variant must expect 'noRepro', not '{latest}'", LEDGER)
+        report.error(f"{label}: the candidate variant must expect 'noRepro', not '{latest}'", path)
 
 
-def _check_guard(tree, entry, label, report):
+def _check_guard(tree, entry, label, report, path):
     guard = entry.get("permanentGuard")
     if not isinstance(guard, list) or not guard:
-        report.error(f"{label}: name the permanent regression guard (tests, fuzz targets or scripts)", LEDGER)
+        report.error(f"{label}: name the permanent regression guard (tests, fuzz targets or scripts)", path)
         return
     targets, scheduled, workflows = None, None, None
     for reference in guard:
@@ -149,14 +144,14 @@ def _check_guard(tree, entry, label, report):
             if targets is None:
                 targets, scheduled = common.fuzz_targets(tree), common.scheduled_fuzz_targets(tree)
             if reference[5:] not in targets or reference[5:] not in scheduled:
-                report.error(f"{label}: guard {reference} is not a fuzz target run by {common.FUZZ_WORKFLOW}", LEDGER)
+                report.error(f"{label}: guard {reference} is not a fuzz target run by {common.FUZZ_WORKFLOW}", path)
         elif "#" in reference:
             if common.resolve_test(tree, reference) is None:
-                report.error(f"{label}: guard test {reference} does not resolve", LEDGER)
+                report.error(f"{label}: guard test {reference} does not resolve", path)
         else:
             workflows = common.workflow_text(tree) if workflows is None else workflows
             if tree.read(reference) is None or reference not in workflows:
-                report.error(f"{label}: guard {reference} does not exist or no workflow runs it", LEDGER)
+                report.error(f"{label}: guard {reference} does not exist or no workflow runs it", path)
 
 
 def check_provenance(entry, report, dev_ref, offline=False):
@@ -247,18 +242,32 @@ def parse_known_bad(value, reason):
     raise SystemExit(usage)
 
 
-def write_ledger(entries):
-    """Rewrite the ledger in its compact style (one line per known-bad state)."""
-    path = Path(common.repo_root()) / LEDGER
-    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"schemaVersion": 1}
-    blocks = []
-    for entry in entries:
-        guard = ",\n".join(f"        {json.dumps(item)}" for item in entry.get("permanentGuard", []))
-        blocks.append(f'    {{\n      "repro": {json.dumps(entry["repro"])},\n'
-                      f'      "knownBad": {json.dumps(entry["knownBad"])},\n'
-                      f'      "permanentGuard": [' + (f"\n{guard}\n      " if guard else "") + "]\n    }")
-    header = "".join(f'  {json.dumps(key)}: {json.dumps(value)},\n' for key, value in data.items() if key != "proofs")
-    path.write_text("{\n" + header + '  "proofs": [\n' + ",\n".join(blocks) + "\n  ]\n}\n", encoding="utf-8")
+def write_proof(entry):
+    """Write one proof to its own file, so pull requests that add proofs do not touch the same lines."""
+    path = Path(common.repo_root()) / common.proof_path(entry["repro"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(entry, indent=2) + "\n", encoding="utf-8")
+
+
+def split_old_file():
+    """Move the proofs of the former shared file to files of their own, for a branch that still adds to it."""
+    old = Path(common.repo_root()) / common.OLD_PROOFS
+    if not old.exists():
+        return []
+    moved, differing = [], []
+    for entry in json.loads(old.read_text(encoding="utf-8"))["proofs"]:
+        path = Path(common.repo_root()) / common.proof_path(entry["repro"])
+        if not path.exists():
+            moved.append(entry)
+        elif json.loads(path.read_text(encoding="utf-8")) != entry:
+            differing.append(entry["repro"])
+    if differing:
+        raise SystemExit(f"{common.OLD_PROOFS} differs from the proof files of {', '.join(differing)}; "
+                         "decide which version is right, then run this again")
+    for entry in moved:
+        write_proof(entry)
+    old.unlink()
+    return [entry["repro"] for entry in moved]
 
 
 def matrix_item(tree, entry):
@@ -412,6 +421,7 @@ def main(argv=None):
     scaffold.add_argument("--reason", help="Why no published package can be used (commit states)")
     scaffold.add_argument("--guard", action="append", default=[],
                           help="Permanent regression test 'path#Method', 'fuzz:<target>' or a script (repeatable)")
+    commands.add_parser("split", help="Move proofs from the former shared file to a file each (older branches)")
     pack = commands.add_parser("pack-known-bad", help="Pack LiteDB at a commit into a local feed")
     pack.add_argument("--commit", required=True)
     pack.add_argument("--feed", required=True)
@@ -438,13 +448,15 @@ def main(argv=None):
         return 0
     if args.command == "new":
         bad = parse_known_bad(args.known_bad, args.reason)
-        entries = load(common.Tree(common.WORKTREE), common.Report(""))
-        entries.append(repro_scaffold.create(common.repo_root(), args.id, args.issue, args.title, bad,
-                                             known_bad_version(bad), args.guard))
-        write_ledger(entries)
+        write_proof(repro_scaffold.create(common.repo_root(), args.id, args.issue, args.title, bad,
+                                          known_bad_version(bad), args.guard))
         print(f"Created {REPROS}/{args.id} (known bad: {known_bad_version(bad)}). Write the reproduction in "
-              f"Program.cs, name the permanent guard with --guard or in {LEDGER}, then run:\n"
+              f"Program.cs, name the permanent guard with --guard or in {common.proof_path(args.id)}, then run:\n"
               f"  dotnet run --project LiteDB.ReproRunner/LiteDB.ReproRunner.Cli -- run {args.id}")
+        return 0
+    if args.command == "split":
+        moved = split_old_file()
+        print(f"Moved {len(moved)} proofs to {common.PROOFS_DIR}/: {', '.join(moved) or 'none'}")
         return 0
     report = common.Report("Regression proof")
     if args.command == "verify":
@@ -452,9 +464,12 @@ def main(argv=None):
         return report.finish()
     head = common.Tree(args.head)
     entries = load(head, report)
+    if head.exists(common.OLD_PROOFS):
+        report.error(f"{common.OLD_PROOFS} was replaced by a file per proof; move its entries with "
+                     "`python .github/scripts/regression_proof.py split`", common.OLD_PROOFS)
     repros = [entry.get("repro") for entry in entries]
     for duplicate in sorted({value for value in repros if repros.count(value) > 1}, key=str):
-        report.error(f"{duplicate} has more than one regression proof", LEDGER)
+        report.error(f"{duplicate} has more than one regression proof", common.proof_path(duplicate))
     for entry in entries:
         validate_entry(head, entry, report)
     if args.command == "validate":
@@ -462,15 +477,15 @@ def main(argv=None):
         if args.only:
             checked = [entry for entry in entries if entry.get("repro") == args.only]
             if not checked:
-                report.error(f"No regression proof for {args.only} in {LEDGER}", LEDGER)
+                report.error(f"No regression proof for {args.only}", common.proof_path(args.only))
         for entry in checked if args.provenance else []:
             check_provenance(entry, report, args.dev_ref)
-        report.section(f"{len(entries)} regression proofs in `{LEDGER}`.")
+        report.section(f"{len(entries)} regression proofs in `{common.PROOFS_DIR}/`.")
         return report.finish()
     chosen = [entry for entry in entries if entry.get("repro") == args.only] if args.only \
         else select(args.base, head, entries)
     if args.only and not chosen:
-        report.error(f"No regression proof for {args.only} in {LEDGER}", LEDGER)
+        report.error(f"No regression proof for {args.only}", common.proof_path(args.only))
     if bug_fix and len(new_proofs(args.base, entries)) < MIN_BUG_PROOFS:
         report.error(f"A bug-fix PR (labelled {' or '.join(BUG_LABELS)}) must add at least {MIN_BUG_PROOFS} "
                      "regression proof: a ReproRunner repro "

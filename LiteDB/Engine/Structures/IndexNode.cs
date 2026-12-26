@@ -18,9 +18,14 @@ namespace LiteDB.Engine
                                                   PageAddress.SIZE + // DataBlock (5 bytes)
                                                   PageAddress.SIZE; // NextNode (5 bytes)
 
+        /// <summary>
+        /// The shortest node: one level, and a key that is only its type
+        /// </summary>
+        internal const int MIN_LENGTH = INDEX_NODE_FIXED_SIZE + (PageAddress.SIZE * 2) + 1;
+
         private const int P_SLOT = 0; // 00-00 [byte]
         private const int P_LEVELS = 1; // 01-01 [byte]
-        private const int P_DATA_BLOCK = 2; // 02-06 [PageAddress]
+        internal const int P_DATA_BLOCK = 2; // 02-06 [PageAddress]
         private const int P_NEXT_NODE = 7; // 07-11 [PageAddress]
         private const int P_PREV_NEXT = 12; // 12-(_level * 5 [PageAddress] * 2 [prev-next])
         private int P_KEY => P_PREV_NEXT + (this.Levels * PageAddress.SIZE * 2); // just after NEXT
