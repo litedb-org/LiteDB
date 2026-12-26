@@ -40,11 +40,18 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Reads where a node keeps a vector that is too long to be stored inside it, and the document of the vector.
+        /// Throws when the segment is too short for the node, because a slice does not check its end.
         /// </summary>
         public static bool TryReadExternalVector(BufferSlice segment, out PageAddress address, out PageAddress document)
         {
+            ENSURE(segment.Count >= P_VECTOR_POINTER, "Vector node has only {0} bytes", segment.Count);
+
+            var dimensions = segment.ReadUInt16(P_VECTOR);
+            var length = P_VECTOR_POINTER + (dimensions == 0 ? PageAddress.SIZE : dimensions * sizeof(float));
+            ENSURE(segment.Count >= length, "Vector node has only {0} of {1} bytes", segment.Count, length);
+
             document = segment.ReadPageAddress(P_DATA_BLOCK);
-            address = segment.ReadUInt16(P_VECTOR) == 0 ? segment.ReadPageAddress(P_VECTOR_POINTER) : PageAddress.Empty;
+            address = dimensions == 0 ? segment.ReadPageAddress(P_VECTOR_POINTER) : PageAddress.Empty;
 
             return !address.IsEmpty;
         }

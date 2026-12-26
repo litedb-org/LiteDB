@@ -12,6 +12,22 @@ namespace LiteDB.Tests.Issues
     {
         private static BsonVector Vector(params float[] values) => new BsonVector(values);
 
+        [Fact]
+        public void Computed_array_index_can_be_ensured_again_with_an_explicit_array()
+        {
+            using var file = new TempFile();
+            using (var db = new LiteDatabase(file.Filename))
+            {
+                db.GetCollection("rows").EnsureIndex("matches", "$.a = [1.0,2.0]").Should().BeTrue();
+            }
+
+            using var reopened = new LiteDatabase(file.Filename);
+            var rows = reopened.GetCollection("rows");
+            Action ensureVector = () => rows.EnsureIndex("matches", Query.EQ("a", new[] { 1f, 2f }));
+            ensureVector.Should().Throw<ArgumentException>().WithMessage("*Parameters*");
+            rows.EnsureIndex("matches", Query.EQ("a", new BsonArray { 1.0, 2.0 })).Should().BeFalse();
+        }
+
         [Theory]
         [InlineData(ConnectionType.Direct, null)]
         [InlineData(ConnectionType.Shared, null)]

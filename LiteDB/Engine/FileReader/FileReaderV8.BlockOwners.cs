@@ -147,6 +147,9 @@ namespace LiteDB.Engine
 
             this.ReadSegments(_collectionsIndexPages, colID, segment =>
             {
+                // a slice does not check its end: a slot that is too short would show the bytes of its neighbor
+                ENSURE(segment.Count >= IndexNode.MIN_LENGTH, "Index node has only {0} bytes", segment.Count);
+
                 // head and tail refer to no document
                 var address = segment.ReadPageAddress(IndexNode.P_DATA_BLOCK);
                 if (!address.IsEmpty) owners.AddDocument(address);
@@ -169,9 +172,7 @@ namespace LiteDB.Engine
 
             if (result.Fail)
             {
-                // an IOException stops the rebuild; damage was reported when the pages were loaded and leaves the dimensions unknown
-                if (result.Exception is IOException) this.HandleError(result.Exception, pageInfo);
-
+                this.ReportUnreadableCollection(result.Exception, pageInfo);
                 owners.SetDimensionsUnknown();
                 return true;
             }
@@ -184,10 +185,25 @@ namespace LiteDB.Engine
 
                 return page.GetCollectionIndexes().Any(x => x.IndexType == 1);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                this.ReportUnreadableCollection(ex, pageInfo);
                 owners.SetDimensionsUnknown();
-                return true; // LoadIndexes reported it
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// The page can have been readable when the file was opened. Damage that was reported then is not reported again,
+        /// but an IOException always stops the rebuild.
+        /// </summary>
+        private void ReportUnreadableCollection(Exception exception, PageInfo pageInfo)
+        {
+            _hasUnreadablePages = true; // first, because HandleError throws an IOException again
+
+            if (exception is IOException || !_errors.Any(x => x.PageID == pageInfo.PageID && x.Message == exception.Message))
+            {
+                this.HandleError(exception, pageInfo);
             }
         }
 

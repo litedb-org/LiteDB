@@ -31,15 +31,21 @@ namespace LiteDB.Tests.Engine
             errors.Any().Should().Be(outdatedIndex || damagedIndex);
         }
 
-        [Fact]
-        public void Damaged_vector_slot_prevents_stale_references_from_hiding_documents()
+        [Theory]
+        [InlineData((byte)PageType.VectorIndex, PAGE_SIZE)]
+        [InlineData((byte)PageType.VectorIndex, 1)]
+        [InlineData((byte)PageType.VectorIndex, 172)] // length field fits, external pointer does not
+        [InlineData((byte)PageType.VectorIndex, 176)] // one byte less than the external pointer needs
+        [InlineData((byte)PageType.Index, 1)]
+        [InlineData((byte)PageType.Index, 22)] // one byte less than the shortest node
+        public void Damaged_index_slot_prevents_stale_references_from_hiding_documents(byte type, int length)
         {
             ReplaceTwoVectors(External * sizeof(float), outdatedIndex: true);
 
             // Keep the earlier stale references readable and the page checksum valid.
             var bytes = File.ReadAllBytes(Filename);
-            var page = new BufferSlice(bytes, (int)PagesOf(PageType.VectorIndex).Last() * PAGE_SIZE, PAGE_SIZE);
-            page.Write((ushort)PAGE_SIZE, BasePage.CalcLengthAddr(page.ReadByte(BasePage.P_HIGHEST_INDEX)));
+            var page = new BufferSlice(bytes, (int)PagesOf((PageType)type).Last() * PAGE_SIZE, PAGE_SIZE);
+            page.Write((ushort)length, BasePage.CalcLengthAddr(page.ReadByte(BasePage.P_HIGHEST_INDEX)));
             PageChecksum.Write(page);
             File.WriteAllBytes(Filename, bytes);
 
@@ -51,11 +57,78 @@ namespace LiteDB.Tests.Engine
                 {
                     documents.Single(x => x["_id"] == id).Equals(Sized(id, External * sizeof(float))).Should().BeTrue();
                 }
-                errors.Should().ContainSingle(x => x.Message.Contains("Invalid footer ref position"));
+                errors.Should().ContainSingle(x => x.Message.Contains("entries of the page could not be read"));
                 errors.Should().ContainSingle(x => x.Message.Contains("were recovered from data blocks without a clear owner"));
             }
 
             File.ReadAllBytes(Filename).Should().Equal(bytes);
+        }
+
+        [Fact]
+        public void Shortest_nodes_are_no_damage()
+        {
+            using (var db = new LiteDatabase(Filename))
+            {
+                Fill(db);
+                var rows = db.GetCollection("rows");
+                rows.EnsureIndex("missing", "$.missing"); // null keys
+                rows.EnsureIndex("small", "$.small", new VectorIndexOptions(1));
+                rows.Insert(new BsonDocument { ["_id"] = 11, ["small"] = new BsonVector(new[] { 1f }) });
+            }
+
+            var bytes = File.ReadAllBytes(Filename);
+            ShortestSlot(bytes, PageType.Index).Should().Be(IndexNode.MIN_LENGTH);
+            ShortestSlot(bytes, PageType.VectorIndex).Should().Be(VectorIndexNode.GetLength(1, out _));
+
+            Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(Enumerable.Range(1, 11));
+            errors.Should().BeEmpty();
+        }
+
+        private int ShortestSlot(byte[] bytes, PageType type) => PagesOf(type).SelectMany(id =>
+        {
+            var page = new BufferSlice(bytes, (int)id * PAGE_SIZE, PAGE_SIZE);
+            return Enumerable.Range(0, page.ReadByte(BasePage.P_HIGHEST_INDEX) + 1)
+                .Where(i => page.ReadUInt16(BasePage.CalcPositionAddr((byte)i)) != 0)
+                .Select(i => (int)page.ReadUInt16(BasePage.CalcLengthAddr((byte)i)));
+        }).Min();
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Damaged_collection_page_prevents_stale_references_from_hiding_documents(bool validChecksum)
+        {
+            ReplaceTwoVectors(External * sizeof(float), outdatedIndex: true);
+            var collection = PagesOf(PageType.Collection).Single();
+            Damage(PageType.Collection, validChecksum);
+
+            var errors = new System.Collections.Generic.List<FileReaderError>();
+            using var reader = new FileReaderV8(new EngineSettings { Filename = Filename }, errors);
+            reader.Open();
+            var reported = errors.Count(x => x.PageID == collection);
+            reported.Should().BeGreaterThan(0);
+
+            reader.GetDocuments("rows").Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(
+                new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 });
+            errors.Count(x => x.PageID == collection && !x.Message.Contains("were recovered from")).Should().Be(reported, "the same damage is reported only when the file is opened");
+        }
+
+        [Fact]
+        public void Collection_checksum_failure_after_open_prevents_stale_references_from_hiding_documents()
+        {
+            ReplaceTwoVectors(External * sizeof(float), outdatedIndex: true);
+            var bytes = File.ReadAllBytes(Filename);
+            var collection = PagesOf(PageType.Collection).Single();
+            var errors = new System.Collections.Generic.List<FileReaderError>();
+            using var stream = new MemoryStream(bytes);
+            using var log = new MemoryStream();
+            using var reader = new FileReaderV8(new EngineSettings { DataStream = stream, LogStream = log }, errors);
+            reader.Open();
+            bytes[collection * PAGE_SIZE + PAGE_SIZE / 2] ^= 0xff;
+
+            reader.GetDocuments("rows").Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(
+                new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 });
+            errors.Should().Contain(x => x.PageID == collection && x.Message.ToLowerInvariant().Contains("checksum"));
+            errors.Should().ContainSingle(x => x.Message.Contains("were recovered from data blocks without a clear owner"));
         }
 
         [Fact]
