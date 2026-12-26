@@ -116,7 +116,7 @@ namespace LiteDB.Engine
         {
             try
             {
-                return BsonSerializer.DeserializeStored(bytes).GetBytesCount(true) == bytes.Length;
+                return BsonSerializer.DeserializeStored(bytes, utcDate: true).GetBytesCount(true) == bytes.Length;
             }
             catch (Exception ex) when (ex is OutOfMemoryException == false)
             {
