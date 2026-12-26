@@ -505,6 +505,19 @@
       "coveredBy": [
         "LiteDB.Tests/Issues/Issue2826_Indexes_Tests.cs#Two_indexes_with_one_new_name_are_both_created"
       ]
+    },
+    {
+      "id": "issue2823-indexes-with-one-new-name-evidence",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "historical-input"
+      ],
+      "disposition": "replaced",
+      "invariant": "No unique rule of a v4 index is lost without a row in the report.",
+      "reason": "The evidence of Lost_unique_rule_is_reported moves to the test that replaces it.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue2826_Indexes_Tests.cs#Two_indexes_with_one_new_name_are_both_created"
+      ]
     }
   ]
 }
