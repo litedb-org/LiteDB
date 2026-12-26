@@ -267,7 +267,7 @@ namespace LiteDB.Client.Shared
 
         // Also after a process that was killed before it gave the file that it had created its rights.
         private string Advice() => _strict
-            ? "Every account needs the same rights in the directory '" + System.IO.Path.GetDirectoryName(_path) + "' as in the database directory. Correct them with chmod."
+            ? "Every account needs read access to this file, and in its directory '" + System.IO.Path.GetDirectoryName(_path) + "' the same rights as in the database directory. Correct them with chmod."
             : DatabaseFileRights.Advice(this.Database());
 
         private string Requirement() =>

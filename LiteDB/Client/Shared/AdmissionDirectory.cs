@@ -104,8 +104,27 @@ namespace LiteDB.Client.Shared
         {
             // Another account can have created the directory just now, and it has its rights only a moment later.
             var parent = new DirectoryInfo(Path.GetDirectoryName(path));
-            for (var attempt = 0; !TryCreateLockFile(path, mayRetry: () => attempt < 100 && IsNewAndEmpty(parent)); attempt++) System.Threading.Thread.Sleep(5);
+            var attempt = 0;
+            var last = false;
+            for (; !TryCreateLockFile(path, MayRetry); attempt++)
+                if (!last) System.Threading.Thread.Sleep(5);
+
+            // An entry in the directory shows that it has its rights by now, but not that it had them when this was refused.
+            bool MayRetry()
+            {
+#if DEBUG || TESTING
+                Refused?.Invoke(path);
+#endif
+                if (last) return false;
+                last = attempt >= 100 || !IsNewAndEmpty(parent);
+                return true;
+            }
         }
+
+#if DEBUG || TESTING
+        /// <summary>Observer: this account may not create the lock file (path).</summary>
+        [ThreadStatic] internal static Action<string> Refused;
+#endif
 
         private static bool IsNewAndEmpty(DirectoryInfo directory)
         {

@@ -250,7 +250,7 @@ Deployment requirements on Unix:
     on a read-only open.
   - No other existing file is touched, and rights are never added to one. After you
     change the rights of a data file, change those of the files beside it too, for
-    example `chmod 660 test.db* test-log.db`, on macOS also `.litedb-admission/*`. That
+    example `chmod ug=rwX,o= test.db* test-log.db`, on macOS also `.litedb-admission/*`. That
     also helps with files that an earlier v6 prerelease has left behind.
   - A rebuild keeps the rights of the data file.
 - The first connection creates `<database>-lock` (it is never deleted), so the

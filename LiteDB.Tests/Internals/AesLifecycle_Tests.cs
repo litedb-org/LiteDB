@@ -52,6 +52,22 @@ namespace LiteDB.Internals
             read.Should().Throw<ObjectDisposedException>();
         }
 
+        /// <summary>The same close between two reads of the file: a closed crypto stream can return nothing, as at the end of a file that was cut off.</summary>
+        [Theory]
+        [InlineData(false)] // the position of a closed file fails, with NotSupportedException
+        [InlineData(true)]  // the position was read before the close
+        public void A_read_that_ends_early_because_of_a_close_says_so(bool position)
+        {
+            var stream = new TrackingStream();
+            var encrypted = new AesStream("password", stream);
+            encrypted.Write(new byte[8192], 0, 8192);
+            encrypted.Position = 0;
+            encrypted.Dispose();
+            stream.ClosedPosition = () => position ? 8192 : throw new NotSupportedException();
+            Action read = () => encrypted.Read(new byte[8192], 0, 8192);
+            read.Should().Throw<ObjectDisposedException>();
+        }
+
         private static CryptoStream GetCryptoStream(AesStream stream, string field)
         {
             return (CryptoStream)typeof(AesStream).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(stream);
@@ -63,6 +79,8 @@ namespace LiteDB.Internals
             public bool FailDispose { get; set; }
             public bool FailLength { get; set; }
             public Action BeforeRead { get; set; }
+            public Func<long> ClosedPosition { get; set; }
+            public override long Position { get => this.ClosedPosition?.Invoke() ?? base.Position; set => base.Position = value; }
             public override int Read(byte[] buffer, int offset, int count)
             {
                 var read = base.Read(buffer, offset, count);

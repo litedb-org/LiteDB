@@ -270,7 +270,7 @@ namespace LiteDB.Tests.Engine
             File.WriteAllBytes(Filename + "-shm", new byte[0]);
             File.SetUnixFileMode(Filename + "-shm", Octal("444"));
             Action open = () => new LiteDatabase("Connection=shared;Filename=" + Filename).Dispose();
-            open.Should().Throw<Exception>().Which.ToString().Should().Contain("chmod 660 '" + DatabaseFileIdentity.CanonicalPath(Filename) + "'* '");
+            open.Should().Throw<Exception>().Which.ToString().Should().Contain("chmod ug=rwX,o= '" + DatabaseFileIdentity.CanonicalPath(Filename) + "'* '");
             File.SetUnixFileMode(Filename + "-shm", Octal("644"));
             open.Should().NotThrow();
         }

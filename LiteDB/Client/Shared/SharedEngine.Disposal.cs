@@ -28,6 +28,7 @@ namespace LiteDB
         private void RefuseBesideStoppedRead(SharedMutexPin pin)
         {
             if (pin == null || !pin.Forced || !this.InRetainedRead()) return;
+            if (System.Threading.Volatile.Read(ref _disposed) != 0) throw RefusedAfterDispose();
             _engine?.ThrowIfHandleUnavailable();
             throw LiteException.EngineDisposed();
         }
