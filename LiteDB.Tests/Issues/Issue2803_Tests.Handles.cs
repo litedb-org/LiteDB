@@ -48,14 +48,11 @@ namespace LiteDB.Tests.Issues
                 if (!wentOn && first != null) throw first;
             });
 
+            // The failure first: it shows that Shared mode is refused, as under Native AOT on Unix.
+            failure.Should().BeSameAs(wentOn ? fault.Error : first);
             fault.Hits.Should().Be(1);
             first.Should().NotBeNull();
-            if (wentOn) failure.Should().BeSameAs(fault.Error);
-            else
-            {
-                failure.Should().BeSameAs(first);
-                Attached(failure, fault.Error, "LiteDB.TransactionCleanupError");
-            }
+            if (!wentOn) Attached(failure, fault.Error, "LiteDB.TransactionCleanupError");
             file.Verify();
         }
 
@@ -87,9 +84,10 @@ namespace LiteDB.Tests.Issues
                 if (!wentOn && first != null) throw first;
             });
 
+            // The failure first: it shows that Shared mode is refused, as under Native AOT on Unix.
+            failure.Should().BeSameAs(wentOn ? fault.Error : first);
             fault.Hits.Should().Be(1);
             first.Should().NotBeNull();
-            failure.Should().BeSameAs(wentOn ? fault.Error : first);
             if (!wentOn) Attached(failure, fault.Error, "LiteDB.TransactionCleanupError");
             file.Verify();
         }
@@ -142,9 +140,10 @@ namespace LiteDB.Tests.Issues
                 if (first != null) throw first;
             });
 
+            // The failure first: it shows that Shared mode is refused, as under Native AOT on Unix.
+            failure.Should().BeSameAs(first);
             fault.Hits.Should().Be(1);
             first.Should().NotBeNull();
-            failure.Should().BeSameAs(first);
             Attached(failure, fault.Error, "LiteDB.TransactionCleanupError");
             file.Verify();
         }
