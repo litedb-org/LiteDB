@@ -82,6 +82,12 @@ namespace LiteDB.Tests.Regressions
             log.Log.GetBuffer()[BasePage.P_IS_CONFIRMED] = 1;
             ForeignWal.HoldsUnreadableCommits(log.Log).Should().BeTrue();
             log.Beside(log.Footer(SaltA), 1, 1).Should().Be(Obsoleted);
+            // The same without a frame in a document.
+            log = new Frames().Add(SaltA, 1, 1, 1);
+            Buffer.BlockCopy(ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain-log.db"), 0, log.Log.GetBuffer(), 0, WalChecksum.FrameSize);
+            log.Log.GetBuffer()[BasePage.P_IS_CONFIRMED] = 1;
+            log.Beside(null, 0).Should().Be(ForeignWal.Content.UnreadableCommits);
+            log.Beside(log.Footer(SaltA), 0).Should().Be(ForeignWal.Content.Ordinary);
         }
 
         [Fact]

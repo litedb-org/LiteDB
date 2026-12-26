@@ -204,9 +204,10 @@ What this can still delete beside a wrong data file:
 
 - a log with such a footer or frames in which no more of the readable changed pages differ
   than it has torn or overwritten (in a copied chain, also blank) frames. This includes a copied
-  chain (only the experimental two- and one-sync checkpoints make one) with reclaimed, blank slots
-  whose only record of them was cut off or overwritten as a whole: nothing then tells these slots
-  from writes that a failed sync lost;
+  chain (only the experimental two- and one-sync checkpoints make one) that another copy of the
+  database continued beside a reader, if the only record of its reclaimed, blank slots was cut off
+  (all but its first bytes) or overwritten as a whole: nothing then tells these slots from writes
+  that a failed sync lost;
 - any log in which damage hit the only confirmations of the commits that are missing, while
   the pages of all other commits match;
 - a log without one intact confirmation, which is garbage to this check.

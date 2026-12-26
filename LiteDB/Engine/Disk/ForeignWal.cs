@@ -107,8 +107,7 @@ namespace LiteDB.Engine
                     {
                         damagedFrames++;
                         // A record has its mark in the trailer and in the page: one can survive.
-                        damagedRecord |= IsRetirementRecord(bytes) ||
-                            new BufferSlice(bytes, 0, PAGE_SIZE).ReadUInt32(WalRetirement.PageMarkerPosition) == WalRetirement.Magic;
+                        damagedRecord |= IsRetirementRecord(bytes) || IsRetirementPage(bytes);
                     }
                     lastHit = i * PAGE_SIZE;
                     continue;
@@ -116,6 +115,7 @@ namespace LiteDB.Engine
                 if (IsRetirementRecord(bytes)) reclaimed = true;
                 else current.Slots.Add(ReadSlot(bytes, i * PAGE_SIZE));
             }
+            damagedRecord |= EndsInRetirementRecord(log, frames * WalChecksum.FrameSize, end ?? log.Length);
             if (generations.Count == 0)
                 return footer == null && HoldsUnreadableCommits(log, header) ? Content.UnreadableCommits : Content.Ordinary;
             // Nothing in a page of 5.x or in a database is random, so a document there can hold a whole frame. The content
@@ -360,6 +360,19 @@ namespace LiteDB.Engine
 
         private static bool IsRetirementRecord(byte[] frame) =>
             new BufferSlice(frame, PAGE_SIZE, WalChecksum.MetadataSize).ReadUInt32(WalRetirement.RecordMarkerPosition) == WalRetirement.Magic;
+
+        private static bool IsRetirementPage(byte[] page) =>
+            new BufferSlice(page, 0, page.Length).ReadUInt32(WalRetirement.PageMarkerPosition) == WalRetirement.Magic;
+
+        /// <summary>Whether the log was cut off inside a record. An encrypted log is read in blocks of 16 bytes.</summary>
+        private static bool EndsInRetirementRecord(Stream log, long position, long end)
+        {
+            var bytes = new byte[48];
+            if (end - position < bytes.Length) return false;
+            log.Position = position;
+            log.ReadRequired(bytes, 0, bytes.Length);
+            return IsRetirementPage(bytes);
+        }
 
         private static byte[] Salt(byte[] frame)
         {

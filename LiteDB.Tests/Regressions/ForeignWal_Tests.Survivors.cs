@@ -64,7 +64,7 @@ namespace LiteDB.Tests.Regressions
             files.Open("direct").Should().BeNull();
         }
 
-        // The salt of the file is random, and one of 200 torn blocks looks like another copy. That is documented.
+        // The salt of a file that a test encrypts is random, and one of 200 torn blocks looks like another copy. That is documented.
         private static void TearBlock(byte[] data, string password, int position)
         {
             var block = position / 16 * 16;

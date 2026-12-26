@@ -70,6 +70,46 @@ namespace LiteDB.Tests.Regressions
             log.Beside(null, 100, out _, 5, 0, 0, 0, 0).Should().Be(Missing);
         }
 
+        [Theory]
+        [InlineData(48)]
+        [InlineData(PAGE_SIZE)]
+        [InlineData(WalChecksum.FrameSize - 1)]
+        public void Record_that_was_cut_off_still_shows_that_blank_slots_were_reclaimed(int length)
+        {
+            var previous = WalGeneration.Predecessor(OwnSalt);
+            var log = new Frames();
+            for (var page = 1u; page <= 5; page++) log.Add(previous, page, page, 5);
+            Array.Clear(log.Log.GetBuffer(), WalChecksum.FrameSize, 2 * WalChecksum.FrameSize);
+            log.Beside(null, 100, out _, 5, 0, 0, 0, 0).Should().Be(Obsoleted, "the blank frames can be lost writes");
+            AddRetirementRecord(log, previous);
+            log.Log.SetLength(5 * WalChecksum.FrameSize + length);
+            log.Beside(null, 100, out _, 5, 0, 0, 0, 0).Should().Be(Missing);
+        }
+
+        [Fact]
+        public void Only_an_intact_record_lets_an_earlier_frame_be_the_newer_version()
+        {
+            var previous = WalGeneration.Predecessor(OwnSalt);
+            foreach (var intact in new[] { true, false })
+            {
+                // Transaction 2 used a reclaimed slot. One frame is torn: its confirmation, or the record.
+                var log = new Frames().Add(previous, 2, 1, 2, confirmed: false).Add(previous, 1, 2, 1, confirmed: false).Add(previous, 1, 1, 1);
+                AddRetirementRecord(log, previous);
+                if (intact) log.Add(previous, 2, 3, 2).Tear(4);
+                else log.Tear(3);
+                log.Beside(null, 100, out _, 2, 1).Should().Be(Obsoleted);
+                log.Beside(null, 100, out _, 2, 7).Should().Be(intact ? Obsoleted : Missing, "the torn frame excuses one page");
+            }
+        }
+
+        [Fact]
+        public void Blank_frame_of_a_copied_chain_counts_beside_frames_of_another_one()
+        {
+            var log = new Frames().Add(WalGeneration.Predecessor(OwnSalt), 1, 1, 1).Add(SaltA, 1, 2, 1).Add(SaltA, 2, 3, 1, confirmed: false);
+            Array.Clear(log.Log.GetBuffer(), WalChecksum.FrameSize, WalChecksum.FrameSize);
+            log.Beside(null, 100, out _, 2).Should().Be(Obsoleted);
+        }
+
         [Fact]
         public void Damaged_salt_that_looks_like_the_own_one_makes_blank_slots_no_damage()
         {
