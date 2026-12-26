@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -45,6 +46,7 @@ namespace LiteDB.Engine
 
                 return doc;
             }
+            catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
             finally { reader.Dispose(); }
         }
 
@@ -52,7 +54,7 @@ namespace LiteDB.Engine
             BorrowedPredicateEvaluator predicate, BorrowedValueBuffer values,
             Collation collation, out bool result)
         {
-            if (!this.ReadBorrowed(node, documentReader, values, predicate.SlotCount))
+            if (!this.ReadBorrowed(node.DataBlock, documentReader, values, predicate.SlotCount))
             {
                 result = false;
                 return false;
@@ -76,14 +78,18 @@ namespace LiteDB.Engine
             return new BorrowedDocumentReader(projection.Paths, _utcDate, _data);
         }
 
-        internal bool ReadBorrowed(IndexNode node, BorrowedDocumentReader documentReader,
+        internal bool ReadBorrowed(PageAddress dataBlock, BorrowedDocumentReader documentReader,
             BorrowedValueBuffer values, int slotCount)
         {
-            ENSURE(node.DataBlock != PageAddress.Empty, "data block must be a valid block address");
+            ENSURE(dataBlock != PageAddress.Empty, "data block must be a valid block address");
 
             values.Reset(slotCount);
 
-            return documentReader.Read(node.DataBlock, values);
+            try
+            {
+                return documentReader.Read(dataBlock, values);
+            }
+            catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
         }
     }
 }

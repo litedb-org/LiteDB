@@ -18,8 +18,11 @@ namespace LiteDB.Client.Coordinated
     /// </summary>
     internal static class CoordinatorProtocol
     {
-        /// <summary>Largest message a peer accepts. Settable only by tests.</summary>
-        internal static int MaxMessageBytes { get; set; } = 64 * 1024 * 1024;
+        /// <summary>
+        /// Largest message a peer sends or accepts: a message is one BSON document, and a larger one cannot be decoded.
+        /// Settable only by tests.
+        /// </summary>
+        internal static int MaxMessageBytes { get; set; } = Constants.MAX_DOCUMENT_SIZE;
 
         /// <summary>
         /// Longest Unix domain socket path, excluding the terminating NUL: sun_path is
@@ -70,9 +73,13 @@ namespace LiteDB.Client.Coordinated
             stream.Flush();
         }
 
-        /// <summary>Encode one message. A document that cannot be encoded fails here, before a byte is sent.</summary>
+        /// <summary>
+        /// Encode one message. One that cannot be encoded, or that is larger than the peer accepts, fails here
+        /// before a byte is sent, so both sides stay in step.
+        /// </summary>
         internal static byte[] Frame(BsonDocument message)
         {
+            if (message.GetBytesCount(true) > MaxMessageBytes) throw LiteException.DocumentSizeExceeded(MaxMessageBytes);
             var body = BsonSerializer.Serialize(message);
             var frame = new byte[4 + body.Length];
             BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length);
@@ -203,15 +210,18 @@ namespace LiteDB.Client.Coordinated
         /// </summary>
         internal static int MaxRowChunkBytes { get; set; } = 8 * 1024 * 1024;
 
+        /// <summary>What an array adds to each row at most: the type, an index of up to ten digits and its terminator.</summary>
+        private const int RowOverhead = 12;
+
         /// <summary>Split rows into consecutive chunks of at most <see cref="MaxRowChunkBytes"/> (one oversized row per chunk).</summary>
         internal static List<BsonArray> Chunk(BsonArray rows)
         {
             var chunks = new List<BsonArray>();
             var current = new BsonArray();
-            var bytes = 0;
+            var bytes = 0L;
             foreach (var row in rows)
             {
-                var size = row.GetBytesCount(true);
+                var size = (long)row.GetBytesCount(true) + RowOverhead;
                 if (current.Count > 0 && bytes + size > MaxRowChunkBytes)
                 {
                     chunks.Add(current);

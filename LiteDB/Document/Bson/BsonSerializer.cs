@@ -21,7 +21,7 @@ namespace LiteDB
         {
             if (doc == null) throw new ArgumentNullException(nameof(doc));
 
-            var bytesRequired = doc.GetBytesCount(true);
+            var bytesRequired = GetBytesRequired(doc);
             var buffer = new byte[bytesRequired];
 
             Write(doc, new BufferSlice(buffer, 0, bytesRequired));
@@ -40,9 +40,16 @@ namespace LiteDB
         {
             if (doc == null) throw new ArgumentNullException(nameof(doc));
 
-            var bytesRequired = doc.GetBytesCount(true);
+            var bytesRequired = GetBytesRequired(doc);
 
             return Write(doc, GetBufferSlice(destination, bytesRequired));
+        }
+
+        private static int GetBytesRequired(BsonDocument doc)
+        {
+            var length = doc.GetBytesCount(true);
+
+            return length < BsonValue.MAX_BYTES_COUNT ? length : throw LiteException.DocumentSizeExceeded(BsonValue.MAX_BYTES_COUNT);
         }
 
         private static BufferSlice GetBufferSlice(Memory<byte> destination, int bytesRequired)
@@ -83,7 +90,7 @@ namespace LiteDB
             if (doc == null) throw new ArgumentNullException(nameof(doc));
             if (writer == null) throw new ArgumentNullException(nameof(writer));
 
-            var bytesRequired = doc.GetBytesCount(true);
+            var bytesRequired = GetBytesRequired(doc);
 
             var memory = writer.GetMemory(bytesRequired);
             var written = Write(doc, GetBufferSlice(memory, bytesRequired));

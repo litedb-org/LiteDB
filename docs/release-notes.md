@@ -364,6 +364,11 @@ writable open reports it as damage (`INVALID_DATAFILE_STATE`), and the rebuild d
 index, listing it in `_rebuild_errors` instead of rebuilding it as an ordinary index. Vector
 indexes written by 6.0.0 prereleases keep their metadata through migration and rebuild.
 
+Up to 6.0.0-prerelease.355, inserts into a vector index failed with error 999 ("this page shout be
+space enouth for this new vector node") and stopped the engine for vectors of 365 to 378, 467 to 519,
+637 to 801 or 977 to 1646 dimensions, such as 512, 768, 1024 and 1536. This version inserts them, also
+into files written by those prereleases. The indexes need no rebuild.
+
 ## Shared mode on Unix: long and non-ASCII database paths
 
 On Linux and macOS, `Connection=shared` now opens databases whose URI-escaped

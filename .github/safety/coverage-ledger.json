@@ -426,6 +426,7 @@
       ]
     },
     {
+<<<<<<< HEAD
       "id": "issue2826-v4-corpus-fixtures",
       "kind": "fixture-changed",
       "subjects": [
@@ -434,6 +435,21 @@
       "disposition": "strengthened",
       "invariant": "Every fixture a test names resolves to its pinned, hash-verified file.",
       "reason": "Adds the released 4.1.4 plain and encrypted corpus files for the damaged-upgrade tests of #2826. CI fetches only compatibility/fixtures, so the pin moves from e49e6d5d to 09772ab2, which contains it and adds copies of these two files there. All existing paths and hashes are unchanged."
+=======
+      "id": "3235-vector-free-pages-fixture",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all eleven existing entries keep their path and SHA-256.",
+      "reason": "Adds VectorFreePages_6_0_0_prerelease_355.zip, written by the published 6.0.0-prerelease.355 package (tools/VectorFreePagesFixture), and moves the pin to an artifacts commit that contains the previous pin e49e6d5d5.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#File_of_a_prerelease_takes_inserts_again"
+      ]
+>>>>>>> origin/dev
     }
   ]
 }

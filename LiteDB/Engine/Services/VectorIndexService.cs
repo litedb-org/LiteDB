@@ -94,7 +94,7 @@ namespace LiteDB.Engine
 
                 freeList = metadata.Reserved;
                 metadata.Reserved = uint.MaxValue;
-                _snapshot.AddOrRemoveFreeVectorList(page, ref freeList);
+                _snapshot.AddOrRemoveFreeVectorList(page, length, ref freeList);
                 metadata.Reserved = freeList;
             }
             catch
@@ -436,7 +436,7 @@ namespace LiteDB.Engine
             page.DeleteNode(node.Position.Index);
             var freeList = metadata.Reserved;
             metadata.Reserved = uint.MaxValue;
-            _snapshot.AddOrRemoveFreeVectorList(page, ref freeList);
+            _snapshot.AddOrRemoveFreeVectorList(page, VectorIndexNode.GetLength(metadata.Dimensions, out _), ref freeList);
             metadata.Reserved = freeList;
         }
 

@@ -164,7 +164,7 @@ namespace LiteDB
 
             if (!NestingGuard.HasStack()) return CountDeepContainer(this);
 
-            var length = 5;
+            var length = 5L;
             var array = this.RawValue;
 
             for (var i = 0; i < array.Count; i++)
@@ -172,7 +172,7 @@ namespace LiteDB
                 length += this.GetBytesCountElement(string.Empty, array[i]) + CountDigits(i);
             }
 
-            return _length = length;
+            return _length = LimitBytesCount(length);
         }
 
         internal override void SetBytesCount(int length) => _length = length;

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 namespace LiteDB.Engine
 {
     /// <summary>
-    /// Refuses a document that could be written but not read back, before the engine changes anything for it.
+    /// Refuses a document that could not be written, or not be read back, before the engine changes anything for it.
     /// Insert, Update and Upsert (and with them bulk writes, SQL and SELECT INTO) run it on each document.
     /// Rebuild and upgrade copy documents of older versions without it.
     /// </summary>
@@ -42,6 +42,10 @@ namespace LiteDB.Engine
                 case BsonType.Array:
                     VisitArray(value.AsArray, containerDepth + 1);
                     break;
+
+                case BsonType.Vector:
+                    RequireVectorLength(value.AsVector);
+                    break;
             }
         }
 
@@ -65,6 +69,15 @@ namespace LiteDB.Engine
             {
                 VisitValue(items[i], containerDepth);
             }
+        }
+
+        /// <summary>
+        /// A vector is stored with a two-byte length. A longer one is invalid input, not a damaged data file.
+        /// The document writers call this too, for documents that did not pass <see cref="Validate"/>.
+        /// </summary>
+        internal static void RequireVectorLength(float[] vector)
+        {
+            if (vector.Length > ushort.MaxValue) throw LiteException.VectorTooLong(vector.Length);
         }
 
         // The root document counts as the first container, as in BufferReader. This also ends circular references.

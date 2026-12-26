@@ -443,6 +443,18 @@
       ]
     },
     {
+      "repro": "Issue_3195_DeleteAheadInLoop",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3195_Tests.cs#Removing_duplicates_in_a_loop_keeps_one_of_each",
+        "LiteDB.Tests/Issues/Issue3195_Tests.cs#Row_that_takes_the_place_of_the_next_one_does_not_end_the_loop",
+        "LiteDB.Tests/Issues/Issue3195_Model_Tests.cs#Loop_returns_the_rows_of_its_start"
+      ]
+    },
+    {
       "repro": "Issue_3197_MultikeyChangeStopsScan",
       "knownBad": {
         "kind": "package",
@@ -474,6 +486,29 @@
         "LiteDB.Tests/Issues/Issue2981_Tests.cs#Refused_document_changes_nothing_and_the_engine_goes_on",
         "LiteDB.Tests/Issues/Issue2981_Tests.cs#Deepest_supported_document_can_be_read_back",
         "LiteDB.Tests/Regressions/LegacyDeepDocument_Tests.cs#File_opens_with_every_document_whole"
+      ]
+    },
+    {
+      "repro": "Issue_3193_OversizedVector",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3193_Tests.cs#Refused_vector_changes_nothing_and_leaves_the_database_usable",
+        "LiteDB.Tests/Issues/Issue3193_Tests.cs#File_keeps_committed_data_and_is_not_marked_as_damaged"
+      ]
+    },
+    {
+      "repro": "VectorIndexPageSpace",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#Index_takes_inserts_deletes_and_updates",
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#File_of_a_prerelease_takes_inserts_again",
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#Pages_that_are_too_full_leave_the_list_one_after_the_other"
       ]
     },
     {
