@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -85,9 +86,17 @@ namespace LiteDB.Engine
         /// </summary>
         internal bool FlushCommitGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
         {
-            _groupSyncBegan = true;
             this.GroupSyncRefused = false;
-            this.SyncCommitGroup(handle, path);
+            _groupCallRunning = true;
+            try { this.SyncCommitGroup(handle, path); }
+            finally
+            {
+                using (UninterruptedLock.Enter(_groupCall))
+                {
+                    _groupCallRunning = false;
+                    Monitor.PulseAll(_groupCall);
+                }
+            }
             var certain = this.LogSyncStandsAlone;
             _groupSyncStoodAlone = certain && !_logFlushDegraded;
             return certain;
@@ -103,21 +112,19 @@ namespace LiteDB.Engine
                 NativeFileSync.FlushDevice(handle, path);
                 _logSyncProven = true;
             }
-            catch (System.Exception error) when (IsDurableFlushUnsupported(error))
+            catch (System.Exception error) when (this.RefusesLogSync(error))
             {
                 this.GroupSyncRefused = true;
                 MarkLogFlushDegraded(error);
             }
-            catch (System.Exception error) when (this.NoteGroupSyncFailure(error)) { throw; }
+            catch (System.Exception error) when (this.NoteLogSyncFailure(error)) { throw; }
             // A concurrent uncertain append may have stopped the engine during the
             // descriptor sync. Do not start a new directory barrier on that instance.
             // A Dispose does not count: it waits for this commit, which is then saved.
             if (!this.LogDirectorySyncPending) return;
             _state.ThrowIfStopped();
             try { SyncLogDirectory(); }
-            catch (System.Exception error) when (this.NoteGroupSyncFailure(error)) { throw; }
+            catch (System.Exception error) when (this.NoteLogSyncFailure(error)) { throw; }
         }
-
-        private bool NoteGroupSyncFailure(System.Exception error) => this.NoteLogSyncFailure(error) || _commitGroup.NoteFailedSync();
     }
 }

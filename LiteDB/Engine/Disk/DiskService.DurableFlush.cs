@@ -88,6 +88,12 @@ namespace LiteDB.Engine
 
         internal bool LogSyncFailed => _logSyncFailure != null;
 
+        // The storage of the log answered a sync with "read-only", although the engine had just written to it.
+        private volatile bool _logTurnedReadOnly;
+
+        /// <summary>A commit without a proven sync can be gone, not only from the device but from the system's cache.</summary>
+        internal bool LogContentUncertain => this.LogSyncFailed || _logTurnedReadOnly;
+
         /// <summary>
         /// Nothing saved this commit yet (<see cref="TransactionPages.UnsavedCommit"/>). One without a number was synced.
         /// </summary>
@@ -231,20 +237,13 @@ namespace LiteDB.Engine
             this.SyncCreatedHeader();
             this.FlushLogBuffer(log);
             var synced = false;
-            var alone = false;
             Interlocked.Increment(ref _logSyncsRunning);
             try
             {
                 log.FlushToDisk();
-                if (!this.LogSyncUnverified)
-                {
-                    _logSyncProven = true;
-                    if (!this.LogDirectorySyncPending && !this.LogIsVolatile) this.CommitsSaved();
-                }
-                alone = this.LogSynced();
                 synced = true;
             }
-            catch (Exception ex) when (IsDurableFlushUnsupported(ex))
+            catch (Exception ex) when (this.RefusesLogSync(ex))
             {
                 // The pages were written successfully; only the sync request was refused.
                 log.Flush();
@@ -257,10 +256,15 @@ namespace LiteDB.Engine
                 throw;
             }
             finally { Interlocked.Decrement(ref _logSyncsRunning); }
-            // Also the commits whose own sync is still to come, whatever fails after this.
-            if (synced && !this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced(alone);
             // A grouped sync beside this one may have got the failure: this success then proves nothing.
-            this.RequireNoLogSyncFailure();
+            this.RequireNoFailureBesideSync();
+            if (!synced) return;
+            this.LogSynced();
+            if (!this.LogSyncUnverified) _logSyncProven = true;
+            if (this.LogDirectorySyncPending) return;
+            if (!this.LogSyncUnverified && !this.LogIsVolatile) this.CommitsSaved();
+            // Also the commits whose own sync is still to come, whatever fails after this.
+            Volatile.Read(ref _commitGroup)?.LogSynced();
         }
 
         /// <summary>
@@ -307,16 +311,12 @@ namespace LiteDB.Engine
             this.SyncCreatedHeader();
             this.FlushLogBuffer(raw);
             Interlocked.Increment(ref _logSyncsRunning);
-            try
-            {
-                raw.FlushToDisk();
-                _logSyncProven = true;
-                this.LogSynced();
-            }
-            catch (Exception ex) when (IsDurableFlushUnsupported(ex))
+            try { raw.FlushToDisk(); }
+            catch (Exception ex) when (this.RefusesLogSync(ex))
             {
                 raw.Flush();
                 this.MarkLogFlushDegraded(ex);
+                return false;
             }
             catch (Exception ex)
             {
@@ -325,8 +325,27 @@ namespace LiteDB.Engine
                 throw;
             }
             finally { Interlocked.Decrement(ref _logSyncsRunning); }
-            return _logSyncProven;
+            this.RequireNoFailureBesideSync();
+            this.LogSynced();
+            _logSyncProven = true;
+            return true;
         }
+
+        /// <summary>
+        /// The log's storage cannot sync (#2242). Not when it answers "read-only" after a sync that succeeded: then an
+        /// error made the system stop writing to it, and what it had not written is lost, as after a failed sync.
+        /// </summary>
+        private bool RefusesLogSync(Exception ex)
+        {
+            if (!IsDurableFlushUnsupported(ex)) return false;
+            if (!IsReadOnlyStorage(ex)) return true;
+            _logTurnedReadOnly = true;
+            return !_logSyncProven;
+        }
+
+        private static bool IsReadOnlyStorage(Exception ex) => ex is FileSyncException sync
+            ? sync.Errno == ERRNO_EROFS
+            : ex.HResult == ERRNO_EROFS && !RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
         private void MarkLogFlushDegraded(Exception ex)
         {
@@ -344,10 +363,9 @@ namespace LiteDB.Engine
         {
             if (!this.LogDirectorySyncPending) return;
             this.SyncLogDirectory();
+            this.RequireNoFailureBesideSync();
             if (!this.LogSyncUnverified && !this.LogIsVolatile) this.CommitsSaved();
-            Volatile.Read(ref _commitGroup)?.LogSynced(alone: !_groupSyncBegan);
-            // As in SyncLogBarrier: a grouped sync may have got the failure meanwhile.
-            this.RequireNoLogSyncFailure();
+            Volatile.Read(ref _commitGroup)?.LogSynced();
         }
 
         /// <summary>
@@ -368,7 +386,7 @@ namespace LiteDB.Engine
                 ((ChecksummedWalFactory)_logFactory).SyncDirectory();
                 _logDirectorySynced = true;
             }
-            catch (Exception ex) when (IsDurableFlushUnsupported(ex))
+            catch (Exception ex) when (this.RefusesLogSync(ex))
             {
                 _logDirectoryUnsyncable = true;
                 if (_sharedDurability != null) _sharedDurability.Degraded = true;

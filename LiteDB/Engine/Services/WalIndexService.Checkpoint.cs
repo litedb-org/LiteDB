@@ -113,7 +113,7 @@ namespace LiteDB.Engine
             var stopBegun = false;
             var stopOwned = false;
             var refused = false;
-            try { return TryCheckpointCore(rationed, drain, soleParticipant, closing, ref refused, ref stopBegun, ref stopOwned); }
+            try { return TryCheckpointCore(rationed, drain, soleParticipant, closing && _disk.LogIsVolatile, closing || drain, ref refused, ref stopBegun, ref stopOwned); }
             catch (Exception error)
             {
                 if (!refused) _disk.StopAfterCheckpointFailure(error, stopBegun, stopOwned);
@@ -135,9 +135,8 @@ namespace LiteDB.Engine
             return entered;
         }
 
-        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, bool closing, ref bool refused, ref bool stopBegun, ref bool stopOwned)
+        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, bool last, bool closing, ref bool refused, ref bool stopBegun, ref bool stopOwned)
         {
-            var last = closing && _disk.LogIsVolatile;
             // A commit that passed its last check may be writing its first frame just now. A log file would
             // keep it, but this is the last look at a log that goes with the engine: wait for the commit.
             if (!last && _disk.GetFileLength(FileOrigin.Log) == 0) return 0;
@@ -233,6 +232,14 @@ namespace LiteDB.Engine
                 writer = UninterruptedLock.Enter(_disk.WalWriterLock);
                 // Admission may have passed before a failing WAL writer published its stop.
                 _disk.RequireNoWriteFailure();
+                // Not after a Dispose, or beside it: it closes the log, which a failed sync here could not write again.
+                if (!closing && _disk.EngineClosing)
+                {
+                    // The commit that asked for this one is saved.
+                    if (rationed) { outcome = "refused:closing"; return 0; }
+                    refused = true;
+                    throw LiteException.EngineDisposed();
+                }
                 if (last && _disk.GetFileLength(FileOrigin.Log) == 0) { outcome = "nothing:empty"; return 0; }
                 var live = last ? Array.Empty<int>() : this.LiveVersions(shared);
                 var target = live.Length == 0 ? _currentReadVersion : live[0];

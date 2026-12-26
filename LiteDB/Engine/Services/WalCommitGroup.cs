@@ -19,8 +19,6 @@ namespace LiteDB.Engine
         private long _appended;
         private long _durable;
         private long _writerSynced;
-        private long _writerSyncedAlone;
-        private bool _syncFailed;
         // The oldest ticket whose sync the storage refused while no other sync covered it, and the number of the commits from there on.
         private long _refusedFrom = long.MaxValue;
         private long _refusedNumber;
@@ -101,26 +99,10 @@ namespace LiteDB.Engine
         /// <summary>
         /// The log's writer synced the log, and its name, with everything appended so far. Only a stopped engine asks for that: while
         /// it runs, every commit completes through its own barrier, which also moves the readers' limit.
-        /// <paramref name="alone"/>: no sync of this group ran beside it, so none that fails later takes it back. Otherwise that
-        /// sync's success says the same.
+        /// A sync of this group that ran beside it succeeded too, so none that fails later takes it back.
         /// Caller holds the WAL writer monitor.
         /// </summary>
-        internal void LogSynced(bool alone)
-        {
-            Interlocked.Exchange(ref _writerSynced, _appended);
-            if (alone) Interlocked.Exchange(ref _writerSyncedAlone, _appended);
-        }
-
-        /// <summary>
-        /// For an exception filter: a sync of this group failed. The system reports lost writes once per open
-        /// file, and the checkpoint syncs the same one: its later success does not cover them.
-        /// Caller holds <see cref="_sync"/>.
-        /// </summary>
-        internal bool NoteFailedSync()
-        {
-            _syncFailed = true;
-            return false;
-        }
+        internal void LogSynced() => Interlocked.Exchange(ref _writerSynced, _appended);
 
         /// <summary>
         /// A sync covered the commit before the engine stopped or a Dispose began, so what failed then is not this
@@ -128,7 +110,7 @@ namespace LiteDB.Engine
         /// </summary>
         private bool Saved(long ticket) => _state.Closing
             ? !EngineState.ShowsDamage(_state.Failure) &&
-                (_durable >= ticket || Interlocked.Read(ref _writerSyncedAlone) >= ticket || (!_syncFailed && Interlocked.Read(ref _writerSynced) >= ticket))
+                (_durable >= ticket || Interlocked.Read(ref _writerSynced) >= ticket)
             : _durable >= ticket;
 
         /// <summary>The number of the commit when the storage refused its sync, or 0. Caller holds <see cref="_sync"/>.</summary>
@@ -142,9 +124,6 @@ namespace LiteDB.Engine
         {
             var covered = Math.Max(_durable, Interlocked.Read(ref _writerSynced));
             _durable = target;
-            // A sync by the log's writer beside this one covered later commits too. None failed, so a
-            // sync that fails after them does not take that back.
-            Interlocked.Exchange(ref _writerSyncedAlone, Interlocked.Read(ref _writerSynced));
             if (!refused) _refusedFrom = long.MaxValue;
             else if (covered < target)
             {
@@ -173,6 +152,8 @@ namespace LiteDB.Engine
                     string path;
                     using (UninterruptedLock.Enter(_disk.WalWriterLock))
                     {
+                        // The checkpoint that held the writer can have synced the commit before a Dispose began.
+                        if (_state.Closing && this.Saved(ticket)) return this.Unsaved(ticket);
                         _state.Validate();
                         target = _appended;
                         version = _appendedVersion;
@@ -198,7 +179,9 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
                     _disk.TestCrashPoint("wal-before-durable-flush");
 #endif
-                    // Another appender can have stopped the engine since target capture.
+                    // Another appender can have stopped the engine since target capture, or a Dispose closed it: its
+                    // checkpoint may have synced the commit.
+                    if (_state.Closing && this.Saved(ticket)) return this.Unsaved(ticket);
                     _state.Validate();
                     syncing = true;
                     var certain = _disk.FlushCommitGroup(handle, path);

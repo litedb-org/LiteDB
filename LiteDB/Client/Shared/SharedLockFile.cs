@@ -260,10 +260,15 @@ namespace LiteDB.Client.Shared
 
         private IOException Failure(string call, int errno)
         {
-            var error = new IOException(this.Requirement() + " " + call + " failed with errno " + errno + ".");
+            var error = new IOException(this.Requirement() + " " + call + " failed with errno " + errno + "." + (errno == AccessDenied ? " " + this.Advice() : ""));
             error.Data[ErrnoKey] = errno;
             return error;
         }
+
+        // Also after a process that was killed before it gave the file that it had created its rights.
+        private string Advice() => _strict
+            ? "Every account needs the same rights in the directory '" + System.IO.Path.GetDirectoryName(_path) + "' as in the database directory. Correct them with chmod."
+            : DatabaseFileRights.Advice(this.Database());
 
         private string Requirement() =>
             (_requirement ?? "Shared mode on Unix excludes other processes") + " with an exclusive flock on '" + _path +

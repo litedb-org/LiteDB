@@ -87,6 +87,8 @@ namespace LiteDB.Tests.Issues
         public void The_sync_decides_what_a_commit_under_the_last_Dispose_reports(string moment, string kind, bool waiting)
         {
             var synced = moment == "syncing" || moment == "wal-after-durable-flush";
+            // The close can sync the log before it waits, unless a commit holds the log or the header, or syncs.
+            var closeSyncs = kind != "new collection" && (moment == "wal-before-durable-flush" || moment == "wal-after-durable-flush");
             var engine = this.Open(null);
             Insert(engine, kind, 1);
             Insert(engine, "autocommit", 1, "other");
@@ -118,13 +120,14 @@ namespace LiteDB.Tests.Issues
                 paused.Wait(Bound).Should().BeTrue();
                 if (waiting)
                 {
-                    // In the log as well, but that sync does not cover it.
+                    // In the log as well, but that sync does not cover it: only one of the close does.
                     commits.Add(Start(() => Record.Exception(() => Insert(engine, "autocommit", 3, "other"))));
                     second.Wait(Bound).Should().BeTrue();
                 }
                 using var closing = new ManualResetEventSlim();
-                // A commit that holds the log or the header keeps the close at its first step.
-                state.CloseBegun = () => { if (moment == "wal-before-batch-flush" || kind == "new collection") closing.Set(); };
+                // A commit that holds the log or the header keeps the close at its first step. A running device sync does so
+                // too: the checkpoint must know whether it failed before it builds on the log.
+                state.CloseBegun = () => { if (moment == "wal-before-batch-flush" || moment == "syncing" || kind == "new collection") closing.Set(); };
                 state.CheckpointOutcome = _ => { if (state.Disposed) closing.Set(); };
                 var close = Start(() => Record.Exception(engine.Dispose));
                 closing.Wait(Bound).Should().BeTrue("the close does its checkpoint before it waits for the sync");
@@ -133,8 +136,9 @@ namespace LiteDB.Tests.Issues
                 Task.WaitAll(commits.ToArray<Task>(), Bound).Should().BeTrue();
 
                 close.Result.Should().BeNull();
-                if (synced) commits[0].Result.Should().BeNull("the document is on the device");
-                foreach (var commit in commits.Skip(synced ? 1 : 0)) commit.Result.Should().BeOfType<LiteException>()
+                if (synced || closeSyncs) commits[0].Result.Should().BeNull("the document is on the device");
+                if (closeSyncs) commits.Should().OnlyContain(commit => commit.Result == null);
+                else foreach (var commit in commits.Skip(synced ? 1 : 0)) commit.Result.Should().BeOfType<LiteException>()
                     .Which.Message.Should().Contain("while a commit was running");
             }
             finally
@@ -143,7 +147,8 @@ namespace LiteDB.Tests.Issues
                 NativeFileSync.SimulateErrno = null;
             }
             this.Saved(null).Should().Contain(1);
-            if (synced) this.Saved(null, first).Should().Contain(2);
+            if (synced || closeSyncs) this.Saved(null, first).Should().Contain(2);
+            if (waiting && closeSyncs) this.Saved(null, "other").Should().Contain(3);
         }
 
         [Fact]
@@ -161,7 +166,7 @@ namespace LiteDB.Tests.Issues
             using var paused = new ManualResetEventSlim();
             using var closing = new ManualResetEventSlim();
             state.AtCrashPoint = point => { if (point == "wal-after-index-confirmation") behind.Signal(); };
-            state.CheckpointOutcome = _ => { if (state.Disposed) closing.Set(); };
+            state.CloseBegun = () => closing.Set(); // its checkpoint waits for the result of the running sync
             NativeFileSync.SimulateErrno = path =>
             {
                 if (path != log) return 0;

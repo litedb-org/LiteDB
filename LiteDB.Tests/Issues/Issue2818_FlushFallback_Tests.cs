@@ -13,7 +13,7 @@ namespace LiteDB.Tests.Issues
         // Windows reports HRESULT_FROM_WIN32(code); Unix runtimes report the raw errno.
         private static readonly bool _isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         private static readonly int _invalidFunction = _isWindows ? unchecked((int)0x80070001) : 22; // EINVAL
-        private static readonly int _notSupported = _isWindows ? unchecked((int)0x80070032) : 30; // EROFS
+        private static readonly int _notSupported = _isWindows ? unchecked((int)0x80070032) : RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? 45 : 95; // ENOTSUP
         private static readonly int _diskFull = _isWindows ? unchecked((int)0x80070070) : 28; // ENOSPC
 
         /// <summary>

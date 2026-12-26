@@ -28,8 +28,11 @@ namespace LiteDB.Engine
         private long _groupConfirmation = -PAGE_SIZE;
         private HashSet<long> _groupSlots;
 
-        // The grouped sync has begun since its capture; it succeeded with no other one beside it.
-        private volatile bool _groupSyncBegan;
+        // The device call of the grouped sync, which runs without the WAL writer lock; that it ended is pulsed.
+        private readonly object _groupCall = new object();
+        private volatile bool _groupCallRunning;
+
+        // It succeeded with no other sync beside it.
         private volatile bool _groupSyncStoodAlone;
 
         private bool _dataHeaderUnproven;
@@ -50,27 +53,24 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// A sync by the log's writer succeeded. The system reports lost writes to one sync only: while a grouped
-        /// sync runs beside it, that one may get the failure, so its end decides about both. One that has not begun,
-        /// or that succeeded before this one began, takes nothing away.
-        /// Returns whether this one stands alone.
+        /// A sync by the log's writer succeeded. The system reports lost writes to one sync only: a grouped one that ran
+        /// beside this one may get the failure, so its result decides about both. A checkpoint may not build on lost
+        /// frames, so this waits for that result. The device call needs no lock, and it waits for blocks that this sync
+        /// has waited for too, so it ends soon. A call that begins later takes nothing away.
         /// </summary>
-        internal bool LogSynced()
+        private void RequireNoFailureBesideSync()
         {
-            this.ConfirmGroupSync();
-            var alone = !_groupSyncBegan || _groupSlots == null;
-            if (!alone)
-            {
-                _groupConfirmation = _checksums.LastConfirmedPosition;
-                _groupSlots.UnionWith(_unsyncedSlots);
-            }
-            else
-            {
-                _syncedConfirmation = _checksums.LastConfirmedPosition;
-                _groupSlots?.Clear();
-            }
+            if (_groupCallRunning)
+                using (UninterruptedLock.Enter(_groupCall)) UninterruptedLock.WaitUntil(_groupCall, () => !_groupCallRunning);
+            this.RequireNoLogSyncFailure();
+        }
+
+        /// <summary>A sync by the log's writer succeeded, and so did a grouped one beside it: they cover the whole log.</summary>
+        internal void LogSynced()
+        {
+            _syncedConfirmation = _checksums.LastConfirmedPosition;
+            _groupSlots?.Clear();
             _unsyncedSlots.Clear();
-            return alone;
         }
 
         /// <summary>
@@ -93,7 +93,6 @@ namespace LiteDB.Engine
         internal void GroupSyncStarts()
         {
             _groupConfirmation = _checksums.LastConfirmedPosition;
-            _groupSyncBegan = false;
             _groupSyncStoodAlone = false;
             // Left over when a stop or a Dispose came between the capture and the sync.
             if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
@@ -199,9 +198,10 @@ namespace LiteDB.Engine
         /// A header that was written over the old one under its journal. The next open trusts a published header that it
         /// can read and removes the journal, so after a failed sync the header is written again. The other pages of a
         /// checkpoint are still in the log, and the next checkpoint writes them. RecoverHeaderJournal does the same for a
-        /// process that was killed before it could.
+        /// process that was killed before it could. A log in memory goes with the engine: then nothing else has the pages,
+        /// and the whole file is written again.
         /// </summary>
-        private static void SyncPublishedHeader(Stream data)
+        private void SyncPublishedHeader(Stream data)
         {
             try
             {
@@ -210,7 +210,8 @@ namespace LiteDB.Engine
             catch (Exception)
             {
                 var hidden = data is AesStream ? PAGE_SIZE : 0;
-                RewriteQuietly(data, hidden, hidden + PAGE_SIZE);
+                if (LogIsVolatile) RewriteQuietly(data, 0, long.MaxValue);
+                else RewriteQuietly(data, hidden, hidden + PAGE_SIZE);
                 throw;
             }
         }

@@ -160,7 +160,7 @@ namespace LiteDB
                 _depth = _shared.AdmittedDepth();
                 if (!_pin.TryEnter(_identity))
                 {
-                    _pin.WaitReleased();
+                    if (!_shared.InRetainedRead()) _pin.WaitReleased();
                     throw new InvalidOperationException("The Shared handle tenure ended.");
                 }
                 try
@@ -187,7 +187,7 @@ namespace LiteDB
                     _shared.EndAdmissions(_depth);
                     _pin.RequestRelease(force: true);
                     _pin.Exit(false);
-                    try { _pin.WaitReleased(); }
+                    try { if (!_shared.InRetainedRead()) _pin.WaitReleased(); }
                     catch (Exception cleanup) { error.Data["LiteDB.SharedHandleCleanup"] = cleanup; }
                     throw;
                 }

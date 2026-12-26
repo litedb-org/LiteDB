@@ -170,17 +170,14 @@ namespace LiteDB.Tests.Issues
             file.Seed();
             using var engine = new LiteEngine(file.Settings(durable: true));
             using var db = new LiteDatabase(engine, disposeOnClose: false);
-            var insert = AfterCommit(() => db.GetCollection("rows").Insert(Row(1)), () =>
+            var closing = false;
+            engine.SimulateDataWriteFail = page =>
             {
-                using (var log = new FileStream(file.Log, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
-                {
-                    log.Position = 200; // inside the first frame
-                    var value = log.ReadByte();
-                    log.Position = 200;
-                    log.WriteByte((byte)(value ^ 0xff));
-                }
-                engine.Dispose();
-            });
+                closing = State(engine).ClosedByDispose;
+                throw new LiteException(LiteException.CHECKSUM_MISMATCH, "injected damage");
+            };
+            var insert = AfterCommit(() => db.GetCollection("rows").Insert(Row(1)), engine.Dispose);
+            closing.Should().BeTrue("the checkpoint of the close found it");
             insert.Should().BeAssignableTo<LiteException>().Which.ErrorCode.Should().Be(LiteException.CHECKSUM_MISMATCH);
         }
 

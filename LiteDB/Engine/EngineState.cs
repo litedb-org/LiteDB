@@ -75,7 +75,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal bool CommitInDoubt(Exception failure, bool changed, long unsaved) => ShowsDamage(failure) ||
             (changed && (ShowsDamage(this.Failure) || ShowsDamage(this.CloseCheckpointFailure) ||
-                (this.Disk != null && this.Disk.MayBeLost(unsaved) && (this.Disk.LogSyncFailed || (this.Disk.LogIsVolatile &&
+                (this.Disk != null && this.Disk.MayBeLost(unsaved) && (this.Disk.LogContentUncertain || (this.Disk.LogIsVolatile &&
                     (this.Stopped || this.WriteFailure != null || this.CloseCheckpointFailure != null))))));
 
         /// <summary>For a commit in doubt: throw what put it there, or else <paramref name="seen"/>.</summary>

@@ -16,6 +16,8 @@ namespace LiteDB.Internals
     [Collection("SharedOneFilePublication")]
     public class SharedOneFileGroupDowngrade_Tests
     {
+        private const int ENOTSUP = 95; // 45 on macOS
+
         /// <summary>
         /// A failure stops the engine between a commit's sync and its publication (#2821). The commit is saved and
         /// reported so; the stopped engine leaves its publication to the next opener's recovery.
@@ -57,7 +59,7 @@ namespace LiteDB.Internals
         [OneFileTheory]
         [InlineData(0, "follower", null)]
         [InlineData(22, "follower", null)]
-        [InlineData(30, "follower", null)]
+        [InlineData(ENOTSUP, "follower", null)]
         [InlineData(22, "noop", null)]
         [InlineData(22, "error", null)]
         [InlineData(22, "query", null)]
@@ -66,6 +68,7 @@ namespace LiteDB.Internals
         public void Issued_mapped_tickets_complete_after_downgrade_without_publishing_uncovered_versions(
             int errno, string completion, string failure)
         {
+            if (errno == ENOTSUP && System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX)) errno = 45;
             using var files = new SharedOneFilePublicationFixture();
             using (var engine = new SharedEngine(files.Settings))
             using (var shared = new LiteDatabase(engine, disposeOnClose: false))

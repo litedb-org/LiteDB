@@ -21,6 +21,8 @@ namespace LiteDB.Tests.Issues
     public class Issue2821FailedSync_Tests
     {
         private const int EIO = 5;
+        private const int EINVAL = 22;
+        private const int EROFS = 30;
 
         /// <summary>The frames, and the start of the rest, that were completely written again.</summary>
         private sealed class Rewritten
@@ -33,6 +35,52 @@ namespace LiteDB.Tests.Issues
                 if (all) Rest = Math.Min(Rest, position);
                 else Frames.Add(position);
             };
+        }
+
+        /// <summary>
+        /// An error of the device can make the system switch a file system to read-only. It then drops what it had not
+        /// written, so a sync that answers EROFS after one that succeeded is a failed one, not storage that cannot sync.
+        /// </summary>
+        [Theory]
+        [InlineData(null)]
+        [InlineData("secret")]
+        public void Commit_on_storage_that_turned_read_only_fails(string password)
+        {
+            using var file = new SeededFile(password);
+            using var engine = new LiteEngine(file.Settings(durable: true));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.CheckpointSize = 0;
+            db.GetCollection("rows").Insert(Row(1));
+            using (new SyncErrno(path => path == file.Log ? EROFS : 0))
+            {
+                Action insert = () => db.GetCollection("rows").Insert(Row(2));
+                insert.Should().Throw<IOException>();
+                insert.Should().Throw<IOException>().WithMessage("Engine closed after an I/O failure*");
+            }
+        }
+
+        /// <summary>
+        /// The same before any sync of this engine succeeded: the answer alone can mean storage that cannot sync, but
+        /// then the checkpoint fails too. Control: storage that really cannot sync keeps the commit in its cache.
+        /// </summary>
+        [Theory]
+        [InlineData(EROFS, true, false)]
+        [InlineData(EROFS, false, false)]
+        [InlineData(EINVAL, true, true)]
+        [InlineData(EINVAL, false, true)]
+        public void Failed_checkpoint_after_a_refused_sync(int answer, bool durable, bool saved)
+        {
+            using var file = new SeededFile(null);
+            file.Seed();
+            using var engine = new LiteEngine(file.Settings(durable));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            engine.SimulateDataWriteFail = page => throw new IOException("read-only file system");
+            using (new SyncErrno(path => path == file.Log ? answer : 0))
+            {
+                var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+                if (saved) insert.Should().BeNull();
+                else insert.Should().BeAssignableTo<IOException>();
+            }
         }
 
         [Theory]
