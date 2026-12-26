@@ -272,13 +272,11 @@ namespace LiteDB.Engine
         #region Complex Types
 
         /// <summary>
-        /// Read DateTime as UTC ticks (not BSON format)
+        /// Read DateTime as UTC ticks (not BSON format). Always returns UTC: it only reads sort keys
         /// </summary>
         public DateTime ReadDateTime()
         {
-            var date = this.ReadInt64().ToUtcDateTime();
-
-            return _utcDate ? date.ToLocalTime() : date;
+            return this.ReadInt64().ToUtcDateTime();
         }
 
         /// <summary>

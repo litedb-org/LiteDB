@@ -172,12 +172,8 @@ namespace LiteDB
 
         public DateTime ReadDateTime()
         {
-            // fix #921 converting index key into LocalTime
-            // this is not best solution because uctDate must be a global parameter
-            // this will be review in v5
-            var date = this.ReadInt64().ToUtcDateTime();
-
-            return date.ToLocalTime();
+            // reads index keys of v4 files, which are only compared with document values: both stay in UTC
+            return this.ReadInt64().ToUtcDateTime();
         }
 
         public Guid ReadGuid()
@@ -211,8 +207,8 @@ namespace LiteDB
 
                 case BsonType.String: return this.ReadString(length);
 
-                case BsonType.Document: return new BsonReader(false).ReadDocument(this);
-                case BsonType.Array: return new BsonReader(false).ReadArray(this);
+                case BsonType.Document: return new BsonReader(true).ReadDocument(this);
+                case BsonType.Array: return new BsonReader(true).ReadArray(this);
 
                 case BsonType.Binary: return this.ReadBytes(length);
                 case BsonType.ObjectId: return this.ReadObjectId();
