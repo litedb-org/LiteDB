@@ -56,9 +56,11 @@ the manifest. Before generating a corpus, confirm the checkout with
 ## Upgrading damaged v3/v4 files
 
 `Upgrade=true` copies a v3/v4 file (file version 7) into a new file and keeps the
-source as `<name>-backup`, byte for byte. Broken page links, lost pages and
+source as `<name>-backup`, byte for byte, or as `<name>-backup-1`
+and so on, with the first number that is free, if older backups are there. Broken page links, lost pages and
 unreadable documents do not stop the copy. After an upgrade, check the
-`_rebuild_errors` collection. It exists only if there is something to report: a
+`_rebuild_errors` collection. Unless the source had a collection of this name, whose rows
+are kept, it exists only if there is something to report: a
 document that was not copied, an index that was not created, or damage that lost
 nothing. If fewer documents of a collection were read than v4 counted, a row
 gives both numbers. For a document that lost both its data page and its index
@@ -133,11 +135,12 @@ Some losses cannot be avoided:
 - An index on an expression that v4 did not have, or that could take unlimited time
   or memory, is not created, and a row names it. This includes `JSON`, `JOIN` with
   separators that are not short texts, `ITEMS` unless it is the whole expression or
-  directly inside a function such as `MAX`, widths in `LPAD`, `RPAD` or `FORMAT` that are
-  not numbers or give 1000 or more together, filters with a path from the root (`$`), `*`
+  directly inside a function such as `MAX`, widths in `LPAD` or `RPAD` that are
+  not numbers, a `FORMAT` whose format is not a fixed text, widths and numbers in formats that give 1000 or more together, filters with a path from the root (`$`), `*`
   as a value, more than 3 arrays or documents inside each other, more than 10 paths, and
   the operators `&&` and `||`. The same applies if a file has very many different expressions
-  with many operators. Create such an index again in the syntax of this version.
+  with many operators. Create such an index again in the syntax of this version,
+  with small limits if it could need much time or memory.
 - An index of v3 on a field whose name has a space or an operator, such as
   `First Name`, is reported and not created. An index of v3 on a field inside the documents
   of an array, such as `items.name`, found them, and in this version it does not. Create it
@@ -161,11 +164,14 @@ Some losses cannot be avoided:
   can get the same key for all documents, and then the upgrade fails as described below.
 
 These cases still fail the upgrade. The source is then unchanged, the temporary
-file is removed, and the upgrade can be repeated:
+file is removed, and the upgrade can be repeated. Only an I/O error while the finished file
+is put in the place of the source can leave more behind: then keep all files with this name,
+above all the backup.
 
 - an unreadable header, a wrong password, or an I/O error;
 - a `<name>-journal` file of LiteDB v3 next to the database. v3 did not finish a
-  write, and only v3 can undo it: open the database once with v3. Another file with
+  write, and only v3 can undo it: open the database once with v3. If the database was used
+  after the date of the journal, move the journal to another folder instead. Another file with
   this name, such as a database, is ignored;
 - an intact document larger than the limit of v5 (about 16.7 MB; v4 has
   no limit);

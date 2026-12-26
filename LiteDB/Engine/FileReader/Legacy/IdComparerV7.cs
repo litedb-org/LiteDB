@@ -52,6 +52,9 @@ namespace LiteDB.Engine
             // adding zero removes the sign of -0
             var number = value.AsDouble + 0.0;
 
+            // all of them are equal, whatever their bits are
+            if (double.IsNaN(number)) return this.Mix(_seed, 0x7FF8000000000000);
+
             if (value.IsInt32 || value.IsDouble || value.CompareTo(new BsonValue(number)) == 0) return this.Mix(_seed, unchecked((ulong)BitConverter.DoubleToInt64Bits(number)));
 
             // the division removes the zeros at the end

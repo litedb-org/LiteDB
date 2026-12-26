@@ -368,6 +368,7 @@ namespace LiteDB.Tests.Issues
                         var docs = reader.GetCollections().ToDictionary(x => x, x => reader.GetDocuments(x).ToList());
                         var context = $"bit {bit} at {position / V7Image.PageSize}+{position % V7Image.PageSize}: {string.Join(" | ", errors.Select(x => x.Message))}";
 
+                        foreach (var name in new[] { "one", "two" }) docs[name].Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(Enumerable.Range(1, 8), context);
                         docs["two"].Should().HaveCount(8, context).And.OnlyContain(x => x["from"] == "two", context);
                         docs["one"].Should().HaveCount(8, context).And.OnlyContain(x => x["from"] == "one", context);
                     }

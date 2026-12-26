@@ -54,7 +54,8 @@ namespace LiteDB.Engine
 
             foreach (var other in new IndexPageRepairV7(page, PageRepairV7.GetEnd(page), _pages, pageID).ReadEntries(out _))
             {
-                if (other.End > page.Length || BitConverter.ToUInt16(page, other.Position) != BitConverter.ToUInt16(_buffer, link + 4)) continue;
+                // the last entry can be damaged, and then even its links can be behind the end of the page
+                if (other.Next + ADDRESS_SIZE > page.Length || BitConverter.ToUInt16(page, other.Position) != BitConverter.ToUInt16(_buffer, link + 4)) continue;
 
                 var back = isPrev ? other.Next : other.Prev;
 

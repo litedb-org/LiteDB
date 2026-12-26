@@ -281,6 +281,13 @@ namespace LiteDB.Engine
                 var page = _reader.ReadPage(entry.Value, PageV7.TYPE_COLLECTION, out var error);
                 var name = page == null ? null : this.GetName(entry, page, ref error);
 
+                // two damaged names can be the same, and nothing tells which page is the right one
+                if (name != null && _collections.TryGetValue(name, out var first))
+                {
+                    error = $"page {first.PageID} has the same name as page {page.PageID}";
+                    name = null;
+                }
+
                 if (name == null)
                 {
                     _report.Add(entry.Key, entry.Value, PageType.Collection, $"Collection `{ReportV7.Shorten(entry.Key)}` cannot be read: {error}" + (group.Count() > 1 ? $". The header has {group.Count()} entries like this" : ""));
@@ -337,6 +344,7 @@ namespace LiteDB.Engine
 
             // the header of v4 has room for less, but the names in it can be damaged
             var space = MAX_COLLECTIONS_SIZE - _names.Sum(GetHeaderSize);
+            var skipped = new List<KeyValuePair<uint, string>>();
 
             foreach (var item in this.GetIntactPages().SelectMany(x => x).OrderBy(x => x.Key))
             {
@@ -345,23 +353,30 @@ namespace LiteDB.Engine
 
                 if (used.Contains(pageID) || IsValidName(name) == false || _collections.ContainsKey(name)) continue;
 
-                space -= GetHeaderSize(name);
-
-                if (space < 0)
+                // a shorter name can still fit
+                if (space < GetHeaderSize(name))
                 {
-                    _report.Add(null, pageID, PageType.Collection, $"The page {pageID} of a collection `{name}` was found, but not its entry in the header, which has no room for more collections. It was not read");
-                    return;
+                    skipped.Add(item);
+                    continue;
                 }
+
+                space -= GetHeaderSize(name);
 
                 var entry = failed.FindIndex(x => IsSameName(x.Key, name));
 
                 // the name in the entry can be damaged as well
-                if (entry < 0 && failed.Count == 0 && _reader.Header.Damage == null && _reader.Header.Collections.Count > 0) return;
+                if (entry < 0 && failed.Count == 0 && _reader.Header.Damage == null && _reader.Header.Collections.Count > 0) break;
                 if (entry >= 0) failed.RemoveAt(entry);
 
                 _report.Add(name, pageID, PageType.Collection, $"Collection `{name}` was read, because its page {pageID} was found, although no intact entry of the header leads to it");
 
                 this.AddCollection(name, _reader.ReadPage(pageID, out _));
+            }
+
+            if (skipped.Count > 0)
+            {
+                _report.Add(null, skipped[0].Key, PageType.Collection, $"The page {skipped[0].Key} of a collection `{skipped[0].Value}` was found, but not its entry in the header, which has no room for more collections. It was not read" +
+                    (skipped.Count > 1 ? $". The same is true for {skipped.Count - 1} more, on pages {string.Join(", ", skipped.Skip(1).Take(100).Select(x => x.Key))}" : ""));
             }
         }
 

@@ -25,8 +25,16 @@ namespace LiteDB.Engine
     {
         private struct Vote
         {
+            // the collection with the most entries
             public int Collection;
-            public int Lead;
+            public int Count;
+
+            // entries of all collections, and the number of each one if there are several
+            public int All;
+            public Dictionary<int, int> Counts;
+
+            // number of its entries without those of all others together
+            public int Lead => this.Count * 2 - this.All;
         }
 
         private readonly Dictionary<uint, Vote> _votes = new Dictionary<uint, Vote>();
@@ -42,19 +50,28 @@ namespace LiteDB.Engine
         {
             if (primary && _referenced.Add(block) == false) _contested.Add(block);
 
-            if (_votes.TryGetValue(block.PageID, out var vote) == false || vote.Lead == 0)
-            {
-                vote.Collection = collection;
-            }
+            if (_votes.TryGetValue(block.PageID, out var vote) == false) vote.Collection = collection;
+
+            vote.All++;
 
             if (vote.Collection == collection)
             {
-                vote.Lead++;
+                vote.Count++;
+                if (vote.Counts != null) vote.Counts[collection] = vote.Count;
             }
             else
             {
-                vote.Lead--;
                 this.HasConflict = true;
+
+                vote.Counts = vote.Counts ?? new Dictionary<int, int> { [vote.Collection] = vote.Count };
+                vote.Counts.TryGetValue(collection, out var count);
+                vote.Counts[collection] = ++count;
+
+                if (count > vote.Count)
+                {
+                    vote.Collection = collection;
+                    vote.Count = count;
+                }
             }
 
             _votes[block.PageID] = vote;
@@ -72,7 +89,7 @@ namespace LiteDB.Engine
 
         public DataOwnerV7 GetOwner(int collection, uint pageID)
         {
-            if (_votes.TryGetValue(pageID, out var vote) == false || vote.Lead == 0) return DataOwnerV7.Unknown;
+            if (_votes.TryGetValue(pageID, out var vote) == false || vote.Lead <= 0) return DataOwnerV7.Unknown;
             if (vote.Collection != collection) return DataOwnerV7.Other;
 
             return vote.Lead == 1 ? DataOwnerV7.Likely : DataOwnerV7.Same;

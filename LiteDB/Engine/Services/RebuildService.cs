@@ -121,12 +121,12 @@ namespace LiteDB.Engine
                     {
                         var report = options.GetErrorReport();
 
-                        // a collection of the source can have this name, and an _id that no number can follow
+                        // a collection of the source can have this name, and an _id that no number can follow, or not enough of them
                         var query = Query.All(Query.Descending);
                         query.Limit = 1;
                         var last = engine.Query("_rebuild_errors", query).ToEnumerable().FirstOrDefault()?["_id"];
 
-                        engine.Insert("_rebuild_errors", report, last == null || last.IsInt32 ? BsonAutoId.Int32 : BsonAutoId.ObjectId);
+                        engine.Insert("_rebuild_errors", report, last == null || (last.IsInt32 && last.AsInt32 < int.MaxValue - options.Errors.Count) ? BsonAutoId.Int32 : BsonAutoId.ObjectId);
                     }
 
                     // update pragmas
