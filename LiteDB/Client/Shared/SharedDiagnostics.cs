@@ -1,12 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.Tracing;
+using System.Linq;
 
 namespace LiteDB.Client.Shared
 {
     /// <summary>
     /// Diagnostic events of Shared mode on the <c>LiteDB.Shared</c> event source. They report
     /// conditions that are not errors of the call that met them, so nothing is thrown for them.
-    /// Event ids are stable; the linger events use 1 and 2. Events 5 and 6 are raised for every connection type.
+    /// Event ids are stable; the linger events use 1 and 2. Events 5 to 7 are raised for every connection type.
     /// </summary>
     [EventSource(Name = "LiteDB.Shared")]
     internal sealed partial class SharedDiagnostics : EventSource
@@ -71,5 +73,29 @@ namespace LiteDB.Client.Shared
             try { Log.AutomaticCheckpointFailed(fileName ?? "", error.GetType().FullName, error.Message ?? ""); }
             catch (Exception) { /* Diagnostics are best effort; the call must still report its commit. */ }
         }
+
+        /// <summary>
+        /// Closing the database files failed, for example the final checkpoint on a full disk or a sync.
+        /// <c>Dispose</c> ran every other close step and returned without an exception (#3047).
+        /// <paramref name="log"/> is one of <see cref="CloseFailedLog"/>: with "kept" the commits are in the log
+        /// file, and a copy of the data file alone may miss them. An earlier failure that stopped the engine counts
+        /// too: no checkpoint may follow it. Raised for every connection type after the close gave its locks back,
+        /// on the thread of the <c>Dispose</c> that closes the files, before it returns. Without such a thread
+        /// (nobody disposed the database, or Dispose stopped waiting, events 3 and 5) a background thread raises it.
+        /// Also raised when a Shared call or open could not close the engine it used itself.
+        /// </summary>
+        [Event(7, Level = EventLevel.Warning,
+            Message = "Closing {0} failed: {1}: {2} (log: {3})")]
+        public void CloseFailed(string fileName, string exceptionType, string message, string log) =>
+            this.WriteEvent(7, fileName, exceptionType, message, log);
+
+        /// <summary>
+        /// Report a failed close: the type of its first failure and every message. May throw, as every write
+        /// of an event may; only <see cref="CloseReports"/> calls it, which ends that.
+        /// </summary>
+        [NonEvent]
+        internal static void CloseFailure(string fileName, List<Exception> failures, string log) =>
+            Log.CloseFailed(fileName ?? "", failures[0].GetType().FullName,
+                string.Join("; ", failures.Select(failure => failure.Message).Distinct()), log);
     }
 }

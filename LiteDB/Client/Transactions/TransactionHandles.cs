@@ -138,6 +138,8 @@ namespace LiteDB
             var run = new CloseRun();
             void Settle()
             {
+                // A later close waits for _finished: a listener must not hold it up.
+                using var reports = LiteDB.Client.Shared.CloseReports.Defer();
                 List<Exception> failures = null;
                 try { endOrdinary?.Invoke(); }
                 catch (Exception error) { (failures ??= new List<Exception>()).Add(error); }

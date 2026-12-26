@@ -190,7 +190,7 @@ namespace LiteDB
                 catch (Exception error)
                 {
                     _shared.EndAdmissions(_depth);
-                    _pin.RequestRelease(force: true);
+                    using var waiting = _pin.BeginRelease(force: true);
                     _pin.Exit(false);
                     try { if (!_shared.InRetainedRead()) _pin.WaitReleased(); }
                     catch (Exception cleanup) { error.Attach("LiteDB.SharedHandleCleanup", cleanup); }

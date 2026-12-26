@@ -316,6 +316,10 @@ namespace LiteDB.Engine
         private List<Exception> CloseOwned(bool checkpoint, bool final, bool repairOptOut)
         {
             var tc = new TryCatch();
+            _closeCheckpointFailure = null;
+            // A failure that is still on its way to stop the engine found this close first.
+            var stop = this.StopCause;
+            _stopErrors = stop == null ? null : new List<Exception> { stop };
 
             // stop running all transactions
             tc.Catch(() => _monitor?.Dispose());
@@ -337,9 +341,13 @@ namespace LiteDB.Engine
                 _header != null && this.CheckpointPages > 0 && (final || this.CloseCheckpointDue()) && !this.AdmittedFileReplaced)
             {
                 // Backfill safe pages; reclaim only when all readers have drained.
+                var before = tc.Exceptions.Count;
                 tc.Catch(() => _walIndex?.TryCloseCheckpoint());
+                if (tc.Exceptions.Count != before) _closeCheckpointFailure = tc.Exceptions[before];
             }
 
+            this.NoteLateStop(tc.Exceptions);
+            this.NoteLogBeforeClose();
             // close all disk streams (and delete log if empty)
             tc.Catch(() => _disk?.Dispose());
 
@@ -387,34 +395,6 @@ namespace LiteDB.Engine
             // failing caller still holds. The disposing caller waits for this one instead.
             // Without a state the open failed at its first step: the caller must see that error, not one of this close.
             return _state == null ? this.CloseOwned(ex) : _state.RunClose(() => this.CloseOwned(ex), waitForRunning: false);
-        }
-
-        private List<Exception> CloseOwned(Exception ex)
-        {
-            var tc = new TryCatch(ex);
-
-            tc.Catch(() => _monitor?.Dispose());
-
-            // Read-only opens and storage that cannot be written cannot take the mark:
-            // marking would journal the header into a caller's writable log.
-            if (tc.InvalidDatafileState && !_settings.ReadOnlyStorage && !_settings.ReadOnly)
-            {
-                Reachability.Sometimes("maintenance:invalid-datafile-state-close");
-                // Keep the data writer alive until the recovery marker is durable.
-                tc.Catch(() => _disk?.MarkAsInvalidState());
-            }
-
-            // close disks streams
-            tc.Catch(() => _disk?.Dispose());
-
-            // close sort disk service
-            tc.Catch(() => _sortDisk?.Dispose());
-
-            // close engine lock service
-            tc.Catch(() => _locker?.Dispose());
-
-            _sharedAdmission?.Dispose();
-            return tc.Exceptions;
         }
 
         #endregion
@@ -482,7 +462,7 @@ namespace LiteDB.Engine
             this.RefuseHandleMaintenance();
             this.RefuseDisposeInsideHandleCall();
             // One disposer drains this facade: concurrent ones rolled back one idle handle twice.
-            if (!_disposeElection.Run(() => this.Dispose(true))) return;
+            using (CloseReports.Defer()) if (!_disposeElection.Run(() => this.Dispose(true))) return;
             GC.SuppressFinalize(this);
         }
 
@@ -493,7 +473,7 @@ namespace LiteDB.Engine
             // First: a handle call can wait for a thread that waits behind the Rebuild.
             if (disposing) _host?.BeginDispose(_lifetime);
             if (disposing) _monitor?.DrainHandleCalls();
-            if (_host == null) this.Close();
+            if (_host == null) this.ReportDispose(this.Close());
             else _lifetime?.Dispose();
         }
     }

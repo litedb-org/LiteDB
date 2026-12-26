@@ -111,6 +111,7 @@ namespace LiteDB
 
             if (disposing)
             {
+                using var reports = CloseReports.Defer();
                 try
                 {
                     if (_retains == null) this.Close();

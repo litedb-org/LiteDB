@@ -431,7 +431,8 @@ namespace LiteDB
                     ThreadPool.QueueUserWorkItem(_ => { try { this.Dispose(true); } catch { } });
                 return;
             }
-            // Dispose inside a call of another database waits by this one's rules.
+            // Dispose inside a call of another database waits by this one's rules. Its reports go out after _disposeDone.
+            using var reports = CloseReports.Defer();
             using var own = TransactionWaitBudget.Of(_mutexName);
             // A later Dispose returns only once the first has closed the connection.
             if (Volatile.Read(ref _disposed) != 0) { this.AwaitDisposeCompletion(); return; }
@@ -447,8 +448,7 @@ namespace LiteDB
             if (Interlocked.Exchange(ref _disposed, 1) != 0) { this.AwaitDisposeCompletion(); return; }
             _disposingThread = Thread.CurrentThread;
             var deferred = false;
-            // Whatever ends this Dispose, a later one stops waiting; unless the close was handed
-            // to the outermost call, which signals when it has finished.
+            // Whatever ends this Dispose, a later one stops waiting, unless the outermost call closes and signals.
             try { deferred = this.DisposeFirst(); }
             finally { if (!deferred) UninterruptedLock.Set(_disposeDone); }
         }
@@ -457,24 +457,24 @@ namespace LiteDB
         private bool DisposeFirst()
         {
             this.RetireCoordinatedReads();
-            // Any thread can end a pin; its holder closes the engine and releases. Read
-            // under the lock that orders a starting pin's publication with this Dispose.
+            // Any thread can end a pin. Read under the lock that orders a starting pin's publication with this Dispose.
             SharedMutexPin pin;
             using (UninterruptedLock.Enter(_useLock)) pin = _pin;
             this.MarkDisposeOverlaps(pin);
             this.CaptureHandoffPublication();
             if (pin != null)
             {
-                pin.RequestRelease(force: true);
+                using var waiting = pin.BeginRelease(force: true);
                 if (!pin.CanWaitFrom(Thread.CurrentThread) || this.AdmittedDepth() != 0)
                 {
-                    // The pin's holder still closes its engine; its streams close on return.
+                    // The pin's holder still closes its engine; its streams close when the outermost call returns.
                     this.DeferNativeRelease();
-                    // The outermost call of this thread waits for that close when it returns.
+                    _deferredWait = pin.BeginRelease(force: true);
                     Volatile.Write(ref _deferredPin, pin);
                     Volatile.Write(ref _disposeAfterCall, Thread.CurrentThread);
                     return true;
                 }
+                this.AtOwnershipStage("dispose-waits-for-pin");
                 try { pin.WaitReleased(); }
                 catch (Exception error) { this.DisposeAfter(error); throw; }
             }

@@ -51,6 +51,7 @@ class ReproMatrixTests(unittest.TestCase):
         self.assertEqual({"Issue_2561_TransactionMonitor", "Issue_2722_MapperCloneAttributes",
                           "Issue_2949_LateGlobalMapper",
                           "Issue_2821_FailedCheckpointAfterCommit",
+                          "Issue_3047_SilentFailedClose",
                           "Issue_2803_FailedRollbackHidesError",
                           "Issue_3082_AllocationPublication",
                           "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore",

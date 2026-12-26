@@ -201,6 +201,8 @@ namespace LiteDB.Client.Shared
         /// </summary>
         public void Dispose()
         {
+            // A listener may want a lock of a thread that waits for this release: reports go out after it.
+            using var reports = CloseReports.Defer();
             if (Interlocked.Exchange(ref _released, 1) == 0)
             {
                 _releaser = Thread.CurrentThread;

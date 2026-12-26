@@ -51,19 +51,24 @@ namespace LiteDB.Client.Shared
         /// </summary>
         private void ReportClose(SharedFinalCloseResult close, Exception failure, SharedLogSweep.Result sweep, string left)
         {
-            if (Settings.SharedLingerMilliseconds <= 0) return;
+            if (Settings.SharedLingerMilliseconds <= 0)
+            {
+                this.ReportFinalClose(failure);
+                return;
+            }
             try
             {
                 if (failure != null)
                 {
                     Reachability.Sometimes("refusal:linger-final-close-failed");
-                    SharedDiagnostics.Failed(Settings.Filename, failure);
+                    SharedDiagnostics.Failed(Settings.Filename, failure is AggregateException all ? all.InnerExceptions[0] : failure);
                     return;
                 }
                 var reason = this.SkipReason(close, sweep, left);
                 if (reason == null) return;
                 // WAL truncation's one definition of empty: an emptied encrypted log keeps its preamble.
                 if (Settings.SharedLogIsEmpty()) return;
+                // Event 6 may name the cause already, if it was a checkpoint that a call ran. This one says what is left.
                 Reachability.Sometimes("refusal:linger-close-left-wal");
                 SharedDiagnostics.Skipped(Settings.Filename, reason);
             }

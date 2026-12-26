@@ -348,6 +348,7 @@ namespace LiteDB.Client.Shared
                 return;
             }
 
+            var reports = CloseReports.Defer();
             _lastUse = _clock.Elapsed;
             UninterruptedLock.Set(_acquired);
             var abandoned = true;
@@ -385,7 +386,7 @@ namespace LiteDB.Client.Shared
             catch (Exception ex) { error = Add(error, ex); }
 #endif
             _error = error;
-            UninterruptedLock.Set(_released);
+            this.SetReleased(reports);
         }
 
         // The first error is what the waiters get, and it carries the later one (#2803).

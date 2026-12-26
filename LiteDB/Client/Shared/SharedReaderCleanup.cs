@@ -137,6 +137,7 @@ namespace LiteDB.Client.Shared
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            using var reports = CloseReports.Defer();
             try
             {
                 if (_retains == null) Close();

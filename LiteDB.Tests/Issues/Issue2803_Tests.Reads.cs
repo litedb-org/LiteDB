@@ -410,6 +410,7 @@ namespace LiteDB.Tests.Issues
             var stages = new List<string>();
             engine.OwnershipStage = stage =>
             {
+                if (stage == "dispose-waits-for-pin") return; // the disposing thread, which the holder can overtake
                 stages.Add(stage);
                 if (stage == "core-closed") throw first;
                 if (stages.Contains("core-closed") && stage != "core-closed") throw second;

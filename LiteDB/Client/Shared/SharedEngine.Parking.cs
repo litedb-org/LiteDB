@@ -70,7 +70,7 @@ namespace LiteDB
                     // Rule 6: the tenure ends now, as at its idle limit: main, WRITE and the core end with it.
                     // Dispose's one bound covers this wait too, when the park is refused (AwaitPinsReleased).
                     var waited = Stopwatch.StartNew();
-                    pin.RequestRelease(force: false);
+                    using var waiting = pin.BeginRelease(force: false);
                     try
                     {
                         if (!pin.CanWaitFrom(Thread.CurrentThread) || !pin.WaitEnded(DisposeCallWait)) return Refused("tenure");
