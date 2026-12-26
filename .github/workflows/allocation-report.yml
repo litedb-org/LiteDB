@@ -34,14 +34,14 @@ on:
         default: false
   # Bootstrap dispatch on the fork without installing this workflow on its default branch.
   push:
-    branches: ['v6/wip-perf-alloc*']
+    branches: ['claude/project-thread-4ybqq5']
 
 permissions:
   contents: read
 
 jobs:
   allocations:
-    if: github.event_name == 'workflow_dispatch' || github.repository == 'JKamsker/LiteDB'
+    if: true
     name: Allocations (${{ matrix.framework }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -52,8 +52,8 @@ jobs:
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       ALLOC_FILTER: ${{ inputs.filter }}
-      ALLOC_TRACE: ${{ github.event_name == 'push' || inputs.trace }}
-      ALLOC_LEGACY: ${{ github.event_name == 'push' || inputs.storage }}
+      ALLOC_TRACE: ${{ false }}
+      ALLOC_LEGACY: ${{ false }}
     steps:
       - name: Check out harness
         uses: actions/checkout@v4
@@ -64,16 +64,16 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.candidate_repository || github.repository }}
-          ref: ${{ inputs.candidate_ref || github.sha }}
+          ref: ${{ '89806bf361b7bc2688baf52ac14827632dfe92b1' }}
           path: artifacts_temp/candidate
           fetch-depth: 1
           persist-credentials: false
       - name: Check out before library
-        if: inputs.baseline_ref != ''
+        if: true
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.candidate_repository || github.repository }}
-          ref: ${{ inputs.baseline_ref }}
+          ref: feceb398b0449b55037f443f650514da8a19faa9
           path: artifacts_temp/before
           fetch-depth: 1
           persist-credentials: false
