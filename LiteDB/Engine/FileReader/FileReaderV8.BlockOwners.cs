@@ -24,7 +24,7 @@ namespace LiteDB.Engine
             private const int MaxBytesPerBlock = DataService.MAX_DATA_BYTES_PER_PAGE & ~3; // as VectorIndexService.StoreVector
 
             private readonly HashSet<ulong> _documents = new HashSet<ulong>();
-            private readonly Dictionary<ulong, bool> _vectors = new Dictionary<ulong, bool>(); // whether it is confirmed
+            private readonly Dictionary<ulong, bool> _vectors = new Dictionary<ulong, bool>(); // whether an index refers to its document
             private readonly Dictionary<ulong, Turn> _deferred = new Dictionary<ulong, Turn>();
             private readonly HashSet<int> _vectorBytes = new HashSet<int>();
             private bool _dimensionsUnknown;
@@ -42,16 +42,18 @@ namespace LiteDB.Engine
             /// <summary>Blocks left out as vectors although they start as documents do.</summary>
             public int SkippedDocuments { get; private set; }
 
+            public bool CompleteIndexes { get; set; }
+
             public void AddDocument(PageAddress address) => _documents.Add(Key(address));
 
             /// <summary>
             /// Call this after all <see cref="AddDocument"/>. A vector is confirmed when the indexes are complete and one of
             /// them has its document. Outdated nodes can refer to the same block: one that is confirmed is enough.
             /// </summary>
-            public void AddVector(PageAddress address, PageAddress document, bool completeIndexes)
+            public void AddVector(PageAddress address, PageAddress document)
             {
-                _vectors.TryGetValue(Key(address), out var confirmed);
-                _vectors[Key(address)] = confirmed || completeIndexes && _documents.Contains(Key(document));
+                _vectors.TryGetValue(Key(address), out var indexedDocument);
+                _vectors[Key(address)] = indexedDocument || _documents.Contains(Key(document));
             }
 
             public void AddDimensions(ushort dimensions) => _vectorBytes.Add(dimensions * sizeof(float));
@@ -90,7 +92,7 @@ namespace LiteDB.Engine
 
                 var key = Key(address);
                 var ofDocument = _documents.Contains(key);
-                var ofVector = _vectors.TryGetValue(key, out var confirmed) && HasVectorSize(data.Count, hasNextBlock);
+                var ofVector = _vectors.TryGetValue(key, out var indexedDocument) && HasVectorSize(data.Count, hasNextBlock);
 
                 if (ofDocument && !ofVector) return true;
 
@@ -98,7 +100,7 @@ namespace LiteDB.Engine
                 else if (!ofVector) _deferred[key] = Turn.OfNobody;
                 else if (StartsAsDocument(data, hasNextBlock))
                 {
-                    if (confirmed) this.SkippedDocuments++;
+                    if (CompleteIndexes && indexedDocument) this.SkippedDocuments++;
                     else _deferred[key] = Turn.OfVector;
                 }
                 else if (!_dimensionsUnknown && !_vectorBytes.Any(x => hasNextBlock ? x > MaxBytesPerBlock : x == data.Count)) this.Skipped++;
@@ -150,13 +152,13 @@ namespace LiteDB.Engine
                 if (!address.IsEmpty) owners.AddDocument(address);
             });
 
-            var completeIndexes = !_hasUnreadablePages;
-
             this.ReadSegments(_collectionsVectorPages, colID, segment =>
             {
-                if (VectorIndexNode.TryReadExternalVector(segment, out var address, out var document)) owners.AddVector(address, document, completeIndexes);
+                if (VectorIndexNode.TryReadExternalVector(segment, out var address, out var document)) owners.AddVector(address, document);
             });
 
+            // A damaged slot can invalidate even the references read earlier on the same vector page.
+            owners.CompleteIndexes = !_hasUnreadablePages;
             return owners;
         }
 

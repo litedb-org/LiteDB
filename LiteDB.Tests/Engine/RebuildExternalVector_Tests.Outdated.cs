@@ -32,6 +32,33 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
+        public void Damaged_vector_slot_prevents_stale_references_from_hiding_documents()
+        {
+            ReplaceTwoVectors(External * sizeof(float), outdatedIndex: true);
+
+            // Keep the earlier stale references readable and the page checksum valid.
+            var bytes = File.ReadAllBytes(Filename);
+            var page = new BufferSlice(bytes, (int)PagesOf(PageType.VectorIndex).Last() * PAGE_SIZE, PAGE_SIZE);
+            page.Write((ushort)PAGE_SIZE, BasePage.CalcLengthAddr(page.ReadByte(BasePage.P_HIGHEST_INDEX)));
+            PageChecksum.Write(page);
+            File.WriteAllBytes(Filename, bytes);
+
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var documents = Read(out var errors);
+                documents.Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 });
+                foreach (var id in Enumerable.Range(100, 6))
+                {
+                    documents.Single(x => x["_id"] == id).Equals(Sized(id, External * sizeof(float))).Should().BeTrue();
+                }
+                errors.Should().ContainSingle(x => x.Message.Contains("Invalid footer ref position"));
+                errors.Should().ContainSingle(x => x.Message.Contains("were recovered from data blocks without a clear owner"));
+            }
+
+            File.ReadAllBytes(Filename).Should().Equal(bytes);
+        }
+
+        [Fact]
         public void Document_that_equals_a_vector_for_all_outdated_pages_is_reported()
         {
             ReplaceTwoVectors(External * sizeof(float), outdatedIndex: true);
