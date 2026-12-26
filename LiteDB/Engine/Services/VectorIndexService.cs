@@ -431,7 +431,11 @@ namespace LiteDB.Engine
 
         private void ReleaseNode(VectorIndexMetadata metadata, VectorIndexNode node)
         {
-            this.ReleaseVectorData(node);
+            if (!node.HasInlineVector)
+            {
+                this.EnsureVectorData(node.ExternalVector, metadata.Dimensions);
+                this.ReleaseVectorData(node.ExternalVector);
+            }
 
             var page = node.Page;
             page.DeleteNode(node.Position.Index);
@@ -492,7 +496,7 @@ namespace LiteDB.Engine
 
                 if (bytesCopied >= totalBytes)
                 {
-                    break;
+                    throw LiteException.InvalidDatafileState($"Vector data block at {node.ExternalVector} is longer than its vector.");
                 }
 
                 var available = Math.Min(slice.Count, totalBytes - bytesCopied);
@@ -563,16 +567,6 @@ namespace LiteDB.Engine
             }
 
             return firstBlock;
-        }
-
-        private void ReleaseVectorData(VectorIndexNode node)
-        {
-            if (node.HasInlineVector)
-            {
-                return;
-            }
-
-            this.ReleaseVectorData(node.ExternalVector);
         }
 
         private void ReleaseVectorData(PageAddress address)

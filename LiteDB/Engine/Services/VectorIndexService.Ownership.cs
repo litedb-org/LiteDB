@@ -43,6 +43,7 @@ namespace LiteDB.Engine
             var pages = _snapshot.GetVectorPages(bounded ? ConnectivityRepairBudget : long.MaxValue);
             if (pages == null) return false;
             var indexes = _snapshot.CollectionPage.GetVectorIndexes().ToArray();
+            var dimensions = new HashSet<int>(indexes.Select(x => (int)x.Metadata.Dimensions));
             var remaining = ConnectivityRepairBudget;
             foreach (var id in pages)
             {
@@ -85,7 +86,10 @@ namespace LiteDB.Engine
                 var addresses = _snapshot.GetPage<VectorIndexPage>(id).GetNodes().Select(x => x.Position).ToArray();
                 foreach (var address in addresses)
                 {
-                    this.ReleaseVectorData(this.GetNode(address));
+                    var node = this.GetNode(address);
+                    // The node can be left over from an index that is gone, or its address can be damaged and lead to a
+                    // document. So keep what is no vector of this collection.
+                    if (!node.HasInlineVector && this.IsVectorData(node.ExternalVector, dimensions)) this.ReleaseVectorData(node.ExternalVector);
                     _snapshot.Safepoint();
                 }
                 _snapshot.DeleteVectorPage(_snapshot.GetPage<VectorIndexPage>(id));

@@ -31,11 +31,11 @@ namespace LiteDB.Engine
             _additionalPages = checked(_additionalPages + Math.Max(0, maximumNodeBytes / minimumUsed + 1 - retainedPages));
         }
 
-        internal void AddVectorDocument(int dimensions)
+        internal void AddVectorDocuments(long count, int dimensions)
         {
             // At most one graph page plus external-vector data pages. Half-page
             // payloads and two spare pages conservatively cover BSON/block overhead.
-            _additionalPages = checked(_additionalPages + 3 + (dimensions * 4L) / (PAGE_SIZE / 2));
+            _additionalPages = checked(_additionalPages + count * (3 + (dimensions * 4L) / (PAGE_SIZE / 2)));
         }
 
         internal void Validate(Snapshot snapshot, HeaderPage header)

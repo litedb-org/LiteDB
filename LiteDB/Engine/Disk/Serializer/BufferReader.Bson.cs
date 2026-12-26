@@ -25,7 +25,6 @@ namespace LiteDB.Engine
                 }
 
                 var length = storedLength ?? this.ReadInt32();
-                if (length == 0 && AllowZeroLengthDocument && containerDepth == 1) return doc;
                 ENSURE(length >= 5 && length <= MAX_DOCUMENT_SIZE,
                     "document length must include its header and terminator and stay within the document limit");
                 var end = (long)_position + length - 5;

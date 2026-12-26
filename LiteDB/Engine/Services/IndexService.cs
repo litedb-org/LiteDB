@@ -107,6 +107,9 @@ namespace LiteDB.Engine
                 throw LiteException.InvalidIndexKey($"BsonValue MaxValue/MinValue are not supported as index key");
             }
 
+            // The type of a key has 6 bits, too few for this one: nobody could read the key again
+            if (key.Type == BsonType.Vector) throw LiteException.InvalidIndexKey("A vector needs a vector index");
+
             _snapshot.CheckVectorVersion(key);
 
             // random level (flip coin mode) - return number between 1-32

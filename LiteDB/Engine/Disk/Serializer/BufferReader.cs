@@ -39,7 +39,6 @@ namespace LiteDB.Engine
         /// Indicate position are at end of last source array segment
         /// </summary>
         public bool IsEOF => _isEOF;
-        internal bool AllowZeroLengthDocument { get; set; }
         internal BsonFieldNameCache FieldNames { get; set; }
 
         /// <summary>

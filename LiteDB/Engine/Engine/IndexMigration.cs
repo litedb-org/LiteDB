@@ -40,6 +40,7 @@ namespace LiteDB.Engine
             this.ValidateLegacyCollation(migrating: true);
             var capacity = new IndexMigrationCapacity(_header, _settings.IndexMigrationLimitSize);
             var incomplete = new HashSet<string>();
+            var vectors = new HashSet<(string Collection, string Index)>();
             var validation = _monitor.GetTransaction(true, true, out _);
             try
             {
@@ -54,7 +55,7 @@ namespace LiteDB.Engine
 
                         if (index.IndexType != 0)
                         {
-                            this.ValidateVectorMigration(snapshot, indexer, index, capacity);
+                            if (this.HasToRebuildVectorIndex(snapshot, indexer, index, capacity)) vectors.Add((collection.Key, index.Name));
                             continue;
                         }
                         var memberPath = IndexExpressionIdentity.IsMemberPath(index.BsonExpr);
@@ -154,7 +155,7 @@ namespace LiteDB.Engine
                             this.ReorderIndex(snapshot, indexer, index);
                     }
                     var indexes = snapshot.CollectionPage.GetCollectionIndexes()
-                        .Where(x => !IndexExpressionIdentity.IsMemberPath(x.BsonExpr))
+                        .Where(x => !IndexExpressionIdentity.IsMemberPath(x.BsonExpr) || vectors.Contains((collection.Key, x.Name)))
                         .Select(x => new
                         {
                             x.Name, x.Expression, x.Unique,
@@ -227,25 +228,6 @@ namespace LiteDB.Engine
             "Cannot convert this legacy database while another connection may still read its log " +
             "file (a shared reader holds a snapshot, or the reader registry cannot be inspected). " +
             "Close the other connections, or make the registry readable, and open it again.");
-
-        private void ValidateVectorMigration(Snapshot snapshot, IndexService indexer, CollectionIndex index, IndexMigrationCapacity capacity)
-        {
-            var metadata = snapshot.CollectionPage.GetVectorIndexMetadata(index.Name);
-            ENSURE(metadata != null, "vector index '{0}' has no vector metadata", index.Name);
-            if (IndexExpressionIdentity.IsMemberPath(index.BsonExpr)) return;
-            var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
-            foreach (var node in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
-            {
-                var dataBlock = node.DataBlock;
-                using (var reader = data.OpenReader(dataBlock))
-                {
-                    var document = reader.ReadDocument().GetValue();
-                    this.EvaluateStored(index, dataBlock, () => index.BsonExpr.ExecuteScalar(document, _header.Pragmas.Collation));
-                }
-                capacity.AddVectorDocument(metadata.Dimensions);
-                snapshot.Safepoint();
-            }
-        }
 
         private IEnumerable<KeyValuePair<BsonValue, PageAddress>> GetMigrationKeys(
             Snapshot snapshot, IndexService indexer, CollectionIndex index)

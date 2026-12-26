@@ -22,13 +22,13 @@ namespace LiteDB.Engine
 
         public virtual BsonDocument Load(IndexNode node)
         {
-            ENSURE(node.DataBlock != PageAddress.Empty, "data block must be a valid block address");
-
             return this.Load(node.DataBlock);
         }
 
         public virtual BsonDocument Load(PageAddress rawId)
         {
+            ENSURE(rawId != PageAddress.Empty, "data block must be a valid block address");
+
             BorrowedQueryDiagnostics.Materialized();
 
             // A lookup belongs to one query and reads synchronously. Reuse its
