@@ -19,7 +19,7 @@ namespace LiteDB.Engine
         private const int END = 4072;
 
         // unique, head, tail and free page of an index
-        private const int INDEX_SIZE = 1 + 6 + 6 + 4;
+        public const int INDEX_SIZE = 1 + 6 + 6 + 4;
 
         private readonly byte[] _buffer;
 
@@ -61,6 +61,32 @@ namespace LiteDB.Engine
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// The start of the page is damaged. Find the first index that is intact, with all indexes behind it. This can be the _id
+        /// index or the one behind it. Returns the position of its name, or -1.
+        /// </summary>
+        public int FindIndexes(out int slot)
+        {
+            foreach (var start in this.FindIdNames())
+            {
+                slot = 0;
+
+                if (this.IsIntactFrom(0, start - 4)) return start - 4;
+            }
+
+            // at any other position, the number of indexes is wrong
+            var first = PageV7.PAGE_HEADER_SIZE + 4 + 1 + 8 + 4 + 4 + 3 + INDEX_SIZE;
+
+            slot = 1;
+
+            for (var position = first; position < first + 4 * 60; position++)
+            {
+                if (this.IsIntactFrom(1, position)) return position;
+            }
+
+            return -1;
         }
 
         private PageRepairV7 Create(int position, int length, string name) =>

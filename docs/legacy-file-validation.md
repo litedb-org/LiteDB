@@ -89,6 +89,11 @@ entry, these numbers are the only sign.
   without an entry on data pages that certainly belong to the collection. A row names
   the documents that only another index has, because v4 can have stopped while it
   deleted them.
+- If the start of a data page or of a collection page is damaged, what follows is still
+  read. A row names the page. If the name of a collection is lost there, so is the number
+  of its documents, and a row says that too.
+- An extend page whose links to both sides are wrong is not used, because v4 can have
+  used the page again for another document.
 - A collection whose header entry is damaged is found by its page. If two parts
   of the file disagree and nothing decides which one is right, the document is
   copied and a row says what is doubtful, or it is not copied and a row says so.
@@ -125,6 +130,9 @@ Some losses cannot be avoided:
   itself could only write one on a thread with a very large stack.
 - If the header is an old copy, the collections created later are not read, because an
   interrupted write looks the same. A row names each of them.
+- If v4 stopped while it wrote, and the first originals behind the last page are empty,
+  they look like new pages that it had not written yet. Two pages that were exchanged in
+  such a file are found only if both are in front of the old end.
 - One changed bit in the number of writes in the header, together with a write that
   stopped before it got to the header, can look like a complete write.
 - v7 has no checksums. Changed bytes inside a document that is still valid, or in the

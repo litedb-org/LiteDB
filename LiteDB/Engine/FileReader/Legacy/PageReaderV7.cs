@@ -166,13 +166,21 @@ namespace LiteDB.Engine
             var position = (long)pageID;
             var inJournal = _journal != null && _journal.TryGetValue(pageID, out position);
 
-            if (inJournal == false) position = pageID;
-            if (position >= _filePages) return null;
+            // v4 writes its journal without encryption
+            return inJournal ? this.ReadBuffer(position) : this.ReadPlace(pageID);
+        }
 
-            var buffer = this.ReadBuffer(position);
+        /// <summary>
+        /// Get the decrypted bytes at a place of the file, also if there is a copy of the page from before an unfinished write
+        /// </summary>
+        public byte[] ReadPlace(uint pageID)
+        {
+            if (pageID >= _filePages) return null;
 
-            // v4 writes its journal without encryption, and the header is never encrypted
-            if (_aes == null || pageID == 0 || inJournal) return buffer;
+            var buffer = this.ReadBuffer(pageID);
+
+            // the header is never encrypted
+            if (_aes == null || pageID == 0) return buffer;
 
             // v3 leaves pages empty that it did not get to write, and that is not encrypted
             return buffer.IsFullZero() ? buffer : _aes.Decrypt(buffer);

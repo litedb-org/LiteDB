@@ -186,7 +186,10 @@ namespace LiteDB.Engine
                     var page = _reader.ReadExtendPage(pageID, previous, previous == uint.MaxValue ? -1 : result.Length - read, out var error) ?? throw PageV7.Damaged(error);
 
                     if (page.Damage != null) throw PageV7.Damaged($"extend page {pageID} is damaged: {page.Damage}");
-                    if (page.PrevPageID != previous) this.CheckBackLink(page, previous, result);
+
+                    var hasBackLink = page.PrevPageID == previous;
+
+                    if (hasBackLink == false) this.CheckBackLink(page, previous, result);
                     if (page.IsMisnamed) result.IsDoubtful = true;
 
                     if (previous == uint.MaxValue)
@@ -194,6 +197,11 @@ namespace LiteDB.Engine
                         result.Length = BitConverter.ToInt32(page.Data, 0);
 
                         if (result.Length < 5) throw PageV7.Damaged($"extend page {pageID} does not start with a valid length");
+                    }
+
+                    if (hasBackLink == false && this.HasEnd(page, result.Length - read) == false)
+                    {
+                        throw PageV7.Damaged($"extend page {pageID} has no right link to the pages before and behind it, so it can belong to another document");
                     }
 
                     var count = GetCount(page, previous, result.Length - read, result);
@@ -226,6 +234,13 @@ namespace LiteDB.Engine
                 }
             }
         }
+
+        /// <summary>
+        /// What follows this page is right: the next page names it, or it has the last bytes of the document
+        /// </summary>
+        private bool HasEnd(PageV7 page, long missing) => missing > PageV7.EXTEND_DATA_SIZE ?
+            page.NextPageID != uint.MaxValue && _reader.ReadPage(page.NextPageID, PageV7.TYPE_EXTEND, out _)?.PrevPageID == page.PageID :
+            page.NextPageID == uint.MaxValue && page.ItemCount == missing;
 
         /// <summary>
         /// Get the page behind an extend page. If its link is damaged, the only page that names this one as the page before it,

@@ -15,7 +15,7 @@ namespace LiteDB.Engine
         private readonly ReportV7 _report;
         private readonly IndexMapV7 _indexes;
         private readonly bool _hasLostCollection;
-        private readonly HashSet<uint> _missingPages = new HashSet<uint>();
+        private readonly HashSet<AddressV7> _missing = new HashSet<AddressV7>();
 
         // first extend pages, and those that a data block names
         private readonly HashSet<uint> _starts = new HashSet<uint>();
@@ -79,6 +79,7 @@ namespace LiteDB.Engine
             // the end of the database is a number in the header, and can be damaged as well
             var end = _reader.IsInterrupted ? _reader.UsedPages : _reader.FilePages;
             var last = 0u;
+            var unowned = new List<KeyValuePair<uint, byte>>();
 
             // v4 reserves page 1 for its file locks and never writes a page there
             for (uint pageID = 2; pageID < end; pageID++)
@@ -112,8 +113,11 @@ namespace LiteDB.Engine
 
                 if (page.PageType == PageV7.TYPE_DATA) this.ReportUnreachable(page);
                 if (page.PageType == PageV7.TYPE_EXTEND && page.PrevPageID == uint.MaxValue && page.IsMisnamed == false) _starts.Add(pageID);
-                if (page.PageType == PageV7.TYPE_INDEX && _hasLostCollection && _indexes.IsUnowned(pageID)) this.ReportMissing(page);
+                if (page.PageType == PageV7.TYPE_INDEX && _hasLostCollection && _indexes.IsUnowned(pageID) && page.Nodes.Count > 0) unowned.Add(new KeyValuePair<uint, byte>(pageID, page.Nodes[0].Slot));
             }
+
+            // the keys of the _id index tell the most
+            foreach (var item in unowned.OrderBy(x => x.Value)) this.ReportMissing(_reader.ReadPage(item.Key, out _));
 
             foreach (var part in LossV7.Split(_reader.MovedPages))
             {
@@ -153,16 +157,11 @@ namespace LiteDB.Engine
         {
             foreach (var group in indexPage.Nodes.Where(x => x.HasDocument).GroupBy(x => x.DataBlock.PageID))
             {
-                if (_missingPages.Contains(group.Key)) continue;
-
                 var page = _reader.ReadPage(group.Key, PageV7.TYPE_DATA, out var error);
                 var missing = page == null ? group.ToList() : group.Where(x => page.FindBlocks(x.DataBlock.Index).Count == 0).ToList();
 
-                if (missing.Count == 0) continue;
 
-                _missingPages.Add(group.Key);
-
-                foreach (var part in LossV7.Split(missing))
+                foreach (var part in LossV7.Split(missing.Where(x => _missing.Add(x.DataBlock))))
                 {
                     var names = part.Select(x => $"{x.DataBlock} for {LossV7.Describe(x, x.Slot == 0)}");
 

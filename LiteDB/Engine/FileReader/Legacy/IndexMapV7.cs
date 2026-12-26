@@ -55,9 +55,16 @@ namespace LiteDB.Engine
         private readonly Dictionary<uint, Group> _groups = new Dictionary<uint, Group>();
         private readonly List<Index> _primary = new List<Index>();
         private List<Index> _secondary;
+        private bool _isPrimaryLoaded;
 
         // page whose content is lost => groups with a link to it
         private ILookup<uint, Group> _lostPages;
+
+        // first or last page of an index => the index
+        private ILookup<uint, (int Collection, int Slot)> _ends;
+
+        // each lost page is searched once for each index
+        private readonly HashSet<(uint, Index)> _searched = new HashSet<(uint, Index)>();
 
         private readonly DataOwnersV7 _owners = new DataOwnersV7();
 
@@ -164,6 +171,8 @@ namespace LiteDB.Engine
                 this.AddVotes(_secondary, false);
             }
 
+            _isPrimaryLoaded = true;
+
             foreach (var index in _primary)
             {
                 foreach (var problem in index.Groups.SelectMany(x => x.Problems)) _report(index.Name, problem.Key, problem.Value);
@@ -210,7 +219,7 @@ namespace LiteDB.Engine
             this.AssignDamaged(_secondary);
 
             // while the _id indexes are loaded, they need the claims only: the votes follow
-            if (_owners.IsEmpty == false) this.AddVotes(_secondary, false);
+            if (_isPrimaryLoaded) this.AddVotes(_secondary, false);
         }
 
         private Index Claim(int collection, CollectionIndexV7 info)
@@ -230,14 +239,29 @@ namespace LiteDB.Engine
             return index;
         }
 
+        /// <summary>
+        /// The page of the collection is at its place and has the name that the header gives it
+        /// </summary>
+        private bool IsNamed(Index index)
+        {
+            var page = _collections[index.Collection].Value;
+
+            return page.IsMisnamed == false && page.CollectionName == index.Name;
+        }
+
         private void AssignIntact(List<Index> indexes)
         {
-            foreach (var index in indexes.Where(x => x.Intact))
+            var intact = indexes.Where(x => x.Intact).ToList();
+            var twins = new HashSet<Index>(intact.Where(x => _groups[x.Info.Head.PageID].Claims.Count(c => c.Intact) > 1));
+            var rightTwins = twins.Where(this.IsNamed).ToLookup(x => _groups[x.Info.Head.PageID]);
+
+            foreach (var index in intact)
             {
                 var group = _groups[index.Info.Head.PageID];
 
-                // two indexes with the same start and end: nothing tells which one is right
-                index.Intact = group.Owner == null && group.Claims.Count(x => x.Intact) == 1;
+                // Two indexes with the same start and end: a part of one collection page was written over another one. The right one
+                // is the only one whose page has the right number and name.
+                index.Intact = group.Owner == null && (twins.Contains(index) == false || (rightTwins[group].Contains(index) && rightTwins[group].Count() == 1));
 
                 if (index.Intact) Assign(group, index);
             }
@@ -288,7 +312,7 @@ namespace LiteDB.Engine
         /// </summary>
         private void AssignBehind(uint pageID, Index index)
         {
-            if (pageID < 2 || pageID >= _reader.UsedPages) return;
+            if (pageID < 2 || pageID >= _reader.UsedPages || _searched.Add((pageID, index)) == false) return;
 
             if (_lostPages == null)
             {
@@ -299,13 +323,14 @@ namespace LiteDB.Engine
                 }
 
                 _lostPages = _groups.Values.Distinct().SelectMany(x => x.LostPages.Select(p => (Page: p, Group: x))).ToLookup(x => x.Page, x => x.Group);
+                _ends = _collections.SelectMany((x, i) => x.Value.Indexes.SelectMany(y => new[] { y.Head.PageID, y.Tail.PageID }.Distinct().Select(p => (Page: p, End: (i, y.Slot))))).ToLookup(x => x.Page, x => x.End);
             }
 
-            var groups = _lostPages[pageID].ToList();
+            var groups = _lostPages[pageID];
 
             // another index has a link to it, or starts or ends there
             if (groups.Any(x => (x.Owner != null && x.Owner != index) || x.Claims.Any(c => c != index))) return;
-            if (_collections.Where((x, i) => x.Value.Indexes.Any(y => (i != index.Collection || y.Slot != index.Info.Slot) && (y.Head.PageID == pageID || y.Tail.PageID == pageID))).Any()) return;
+            if (_ends[pageID].Any(x => x.Collection != index.Collection || x.Slot != index.Info.Slot)) return;
 
             foreach (var group in groups.Where(x => x.Owner == null && x.IsMisplaced == false && _reader.ReadPage(x.Pages[0], out _).Nodes.All(n => n.Slot == index.Info.Slot)))
             {

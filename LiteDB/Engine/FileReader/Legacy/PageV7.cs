@@ -94,6 +94,11 @@ namespace LiteDB.Engine
         public long DocumentCount { get; private set; }
         public List<CollectionIndexV7> Indexes { get; } = new List<CollectionIndexV7>();
 
+        /// <summary>
+        /// What is lost at the start of a collection page, if all indexes could still be read
+        /// </summary>
+        public string StartDamage { get; private set; }
+
         // index page
         public List<IndexNodeV7> Nodes { get; } = new List<IndexNodeV7>();
 
@@ -155,6 +160,7 @@ namespace LiteDB.Engine
                 this.Damage = ex is LiteException ? ex.Message : "a number in it is out of range";
 
                 if (this.PageType == TYPE_DATA && isExtendStart != null) this.ReadLastBlocks(buffer, isExtendStart);
+                if (this.PageType == TYPE_COLLECTION) this.ReadLastIndexes(buffer);
             }
 
             if (repair != null && repair.Items >= 0) this.Damage = repair.Message;
@@ -208,10 +214,15 @@ namespace LiteDB.Engine
             // skip FreeDataPageID
             reader.Skip(4);
 
+            this.ReadIndexes(reader, buffer, 0);
+        }
+
+        private void ReadIndexes(ByteReader reader, byte[] buffer, int first)
+        {
             var wrong = 0;
             var damaged = -1;
 
-            for (var slot = 0; slot < COLLECTION_INDEXES; slot++)
+            for (var slot = first; slot < COLLECTION_INDEXES; slot++)
             {
                 var field = reader.ReadString();
                 var eq = field.IndexOf('=');
@@ -249,6 +260,41 @@ namespace LiteDB.Engine
             }
 
             if (damaged >= 0) throw Damaged($"entry {damaged + 1} in its list of indexes is not valid");
+        }
+
+        /// <summary>
+        /// The name of the collection or its first index is damaged. The list of indexes can still be complete.
+        /// </summary>
+        private void ReadLastIndexes(byte[] buffer)
+        {
+            var hasName = CollectionPageRepairV7.IsValidName(this.CollectionName);
+
+            if (hasName && this.Indexes.Count > 0) return;
+
+            var position = new CollectionPageRepairV7(buffer).FindIndexes(out var slot);
+
+            if (position < 0) return;
+
+            this.Damage = null;
+            this.StartDamage = "the start of its list of indexes is lost";
+            this.Indexes.Clear();
+
+            if (hasName == false)
+            {
+                this.StartDamage = "its name and the number of its documents are lost, so nothing tells if documents are missing";
+                this.CollectionName = null;
+                this.DocumentCount = -1;
+            }
+
+            if (slot == 1)
+            {
+                // what is left of the _id index is in front of the next one
+                var reader = new ByteReader(buffer) { Position = position - CollectionPageRepairV7.INDEX_SIZE + 1 };
+
+                this.Indexes.Add(new CollectionIndexV7 { Slot = 0, Name = "_id", Expression = "$._id", UniqueFlag = 1, Head = ReadAddress(reader), Tail = ReadAddress(reader) });
+            }
+
+            this.ReadIndexes(new ByteReader(buffer) { Position = position }, buffer, slot);
         }
 
         private void ReadNodes(ByteReader reader, byte[] buffer, int count)
@@ -359,99 +405,5 @@ namespace LiteDB.Engine
 
         public AddressV7 Head { get; set; }
         public AddressV7 Tail { get; set; }
-    }
-
-    internal sealed class IndexNodeV7
-    {
-        private readonly byte[] _buffer;
-        private readonly int _keyPosition;
-        private readonly ushort _keyLength;
-
-        public IndexNodeV7(byte[] buffer, int keyPosition, ushort keyLength)
-        {
-            _buffer = buffer;
-            _keyPosition = keyPosition;
-            _keyLength = keyLength;
-        }
-
-        public AddressV7 Position { get; set; }
-
-        /// <summary>
-        /// Number of the index in its collection. The _id index has number 0.
-        /// </summary>
-        public byte Slot { get; set; }
-
-        public AddressV7 DataBlock { get; set; }
-        public AddressV7[] Prev { get; set; }
-        public AddressV7[] Next { get; set; }
-
-        /// <summary>
-        /// The first and the last entry of an index have no document. If their address is damaged, their key and a missing link
-        /// still tell.
-        /// </summary>
-        public bool HasDocument
-        {
-            get
-            {
-                if (this.DataBlock.IsEmpty) return false;
-                if (this.DataBlock.PageID > 1 && this.Prev[0].IsEmpty == false && this.Next[0].IsEmpty == false) return true;
-
-                var key = this.ReadKey();
-
-                return key is null || (key.IsMinValue == false && key.IsMaxValue == false);
-            }
-        }
-
-        /// <summary>
-        /// Decode the key. Returns null if its bytes are damaged.
-        /// </summary>
-        public BsonValue ReadKey()
-        {
-            try
-            {
-                if (_buffer[_keyPosition] == (byte)BsonType.DateTime) return this.ReadDate();
-
-                return new ByteReader(_buffer) { Position = _keyPosition }.ReadBsonValue(_keyLength);
-            }
-            catch (Exception)
-            {
-                return null;
-            }
-        }
-
-        /// <summary>
-        /// The index has the ticks of a date, and the document its milliseconds. v3 does not cut off the rest, so round
-        /// it as v3 does when it writes the document.
-        /// </summary>
-        private BsonValue ReadDate()
-        {
-            var ticks = BitConverter.ToInt64(_buffer, _keyPosition + 1);
-            var milliseconds = Convert.ToInt64((new DateTime(ticks, DateTimeKind.Utc) - BsonValue.UnixEpoch).TotalMilliseconds);
-            var last = (DateTime.MaxValue.Ticks - BsonValue.UnixEpoch.Ticks) / TimeSpan.TicksPerMillisecond;
-
-            // the maximum is a value of its own, also in the document
-            return milliseconds > last ? DateTime.MaxValue : BsonValue.UnixEpoch.AddMilliseconds(milliseconds);
-        }
-    }
-
-    internal sealed class DataBlockV7
-    {
-        /// <summary>
-        /// Address for index entries
-        /// </summary>
-        public AddressV7 Position { get; set; }
-
-        /// <summary>
-        /// Number of the block in its page. Unlike the index in the address, no damage can give it to two blocks.
-        /// </summary>
-        public AddressV7 Place { get; set; }
-
-        /// <summary>
-        /// First extend page of a document that does not fit into a data page
-        /// </summary>
-        public uint ExtendPageID { get; set; }
-
-        public bool IsExtended => this.ExtendPageID != uint.MaxValue;
-        public byte[] Data { get; set; }
     }
 }

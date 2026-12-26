@@ -177,6 +177,27 @@ namespace LiteDB.Tests.Issues
             foreach (var row in second.Skip(result["second"].Count)) result.Messages().Should().Contain(x => x.Contains($" {row.Address} "));
         }
 
+        /// <summary>
+        /// The start of one collection page is written over that of another one. The other one still has the right number and name.
+        /// </summary>
+        [Theory]
+        [InlineData(0, 1)]
+        [InlineData(1, 0)]
+        public void Copied_start_of_a_collection_page_does_not_move_documents(int source, int target)
+        {
+            var names = new[] { "one", "two" };
+            var builder = new V7Builder();
+            var entries = names.Select(x => builder.Add(x, Documents(x, 10))).ToList();
+            builder.Build();
+            Array.Copy(builder[builder.CollectionPage(source)], 0, builder[builder.CollectionPage(target)], 0, 512);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result[names[source]].Select(x => x["from"].AsString).Should().HaveCount(10).And.OnlyContain(x => x == names[source]);
+            result[names[target]].Should().BeEmpty();
+            foreach (var row in entries[target]) result.Messages().Should().Contain(x => x.Contains($" {row.Address} "));
+        }
+
         [Fact]
         public void Two_large_documents_with_the_same_id_are_both_reported_when_nothing_tells_them_apart()
         {

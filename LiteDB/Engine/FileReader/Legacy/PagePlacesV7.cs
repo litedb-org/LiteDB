@@ -55,7 +55,7 @@ namespace LiteDB.Engine
             if (named < 2) return buffer.IsFullZero() ? this.FindMissing(pageID) ?? buffer : buffer;
             if (named >= _reader.ExpectedPages) return buffer;
 
-            var other = _reader.ReadContent(named);
+            var other = _reader.ReadPlace(named);
             var isInPlace = other != null && BitConverter.ToUInt32(other, 0) == named;
             var isCopy = isInPlace && other.SequenceEqual(buffer);
 
@@ -92,7 +92,7 @@ namespace LiteDB.Engine
 
             if (place < 2) return null;
 
-            var content = _reader.ReadContent((uint)place);
+            var content = _reader.ReadPlace((uint)place);
 
             // only a part of the page can be at the wrong place
             if (this.IsPage(content, (uint)place) == false) return null;
@@ -127,13 +127,19 @@ namespace LiteDB.Engine
                 repair?.Apply(copy);
 
                 var page = new PageV7(place, copy, repair);
-                var links = page.Nodes.SelectMany(x => x.Next.Concat(x.Prev)).ToList();
 
-                result = links.Count(x => x.PageID == page.NamedPageID) >= links.Count(x => x.PageID == place);
+                result = CountLinks(page, page.NamedPageID) >= CountLinks(page, place);
             }
 
             return _isPage[place] = result;
         }
+
+        /// <summary>
+        /// Count the links inside of an index page that are right if the page has this number. A page can have more links to one other
+        /// page than to itself, but the entry behind such a link does not link back.
+        /// </summary>
+        private static int CountLinks(PageV7 page, uint pageID) => page.Nodes.Count(x =>
+            x.Next[0].PageID == pageID && page.FindNode(x.Next[0].Index)?.Prev[0].Equals(new AddressV7(pageID, x.Position.Index)) == true);
 
         /// <summary>
         /// This is the place that has a page, or one of several places with the same content
@@ -142,7 +148,7 @@ namespace LiteDB.Engine
         {
             var found = this.GetPlace(pageID);
 
-            return found == place || (found > 1 && _reader.ReadContent((uint)found).SequenceEqual(buffer));
+            return found == place || (found > 1 && _reader.ReadPlace((uint)found).SequenceEqual(buffer));
         }
 
         /// <summary>
@@ -167,20 +173,20 @@ namespace LiteDB.Engine
             if (end >= _reader.FilePages || end < 3 || _reader.IsInterrupted) return;
 
             // If pages were added in the middle of the file, the last ones are behind its end. Otherwise, only old copies are there.
-            var moved = end - 1 - BitConverter.ToUInt32(_reader.ReadContent((uint)end - 1), 0);
+            var moved = end - 1 - BitConverter.ToUInt32(_reader.ReadPlace((uint)end - 1), 0);
 
             for (var position = end; position < Math.Min(end + moved, _reader.FilePages); position++) this.AddPlace(position);
         }
 
         private void AddPlace(long position)
         {
-            var named = BitConverter.ToUInt32(_reader.ReadContent((uint)position), 0);
+            var named = BitConverter.ToUInt32(_reader.ReadPlace((uint)position), 0);
 
             if (named < 2 || named == position) return;
 
             // an added page can be a copy of the right one
             if (_places.TryGetValue(named, out var other) == false) _places[named] = position;
-            else if (other != SEVERAL && _reader.ReadContent((uint)other).SequenceEqual(_reader.ReadContent((uint)position)) == false) _places[named] = SEVERAL;
+            else if (other != SEVERAL && _reader.ReadPlace((uint)other).SequenceEqual(_reader.ReadPlace((uint)position)) == false) _places[named] = SEVERAL;
         }
     }
 }

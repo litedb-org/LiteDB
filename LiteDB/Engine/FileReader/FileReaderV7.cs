@@ -256,6 +256,11 @@ namespace LiteDB.Engine
                     allReadable = false;
                 }
 
+                if (page.StartDamage != null)
+                {
+                    _report.Add(name, page.PageID, PageType.Collection, $"The page of collection `{name}` is damaged: {page.StartDamage}. Indexes read: {page.Indexes.Count}");
+                }
+
                 this.AddCollection(name, page);
             }
 
@@ -362,7 +367,7 @@ namespace LiteDB.Engine
                 return null;
             }
 
-            _report.Add(name, page.PageID, PageType.Collection, $"The header names a collection `{ReportV7.Shorten(entry.Key)}`, but its page {page.PageID} names it `{ReportV7.Shorten(page.CollectionName ?? "")}`. It was copied as `{name}`");
+            if (page.CollectionName != null) _report.Add(name, page.PageID, PageType.Collection, $"The header names a collection `{ReportV7.Shorten(entry.Key)}`, but its page {page.PageID} names it `{ReportV7.Shorten(page.CollectionName ?? "")}`. It was copied as `{name}`");
 
             return name;
         }
@@ -387,7 +392,7 @@ namespace LiteDB.Engine
             return _intactPages = pages.ToLookup(x => x.Value, StringComparer.OrdinalIgnoreCase);
         }
 
-        private static bool IsIntact(PageV7 page) => page.PageType == PageV7.TYPE_COLLECTION && page.IsMisnamed == false && page.Damage == null;
+        private static bool IsIntact(PageV7 page) => page.PageType == PageV7.TYPE_COLLECTION && page.IsMisnamed == false && page.Damage == null && page.StartDamage == null;
 
         // the current version has no extend pages
         private static PageType GetPageType(PageV7 page) => page.PageType == PageV7.TYPE_EXTEND ? PageType.Data : (PageType)page.PageType;

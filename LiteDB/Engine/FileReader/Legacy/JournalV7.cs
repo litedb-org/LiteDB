@@ -90,6 +90,9 @@ namespace LiteDB.Engine
                 // the write is finished, and v4 did not get to cut the copies off
                 if (change == 1) return;
 
+                // the write before this one is finished, and this one stopped while it made its copies
+                if (change < 0 && this.HasFinishedWrite(first, filePages - 1)) return;
+
                 // v4 can overwrite other pages before the header, and then nothing sets the flag. It does not undo that.
                 if (change != 0)
                 {
@@ -97,7 +100,7 @@ namespace LiteDB.Engine
                     return;
                 }
 
-                first += RemoveOlder(ids);
+                first += this.RemoveOlder(ids, first);
             }
 
             this.IsInterrupted = true;
@@ -151,15 +154,23 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// The header that names the new last page was not written, so pages of the new end and older copies can come first. Older
-        /// copies end with a header, or with pages that were never written. Returns the number of removed ids.
+        /// copies end with another header. Returns the number of removed ids.
         /// </summary>
-        private static int RemoveOlder(List<long> ids)
+        private int RemoveOlder(List<long> ids, long first)
         {
             var start = ids.Count - 1;
+            var header = _read(first + start);
 
-            for (var i = start - 1; i >= 0 && ids[i] != 0 && (ids[i] != NOT_VALID || i == 0 || ids[i - 1] != NOT_VALID); i--)
+            for (var i = start - 1; i >= 0; i--)
             {
-                if (ids[i] != NOT_VALID) start = i;
+                // the same header can be there twice only if it was written over another copy
+                if (ids[i] == 0 && _read(first + i).SequenceEqual(header) == false) break;
+                if (ids[i] <= 0) continue;
+
+                // behind the rest of an unfinished journal can be pages that were never written
+                if (start - i > 2 && ids[i] <= ids[start]) break;
+
+                start = i;
             }
 
             ids.RemoveRange(0, start);
@@ -172,11 +183,38 @@ namespace LiteDB.Engine
         /// </summary>
         private List<long> Load(List<long> ids, long first)
         {
-            var sorted = new HashSet<int>(FindSorted(ids));
+            var exchanged = FindExchanged(ids).ToList();
+            var sorted = new HashSet<int>(exchanged.Count > 0 ? Enumerable.Range(0, ids.Count).Where(x => ids[x] != NOT_VALID) : FindSorted(ids));
 
             foreach (var i in sorted) this.Pages[(uint)ids[i]] = first + i;
 
             return Enumerable.Range(0, ids.Count).Where(x => sorted.Contains(x) == false).Select(x => first + x).ToList();
+        }
+
+        /// <summary>
+        /// Two copies were exchanged if all are in order after they are exchanged again. Returns the positions of both. If they are next
+        /// to each other, it looks the same as one wrong number.
+        /// </summary>
+        private static IEnumerable<int> FindExchanged(List<long> ids)
+        {
+            var valid = Enumerable.Range(0, ids.Count).Where(x => ids[x] != NOT_VALID).ToList();
+            var right = valid.Select(x => ids[x]).OrderByDescending(x => x).ToList();
+            var wrong = Enumerable.Range(0, valid.Count).Where(x => ids[valid[x]] != right[x]).ToList();
+
+            return wrong.Count == 2 && wrong[1] - wrong[0] > 1 && right.Distinct().Count() == right.Count ? wrong.Select(x => valid[x]) : Enumerable.Empty<int>();
+        }
+
+        /// <summary>
+        /// There is a header copy of the last finished write
+        /// </summary>
+        private bool HasFinishedWrite(long first, long end)
+        {
+            for (var place = end; place >= first; place--)
+            {
+                if (this.GetChange(place) == 1) return true;
+            }
+
+            return false;
         }
 
         /// <summary>

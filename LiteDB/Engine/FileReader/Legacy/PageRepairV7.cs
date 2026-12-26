@@ -266,7 +266,7 @@ namespace LiteDB.Engine
             var result = new List<int>();
             var end = GetEnd(buffer);
 
-            if (ReadBlocks(buffer, end, -1, 0, 0, out var items)) return result;
+            if (ReadBlocks(buffer, end, -1, 0, 0, out var items)) return buffer[4] != PageV7.TYPE_DATA || BitConverter.ToUInt16(buffer, COUNT_POSITION) == 0 ? items : result;
 
             // position => position behind this block, if the blocks from there reach the end
             var next = new int[buffer.Length + 1];

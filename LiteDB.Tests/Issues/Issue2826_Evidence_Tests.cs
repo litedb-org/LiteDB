@@ -343,6 +343,15 @@ namespace LiteDB.Tests.Issues
             ids.Select(IdComparerV7.Instance.GetHashCode).Distinct().Should().HaveCountGreaterThan(990);
             IdComparerV7.Instance.GetHashCode(1).Should().Be(IdComparerV7.Instance.GetHashCode(1.0)).And.Be(IdComparerV7.Instance.GetHashCode(1m)).And.Be(IdComparerV7.Instance.GetHashCode(1L));
             IdComparerV7.Instance.GetHashCode(0.0).Should().Be(IdComparerV7.Instance.GetHashCode(-0.0));
+
+            // all of these are the same double
+            Enumerable.Range(0, 1000).Select(i => new BsonValue(1m + i * 0.0000000000000000000000000001m)).Select(IdComparerV7.Instance.GetHashCode).Distinct().Should().HaveCountGreaterThan(990);
+            IdComparerV7.Instance.GetHashCode(long.MaxValue).Should().Be(IdComparerV7.Instance.GetHashCode((decimal)long.MaxValue)).And.Be(IdComparerV7.Instance.GetHashCode(9223372036854775807.00m));
+            IdComparerV7.Instance.GetHashCode((double)(1L << 60)).Should().Be(IdComparerV7.Instance.GetHashCode(1L << 60));
+
+            // the same value in fields with different names, and names that are equal in this version
+            Enumerable.Range(0, 1000).Select(i => new BsonDocument { ["f" + i] = 1 }).Select(IdComparerV7.Instance.GetHashCode).Distinct().Should().HaveCountGreaterThan(990);
+            IdComparerV7.Instance.GetHashCode(new BsonDocument { ["a"] = 1, ["b"] = 2 }).Should().Be(IdComparerV7.Instance.GetHashCode(new BsonDocument { ["B"] = 2L, ["A"] = 1.0 }));
         }
 
         /// <summary>

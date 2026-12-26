@@ -88,6 +88,70 @@ namespace LiteDB.Tests.Issues
             result.Errors.Should().ContainSingle().Which.Should().StartWith("A write of v4 did not finish, and v4 itself does not notice this one. It was undone");
         }
 
+        /// <summary>
+        /// The copies in front of the damage must not be taken for the rest of an older journal
+        /// </summary>
+        [Theory]
+        [InlineData("hole of two pages")]
+        [InlineData("header written over another copy")]
+        [InlineData("two copies exchanged")]
+        public void Damaged_copy_does_not_hide_the_ones_in_front_of_it(string damage)
+        {
+            var image = new V7Image(false);
+            var pages = image.Chain(image.Indexes(Rows)[0]).Select(x => x.Page).Distinct().Concat(image.Documents(Rows).Values.Select(x => x.Page).Distinct().Take(3))
+                .OrderByDescending(x => x).Take(5).Concat(new[] { 0u }).ToList();
+            var journal = pages.Select(x => image[x].ToArray()).ToList();
+
+            pages.Should().HaveCount(6);
+            Array.Clear(image[pages[0]], 100, 3000);
+            if (damage == "hole of two pages") journal[2] = journal[3] = new byte[V7Image.PageSize];
+            if (damage == "header written over another copy") journal[2] = journal[5].ToArray();
+            if (damage == "two copies exchanged") (journal[1], journal[3]) = (journal[3], journal[1]);
+
+            var result = Issue2826_Fixture.Upgrade(image, bytes: image.ToArray(journal.ToArray()));
+
+            result.Lost.Should().BeEmpty();
+            result.Errors.Should().ContainSingle(x => x.StartsWith("A write of v4 did not finish, and v4 itself does not notice this one. It was undone") && x.EndsWith($"The pages are {pages[0]}"));
+            result.Errors.Should().HaveCount(damage == "two copies exchanged" ? 1 : 2);
+        }
+
+        /// <summary>
+        /// The copy of a page hides what is at its place, and that can be the content of another page
+        /// </summary>
+        [Fact]
+        public void Page_at_the_place_of_a_copied_one_is_found()
+        {
+            var image = new V7Image(false);
+            var copied = image.Documents(Rows)[117].Page;
+            var other = image.Documents("strings")[5].Page;
+            var journal = Interrupt(image, true);
+            var content = image[other].ToArray();
+            image[copied].CopyTo(image[other], 0);
+            content.CopyTo(image[copied], 0);
+
+            Issue2826_Fixture.Upgrade(image, bytes: image.ToArray(journal.ToArray())).Lost.Should().BeEmpty();
+        }
+
+        /// <summary>
+        /// v4 stopped before it cut the copies of a finished write, and then again while it made the next copies
+        /// </summary>
+        [Fact]
+        public void Unfinished_copies_behind_a_finished_write_are_no_doubt()
+        {
+            var image = new V7Image(false);
+            var journal = Interrupt(new V7Image(false), true);
+            var header = image[0].ToArray();
+            image.Set(0, 53, (ushort)(image.UInt16(0, 53) + 1));
+            journal[1] = journal[0].ToArray();
+            Array.Clear(journal[1], 100, 200);
+            journal[2] = header;
+
+            var result = Issue2826_Fixture.Upgrade(image, bytes: image.ToArray(journal.Take(3).Concat(new[] { new byte[V7Image.PageSize] }).ToArray()));
+
+            result.Lost.Should().BeEmpty();
+            result.Errors.Should().BeEmpty();
+        }
+
         [Theory]
         [InlineData("bit in the header")]
         [InlineData("bit in its copy")]

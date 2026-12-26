@@ -26,8 +26,7 @@ namespace LiteDB.Engine
 
         private ulong Hash(BsonValue value)
         {
-            // equal numbers of different types are the same number as double, and adding zero removes the sign of -0
-            if (value.IsNumber) return this.Mix(_seed, unchecked((ulong)BitConverter.DoubleToInt64Bits(value.AsDouble + 0.0)));
+            if (value.IsNumber) return this.HashNumber(value);
 
             switch (value.Type)
             {
@@ -39,10 +38,28 @@ namespace LiteDB.Engine
                 case BsonType.Array: return value.AsArray.Aggregate(_seed, (hash, x) => this.Mix(hash, this.Hash(x)));
 
                 // the order of the fields does not matter here
-                case BsonType.Document: return value.AsDocument.Values.Aggregate(_seed, (hash, x) => unchecked(hash + this.Hash(x)));
+                case BsonType.Document: return value.AsDocument.Aggregate(_seed, (hash, x) => unchecked(hash + this.Mix(this.HashName(x.Key), this.Hash(x.Value))));
                 default: return this.Mix(_seed, unchecked((ulong)value.GetHashCode()));
             }
         }
+
+        /// <summary>
+        /// Numbers of different types can be equal. All that a double can represent are hashed as double. Only long and decimal have
+        /// others, and those are hashed as decimal: many of them can be the same double.
+        /// </summary>
+        private ulong HashNumber(BsonValue value)
+        {
+            // adding zero removes the sign of -0
+            var number = value.AsDouble + 0.0;
+
+            if (value.IsInt32 || value.IsDouble || value.CompareTo(new BsonValue(number)) == 0) return this.Mix(_seed, unchecked((ulong)BitConverter.DoubleToInt64Bits(number)));
+
+            // the division removes the zeros at the end
+            return decimal.GetBits(value.AsDecimal / 1.0000000000000000000000000000m).Aggregate(_seed, (hash, x) => this.Mix(hash, unchecked((ulong)x)));
+        }
+
+        // names that differ only in case are equal
+        private ulong HashName(string name) => name.ToUpperInvariant().Aggregate(_seed, (hash, x) => this.Mix(hash, x));
 
         private ulong Mix(ulong hash, ulong value)
         {
