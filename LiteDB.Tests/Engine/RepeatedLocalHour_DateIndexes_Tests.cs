@@ -231,15 +231,17 @@ namespace LiteDB.Tests.Engine
 
         /// <summary>A loop asks whether a row that it changes ahead stays in the index. The key comes from the stored date.</summary>
         [Theory]
-        [InlineData("Europe/Vienna", "HOUR($.t) = 14")]
-        [InlineData("America/New_York", "HOUR($.t) = 8")]
-        [InlineData("Europe/Vienna", "$.last = @0")]
-        [InlineData("America/New_York", "$.last = @0")]
-        [InlineData("Europe/Vienna", "HOUR($.last) = 23")]
-        public void A_loop_returns_the_rows_that_it_changes_ahead(string zone, string condition)
+        [InlineData("Europe/Vienna", "HOUR($.t) = 14", false)]
+        [InlineData("America/New_York", "HOUR($.t) = 8", false)]
+        [InlineData("Europe/Vienna", "$.last = @0", false)]
+        [InlineData("Europe/Vienna", "$.last = @0", true)]
+        [InlineData("America/New_York", "$.last = @0", false)]
+        [InlineData("America/New_York", "$.last = @0", true)]
+        [InlineData("Europe/Vienna", "HOUR($.last) = 23", false)]
+        public void A_loop_returns_the_rows_that_it_changes_ahead(string zone, string condition, bool utcDate)
         {
             using var local = new LocalZone(zone);
-            using var db = new LiteDatabase(":memory:");
+            using var db = new LiteDatabase(":memory:") { UtcDate = utcDate };
             var rows = db.GetCollection("rows");
             var date = new DateTime(2020, 7, 1, 12, 0, 0, DateTimeKind.Utc);
             rows.EnsureIndex("x", condition.Substring(0, condition.IndexOf(" =")));
