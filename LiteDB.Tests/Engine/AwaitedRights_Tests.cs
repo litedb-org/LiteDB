@@ -77,6 +77,59 @@ namespace LiteDB.Tests.Engine
             Directory.GetFiles(path).Should().NotBeEmpty("the lock file of the path was made there");
         }
 
+        /// <summary>The account that made the directory gives it its rights, and creates its own file there, just after this one was refused.</summary>
+        [Fact]
+        public void A_lock_file_is_tried_again_when_the_creator_of_the_directory_was_faster()
+        {
+            if (NoRights || OperatingSystem.IsWindows()) return;
+            var path = Path.Combine(_directory, ".litedb-admission");
+            Directory.CreateDirectory(path);
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            AdmissionDirectory.Refused = _ =>
+            {
+                File.SetUnixFileMode(path, Owner | UnixFileMode.UserExecute);
+                File.WriteAllText(Path.Combine(path, "path-other.lock"), "");
+            };
+            try { AdmissionDirectory.CreateLockFile(Path.Combine(path, "path-this.lock")); }
+            finally { AdmissionDirectory.Refused = null; }
+            Directory.GetFiles(path).Should().HaveCount(2);
+        }
+
+        [Fact]
+        public void A_lock_file_that_stays_refused_is_not_tried_for_ever()
+        {
+            if (NoRights || OperatingSystem.IsWindows()) return;
+            var path = Path.Combine(_directory, ".litedb-admission");
+            Directory.CreateDirectory(path);
+            File.WriteAllText(Path.Combine(path, "path-other.lock"), "");
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            var refused = 0;
+            AdmissionDirectory.Refused = _ => refused++;
+            Action create = () => AdmissionDirectory.CreateLockFile(Path.Combine(path, "path-this.lock"));
+            try { create.Should().Throw<UnauthorizedAccessException>(); }
+            finally
+            {
+                AdmissionDirectory.Refused = null;
+                File.SetUnixFileMode(path, Owner | UnixFileMode.UserExecute);
+            }
+            refused.Should().Be(2);
+        }
+
+        /// <summary>The advice is for every file of a database, and one of them can be a directory (two-file Shared).</summary>
+        [Fact]
+        public void The_advised_chmod_leaves_the_directory_of_the_readers_open()
+        {
+            if (OperatingSystem.IsWindows()) return;
+            using (var db = new LiteDatabase(Filename)) db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+            var readers = Directory.CreateDirectory(Filename + "-readers").FullName;
+            var advice = DatabaseFileRights.Advice(Filename);
+            var command = advice.Substring(advice.IndexOf("chmod", StringComparison.Ordinal));
+            using (var process = System.Diagnostics.Process.Start("sh", new[] { "-c", command })) process.WaitForExit();
+            var all = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.GroupWrite;
+            File.GetUnixFileMode(Filename).Should().Be(all);
+            File.GetUnixFileMode(readers).Should().Be(all | UnixFileMode.UserExecute | UnixFileMode.GroupExecute);
+        }
+
         /// <summary>
         /// A process that was killed before it gave a new file its rights leaves it closed to the other accounts. Nobody
         /// may guess what they should be, so the error says what to do.
@@ -101,6 +154,21 @@ namespace LiteDB.Tests.Engine
             Action open = () => new LiteDatabase("connection=shared;filename=" + Filename).Dispose();
             open.Should().Throw<Exception>().Which.ToString().Should().Contain("chmod");
             File.SetUnixFileMode(path, Owner | (directory ? UnixFileMode.UserExecute : 0));
+            open.Should().NotThrow();
+        }
+
+        [Fact]
+        public void A_closed_lock_file_in_the_admission_directory_is_named()
+        {
+            if (NoRights || OperatingSystem.IsWindows()) return;
+            using (var db = new LiteDatabase(Filename)) db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+            var path = Directory.GetFiles(Path.Combine(_directory, ".litedb-admission"), "path-*.lock").Should().ContainSingle().Subject;
+            File.Delete(Filename); // only the creation of a database needs the file
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+            File.SetUnixFileMode(path, 0);
+            Action open = () => new LiteDatabase(Filename).Dispose();
+            open.Should().Throw<Exception>().Which.ToString().Should().Contain("read access to this file").And.Contain(Path.GetFileName(path));
+            File.SetUnixFileMode(path, Owner);
             open.Should().NotThrow();
         }
 
