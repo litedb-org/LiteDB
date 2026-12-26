@@ -168,12 +168,14 @@ namespace LiteDB.Internals
                             settings.Upgrade = operation == "upgrade";
                             settings.AutoRebuild = operation == "autorebuild";
                             using var requested = new SharedEngine(settings);
+                            requested.MappedReaderTable.Should().BeSameAs(table);
                         }
                     };
-                    // A live participant rejects incompatible opening settings;
-                    // cold modern opens below prove no-op choices retain native identity.
+                    // These two only ask for a replacement when the file needs one, so they do not refuse a second
+                    // connection (review of #3132, finding 8). When it does need one, the live sibling refuses it:
+                    // SharedOneFileMaintenanceOpening_Tests.AutoRebuild_with_a_sibling_connection_...
                     if (operation == "rebuild") replace.Should().Throw<InvalidOperationException>().WithMessage("*only participant*");
-                    else replace.Should().Throw<InvalidOperationException>();
+                    else replace.Should().NotThrow();
                     rekey.Should().Be(0);
                     MappedPlatformTestNative.ReadAllBytes(files.Filename).Should().Equal(data);
                     (File.Exists(files.Log) ? MappedPlatformTestNative.ReadAllBytes(files.Log) : Array.Empty<byte>()).Should().Equal(log);

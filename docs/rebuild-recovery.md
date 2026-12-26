@@ -19,6 +19,15 @@ and original data missing its required WAL cannot silently serve stale rows.
 An empty or partially written marker also blocks access. Marker access errors
 propagate rather than being treated as evidence that recovery completed.
 
+A rebuild that is running normally has a marker too, for as long as it installs the
+replacement. An open that meets one first waits for the path fence, which every rebuild
+holds while its marker exists, and looks again: when the rebuild finished meanwhile the
+open goes on. A marker that is still there inside the fence was left behind, and only that
+one is reported as an incomplete rebuild. When the rebuild takes longer than the 5 s an
+open waits for the fence, the open fails with an `IOException` ("Database admission is
+busy; retry opening"). A platform without the fence (see [storage support](storage-support.md))
+cannot tell the two apart and reports the marker as before.
+
 Rollback is deliberately bounded. It settles on the original pair, else on the
 completed replacement, else it stops and keeps the marker: every further
 compensation step would itself be fallible. One failed rollback move still

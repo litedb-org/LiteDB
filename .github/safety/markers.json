@@ -37,6 +37,7 @@
       "gate": "advisory",
       "reason": "Focused SharedOneFileRetryHandoff tests force real abandoned-thread conflicts and native byte release/timeout. Default-mode fuzz does not enable ABI-2 or retain dead-thread native handles."
     },
+    "BeforeReaperStart": {"gate": "advisory", "reason": "TESTING-only seam: SharedLeaseFileFaults_Tests.Reads_go_on_when_the_cleanup_timer_cannot_start throws from it. The timer starts once in a process, so fuzz emits the marker at most once and injects no failure."},
     "BeforeTransactionRegistration": {
       "gate": "advisory",
       "reason": "Deterministic mapped and legacy retry tests install this exception hook; default-mode fuzz does not inject failed registration. Cross-process mapped retry coverage retains complete cold payload/index/sentinel oracles."
@@ -1231,6 +1232,20 @@
       "reason": "An idle participant whose files changed drains without opening storage or retiring the authority; so does a drain whose validation saw a difference next to a writer in flight when no content word moved by the time the close is exclusive."
     },
     {
+      "name": "situation:linger-released-at-previous-path",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedParticipantRegistry.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerMove_Tests.cs#Renamed_after_the_last_dispose_opens_under_its_new_name"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke never moves a database; the focused move tests force the branch on Linux and macOS (Windows refuses the move of an open file).",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "An open at a new path met this process's own participant of the moved file: it releases the participant when it is idle and opens once more."
+    },
+    {
       "name": "situation:linger-idle-close-waited",
       "kind": "situation",
       "paths": [
@@ -1882,6 +1897,71 @@
       ],
       "doc": "docs/AOT.md",
       "reason": "The attribute has no runtime code; the marker counts the source generator's registration of the entity mapper it emitted for a [BsonSourceGenerated] fuzz entity, whose documents and objects then match runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.Read",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "Generated deserialization converts every scalar member of a [BsonSourceGenerated] fuzz entity through it, and the objects match runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.ToDecimal",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The decimal member of the [BsonSourceGenerated] fuzz entity is read with it and matches runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.ToDouble",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The double member of the [BsonSourceGenerated] fuzz entity is read with it and matches runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.ToInt32",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The int members of the [BsonSourceGenerated] fuzz entity are read with it and match runtime mapping."
+    },
+    {
+      "name": "api:GeneratedConversion.ToInt64",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedConversion.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The long member of the [BsonSourceGenerated] fuzz entity is read with it and matches runtime mapping."
     },
     {
       "name": "api:GeneratedEntityMap.GeneratedEntityMap",

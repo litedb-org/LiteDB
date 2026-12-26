@@ -1830,6 +1830,19 @@
       "reason": "Adds one step after the partitions; its filter and its 5-minute limit belong only to that step. It repeats Issue3206_Tests with DOTNET_EnableArm64Atomics=0, because the hosted cores have LSE atomics and the JIT otherwise never emits the code that lost admission leases (#3206). Issue3206_Tests also stays in the ordinary issues partition, and the step's result file is judged like any other. No test, leg, limit or timeout is removed or changed."
     },
     {
+      "id": "index-compatibility-interrupted-drain",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-index-compatibility.py",
+        "tools/IndexCompatibility/Current/Current.csproj",
+        "tools/IndexCompatibility/Legacy/Legacy.csproj",
+        "tools/IndexCompatibility/Program.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The four existing steps (create, migrate, refuse, verify) run with the same arguments, fixtures and checks, and a failing step still fails the script.",
+      "reason": "Adds six databases after those steps: LiteDB 5.0.21 is killed with commits in its log, the current engine is killed while it drains that log, 5.0.21 commits and is killed, and the current engine must return every commit. The projects compile one more file and the program dispatches its modes. Each child process now has a limit of 600 seconds; it had none."
+    },
+    {
       "id": "3208-vector-compatibility-open-transaction",
       "kind": "harness-changed",
       "subjects": [
@@ -1904,6 +1917,21 @@
       "disposition": "strengthened",
       "invariant": "Every WAL and ownership partition of P1 WAL handle safety keeps its filters, assertions, matrix legs and the unchanged 300-second per-session limit; only the enclosing job limit grows.",
       "reason": "Shared linger made the ownership partition run 90 sessions (every SharedOneFile suite on its own); on Windows S8 run 49386190029 reached session 81 of 90 at the 30-minute job limit with per-test time unchanged since the last green run (0.71 s against 0.76 s). The job limit is raised from 30 to 60 minutes; no test, filter, session timeout or leg is removed or narrowed."
+    },
+    {
+      "id": "linux-partition-shards",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml",
+        ".github/workflows/publish-release.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method still runs in exactly one partition on every Linux leg and in the release workflow, with the runtime/hook guards; each VSTest session keeps its 300-second limit and each test step its 40-minute limit.",
+      "reason": "The Linux x64 .NET 8 job needed 39:48 in a green run and hit the 40-minute step limit in CI 51900006194 while its last partitions were still running; no test failed. The limit is kept. The x64 and ARM64 jobs and the test job of publish-release.yml run -PartitionShard 1/2 and 2/2 as two steps with the Windows boundary and otherwise identical arguments; the second runs after a failure of the first. Every shard verifies and declares all partitions, and the upload and evidence-leg.json are unchanged, so Safety evidence still requires each result. No partition filter, test, case, assertion or timeout changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        ".github/scripts/test_run_ci_tests.py",
+        "docs/ci-partition-capacity.md"
+      ]
     },
     {
       "id": "p3-macos-partition-shards",
@@ -2134,6 +2162,51 @@
       "reason": "#3184 (Native AOT, from #2907/#2766) adds the Native AOT smoke job (timeout-minutes: 30) and the aot-parity and aot-parity-alpine matrices (timeout-minutes: 45 each). Run 50623152566 ran the whole suite under the JIT and then as Native AOT in one job; the JIT run alone took 1872 s on windows-latest and 1837 s on macos-latest, and the Windows legs were cancelled at 45 minutes. Instead of raising the timeout, each leg is split into two shards of whole test classes (AOT_TEST_SHARD=1/2 and 2/2), and the JIT build runs only the tests that failed as Native AOT (it lists every discovered test, which the Native AOT run must match); every test still runs as Native AOT. The feature-parity step runs once per leg, in shard 1. Run 50649507565 took up to 34.2 min of 45 for a Windows shard (Windows runs every Shared test as Native AOT), so Windows uses three shards (AOT_TEST_SHARD=1/3..3/3) instead of a longer timeout."
     },
     {
+      "id": "review-m11-aot-jobs-in-evidence-gate",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The Safety evidence job is green only when every other job of _reusable-ci.yml finished as its tier requires.",
+      "reason": "Review finding M11 of #3184: aot-smoke-linux, aot-parity and aot-parity-alpine were neither declared here nor in the job's needs, so the evidence job could pass while they failed. All three are declared for both tiers and needed. check_test_evidence.py now also reads the workflow file and fails on a job that is not declared, and test_test_evidence.py compares the three lists of the real files."
+    },
+    {
+      "id": "review-l11-release-workflow-partitioned-suite",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/publish-release.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A stable release is packed only after every LiteDB.Tests, LiteDB.Fuzz.Tests, LiteDB.ReproRunner.Tests and LiteDB.AotTests test passed on the release commit.",
+      "reason": "Review finding L11 of #3184: the Test step (timeout-minutes: 8) ran the whole solution in one session, which tests.runsettings ends after 300 seconds while the suite needs about 30 minutes, so the step always failed and nothing behind it ever ran. The suite now runs in the partitions of the ordinary CI (run-ci-tests.ps1 -PartitionSuite, timeout-minutes: 40) on .NET 8 and .NET 10, the two smaller projects run beside it (timeout-minutes: 10), and packing needs both. test_run_ci_tests.py fails on any workflow that runs the suite in one session."
+    },
+    {
+      "id": "review-pr3147-l8-contract-evidence-true-and-in-place",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "durable-ack",
+        "recovery-generation",
+        "reader-snapshot",
+        "query-meaning",
+        "safety-machinery",
+        "shared-one-file"
+      ],
+      "disposition": "obsolete",
+      "invariant": "Each evidence item names a test that observes what its own 'proves' text says, in a contract that text belongs to. No test, assertion or CI selection changes.",
+      "reason": "Groups of up to 22 tests shared one text that listed what the group as a whole covers, so single tests were cited for a process kill, an indexed query or a bound reader they do not contain, and the texts were copied into several contracts. Every shared text is replaced by one per test, read from the test body. Removed are entries whose test does not observe the contract (for example a rolled-back handle without any reader under reader-snapshot, or the public member list under durable-ack), legacy Shared and Direct tests under the one-file contract, and exact duplicates. The one-file contract now names the Mapped_ variants of the split transaction-handle tests; their legacy twins moved to durable-ack. No longer in the index because they prove no indexed contract: Close_cancels_Direct_begin_behind_exclusive_admission_without_waiting_on_its_owner, Begin_publication_after_close_rolls_back_without_returning_a_handle, Turnstile_deadline_releases_partial_request_and_next_handle_progresses (legacy), Handles_work_on_memory_and_temporary_storage, Collection_waiter_advances_only_after_final_owner_release, Large_graph_mutations_dirty_only_neighbourhood_pages, Articulation_mutation_never_rewrites_surviving_index_pages, Network_storage_refuses_create_and_open_by_default, Refused_create_leaves_no_file_and_names_no_other_process. They still run in the suite. check_contracts.py now fails when two tests share a text or an item is listed twice."
+    },
+    {
+      "id": "review-m12-both-mode-failures-gated",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-aot-test-suite-gate.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A test that fails as Native AOT and does not pass under the JIT fails scripts/validate-aot-test-suite.sh, unless LiteDB.AotTestHost/known-host-failures.tsv lists it for that runtime identifier with a reason.",
+      "reason": "Such failures were printed and passed. The Alpine legs are the only ones that run the suite on musl, so 28 failures there went unseen: 24 because the container's overlayfs /tmp is refused by the mapped Shared layout, and 4 because the container runs as root. With a volume for /tmp 22 of the 24 pass and 2 end at the documented refusal of Shared under Unix Native AOT, as on the other Linux legs; the 4 are listed. The gate test now expects a both-mode failure to fail on linux-x64, win-x64 and, with an entry without a reason, linux-arm64, and to pass only where it is listed; a JIT skip explains nothing either."
+    },
+    {
       "id": "v6-storage-refused-unless-opted-in",
       "kind": "test-removed",
       "subjects": [
@@ -2165,6 +2238,16 @@
       "disposition": "strengthened",
       "invariant": "No existing CI job, test selection or timeout changes. Three jobs are added and Safety evidence requires each on both tiers: storage-admission runs the Direct host suites (DirectProcessHost*, DirectHost*) with every database classified as network storage under Admission=unsafe-shared-storage, excluding only the tests that need native admission or the platform/one-file paths; storage-matrix runs RealStorageAdmission_Tests on real exFAT, vfat, ntfs-3g (fuseblk), bindfs (default and lock-forwarding) and loopback NFS mounts on Linux, an SMB share on Windows and (full tier) exFAT and FAT32 images on macOS, where MacFatAdmission_Tests also runs; storage-linux-arm32 runs NativeStatLayout_Tests, StorageClassification_Tests, UnstableIdentityAdmission_Tests, UnsafeSharedStorage_Tests and the cross-process RealStorageAdmission native test in arm32v7 containers under QEMU on glibc (Debian), one session each; on musl (Alpine) it runs the layout and opt-in sessions without the cross-process session and without the one UnstableIdentityAdmission_Tests test that starts a .NET child (see v6-storage-arm32-abi-less-and-cross-arch). Every session must execute at least one test and skip none (check_trx_executed.py); the 300-second session limit of tests.runsettings is unchanged.",
       "reason": "Owner decisions D-23 and D-27 (2026-12-21): network and virtual storage is refused unless opted in, native admission covers every local file system, and 32-bit ARM Linux gets native admission. The forced-classification sessions keep the opt-in path from rotting; the real mounts are the only evidence that classification and the enforcement probe match what the kernel reports, and the arm32v7 containers the only evidence that the 32-bit lock and stat layouts are right. storage-admission and storage-matrix have timeout-minutes: 30, storage-linux-arm32 40 (QEMU); each session stays within the unchanged 300 s limit."
+    },
+    {
+      "id": "v6-direct-container-accounts",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "No existing CI job, step, test selection or timeout changes. The Linux item of the storage-matrix job gets one step more: direct-container-accounts.sh runs the harness mode direct-host-container-account in the official .NET 8 runtime image as a numeric user, as www-data and as app on a read-only root file system. Direct must create, checkpoint, rebuild and reopen a database there, and Shared must refuse with the message that names XDG_RUNTIME_DIR; an account that can open Shared fails the step.",
+      "reason": "Finding H2 of the review of litedb-org/LiteDB#3131: current .NET versions cannot create a named mutex for an account without a usable home directory, and the Direct path fence used one. Only a container with such an account and a serviced runtime shows the real failure; DirectWithoutNamedMutex_Tests simulate it everywhere else."
     },
     {
       "id": "v6-storage-arm32-abi-less-and-cross-arch",
@@ -2341,6 +2424,255 @@
       "coveredBy": [
         "LiteDB.Tests/Engine/ReadOnlyTransaction_Tests.cs#A_read_only_connection_accepts_a_transaction"
       ]
+    },
+    {
+      "id": "v6-3210-close-waits-for-the-running-sync",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Internals.DirectHostGroupCommit_Tests.Final_facade_close_fails_pending_writer_and_zero_frame_follower"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-38(c) (orchestrating agent, 2026-12-24), docs/v6-decisions.md",
+      "invariant": "A final close during a device sync does not sync the group again, and every acknowledged commit is recovered with exact indexes, with the close checkpoint on or off.",
+      "reason": "The old test expected a commit to fail with an IOException when the last Dispose came during its sync, although the sync worked and the row was saved. Such a commit now succeeds, and the close waits for the sync. The renamed test holds the sync, checks that the close waits and that the commit succeeds, and recovers its row too.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/DirectHostGroupCommit_Tests.cs#Final_facade_close_waits_for_the_running_sync_and_saves_what_it_covers",
+        "LiteDB.Tests/Issues/Issue3208CommitSync_Tests.cs#The_sync_decides_what_a_commit_under_the_last_Dispose_reports"
+      ]
+    },
+    {
+      "id": "v6-3210-close-sync-contract-evidence",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "durable-ack",
+        "recovery-generation"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-38(c) (orchestrating agent, 2026-12-24), docs/v6-decisions.md",
+      "invariant": "Both contracts keep executable evidence for a final close that meets a running group commit.",
+      "reason": "The evidence follows the renamed test, in both contracts.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/DirectHostGroupCommit_Tests.cs#Final_facade_close_waits_for_the_running_sync_and_saves_what_it_covers",
+        "LiteDB.Tests/Issues/Issue3208CommitSync_Tests.cs#The_sync_decides_what_a_commit_under_the_last_Dispose_reports"
+      ]
+    },
+    {
+      "id": "v6-review-file-storage-mapper",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Database.Storage_Mapping_Tests.A_Customized_Mapper_Does_Not_Affect_File_Storage"
+      ],
+      "disposition": "replaced",
+      "invariant": "An ID type with a registered converter works with a customized mapper, and a customized mapper shapes the file records exactly as 5.0.21 did.",
+      "reason": "Renamed without changing its checks. The old name stated the defect that a review found: a customized mapper must affect file storage, as in 5.0.21.",
+      "coveredBy": [
+        "LiteDB.Tests/Database/Storage_Mapping_Tests.cs#An_Id_With_A_Converter_Works_With_A_Customized_Mapper",
+        "LiteDB.Tests/Database/Compatibility5021_Tests.cs#File_storage_answers_as_5_0_21"
+      ]
+    },
+    {
+      "id": "v6-review-date-offset-dictionary-keys",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Issues.Issue2255_Tests.Resaving_a_dictionary_should_keep_its_existing_field_name"
+      ],
+      "disposition": "replaced",
+      "invariant": "A Dictionary<DateTimeOffset, T> member comes back with the keys it was saved with, under every current culture, also when an earlier version wrote the keys.",
+      "reason": "The removed test asserted that a key written by an earlier version keeps its culture-dependent field name. Read with the invariant culture, that name is another date under cultures such as de-DE (review of #3174, finding M6). Keys are now written in the round-trip format, and the new tests check the values instead of the spelling.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue2255_Tests.cs#DateTimeOffset_dictionary_keys_round_trip_under_every_culture",
+        "LiteDB.Tests/Issues/Issue2255_Tests.cs#DateTimeOffset_dictionary_keys_of_earlier_versions_are_read_in_the_culture_that_wrote_them"
+      ]
+    },
+    {
+      "id": "v6-interrupt-release-finishes",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.DirectHostReleaseReentry_Tests.Interrupted_release_before_admission_is_retryable_and_counts_once"
+      ],
+      "disposition": "replaced",
+      "invariant": "An interrupted release of a Direct facade gives back its reference exactly once: the last release closes the engine, and a repeated release changes nothing.",
+      "reason": "Decided by the orchestrating agent (docs/v6-decisions.md, D-39), not by the owner: an interrupt no longer ends a release. The release finishes and the thread gets its interrupt back, so there is nothing to retry. The replacement interrupts the release at the same lock and keeps the assertions on the reference count, the repeated release and the closed engine.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/DirectHostReleaseReentry_Tests.cs#Interrupted_release_before_admission_finishes_and_counts_once"
+      ]
+    },
+    {
+      "id": "v6-interrupt-cap-eviction-finishes",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerTickerRaces_Tests.Interrupted_cap_eviction_keeps_the_oldest_registered_for_the_ticker"
+      ],
+      "disposition": "replaced",
+      "invariant": "A lingering connection that the cap evicts is closed even when the evicting thread is interrupted; it is never forgotten.",
+      "reason": "Decided by the orchestrating agent (docs/v6-decisions.md, D-39), not by the owner: an interrupt no longer ends the eviction, so the oldest connection does not go back to the ticker but is closed by the interrupted call. The replacement interrupts the eviction at the same lock.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerTickerRaces_Tests.cs#Interrupted_cap_eviction_still_closes_the_oldest"
+      ]
+    },
+    {
+      "id": "v6-review-shared-open-leftover-reset",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedOneFileBootstrap_Tests.Empty_and_zero_partial_initialization_reset_but_declared_wrong_length_refuses",
+        "LiteDB.Internals.SharedOneFileBootstrap_Tests.Replay_or_copied_path_cannot_authorize_another_database",
+        "LiteDB.Internals.SharedOneFileEnvelopeCut_Tests.Conflicting_unexplained_unknown_or_live_partial_copies_still_refuse_without_mutation",
+        "LiteDB.Internals.SharedOneFileEnvelopeCut_Tests.Sparse_or_non_prefix_images_are_preserved_and_refused",
+        "LiteDB.Internals.SharedOneFileLiveDimensions_Tests.Checksummed_impossible_dimensions_refuse_without_storage_mutation",
+        "LiteDB.Internals.SharedOneFileReuse_Tests.Untrusted_namespace_unknown_layout_and_wrong_physical_size_refuse_without_reset"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Review of #3146, findings 1 and 7 (orchestrating agent, 2026-12-24)",
+      "invariant": "A coordination file never decides about committed data: a first opener validates and recovers the data file and the log itself. With a participant attached every difference is still refused without a change. A file that no build of this ABI major wrote is still refused and kept.",
+      "reason": "The removed tests pinned a refusal of maps that a moved or copied folder, a changed mutex name strategy, a cut length, a power loss inside a rekey or bootstrap, or another build leaves, although exclusive DMS proves that nobody is attached. Such a database could not be opened in Shared mode any more. All of their inputs are kept and now require a reset with one storage validation; the unknown ABI input is a newer major and still refuses, the partial copy beside a live participant too.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedOneFileBootstrap_Tests.cs#Empty_zero_partial_and_wrong_length_leftovers_reset",
+        "LiteDB.Tests/Internals/SharedOneFileBootstrap_Tests.cs#Copied_coordination_file_is_reset_and_never_authorizes_another_database",
+        "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Partial_copy_beside_a_live_participant_refuses_without_mutation",
+        "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Sparse_and_conflicting_images_left_behind_are_reset",
+        "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#Fields_of_another_build_are_reset_when_nobody_is_attached",
+        "LiteDB.Tests/Internals/SharedOneFileLiveDimensions_Tests.cs#Checksummed_impossible_dimensions_that_nobody_uses_are_reset_without_storage_mutation",
+        "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#File_that_no_build_of_this_abi_wrote_is_refused_and_kept"
+      ]
+    },
+    {
+      "id": "v6-review-shared-open-leftover-reset-evidence",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "shared-one-file"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Review of #3146, findings 1 and 7 (orchestrating agent, 2026-12-24)",
+      "invariant": "A coordination file never decides about committed data: a first opener validates and recovers the data file and the log itself. With a participant attached every difference is still refused without a change. A file that no build of this ABI major wrote is still refused and kept.",
+      "reason": "The contract named the three tests that pinned the refusal. It now names the tests that require the reset, the refusal beside a live participant, and the refusal of files that no build of this ABI major wrote.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Partial_copy_beside_a_live_participant_refuses_without_mutation",
+        "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Sparse_and_conflicting_images_left_behind_are_reset",
+        "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#Fields_of_another_build_are_reset_when_nobody_is_attached",
+        "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#File_that_no_build_of_this_abi_wrote_is_refused_and_kept"
+      ]
+    },
+    {
+      "id": "v6-review-shared-open-idle-tenure",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedWriterTenure_Tests.Alone_keeps_main_WRITE_and_the_same_core_across_transactions_and_idle"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Review of #3146, finding 4 (orchestrating agent, 2026-12-24)",
+      "invariant": "A busy writer that nobody asks keeps main, WRITE and one core between two operations. An idle one does not keep them from other processes.",
+      "reason": "The removed test also required that an idle tenure lasts for ever. A process that is paused while idle then stops every other process, because only its holder thread can answer a request. The renamed test keeps the assertions about the busy writer; the end of an idle tenure has its own tests.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedWriterTenure_Tests.cs#Alone_keeps_main_WRITE_and_the_same_core_across_transactions",
+        "LiteDB.Tests/Internals/SharedWriterTenureIdle_Tests.cs#An_idle_tenure_ends_without_being_asked_and_the_next_write_starts_one",
+        "LiteDB.Tests/Internals/SharedWriterTenureIdle_Tests.cs#A_process_that_is_paused_while_idle_stops_nobody"
+      ]
+    },
+    {
+      "id": "v6-review-shared-open-protected-reader",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.SharedOneFileDefaultFallback_Tests.Default_read_only_with_an_unusable_authority_still_refuses_a_live_one_file_participant"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Review of #3132, finding 5, and of #3146, finding 5 (orchestrating agent, 2026-12-24)",
+      "invariant": "A reader without write access to the coordination file never reads data that a participant of either Shared protocol changes meanwhile, and changes nothing itself.",
+      "reason": "The removed test pinned that such a reader is refused next to a one-file participant, because it used the legacy protocol. It now uses neither protocol and owns the database mutex during each read, which writers and checkpoints of both protocols need, so it works next to them.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_without_write_access_to_the_authority_reads_next_to_a_writer",
+        "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#A_reader_without_write_access_that_dies_during_a_read_leaves_the_writer_free"
+      ]
+    },
+    {
+      "id": "v6-review-sort-file-name",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Fuzz.Tests.OracleSelfTest_Tests.ScratchLive_holds_for_a_live_spilled_reader_and_fails_when_its_scratch_is_gone"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Fault tests of v6 and the coordinator's request for #3232 (orchestrating agent, 2026-12-25)",
+      "invariant": "Nobody can take the sort file away from a reader that still reads its sort, and closing an engine deletes no other file.",
+      "reason": "The oracle looked for data-tmp.db, whose deletion under a live reader was the defect. The sort file now has a unique name, which Unix removes at once and which Windows opens for nobody else, so there is no name left to look for or to delete. No fuzz target called the oracle; only its self-test did.",
+      "coveredBy": [
+        "LiteDB.Fuzz.Tests/OracleSelfTest_Tests.cs#Quiescent_waits_for_a_spilled_reader_and_leaves_a_file_with_the_former_scratch_name",
+        "LiteDB.Tests/Engine/SharedSortFileRights_Tests.cs#The_sort_file_is_beside_the_database_with_its_rights",
+        "LiteDB.Tests/Engine/SharedSortFileRights_Tests.cs#Another_database_with_the_former_name_of_the_sort_file_stays",
+        "LiteDB.Tests/Engine/SharedSortFileRights_Tests.cs#Two_read_only_engines_sort_without_disturbing_each_other"
+      ]
+    },
+    {
+      "id": "v6-review-scan-ahead",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Issues.Issue3197_Tests.Only_changing_scans_of_multikey_indexes_read_the_following_entry"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Second review of #3232, Shared mode finding H4 (orchestrating agent, 2026-12-25)",
+      "invariant": "A scan of a write snapshot survives every change that its consumer makes, and costs no more than one read per index entry.",
+      "reason": "The test was renamed to Changing_scans_read_each_entry_once. It pinned that a changing scan of a multikey index looks one entry ahead, which only covered changes of the document just returned. The place of a scan now moves when its node is removed, so no scan looks ahead, and the renamed test pins that for all four indexes.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue3197_Tests.cs#Changing_scans_read_each_entry_once",
+        "LiteDB.Tests/Engine/ScanChangesAhead_Tests.cs#A_query_goes_on_when_the_documents_ahead_of_it_change"
+      ]
+    },
+    {
+      "id": "ci-linux-default-tier",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "intentional-change",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3249",
+      "invariant": "Every commit on dev that is published as a prerelease passed the complete suite on Linux, Windows, .NET Framework and macOS, and the full matrix and the repros run on dev every night. No test, partition, filter, limit or guard changes.",
+      "reason": "A maintainer decided that pull requests test Linux only, to shorten the CI queue. Windows, .NET Framework and macOS now run after the merge, so a defect that only they show reaches dev and is found there: of 419 CI runs with results for both systems, 58 failed on Windows only. The run after a merge uses the platforms tier: the old pr tier plus macOS, without the complete Native AOT suite; the rest of the full tier (x86, ARM64, .NET 9, net462, the second Windows image, Windows on ICU, the complete Native AOT suite) and the repros moved from every merge to every night. The Native AOT smoke on Linux stays on every pull request. A failure on dev is reported in an issue that lists the commits since the last passing run, and a label runs either tier before a merge. In the linux tier a test that ran on no leg is a warning, because Windows-only tests cannot run there; the other tiers still fail."
+    },
+    {
+      "id": "unsupported-sync-existing-encrypted-log",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.IndexPromotionDurability_Tests.Unsupported_sync_still_rejects_an_encrypted_log_before_changing_the_data_file"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Fourth review of #3232, Shared mode finding H1 (orchestrating agent, 2026-12-25)",
+      "invariant": "Storage that cannot sync never gets a new encrypted log, and the data file stays as it is.",
+      "reason": "An open no longer syncs an encrypted log that is already complete: a reader that did so could take the only report of a failed sync, and nobody wrote the lost bytes again. So such a log opens on storage that cannot sync, as an unencrypted one always did, and $database reports durableLogFlush=false. The first test covers that for both kinds, the second the creation of a log.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/IndexPromotionDurability_Tests.cs#Unsupported_journal_sync_publishes_the_new_format_without_a_power_loss_claim",
+        "LiteDB.Tests/Engine/IndexPromotionDurability_Tests.cs#Unsupported_sync_still_rejects_a_new_encrypted_log"
+      ]
+    },
+    {
+      "id": "v6-failed-sync-checksum-crash-4058733",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "checksum-crash:4058733:111"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
+      "reason": "AesStream syncs only what its constructor wrote, and the recovery of a header journal syncs the journal and writes a published header again. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With both changes undone the former hashes come back.",
+      "decision": "docs/failed-sync-corpus-disposition.md"
+    },
+    {
+      "id": "v6-failed-sync-checksum-crash-3163459",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "checksum-crash:3163459:201"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
+      "reason": "AesStream syncs only what its constructor wrote, and the recovery of a header journal syncs the journal and writes a published header again. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With both changes undone the former hashes come back.",
+      "decision": "docs/failed-sync-corpus-disposition.md"
+    },
+    {
+      "id": "v6-failed-sync-compact-crash-2937",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "compact-crash:2937:64"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; compact interruption exposes only whole original/new transactions with stable membership through checkpoint.",
+      "reason": "AesStream syncs only what its constructor wrote, and the recovery of a header journal syncs the journal and writes a published header again. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With both changes undone the former hashes come back.",
+      "decision": "docs/failed-sync-corpus-disposition.md"
     }
   ]
 }

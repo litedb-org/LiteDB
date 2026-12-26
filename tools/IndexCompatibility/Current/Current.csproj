@@ -6,6 +6,7 @@
   <ItemGroup>
     <Compile Include="../Program.cs" />
     <Compile Include="../Measurements.cs" />
+    <Compile Include="../LegacyDrain.cs" />
     <ProjectReference Include="../../../LiteDB/LiteDB.csproj" />
   </ItemGroup>
 </Project>

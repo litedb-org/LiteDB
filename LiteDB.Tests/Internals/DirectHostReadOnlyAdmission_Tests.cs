@@ -22,7 +22,7 @@ namespace LiteDB.Internals
         [InlineData("secret", false)]
         [InlineData(null, true)]
         [InlineData("secret", true)]
-        public void Read_only_file_and_directory_preserve_payloads_indexes_and_bytes(string password, bool readOnlyDirectory)
+        public async Task Read_only_file_and_directory_preserve_payloads_indexes_and_bytes(string password, bool readOnlyDirectory)
         {
             Seed(password);
             var before = File.ReadAllBytes(Filename);
@@ -47,6 +47,8 @@ namespace LiteDB.Internals
                     using var peer = OpenReadOnly(password);
                     Verify(first);
                     Verify(peer);
+                    // On macOS without a lock file the locks are on the data file, next to the runtime's own.
+                    await MvccProcess.Run("direct-host-readonly-direct-open", Filename, password);
                 }
                 File.ReadAllBytes(Filename).Should().Equal(before);
                 File.Exists(FileHelper.GetLogFile(Filename)).Should().BeFalse();

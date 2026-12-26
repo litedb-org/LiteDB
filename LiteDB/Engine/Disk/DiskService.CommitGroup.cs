@@ -39,7 +39,7 @@ namespace LiteDB.Engine
                 if (_durableCommits && ChecksumsEnabled &&
                     ((!_sharedMode && _signals == null) || _durableCommitPublication != null) && !_logFlushDegraded &&
                     !LogSyncUnverified && ((ChecksummedWalFactory)_logFactory).IsFile &&
-                    ((ChecksummedWalStream)_writer.Value).RawStream.GetType() == typeof(FileStream))
+                    ((ChecksummedWalStream)this.WalWriter).RawStream.IsPlainFile())
                 {
                     var group = Volatile.Read(ref _commitGroup);
                     if (group == null)
@@ -57,25 +57,20 @@ namespace LiteDB.Engine
         // Caller owns the writer monitor: exposing SafeFileHandle flushes buffers.
         internal Microsoft.Win32.SafeHandles.SafeFileHandle CaptureCommitHandle(out string path)
         {
-            var file = (FileStream)((ChecksummedWalStream)_writer.Value).RawStream;
+            this.SyncCreatedHeader();
+            this.GroupSyncStarts();
+            var file = (FileStream)((ChecksummedWalStream)this.WalWriter).RawStream;
             path = file.Name;
             return file.SafeFileHandle;
         }
 
         internal void FlushCommitGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
         {
-            try
-            {
-                NativeFileSync.FlushDevice(handle, path);
-                _logSyncProven = true;
-            }
-            catch (System.Exception error) when (IsDurableFlushUnsupported(error))
-            {
-                MarkLogFlushDegraded(error);
-            }
+            this.SyncGroup(handle, path);
             // A concurrent uncertain append may have stopped the engine during the
             // descriptor sync. Do not start a new directory barrier on that instance.
-            _state.Validate();
+            // A Dispose does not count: it waits for this commit, which is then saved.
+            _state.ThrowIfStopped();
             SyncLogDirectory();
         }
     }

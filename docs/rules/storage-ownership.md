@@ -47,8 +47,25 @@ stop unsafe continuation, and make detected corruption visible.
   progress and refuses later ones. It also waits for the batch or checkpoint that owns the WAL writer, and for
   the running device sync of a grouped commit (`WalCommitGroup.WaitForSync`), without a time limit. It does not
   wait for the calls themselves: one that is reading a page keeps that read-only handle until the page is read.
-- A lock in a `finally` or in a close must not throw when the thread is interrupted, if somebody waits for what
-  it protects or nobody else does it. Take it with `UninterruptedLock` (#3208).
+- A checkpoint waits for the device call of a grouped commit while it owns the WAL writer (`DiskService.LogSynced`):
+  only that call says whether the checkpoint builds on frames the device has lost. So the call takes no lock.
+- `Thread.Interrupt` may end a call, or come back to its thread after the call. It must never leave a lock, lease,
+  pin, page in state `Loading`, host in `Opening` or mutex behind, make another thread wait, or stop the engine (D-39).
+  - A wait may end by the interrupt only while nothing has changed yet: admission, another writer, a mutex, another
+    process. Keep `lock` and `Wait` there, and clean up; a helper thread that acquires for the caller must be told to
+    give up (`SharedMutexOwner.Withdraw`, #3218).
+  - A release, publication, completion or close, and a commit or rollback that has begun, finishes. Use
+    `UninterruptedLock` for its locks, waits, `Join`, `Set` and `Release`: the last two can throw as well. If one
+    release needs a lock, take it that way everywhere, except to enter a wait that is long on purpose.
+  - Never use `ReaderWriterLockSlim`: a second interrupt during the clean-up of an interrupted wait leaves it closed to
+    readers for ever. Use `ReadWriteLock`. Use `UninterruptedLock.WaitOn` instead of `Monitor.Wait`. Under Native AOT
+    the runtime's own monitors can lose waiters when threads are interrupted; no code of LiteDB can prevent that.
+  - A handler that ends every exception hands the interrupt back (`UninterruptedLock.HandBack`).
+  - Never read or write a file opened with `FileOptions.Asynchronous` through plain `FileStream`: it waits like for a
+    lock, and an interrupt ends that wait while the system still uses the buffer. On Windows the log's writer is such
+    a file; `WalFileStream` waits in the system instead.
+  - On .NET Framework an interrupt can end the load of an assembly, with an `IOException`. Code of the engine must not be
+    the first to need an assembly in the middle of a commit or checkpoint (`SpanAssemblies`).
 - Cursors retain all snapshots they use, including referenced collections through
   INCLUDE. Upgrading a collection snapshot for writing must not dispose a snapshot
   still reachable by an active cursor or replay pipeline.

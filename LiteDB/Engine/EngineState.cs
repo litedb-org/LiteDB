@@ -135,7 +135,7 @@ namespace LiteDB.Engine
                 if (waitForRunning && owner != thread)
                 {
                     if (!this.HoldsCallerStream()) this.WaitForClose();
-                    else lock (_closeGate) _closeReturnedEarly = true;
+                    else using (UninterruptedLock.Enter(_closeGate)) _closeReturnedEarly = true;
                 }
                 return new List<Exception>();
             }
@@ -150,7 +150,7 @@ namespace LiteDB.Engine
             }
             finally
             {
-                lock (_closeGate)
+                using (UninterruptedLock.Enter(_closeGate))
                 {
                     _closeFinished = true;
                     Monitor.PulseAll(_closeGate);
@@ -160,14 +160,15 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Delete the teardown's empty WAL by its path, unless a close already returned without waiting:
-        /// its caller may have reopened the file and committed into that WAL. Under the close gate, so a
+        /// its caller may have reopened the file and committed into that WAL. Nor when a Shared database's file was
+        /// replaced: the WAL at the path may be the new one's. Under the close gate, so a
         /// close that returns early either sees the delete done or prevents it.
         /// </summary>
         internal void DeleteEmptyLog(Action delete)
         {
-            lock (_closeGate)
+            using (UninterruptedLock.Enter(_closeGate))
             {
-                if (_closeReturnedEarly) return;
+                if (_closeReturnedEarly || _engine?.AdmittedFileReplaced == true) return;
                 delete();
             }
         }
@@ -182,10 +183,8 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
             if (!Volatile.Read(ref _closeFinished)) WaitingForClose?.Invoke();
 #endif
-            lock (_closeGate)
-            {
-                while (!_closeFinished) Monitor.Wait(_closeGate);
-            }
+            using (UninterruptedLock.Enter(_closeGate))
+                UninterruptedLock.WaitUntil(_closeGate, () => _closeFinished);
         }
 
         public void Validate()

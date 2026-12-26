@@ -44,7 +44,7 @@ namespace LiteDB.Engine
         internal void Reserve(Stream stream, long end)
         {
 #if NET8_0_OR_GREATER
-            if (_disabled || end <= _reserved || stream.GetType() != typeof(FileStream)) return;
+            if (_disabled || end <= _reserved || !stream.IsPlainFile()) return;
             if (_allocate == null && !_windows) return;
             var file = (FileStream)stream;
             var target = checked((end + ChunkSize - 1) / ChunkSize * ChunkSize);

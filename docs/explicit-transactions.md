@@ -19,8 +19,8 @@ returns false even while other threads have explicit transactions open. A later
 This guard cannot distinguish two logical tasks that reuse a thread which already
 owns a transaction. It does not make explicit transactions async-safe. Keep the
 whole block synchronous, use a dedicated thread when necessary, or rely on the
-per-operation automatic transactions. An explicit transaction-handle API and
-non-thread-affine write locks remain separate future work.
+per-operation automatic transactions. A [transaction handle](transaction-handles.md)
+(`BeginTransaction()`) is not bound to a thread.
 
 In shared mode, if the owner thread exits and abandons its named mutex, the next
 operation on that instance rejects the abandoned transaction and discards its uncommitted state.
@@ -30,6 +30,8 @@ is still alive preserves that owner's transaction: `Commit` throws, `Rollback` r
 `Dispose` on another thread rolls the open transaction back. Its owner's `Commit` then throws
 (`ObjectDisposedException` or `LiteException` 137), also while that `Dispose` is still running and
 also when it is repeated. It never returns `false` for that work (#3212); `Rollback` may.
+In Shared mode the owner's thread is free for another database of the same file only once that
+`Dispose` has returned. Until then the other database refuses it, also after `Rollback` returned `false`.
 
 ## A storage failure that discards the transaction (Shared)
 

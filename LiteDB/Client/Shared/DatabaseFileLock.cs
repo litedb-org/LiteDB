@@ -86,8 +86,8 @@ namespace LiteDB.Client.Shared
                 catch (Exception error) when (Darwin && readOnlyFallback &&
                     DatabaseLockFile.IsPermissionFailure(error) && DatabaseLockFile.IsImmutable(_handle))
                 {
-                    // With no writable data mode bits, stable OS permissions fence
-                    // writers. The data-inode read lock preserves read-only access
+                    // With no writable data mode bits, or on a volume mounted read-only,
+                    // the OS fences writers. The data-inode read lock preserves read-only access
                     // without creating state in an unwritable database directory.
                     _lockHandle = _handle;
                 }
@@ -153,6 +153,13 @@ namespace LiteDB.Client.Shared
 
         /// <summary>A read-only fallback that holds its locks on the data descriptor itself, not on a lock file.</summary>
         internal bool LocksDataFile => _lockHandle == _handle;
+
+        /// <summary>
+        /// The read-only fallback of macOS (<see cref="DatabaseLockFile.IsImmutable"/>): nobody can write the file, so
+        /// every opener only reads and none excludes another. Its locks are on the data file, where macOS also shows the
+        /// whole-file flock of every FileStream: a probe there would take another reader's stream for any lock.
+        /// </summary>
+        internal bool OnlyReaders => Darwin && LocksDataFile;
 
         /// <summary>
         /// D-33: a replacement installed at a <see cref="FolderKeyed"/> admission's path. The directory's lock file
@@ -263,6 +270,7 @@ namespace LiteDB.Client.Shared
         {
             SharedCoordinationDiagnostics.Operation();
             if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
+            if (OnlyReaders) return false;
             if (!DatabaseFileIdentity.Windows && !EmulatesLockingProbe)
                 return this.UnixLock(offset, WriteLock, query: true, length: length) != UnlockLock;
             if (!DatabaseFileIdentity.Windows)

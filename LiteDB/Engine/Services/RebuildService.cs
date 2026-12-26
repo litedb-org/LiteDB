@@ -99,11 +99,16 @@ namespace LiteDB.Engine
                 // open file reader and ready to import to new temp engine instance
                 reader.Open();
 
+                // Unix: the replacement and its log have the rights of the data file before they hold any data.
+                LiteDB.Client.Shared.DatabaseFileRights.Create(tempFilename, _settings.Filename);
+
                 // open new engine to recive all data readed from FileReader
                 using (var engine = new LiteEngine(new EngineSettings
                 {
                     Filename = tempFilename,
                     RebuildCandidate = true,
+                    // The candidate is on the database's storage and takes its admission route, also the opt-in (D-23).
+                    Admission = _settings.Admission,
                     CompactStorage = compactStorage,
                     Collation = options.Collation ?? currentCollation,
                     Password = options.ResolvePassword(_settings.Password),
@@ -211,6 +216,9 @@ namespace LiteDB.Engine
                 Reachability.FaultPoint("before-source-backup");
                 SimulateInstallFailure?.Invoke("before-source-backup");
 #endif
+
+                // the replacement keeps the rights of the file it replaces, whoever rebuilds
+                LiteDB.Client.Shared.DatabaseFileRights.Copy(tempFilename, _settings.Filename);
 
                 // rename source filename to backup name
                 FileHelper.Exec(5, () => File.Move(_settings.Filename, backupFilename));

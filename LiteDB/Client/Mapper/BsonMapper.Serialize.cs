@@ -238,8 +238,7 @@ namespace LiteDB
                 }
                 else if (key is DateTimeOffset dateTimeOffsetKey)
                 {
-                    // Preserve the field spelling written by previous versions.
-                    stringKey = dateTimeOffsetKey.ToString(CultureInfo.CurrentCulture) ?? string.Empty;
+                    stringKey = dateTimeOffsetKey.ToString("o", CultureInfo.InvariantCulture);
                 }
                 else
                 {
@@ -259,8 +258,7 @@ namespace LiteDB
 
                 if (bsonDocument.ContainsKey(stringKey))
                 {
-                    throw new LiteException(0,
-                        $"Dictionary keys serialize to the same BSON field name '{stringKey}'.");
+                    throw DuplicateDictionaryKey(stringKey);
                 }
 
                 BsonValue bsonValue = Serialize(valueType, value, depth);
@@ -269,6 +267,9 @@ namespace LiteDB
 
             return bsonDocument;
         }
+
+        private static LiteException DuplicateDictionaryKey(string key) =>
+            new LiteException(0, $"Dictionary keys serialize to the same BSON field name '{key}'.");
 
         /// <summary>
         /// Serialize the mapped members of an object. The default returns null for runtime metadata and delegates.

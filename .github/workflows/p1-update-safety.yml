@@ -18,6 +18,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |

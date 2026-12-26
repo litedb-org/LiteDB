@@ -86,6 +86,9 @@ namespace LiteDB.Engine
         // Captured by each EngineState so delayed stop cleanup cannot fence a successor.
         internal long SharedWriterTenure { get; set; }
         internal object TransactionOwner { get; set; }
+        // The database that a Shared connection opens wait budgets for: the name of its mutex, which every
+        // connection to the file shares. Its engine's waits join them (TransactionWaitBudget).
+        internal string WaitBudgetKey { get; set; }
         internal bool BypassDirectHost { get; set; }
         internal bool SharedMode { get; set; }
         /// <summary>Called by LiteEngine.Open once credentials, collation and settings are validated,
@@ -176,7 +179,7 @@ namespace LiteDB.Engine
         public Stream LogStream { get; set; } = null;
 
         /// <summary>
-        /// Get/Set custom stream to be used as temp file. If is null, will create new FileStreamFactory with "-tmp" on name
+        /// Get/Set custom stream to be used as temp file. If is null, a sort uses memory first, then a file of its own beside the database
         /// </summary>
         public Stream TempStream { get; set; } = null;
 
@@ -414,19 +417,6 @@ namespace LiteDB.Engine
         /// <summary>
         /// Create new IStreamFactory for logfile
         /// </summary>
-        /// <summary>
-        /// The one definition of an empty WAL file for Shared mode: its logical length is 0.
-        /// The file is absent, zero bytes long, or encrypted and no longer than its preamble
-        /// (an emptied encrypted log keeps that page). Reads the directory entry only, except
-        /// for a short encrypted file.
-        /// </summary>
-        internal bool SharedLogIsEmpty()
-        {
-            try { return this.CreateLogFactory().GetLength() == 0; }
-            catch (FileNotFoundException) { return true; }
-            catch (DirectoryNotFoundException) { return true; }
-        }
-
         internal IStreamFactory CreateLogFactory()
         {
             if (this.LogStream != null)
@@ -447,7 +437,7 @@ namespace LiteDB.Engine
 
                 var factory = new FileStreamFactory(logName, this.Password, this.ReadOnly, false, isLog: true,
                     handles: this.SharedFileHandles, durableCommits: this.DurableCommits && !this.SharedMode, mappedShared: this.SharedOneFile && this.SharedMode,
-                    sharedSidecar: this.SharedMode);
+                    sharedSidecar: this.SharedMode, database: this.Filename);
 #if DEBUG || TESTING
                 factory.BeforeValidationOpen = this.BeforeLogValidationOpen;
 #endif
@@ -464,7 +454,7 @@ namespace LiteDB.Engine
         {
             if (this.SharedReadSnapshot)
             {
-                return new StreamFactory(new TempStream(), this.Password, true);
+                return new StreamFactory(Engine.TempStream.Beside(this.Filename), this.Password, true);
             }
             if (this.TempStream != null)
             {
@@ -480,9 +470,7 @@ namespace LiteDB.Engine
             }
             else if (!string.IsNullOrEmpty(this.Filename))
             {
-                var tempName = FileHelper.GetTempFile(this.Filename);
-
-                return new FileStreamFactory(tempName, this.Password, false, true);
+                return new StreamFactory(Engine.TempStream.Beside(this.Filename), this.Password, true);
             }
 
             return new StreamFactory(new TempStream(), this.Password, true);

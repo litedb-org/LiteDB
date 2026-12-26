@@ -44,6 +44,8 @@
     <EmbeddedResource Include="..\LiteDB.Tests\Resources\LegacyWal_5_0_21.zip" LogicalName="LiteDB.Tests.Resources.LegacyWal_5_0_21.zip" />
     <EmbeddedResource Include="..\LiteDB.Tests\Resources\LegacyWalLarge_5_0_21.zip" LogicalName="LiteDB.Tests.Resources.LegacyWalLarge_5_0_21.zip" />
     <EmbeddedResource Include="..\LiteDB.Tests\Resources\IndexMigrationLegacyKeys_5_0_21.zip" LogicalName="LiteDB.Tests.Resources.IndexMigrationLegacyKeys_5_0_21.zip" />
+    <EmbeddedResource Include="..\LiteDB.Tests\Resources\MapperScenarios_5_0_21.zip" LogicalName="LiteDB.Tests.Resources.MapperScenarios_5_0_21.zip" />
+    <EmbeddedResource Include="..\LiteDB.Tests\Resources\FileStorage_5_0_21.zip" LogicalName="LiteDB.Tests.Resources.FileStorage_5_0_21.zip" />
     <None Include="..\LiteDB.Tests\Resources\**\*" Exclude="..\LiteDB.Tests\Resources\person.json;..\LiteDB.Tests\Resources\zip.json" Link="Resources\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

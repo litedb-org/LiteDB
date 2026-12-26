@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using FluentAssertions;
 using LiteDB.Client.Shared;
@@ -161,6 +162,51 @@ namespace LiteDB.Tests.Engine
             var refusal = new UnqualifiedStorageException("/data/app.db", new StorageVolume((StorageClass)Enum.Parse(typeof(StorageClass), storageClass), fileSystem));
             refusal.Message.Should().Contain("'/data/app.db'").And.Contain(where).And.Contain("Admission=unsafe-shared-storage")
                 .And.Contain("EngineSettings.Admission").And.Contain("docs/storage-support.md").And.Contain("corrupt");
+        }
+
+        // Rows as the kernel wrote them (6.8), and the device that stat reported for the path. A systemd automount keeps
+        // its autofs mount below the drive it mounts there.
+        [Theory]
+        [InlineData("/proc/sys/fs/binfmt_misc/status", "0:36",
+            "26 1 252:0 / / rw,relatime shared:1 - ext4 /dev/mapper/ubuntu--vg-ubuntu--lv rw",
+            "25 26 0:24 / /proc rw,relatime shared:13 - proc proc rw",
+            "38 25 0:33 / /proc/sys/fs/binfmt_misc rw,relatime shared:14 - autofs systemd-1 rw,fd=32,pgrp=1,timeout=0",
+            "50 38 0:36 / /proc/sys/fs/binfmt_misc rw,nosuid shared:48 - binfmt_misc binfmt_misc rw")]
+        // The same two mounts listed the other way round: the parent decides, not the order.
+        [InlineData("/proc/sys/fs/binfmt_misc/status", "0:36",
+            "50 38 0:36 / /proc/sys/fs/binfmt_misc rw,nosuid shared:48 - binfmt_misc binfmt_misc rw",
+            "38 26 0:33 / /proc/sys/fs/binfmt_misc rw,relatime shared:14 - autofs systemd-1 rw,fd=32,pgrp=1,timeout=0",
+            "26 1 252:0 / / rw,relatime shared:1 - ext4 /dev/mapper/ubuntu--vg-ubuntu--lv rw")]
+        // A tmpfs on /mnt covers an older one there, and with it the longer mount point /mnt/b.
+        [InlineData("/mnt/b/x.db", "0:82",
+            "899 1 252:0 / / ro,relatime master:1 - ext4 /dev/mapper/ubuntu--vg-ubuntu--lv rw",
+            "1244 899 0:80 / /mnt rw,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=755",
+            "1245 1244 0:81 / /mnt/b rw,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=755",
+            "1246 1244 0:82 / /mnt rw,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=755")]
+        [InlineData("/mnt/my drive/x.db", "8:17",
+            "899 1 252:0 / / ro,relatime master:1 - ext4 /dev/mapper/ubuntu--vg-ubuntu--lv rw",
+            "900 899 8:17 / /mnt/my\\040drive rw,relatime - fuseblk /dev/sdb1 rw",
+            "901 899 8:18 / /mnt/my rw,relatime - ext4 /dev/sdb2 rw")]
+        public void The_visible_mount_of_a_path_is_found(string filename, string device, params string[] mountinfo)
+        {
+            DatabaseVolumePolicy.Mount(filename, mountinfo)[2].Should().Be(device);
+        }
+
+        // Real stacked mounts, where this machine has them (systemd's automount of binfmt_misc): the mount found for the
+        // path is the device the path is on.
+        [Fact]
+        public void The_mount_found_for_a_stacked_mount_point_is_the_visible_one()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || !DatabaseFileIdentity.PlatformSupported) return;
+            var stacked = File.ReadAllLines("/proc/self/mountinfo").Select(line => line.Split(' ')[4])
+                .GroupBy(point => point).Where(point => point.Count() > 1 && Directory.Exists(point.Key)).Select(point => point.Key);
+            foreach (var point in stacked)
+            {
+                var stat = new byte[256];
+                using (var directory = DatabaseFileIdentity.OpenDirectory(point)) DatabaseUnixNative.Stat(directory, stat).Should().Be(0);
+                var device = DatabaseUnixNative.StatDevice(stat); // below major 4096 and minor 256: no split fields
+                DatabaseVolumePolicy.Mount(point)[2].Should().Be((device >> 8) + ":" + (device & 0xff), point);
+            }
         }
 
         [Fact]

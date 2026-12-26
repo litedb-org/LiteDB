@@ -17,7 +17,108 @@ on:
         default: false
 
 jobs:
+  # inputs.ref may be a branch that moves while the tests run: every job checks out this one commit.
+  revision:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.revision.outputs.sha }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Resolve the release commit
+        id: revision
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  # The whole suite does not fit one 300-second test session (tests.runsettings), so it runs in the same
+  # partitions as in _reusable-ci.yml. Linux only: check Full CI of the release commit for the other platforms.
+  test:
+    name: Test (.NET ${{ matrix.runtimeMajor }})
+    needs: revision
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtimeMajor: 8
+            framework: net8.0
+          - runtimeMajor: 10
+            framework: net10.0
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.revision.outputs.sha }}
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
+
+      - name: Set up .NET SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+
+      - name: Restore
+        run: dotnet restore LiteDB.sln /p:TestingEnabled=true
+
+      - name: Build
+        run: dotnet build LiteDB.sln --configuration Release --no-restore /p:TestingEnabled=true
+
+      # Linux needs 35-40 min for all partitions and hit the 40-min step limit (docs/ci-partition-capacity.md).
+      # As on Windows, two steps with the unchanged limit run disjoint halves; the second runs even after a
+      # failure of the first.
+      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
+        shell: pwsh
+        timeout-minutes: 40
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.runtimeMajor }}
+          -Framework "${{ matrix.framework }}"
+          -PartitionSuite -PartitionShard 1/2
+
+      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.runtimeMajor }}
+          -Framework "${{ matrix.framework }}"
+          -PartitionSuite -PartitionShard 2/2
+
+      - name: Run the fuzz and repro-runner self-tests
+        if: ${{ !cancelled() && matrix.runtimeMajor == 8 }}
+        timeout-minutes: 10
+        run: |
+          dotnet test LiteDB.Fuzz.Tests/LiteDB.Fuzz.Tests.csproj --configuration Release --no-build /p:TestingEnabled=true
+          dotnet test LiteDB.ReproRunner.Tests/LiteDB.ReproRunner.Tests.csproj --configuration Release --no-build /p:TestingEnabled=true
+
+      - name: Upload test partition results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-test-results-net${{ matrix.runtimeMajor }}
+          overwrite: true
+          path: |
+            LiteDB.Tests/TestResults/*.trx
+            LiteDB.Tests/TestResults/discovered-tests.txt
+            LiteDB.Tests/TestResults/**/Sequence_*.xml
+            LiteDB.Tests/TestResults/**/*.dmp
+          if-no-files-found: warn
+
   publish:
+    needs: [revision, test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -27,7 +128,17 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # The branch or tag name, not the commit: GitVersion derives the version from it.
           ref: ${{ inputs.ref }}
+
+      - name: Require the tested commit
+        env:
+          TESTED: ${{ needs.revision.outputs.sha }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$TESTED" ]; then
+            echo "The release ref moved from $TESTED to $(git rev-parse HEAD) while the tests ran; start again." >&2
+            exit 1
+          fi
 
       - name: Set up .NET SDKs
         uses: actions/setup-dotnet@v4
@@ -37,7 +148,7 @@ jobs:
             8.0.x
 
       - name: Install Native AOT prerequisites
-        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev libicu-dev
 
       - name: Restore .NET tools
         run: dotnet tool restore
@@ -69,16 +180,6 @@ jobs:
           echo "releaseVersionPadded=$RELEASE_VERSION_PADDED" >> "$GITHUB_OUTPUT"
           echo "informational=${NUGET_VERSION}+${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "assemblyVersion=$(echo "$JSON" | jq -r '.AssemblySemVer')" >> "$GITHUB_OUTPUT"
-
-      - name: Restore
-        run: dotnet restore LiteDB.sln
-
-      - name: Build
-        run: dotnet build LiteDB.sln --configuration Release --no-restore /p:ContinuousIntegrationBuild=true -p:TestingEnabled=true
-
-      - name: Test
-        timeout-minutes: 8
-        run: dotnet test LiteDB.sln --configuration Release --no-build -p:TestingEnabled=true --verbosity normal --settings tests.runsettings --logger "trx;LogFileName=TestResults.trx" --logger "console;verbosity=detailed"
 
       - name: Run managed AOT mapping and generator tests
         run: dotnet test LiteDB.AotTests/LiteDB.AotTests.csproj --configuration Release --settings tests.runsettings
@@ -144,6 +245,6 @@ jobs:
           name: LiteDB ${{ steps.gitversion.outputs.releaseVersionPadded }}
           generate_release_notes: true
           files: artifacts/*.nupkg
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ needs.revision.outputs.sha }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

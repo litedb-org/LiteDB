@@ -33,6 +33,11 @@ public partial class BsonMapper
             throw new InvalidOperationException($"A source-generated entity mapper is already registered for '{mapper.ForType.FullName}'.");
         }
 
+        foreach (var member in mapper.Members)
+        {
+            member.DefaultSetter = member.Setter;
+        }
+
         // Generated metadata belongs exclusively to GetGeneratedCollection<T>.
         // Populating the ordinary mapper cache here made GetCollection<T> depend on
         // whether generated registration happened first and bypassed ordinary mapper
@@ -194,12 +199,12 @@ public partial class BsonMapper
     {
         var attributeMappings = this.GetAttributeMappings();
 
-        return Reflection.SelectMember(members,
+        return IdMemberRule.Select(members,
+            x => x.Name,
+            x => x.ReflectedType.Name,
+            x => x.DeclaringType.Name,
             x => CustomAttributeExtensions.IsDefined(x, _bsonIdAttribute, true),
-            x => HasRegisteredAttribute(x, attributeMappings.IdTypes, attributeMappings.IdNames),
-            x => x.Name.Equals("Id", StringComparison.OrdinalIgnoreCase),
-            x => x.Name.Equals(x.ReflectedType.Name + "Id", StringComparison.OrdinalIgnoreCase),
-            x => x.Name.Equals(x.DeclaringType.Name + "Id", StringComparison.OrdinalIgnoreCase));
+            x => HasRegisteredAttribute(x, attributeMappings.IdTypes, attributeMappings.IdNames));
     }
 
     /// <summary>

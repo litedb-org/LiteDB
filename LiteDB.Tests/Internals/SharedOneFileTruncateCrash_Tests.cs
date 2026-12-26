@@ -92,6 +92,12 @@ namespace LiteDB.Internals
             var attacher = fixture.Start();
             SpinWait.SpinUntil(() => SharedOneFileTruncateFixture.Attached(engine.MappedReaderTable) == 3, TimeSpan.FromSeconds(10))
                 .Should().BeTrue("a process claims its slot under the bootstrap mutex while the checkpoint is in its long part");
+            // It still holds that mutex for a moment after the claim, and the reset would not wait for it.
+            using (var bootstrap = fixture.Bootstrap())
+            {
+                bootstrap.WaitOne(TimeSpan.FromSeconds(10)).Should().BeTrue("the attacher waits for main without the bootstrap mutex");
+                bootstrap.ReleaseMutex();
+            }
             writer.Send("continue");
             (await writer.ReadLine(TimeSpan.FromSeconds(20))).Should().Be("checkpointed:truncated");
             await attacher.Expect("ready");

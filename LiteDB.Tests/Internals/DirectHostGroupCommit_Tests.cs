@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -110,7 +111,7 @@ namespace LiteDB.Tests.Internals
         [Theory]
         [InlineData(0)]
         [InlineData(1000)]
-        public async Task Final_facade_close_fails_pending_writer_and_zero_frame_follower(int checkpoint)
+        public async Task Final_facade_close_waits_for_the_running_sync_and_saves_what_it_covers(int checkpoint)
         {
             using var file = new TempFile();
             var logPath = NativeFileSyncCollection.LogPath(file.Filename);
@@ -171,13 +172,22 @@ namespace LiteDB.Tests.Internals
                 tasks[0].Result.Should().BeNull();
                 first.Dispose();
                 acknowledgements.Should().Be(1);
-                // Only the final facade still owns work. Closing it must not wait
-                // on the held device barrier or acknowledge its pending tickets.
-                await Completes(Task.Run(() => last.Dispose()));
+                // Only the final facade still owns work. The barrier that is running covers it, so closing
+                // the engine during that barrier must neither return before it ends nor fail its commits.
+                using var closed = new ManualResetEventSlim();
+                State(last).CloseBegun = closed.Set;
+                var closing = Start(last.Dispose);
+                Wait(closed);
+                acknowledgements.Should().Be(1, "the barrier has not ended");
+                closing.IsCompleted.Should().BeFalse("the log is still in use");
                 releaseSecond.Set();
                 await Completes(Task.WhenAll(tasks));
-                tasks.Skip(1).Should().OnlyContain(task => task.Result is IOException);
-                acknowledgements.Should().Be(1);
+                await Completes(closing);
+                closing.Result.Should().BeNull();
+                tasks[1].Result.Should().BeNull("its frames are on the device");
+                // This one wrote nothing. The close may have come just before its Commit.
+                if (tasks[2].Result != null) tasks[2].Result.Should().BeOfType<LiteException>()
+                    .Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
                 groupBarriers.Should().Be(2, "close must not retry the interrupted group");
                 if (checkpoint == 0) syncs.Should().Be(2);
                 else syncs.Should().BeGreaterThan(2, "the final close retains its normal checkpoint barriers");
@@ -193,7 +203,14 @@ namespace LiteDB.Tests.Internals
                     NativeFileSync.SimulateErrno = null;
                 }
             }
-            VerifyRecovery(file.Filename, new[] { 0, 1 });
+            VerifyRecovery(file.Filename, new[] { 0, 1, 2 });
+        }
+
+        private static EngineState State(LiteDatabase database)
+        {
+            object Field(object target, string name) =>
+                target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(target);
+            return (EngineState)Field(Field(database, "_engine"), "_state");
         }
 
         internal static void Seed(string filename)

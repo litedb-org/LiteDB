@@ -1,5 +1,6 @@
 using System;
 using LiteDB.Client.Shared;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -25,7 +26,7 @@ namespace LiteDB
             try
             {
 #if NET8_0_OR_GREATER
-                if (writableMapped) this.EnterMappedWriter(recoveredAbandonedOwner);
+                if (writableMapped) this.EnterMappedWriter();
                 this.EnsureCoordination(allowCreate: !final, writing: true);
                 if (writing) this.StartWriterPressure();
                 recovering = _coordination?.BeginOpenRecovery() ?? false;
@@ -87,7 +88,7 @@ namespace LiteDB
         {
 #if NET8_0_OR_GREATER
             if (_settings.SharedOneFile && System.Threading.Volatile.Read(ref _disposed) != 0) return;
-            lock (_snapshotGate)
+            using (UninterruptedLock.Enter(_snapshotGate))
             {
                 _readCacheDemand = 0;
                 this.RetireCachedSnapshot();
@@ -98,19 +99,24 @@ namespace LiteDB
         private void DisposeCoordination()
         {
 #if NET8_0_OR_GREATER
-            lock (_snapshotGate)
+            using (UninterruptedLock.Enter(_snapshotGate))
             {
                 if (_coordination == null) return;
                 _coordination.Dispose();
                 _coordination = null;
                 _settings.CoordinationSignals = null;
             }
-            if (_owner.TryEnter(out _, scoped: this.CanScope))
+            try
             {
-                try { SharedCoordinationFallback.TryRetire(_settings.Filename); }
-                finally { _owner.Exit(); }
-                _owner.WaitForRelease();
+                if (_owner.TryEnter(out _, scoped: this.CanScope))
+                {
+                    try { SharedCoordinationFallback.TryRetire(_settings.Filename); }
+                    finally { _owner.Exit(); }
+                    _owner.WaitForRelease();
+                }
             }
+            // Best effort: whoever closes the database next retires the files. Dispose goes on and hands the interrupt back.
+            catch (System.Threading.ThreadInterruptedException) { System.Threading.Thread.CurrentThread.Interrupt(); }
 #endif
         }
     }

@@ -12,11 +12,12 @@ from safety_fixtures import GitRepo, run_quietly, csharp_class
 SHA = "a" * 40
 GUARD = check.RUNTIME_GUARD
 CONFIG = {"jobs": {
-    "build-linux": {"tiers": ["pr", "full"]},
-    "test-linux": {"tiers": ["pr", "full"], "legs": {"pr": {"item.runtimeMajor": [8, 10]}}},
+    "build-linux": {"tiers": ["platforms", "full"]},
+    "test-linux": {"tiers": ["platforms", "full"], "legs": {"platforms": {"item.runtimeMajor": [8, 10]}}},
     "test-macos": {"tiers": ["full"], "legs": {"full": {"item.runtimeMajor": [8]}}},
 }}
 NEEDS = {"build-linux": {"result": "success"}, "test-linux": {"result": "success"}, "test-macos": {"result": "skipped"}}
+WORKFLOW = "on: push\n\njobs:\n" + "".join(f"  {name}:\n    runs-on: x\n" for name in [*CONFIG["jobs"], check.EVIDENCE_JOB])
 SOURCE = {
     "LiteDB.Tests/Engine/TestHost_Tests.cs": csharp_class("TestHost_Tests", {
         "RequestedRuntimeAndArchitecture_AreActuallyRunning": ("Fact", "")}),
@@ -61,8 +62,8 @@ class EvidenceTests(unittest.TestCase):
             "job": job, "matrix": {"item": {"runtimeMajor": runtime}}, "sha": sha, "buildSha": sha,
             "format": "trx", "discovery": "discovered-tests.txt", "partitions": {"all": "TestResults-all.trx"}}))
 
-    def run_check(self, needs=NEEDS, quarantine=QUARANTINE, tier="pr"):
-        files = {**SOURCE, ".github/safety/ci-evidence.json": json.dumps(CONFIG),
+    def run_check(self, needs=NEEDS, quarantine=QUARANTINE, tier="platforms", workflow=WORKFLOW, config=CONFIG):
+        files = {**SOURCE, ".github/safety/ci-evidence.json": json.dumps(config), check.WORKFLOW: workflow,
                  ".github/safety/coverage-ledger.json": json.dumps({"quarantine": quarantine, "dispositions": []})}
         with GitRepo() as repo, patch.dict(os.environ, {"NEEDS_JSON": json.dumps(needs)}):
             repo.commit(files)
@@ -74,6 +75,19 @@ class EvidenceTests(unittest.TestCase):
         code, output = self.run_check()
         self.assertEqual(code, 0, output)
         self.assertIn(f"Quarantined, never executed (visible coverage gaps): 1\n- `{SKIPPED}`", output)
+
+    def test_the_linux_tier_reports_a_test_it_could_not_run_and_the_platforms_tier_fails(self):
+        self.leg(8)
+        self.leg(10)
+        linux = {"jobs": {**CONFIG["jobs"], "build-linux": {"tiers": ["linux"]},
+                          "test-linux": {"tiers": ["linux"], "legs": {"linux": {"item.runtimeMajor": [8, 10]}}}}}
+        code, output = self.run_check(config=linux, tier="linux", quarantine=[])
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"{SKIPPED} was skipped on every leg of the linux tier", output)
+        self.assertIn("Not tested on Windows, .NET Framework or macOS", output)
+        code, output = self.run_check(quarantine=[])
+        self.assertEqual(code, 1)
+        self.assertIn(f"{SKIPPED} was skipped on every leg; fix it", output)
 
     def test_a_required_job_that_did_not_succeed_fails(self):
         self.leg(8)
@@ -90,6 +104,26 @@ class EvidenceTests(unittest.TestCase):
         code, output = self.run_check(needs={**NEEDS, "test-new": {"result": "success"}})
         self.assertEqual(code, 1)
         self.assertIn("Job test-new is not declared", output)
+
+    def test_a_workflow_job_in_neither_list_fails(self):
+        self.leg(8)
+        self.leg(10)
+        code, output = self.run_check(workflow=WORKFLOW + "  # a comment\n  aot-parity:\n    steps:\n      - run: x\n")
+        self.assertEqual(code, 1)
+        self.assertIn("Job aot-parity of", output)
+        code, output = self.run_check(workflow="jobs: {}\n")
+        self.assertEqual(code, 1)
+        self.assertIn("has no job safety-evidence", output)
+
+    def test_every_job_of_the_real_workflow_is_declared_and_needed(self):
+        root = Path(__file__).resolve().parents[2]
+        jobs = check.workflow_jobs((root / check.WORKFLOW).read_text(encoding="utf-8"))
+        needs = [line for line in jobs.pop(check.EVIDENCE_JOB) if line.startswith("    needs: [")]
+        self.assertEqual(len(needs), 1, "the evidence job lists its needs on one line")
+        needs = [name.strip() for name in needs[0].split("[", 1)[1].split("]", 1)[0].split(",")]
+        declared = json.loads((root / check.CONFIG).read_text(encoding="utf-8"))["jobs"]
+        self.assertEqual(sorted(jobs), sorted(declared))
+        self.assertEqual(sorted(jobs), sorted(needs))
 
     def test_missing_and_unexpected_legs_fail(self):
         self.leg(8)

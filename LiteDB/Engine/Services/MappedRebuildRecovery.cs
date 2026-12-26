@@ -38,6 +38,8 @@ namespace LiteDB.Engine
             using (var marker = new FileStream(pending, FileMode.CreateNew,
                 FileAccess.Write, FileShare.None))
             {
+                // Any account that may write to the database can finish the recovery, and has to read this.
+                DatabaseFileRights.Copy(pending, filename);
                 marker.Write(payload, 0, payload.Length);
                 using var sha = SHA256.Create();
                 var hash = sha.ComputeHash(payload);
@@ -75,7 +77,7 @@ namespace LiteDB.Engine
             {
                 try { held = bootstrap.WaitOne(0); } catch (System.Threading.AbandonedMutexException) { held = true; }
                 if (!held) return false;
-                using var locks = new SharedRangeLocks(SharedMemoryAuthority.PathFor(settings.Filename));
+                using var locks = new SharedRangeLocks(SharedMemoryAuthority.PathFor(settings.Filename), settings.Filename);
                 if (!locks.TryExclusiveDms()) return false;
                 // Main and, on Unix, its lock file: a peer whose named mutex lives in another store still excludes us.
                 using var main = new SharedMainMutex(settings);
@@ -84,7 +86,7 @@ namespace LiteDB.Engine
                 {
                     mainHeld = main.TryEnter(TimeSpan.FromSeconds(5), out _);
                     if (!mainHeld) return false;
-                    locks.EnterWrite(abandonedOwner: true);
+                    locks.EnterWrite(wait: true);
                     Stage("recovery-exclusive");
                     var marker = RebuildRecovery.GetMarkerFilename(settings.Filename);
                     if (!FileHelper.ExistsOrThrow(marker)) return true;

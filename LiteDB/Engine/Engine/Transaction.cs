@@ -191,7 +191,7 @@ namespace LiteDB.Engine
                 {
                     // Constraint errors can also reveal a pending predecessor.
                     // Establish that dependency before returning the original error.
-                    // The wait can be interrupted or fail; the statement's transaction must
+                    // The wait can fail; the statement's transaction must
                     // still be rolled back and unregistered, or the next write on this thread
                     // would reuse it and be acknowledged without a commit. A dependency
                     // failure then replaces the original error; a rollback failure after it
@@ -230,6 +230,7 @@ namespace LiteDB.Engine
             // Last look before anything is confirmed. From here the commit wins over a Dispose, which
             // leaves the transaction to this call: it completes, and its success is reported.
             transaction.ThrowIfCutOff();
+            if (transaction.HasChanges) this.RequireAdmittedFile();
 
             var state = _state;
             var context = TransactionContext.For(this);
@@ -253,8 +254,9 @@ namespace LiteDB.Engine
                 if (IsStorageFailure(ex)) state.Disk?.RecordWriteFailure("A commit", ex);
                 state.Stop(ex);
                 // The engine did not fail: it was closed under this commit, whose confirmation may
-                // already be in the log. A failed write or sync already says so as an IOException.
-                if (state.ClosedUnderCall(ex) && !IsStorageFailure(ex)) throw LiteException.CommitCutOff(ex);
+                // already be in the log, but whose sync had not begun. After the sync a commit succeeds.
+                // A failed write or sync says itself, as an IOException, that the outcome is unknown.
+                if (state.ClosedByDispose && !IsStorageFailure(ex)) throw LiteException.CommitCutOff(ex);
                 throw;
             }
 

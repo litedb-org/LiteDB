@@ -52,7 +52,8 @@ contracts. Each entry links to the normative documents, the paths that
 implicate it, and evidence items. Each evidence item is a test, fuzz target or
 compatibility script, with the failure model and the observed event it `proves`
 (a hit list, two live snapshots, an index plan, a real handoff), plus the known
-gaps. Every reference must resolve. Fuzz targets must run in `fuzz.yml`, and
+gaps. Two different tests never share a sentence: a text written for a group
+claims more than each of its tests proves. Every reference must resolve. Fuzz targets must run in `fuzz.yml`, and
 scripts must run in a workflow, so a rename or an unscheduled target cannot leave
 a stale claim. The report's model matrix shows unclaimed models; a `-` is a gap,
 not a pass.
@@ -259,7 +260,9 @@ run is complete, current and executed:
 
 - every job declared for the tier in
   [`ci-evidence.json`](../../.github/safety/ci-evidence.json) succeeded, and no
-  skipped, cancelled or undeclared job remains;
+  skipped, cancelled or undeclared job remains. The check reads the workflow
+  file itself, so a new job that is neither declared nor in the job's `needs`
+  fails too;
 - every expected test leg uploaded evidence and none is unexpected;
 - every leg tested the validated revision with binaries built from it;
 - every partition has a non-empty, cleanly finished result and passed the runtime
@@ -267,7 +270,8 @@ run is complete, current and executed:
 - every test the leg discovered produced a result, so a truncated session cannot
   look green;
 - every test in `LiteDB.Tests` executed on at least one leg, or is quarantined.
-  This includes tests compiled out of Release builds.
+  This includes tests compiled out of Release builds. The `linux` tier only warns
+  about such a test, because it cannot run Windows-only tests; the other tiers fail.
 
 Changing a CI matrix therefore means updating `ci-evidence.json`, which is itself
 a coverage change. The job uploads a `safety-evidence` summary with the revision,
@@ -276,6 +280,41 @@ logs. A re-run keeps the earlier attempt's failures, so classify them in the PR.
 The job runs from the PR merge ref with a read-only token and never needs
 privileged credentials for fork code.
 
+## CI tiers
+
+A pull request tests Linux. Windows and macOS run after the merge, and everything
+runs every night:
+
+| Tier | Runs | Selected by |
+| --- | --- | --- |
+| `linux` | Every test on Linux .NET 8 and 10, the released databases on ICU, the policy checks, the oracle smoke, the Native AOT smoke, the two-sync checkpoint suites and the Linux storage jobs | The default for a PR; the merge queue |
+| `platforms` | Also every test on Windows .NET 10, .NET Framework 4.8.1 and macOS .NET 10, the released databases on NLS and macOS, SMB, exFAT and ARM32 storage, the index migration between Linux and Windows, and the transaction handle compatibility on Windows | Pushes to `dev`; the label `ci-platforms` |
+| `full` | Also .NET 9, Windows x86, the second Windows image, .NET Framework 4.6.2, ARM64, the other runtimes on macOS, the complete suite as Native AOT on every system and the repros | Every night; the label `full-ci` |
+
+- **Drafts run no CI.** It starts when the PR is marked ready for review and on
+  every later push. To test a draft, add `ci-platforms` or `full-ci`, or start the
+  **CI** workflow by hand on the branch and choose the tier.
+- **Ask for more when Linux cannot judge the change**, for example with file
+  locking, native calls or a .NET Framework code path. Adding a label starts CI at
+  once. Fuzz and the performance comparisons read the labels on their next run.
+- **On a PR, Fuzz and the performance comparisons use Linux too.** Every fuzz
+  target runs. The shards meant for Windows and macOS, and .NET Framework, run
+  there after the merge. The performance comparisons have no run after the merge,
+  so add a label to compare on Windows.
+- **A prerelease is published only from a commit whose `platforms` run passed**
+  (`publish-prerelease.yml`). While one run is in progress only the newest later
+  merge waits, so several merges in a row share a run.
+- **A failure on `dev` opens an issue**, for the run after a merge, for Fuzz and
+  for the nightly run (**Full CI**, which can also be started by hand). It names
+  the failed jobs and the commits with their PRs since the last run that passed.
+  Later failures are added to the same issue. Whoever finds the cause fixes or
+  reverts that PR and closes the issue.
+
+A green PR therefore does not prove Windows, .NET Framework or macOS: of 419 CI
+runs up to December 2026 with results for both systems, 58 failed on Windows only.
+The Safety evidence job judges the tier that was selected, and its summary says
+when these platforms were not tested.
+
 ## Candidate-tree validation
 
 PR CI tests the merge of the head with the current base. A green result from an
@@ -283,13 +322,13 @@ earlier head or base is not evidence for a later integrated tree; relevant head,
 base or stack changes invalidate it. `ci.yml` and the Safety section workflow
 accept `merge_group`, so a merge queue for `dev` needs only the repository
 setting. Enabling it means requiring **build-and-test / Safety evidence** and
-**Safety section**. Queue runs carry no PR labels, so they use the PR tier; a
-change that needs the full tier on its candidate tree must get it before it is
+**Safety section**. Queue runs carry no PR labels, so they use the `linux` tier; a
+change that needs another tier on its candidate tree must get it before it is
 queued. Fuzz and index-migration workflows have no `merge_group` trigger and must
 not be made queue-required checks as they are. Until a queue is
 enabled, serialize high-risk merges: update the branch with `dev`, wait for a
-fresh green Safety evidence run on that merge ref, then merge. The scheduled full
-CI run is the post-merge backstop.
+fresh green Safety evidence run on that merge ref, then merge. The run after the
+merge and the nightly full run are the backstop.
 
 Repository settings are unchanged for now: no check is required and there is no
 merge queue, so a check that fails to start cannot block every merge. The merge
@@ -299,7 +338,8 @@ gate is **build-and-test / Safety evidence**: it runs on every PR (and accepts
 small count), so the candidate tree carries oracle evidence even when the
 path-filtered Fuzz workflow does not run. A maintainer enables it in the
 repository settings: branch protection (or a ruleset) for `dev`, "Require status
-checks to pass", add `build-and-test / Safety evidence`. Never require
+checks to pass", add `build-and-test / Safety evidence`. On a PR without a label
+this proves the `linux` tier only. Never require
 path-filtered workflows (Regression proof, Fuzz, index migration): a required check
 that does not run stays pending and blocks the PR.
 

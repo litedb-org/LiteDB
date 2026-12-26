@@ -16,7 +16,7 @@ namespace LiteDB
 
             var doc = _mapper.ToDocument(entity);
 
-            _engine.Insert(_collection, this.GetBsonDocs(entity, doc), _autoId);
+            _engine.Insert(_collection, CollectionOperations.WithGeneratedId(entity, doc, _id, _autoId), _autoId);
 
             return doc["_id"];
         }
@@ -64,59 +64,11 @@ namespace LiteDB
         {
             foreach (var document in documents)
             {
-                foreach (var doc in this.GetBsonDocs(document, _mapper.ToDocument(document)))
+                foreach (var doc in CollectionOperations.WithGeneratedId(document, _mapper.ToDocument(document), _id, _autoId))
                 {
                     yield return doc;
                 }
             }
-        }
-
-        private IEnumerable<BsonDocument> GetBsonDocs(T entity, BsonDocument doc)
-        {
-            var removed = this.RemoveDocId(doc);
-
-            yield return doc;
-
-            // The engine resumes enumeration before committing, so setter failures roll back the transaction.
-            if (removed)
-            {
-                _id.Setter(entity, doc["_id"].RawValue);
-            }
-        }
-
-        /// <summary>
-        /// Remove document _id if contains a "empty" value (checks for autoId bson type)
-        /// </summary>
-        private bool RemoveDocId(BsonDocument doc)
-        {
-            if (_id != null && doc.TryGetValue("_id", out var id)) 
-            {
-                // check if exists _autoId and current id is "empty"
-                if ((_autoId == BsonAutoId.Int32 && (id.IsNull || (id.IsInt32 && id.AsInt32 == 0))) ||
-                    (_autoId == BsonAutoId.ObjectId && (id.IsNull || (id.IsObjectId && id.AsObjectId == ObjectId.Empty))) ||
-                    (_autoId == BsonAutoId.Guid && (id.IsNull || (id.IsGuid && id.AsGuid == Guid.Empty))) ||
-                    (_autoId == BsonAutoId.Int64 && (id.IsNull || (id.IsInt64 && id.AsInt64 == 0))))
-                {
-                    if (_id.Setter == null)
-                    {
-                        throw new LiteException(LiteException.PROPERTY_READ_WRITE,
-                            "Cannot generate an auto ID for read-only member '{0}': it has no setter.", _id.MemberName);
-                    }
-
-                    // Generated IDs are copied back as raw values, without mapper conversion.
-                    if (_autoId == BsonAutoId.ObjectId && _id.Setter == _id.DefaultSetter &&
-                        !_id.DataType.IsAssignableFrom(typeof(ObjectId)))
-                    {
-                        throw LiteException.DataTypeNotAssignable(_id.DataType.FullName, typeof(ObjectId).FullName);
-                    }
-
-                    // in this cases, remove _id and set new value after
-                    doc.Remove("_id");
-                    return true;
-                }
-            }
-
-            return false;   
         }
     }
 }

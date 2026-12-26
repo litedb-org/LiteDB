@@ -45,7 +45,13 @@ namespace LiteDB.Engine
                 if (index == null) continue;
 
                 // calculate index score and store highest score
-                var current = new IndexCost(index, expr, value, _collation);
+                IndexCost current;
+                try { current = new IndexCost(index, expr, value, _collation); }
+                catch (LiteException ex) when (ex.ErrorCode == LiteException.INVALID_FORMAT)
+                {
+                    // PARSED refuses its text. The filter decides whether a document reaches it: `text != null && ...`.
+                    continue;
+                }
 
                 if (lowest == null || current.Cost < lowest.Cost)
                 {

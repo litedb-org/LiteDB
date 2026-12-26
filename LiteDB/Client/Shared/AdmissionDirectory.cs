@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -13,6 +14,7 @@ namespace LiteDB.Client.Shared
     /// and sticky) instead of this process's umask. Under the common umask 022 a plain mkdir would make it
     /// 0755 in a 2775 group directory, and the first account to touch any database there would lock every
     /// other account out of creation, checkpoints and rebuilds of every database that has no lock file yet.
+    /// For the same reason it gets the owner (from root) and the group of the database directory.
     /// On Linux a POSIX access ACL on the database directory (without a default ACL, which the kernel
     /// already inherits) is copied too: with an ACL the group bits are the mask, so copying them alone would
     /// give the owning group write access it does not have and lock the named entries out. Until the ACL is
@@ -38,17 +40,36 @@ namespace LiteDB.Client.Shared
             if (!Directory.Exists(directory)) Create(directory);
             if ((File.GetAttributes(directory) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
                 throw new IOException("Database admission lock directory '" + directory + "' must be a real directory.");
+            AwaitRights(directory);
+        }
+
+        /// <summary>
+        /// As <see cref="DatabaseFileRights.AwaitRights"/>, for a directory that another account created just now and that
+        /// this one may not even search yet, for example because the umask of its creator is 077.
+        /// </summary>
+        private static void AwaitRights(string path)
+        {
+            var directory = new DirectoryInfo(path);
+            for (var attempt = 0; attempt < 100 && directory.Exists && DatabaseFileRights.IsNew(directory); attempt++)
+            {
+                if (MaySearch(path)) return;
+                System.Threading.Thread.Sleep(5);
+                directory.Refresh();
+            }
+        }
+
+        // Asks for a name that is not there. A listing would read every entry, and needs a right that nobody needs here.
+        private static bool MaySearch(string directory)
+        {
+            using var none = Open(Path.Combine(directory, ".none"));
+            return !none.IsInvalid || Marshal.GetLastWin32Error() != EACCES; // any other failure is for the caller's next step
         }
 
         private static void Create(string directory)
         {
-            int mode;
-            byte[] acl;
-            using (var parent = DatabaseFileIdentity.OpenDirectory(Path.GetDirectoryName(directory)))
-            {
-                mode = Mode(parent) & 0x7ff; // 03777
-                acl = AccessAclToCopy(parent);
-            }
+            using var parent = DatabaseFileIdentity.OpenDirectory(Path.GetDirectoryName(directory));
+            var mode = Mode(parent) & 0x7ff; // 03777
+            var acl = AccessAclToCopy(parent);
             // With an ACL to copy, no group or other write even before the ACL is written (see the summary).
             if (DatabaseUnixNative.Api.MakeDirectory(directory, (acl == null ? mode : mode & ~0x12) & 0x1ff) != 0)
             {
@@ -62,6 +83,11 @@ namespace LiteDB.Client.Shared
             // mkdir applied the umask; restore the directory's bits on the new inode, never through a symlink.
             using var created = Open(directory);
             if (created.IsInvalid || (Mode(created) & 0xf000) != 0x4000) return;
+            DatabaseFileRights.GiveToOwnerOf(created, parent);
+            // A second account cannot give it to the owner of the database directory, so the list names that owner.
+            // With a default ACL on the parent the kernel has already decided who gets what.
+            DatabaseUnixNative.Api.ChangeMode(created, mode & ~0x12);
+            if (ReadAttribute(parent, DefaultAcl) == null && DatabaseFileRights.NameOwnerOf(created, parent, 7, 7)) return;
             if (acl == null) { DatabaseUnixNative.Api.ChangeMode(created, mode); return; }
             // The parent's group bits are its ACL mask: first take no group or other write at all, then
             // let the copied ACL grant exactly what the parent grants.
@@ -76,28 +102,71 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static void CreateLockFile(string path)
         {
+            // Another account can have created the directory just now, and it has its rights only a moment later.
+            var parent = new DirectoryInfo(Path.GetDirectoryName(path));
+            var attempt = 0;
+            var last = false;
+            for (; !TryCreateLockFile(path, MayRetry); attempt++)
+                if (!last) System.Threading.Thread.Sleep(5);
+
+            // An entry in the directory shows that it has its rights by now, but not that it had them when this was refused.
+            bool MayRetry()
+            {
+#if DEBUG || TESTING
+                Refused?.Invoke(path);
+#endif
+                if (last) return false;
+                last = attempt >= 100 || !IsNewAndEmpty(parent);
+                return true;
+            }
+        }
+
+#if DEBUG || TESTING
+        /// <summary>Observer: this account may not create the lock file (path).</summary>
+        [ThreadStatic] internal static Action<string> Refused;
+#endif
+
+        private static bool IsNewAndEmpty(DirectoryInfo directory)
+        {
+            directory.Refresh();
+            if (!directory.Exists || !DatabaseFileRights.IsNew(directory)) return false;
+            try { return !directory.EnumerateFileSystemInfos().Any(); }
+            catch (UnauthorizedAccessException) { return true; }
+        }
+
+        // False: access was denied, and mayRetry.
+        private static bool TryCreateLockFile(string path, Func<bool> mayRetry)
+        {
             var directoryMode = 0x1ed; // 0755
             byte[] acl = null;
-            using (var directory = Open(Path.GetDirectoryName(path)))
-                if (!directory.IsInvalid)
-                {
-                    directoryMode = Mode(directory);
-                    acl = ReadOnly(AccessAclToCopy(directory));
-                }
+            using var directory = Open(Path.GetDirectoryName(path));
+            if (!directory.IsInvalid)
+            {
+                directoryMode = Mode(directory);
+                acl = ReadOnly(AccessAclToCopy(directory));
+            }
             var mode = 0x180 | (directoryMode & 0x24); // 0600 plus the group and other read bits of the directory
             using var file = new SafeFileHandle((IntPtr)DatabaseUnixNative.Api.Open(path, ReadOnlyFlags | Creat, mode), true);
             if (file.IsInvalid)
             {
                 var errno = Marshal.GetLastWin32Error();
+                if (errno == EACCES && mayRetry()) return false;
                 if (errno == EACCES || errno == EPERM) throw new UnauthorizedAccessException("Access to the path '" + path + "' is denied.");
                 if (errno == (Darwin ? 62 : 40)) throw new IOException("Database admission lock file '" + path + "' must not be a symbolic link.");
                 throw new IOException("Creating '" + path + "' failed with errno " + errno + ".", errno == EROFS ? EROFS : -1);
             }
             if ((Mode(file) & 0xf000) != 0x8000) throw new IOException("Database admission lock file '" + path + "' must be a regular file.");
+            // Not through another name of a file: root must not give away what a hard link planted here points to.
+            if (!directory.IsInvalid && Links(file) == 1)
+            {
+                DatabaseFileRights.GiveToOwnerOf(file, directory);
+                if (ReadAttribute(directory, DefaultAcl) == null && DatabaseFileRights.NameOwnerOf(file, directory, 4, 6)) return true;
+            }
             // Best effort: the umask removed bits; a foreign file keeps its own. With a directory ACL the
             // group bits are a mask, so the file starts private and the read-only copy of the ACL grants reads.
             DatabaseUnixNative.Api.ChangeMode(file, acl == null ? mode : 0x180);
             if (acl != null) WriteAcl(file, acl);
+            return true;
         }
 
         private const string AccessAcl = "system.posix_acl_access";
@@ -105,11 +174,21 @@ namespace LiteDB.Client.Shared
 
         /// <summary>
         /// The directory's POSIX access ACL when a new entry below it would not inherit one: Linux, an
-        /// extended access ACL (a plain mode has none) and no default ACL. Null otherwise. Empty when an ACL
-        /// exists but changed while it was read: nothing is copied, and the group bits are still a mask.
+        /// extended access ACL (a plain mode has none) and no default ACL. Null otherwise. Empty when there
+        /// may be an ACL that could not be read: nothing is copied, and the group bits may still be a mask.
         /// </summary>
-        private static byte[] AccessAclToCopy(SafeFileHandle directory) =>
-            ReadAttribute(directory, DefaultAcl) == null ? ReadAttribute(directory, AccessAcl) : null;
+        private static byte[] AccessAclToCopy(SafeFileHandle directory)
+        {
+            var inherited = ReadAttribute(directory, DefaultAcl);
+            if (inherited == null) return ReadAttribute(directory, AccessAcl);
+            return inherited.Length == 0 ? inherited : null;
+        }
+
+        /// <summary>
+        /// The POSIX access ACL of an open file (Linux). Null when it only has mode bits. Empty when there may
+        /// be one that could not be read, or that changed meanwhile.
+        /// </summary>
+        internal static byte[] ReadAccessAcl(SafeFileHandle file) => ReadAttribute(file, AccessAcl);
 
         private static byte[] ReadAttribute(SafeFileHandle handle, string name)
         {
@@ -118,7 +197,12 @@ namespace LiteDB.Client.Shared
             try
             {
                 var size = (long)get(handle, name, null, UIntPtr.Zero);
-                if (size <= 4) return null; // missing (ENODATA), unsupported, or no entries
+                if (size < 0)
+                {
+                    var errno = Marshal.GetLastWin32Error();
+                    return errno == 61 || errno == 95 || errno == 38 ? null : Array.Empty<byte>(); // ENODATA, EOPNOTSUPP, ENOSYS
+                }
+                if (size <= 4) return null; // no entries
                 var value = new byte[size];
                 size = (long)get(handle, name, value, (UIntPtr)value.Length);
                 if (size != value.Length) return Array.Empty<byte>(); // changed meanwhile: copy nothing rather than a torn ACL
@@ -127,11 +211,12 @@ namespace LiteDB.Client.Shared
             catch (EntryPointNotFoundException) { return null; }
         }
 
-        private static void WriteAcl(SafeFileHandle handle, byte[] acl)
+        /// <summary>False when the ACL was not written; the conservative mode of the caller stays then.</summary>
+        internal static bool WriteAcl(SafeFileHandle handle, byte[] acl)
         {
-            if (acl.Length == 0) return; // a torn read: the conservative mode stays
-            try { DatabaseUnixNative.Api.SetAttribute?.Invoke(handle, AccessAcl, acl, (UIntPtr)acl.Length, 0); }
-            catch (EntryPointNotFoundException) { } // the conservative mode stays
+            if (acl.Length == 0) return false; // it could not be read
+            try { return DatabaseUnixNative.Api.SetAttribute?.Invoke(handle, AccessAcl, acl, (UIntPtr)acl.Length, 0) == 0; }
+            catch (EntryPointNotFoundException) { return false; }
         }
 
         /// <summary>
@@ -158,6 +243,9 @@ namespace LiteDB.Client.Shared
         /// O_NONBLOCK changes nothing for a regular file or a directory, or for flock.
         /// </summary>
         internal static int ReadOnlyFlags => Darwin ? 0x1000104 : 0x80800 | NoFollow;
+
+        /// <summary>Open flags to create a file that is not there (O_EXCL, which never follows a link) for reading and writing.</summary>
+        internal static int CreateNewFlags => 2 | ReadOnlyFlags | Creat | (Darwin ? 0x800 : 0x80);
 
         private static int Creat => Darwin ? 0x200 : 0x40;
 

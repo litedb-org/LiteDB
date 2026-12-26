@@ -8,10 +8,13 @@ namespace LiteDB.Client.Shared
 {
     // A wake is only a hint; every waiter rechecks the mapped sequence and
     // predicate. The name is tied to the authority generation so a recreated
-    // -shm file cannot consume a predecessor's signal.
+    // -shm file cannot consume a predecessor's signal. When the system refuses the named
+    // object (macOS reduces its mode by the creator's umask, so another account may not open it),
+    // an event of this process takes its place: it still wakes the holder for requests of this
+    // process, and a request of another process is seen at the holder's next poll (at most 20 ms).
     internal sealed class SharedWakeSignal : IDisposable
     {
-        private readonly EventWaitHandle _windows;
+        private readonly EventWaitHandle _event;
         private readonly Lazy<IntPtr> _darwin;
         private readonly bool _isDarwin;
         private int _disposed;
@@ -23,14 +26,14 @@ namespace LiteDB.Client.Shared
         {
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-                _windows = new EventWaitHandle(false, EventResetMode.AutoReset,
-                    "LiteDB.Shared.Wake." + authority.ToString("N"));
+                _event = SharedMutexFactory.TryCreateEvent(WindowsName(authority)) ?? new AutoResetEvent(false);
                 return;
             }
             if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
             {
                 _isDarwin = true;
                 _darwin = new Lazy<IntPtr>(() => OpenDarwin(authority));
+                _event = new AutoResetEvent(false);
                 return;
             }
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
@@ -48,14 +51,17 @@ namespace LiteDB.Client.Shared
             var semaphore = RuntimeInformation.ProcessArchitecture == Architecture.Arm64
                 ? sem_open_arm64(name, 0x0200, 0, 0, 0, 0, 0, 0, 0x1b6, 0)
                 : sem_open(name, 0x0200, 0x1b6, 0);
-            if (semaphore == new IntPtr(-1))
-                throw new IOException("Opening the Shared macOS wake semaphore failed (native error " + Marshal.GetLastWin32Error() + ").");
-            return semaphore;
+            return semaphore == new IntPtr(-1) ? IntPtr.Zero : semaphore;
         }
 
         // Bootstrap calls this only after both recoverable authority envelopes
         // exist. Process death must not strand a name with no recoverable owner.
         internal void Prepare() { if (_isDarwin) _ = _darwin.Value; }
+
+        /// <summary>The macOS semaphore, or zero where the event serves this process alone.</summary>
+        private IntPtr Semaphore => _isDarwin ? _darwin.Value : IntPtr.Zero;
+
+        internal static string WindowsName(Guid authority) => "LiteDB.Shared.Wake." + authority.ToString("N");
 
         // Keep all 128 authority bits within Darwin's 31-byte semaphore name limit.
         internal static string DarwinName(Guid authority) => "/ldb-w-" +
@@ -77,24 +83,24 @@ namespace LiteDB.Client.Shared
 
         internal void Wake()
         {
-            if (_windows != null)
+            var semaphore = this.Semaphore;
+            if (semaphore == IntPtr.Zero)
             {
-                _windows.Set();
+                _event.Set();
                 return;
             }
-            if (_isDarwin && sem_post(_darwin.Value) != 0)
+            if (sem_post(semaphore) != 0)
                 throw new IOException("Posting the Shared macOS wake semaphore failed (native error " + Marshal.GetLastWin32Error() + ").");
         }
 
         internal void Wait(int milliseconds)
         {
-            if (_windows != null)
+            var semaphore = this.Semaphore;
+            if (semaphore == IntPtr.Zero)
             {
-                _windows.WaitOne(milliseconds);
+                _event.WaitOne(milliseconds);
                 return;
             }
-            if (!_isDarwin) return;
-            var semaphore = _darwin.Value;
 
             // Darwin does not provide a usable sem_timedwait on all supported
             // baselines. A holder-local timer posts the same semaphore, which
@@ -141,8 +147,8 @@ namespace LiteDB.Client.Shared
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            _windows?.Dispose();
-            if (_darwin?.IsValueCreated == true) sem_close(_darwin.Value);
+            _event.Dispose();
+            if (_darwin?.IsValueCreated == true && _darwin.Value != IntPtr.Zero) sem_close(_darwin.Value);
         }
 
         [DllImport("libSystem.B.dylib", EntryPoint = "sem_open", SetLastError = true, CharSet = CharSet.Ansi)]

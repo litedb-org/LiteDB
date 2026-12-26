@@ -183,9 +183,12 @@ class RunCiTestsTests(unittest.TestCase):
         # the partition suite runs it unsharded once, or every shard i/n exactly once with
         # otherwise identical arguments, each step keeping the 40-minute limit, and every
         # later shard still runs after an earlier one failed.
-        workflow = (SCRIPT.parents[1] / ".github/workflows/_reusable-ci.yml").read_text()
-        body = workflow.split("\njobs:\n", 1)[1]
-        jobs = dict(re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\n((?:(?!  [A-Za-z0-9_-]+:\n).*\n?)*)", body))
+        jobs = {}
+        for name in ("_reusable-ci.yml", "publish-release.yml"):
+            workflow = (SCRIPT.parents[1] / ".github/workflows" / name).read_text()
+            body = workflow.split("\njobs:\n", 1)[1]
+            jobs.update(re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\n((?:(?!  [A-Za-z0-9_-]+:\n).*\n?)*)", body))
+        self.assertIn("-PartitionSuite", jobs["test"], "publish-release.yml runs the partitioned suite")
         sharded = set()
         for job, text in jobs.items():
             steps = [step for step in re.split(r"(?m)^      - ", text)
@@ -209,7 +212,18 @@ class RunCiTestsTests(unittest.TestCase):
                 self.assertEqual(1, len({command for _, command, _ in shards}))
                 self.assertTrue(all(after_failure for _, _, after_failure in shards[1:]))
                 sharded.add(job)
-        self.assertLessEqual({"test-windows", "test-macos"}, sharded)
+        self.assertLessEqual({"test-windows", "test-macos", "test-linux", "test-linux-arm64", "test"}, sharded)
+
+    def test_no_workflow_runs_the_whole_suite_in_one_session(self):
+        # tests.runsettings ends every session after 300 seconds; the suite needs about 30 minutes.
+        for path in sorted((SCRIPT.parents[1] / ".github/workflows").glob("*.yml")):
+            text = re.sub(r"\\\n\s*", " ", path.read_text())
+            text = re.sub(r"(?m)^( +)(.*run: >-)\n((?:\1 +.*\n)+)",
+                          lambda match: match[1] + match[2] + " " + " ".join(match[3].split()) + "\n", text)
+            for line in text.splitlines():
+                if re.search(r"\btest\s+(LiteDB\.sln|LiteDB\.Tests(/|\s|$))", line):
+                    with self.subTest(workflow=path.name, command=line.strip()[:120]):
+                        self.assertIn("--filter", line)
 
 
 if __name__ == "__main__":

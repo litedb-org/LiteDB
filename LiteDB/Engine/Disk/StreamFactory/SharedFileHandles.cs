@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using LiteDB.Client.Shared;
 using LiteDB.Utils;
 
 namespace LiteDB.Engine
@@ -90,7 +91,7 @@ namespace LiteDB.Engine
             while (true)
             {
                 Entry candidate = null;
-                lock (_lock)
+                using (UninterruptedLock.Enter(_lock))
                 {
                     // A closing engine may still open streams after the connection disposed.
                     if (_disposed) return new FileStream(path, mode, access, Share, bufferSize, options);
@@ -102,7 +103,7 @@ namespace LiteDB.Engine
                 // The identity check and CloseHandle are kernel calls that a slow volume can
                 // stall, so they run outside the lock that every stream of this connection uses.
                 var valid = candidate.StillNamesItsPath();
-                lock (_lock) valid &= generation == _generation;
+                using (UninterruptedLock.Enter(_lock)) valid &= generation == _generation;
                 if (valid)
                 {
                     entry = candidate;
@@ -110,7 +111,7 @@ namespace LiteDB.Engine
                 }
                 candidate.Close();
 #if DEBUG || TESTING
-                lock (_lock) Invalidated++;
+                using (UninterruptedLock.Enter(_lock)) Invalidated++;
 #endif
             }
 
@@ -118,11 +119,11 @@ namespace LiteDB.Engine
             {
                 entry = Entry.Open(path, mode, access, options);
 #if DEBUG || TESTING
-                lock (_lock) Opened++;
+                using (UninterruptedLock.Enter(_lock)) Opened++;
 #endif
             }
 #if DEBUG || TESTING
-            else lock (_lock) Reused++;
+            else using (UninterruptedLock.Enter(_lock)) Reused++;
 #endif
 
             try
@@ -142,7 +143,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal void CloseIdle()
         {
-            lock (_lock)
+            using (UninterruptedLock.Enter(_lock))
             {
                 _generation++;
                 foreach (var idle in _idle.Values)
@@ -155,7 +156,7 @@ namespace LiteDB.Engine
 
         private void Return(Key key, Entry entry, int generation)
         {
-            lock (_lock)
+            using (UninterruptedLock.Enter(_lock))
             {
                 if (!_disposed && generation == _generation)
                 {
@@ -172,7 +173,7 @@ namespace LiteDB.Engine
 
         public void Dispose()
         {
-            lock (_lock)
+            using (UninterruptedLock.Enter(_lock))
             {
                 if (_disposed) return;
                 _disposed = true;
@@ -226,7 +227,8 @@ namespace LiteDB.Engine
                 var owner = new FileStream(path, mode, access, Share, 1, options);
                 try
                 {
-                    var finalPath = IsSupported ? Native.FinalPath(owner.SafeFileHandle) : null;
+                    // Null on a volume without path names (ImDisk): the handle then serves one lease.
+                    var finalPath = IsSupported ? DatabaseFileIdentity.FinalPath(owner.SafeFileHandle, path) : null;
                     return new Entry(owner, finalPath);
                 }
                 catch
@@ -246,7 +248,7 @@ namespace LiteDB.Engine
                 try
                 {
                     if (!Native.IsLinked(_owner.SafeFileHandle)) return false;
-                    var current = Native.FinalPath(_owner.SafeFileHandle);
+                    var current = DatabaseFileIdentity.FinalPath(_owner.SafeFileHandle, _finalPath);
                     return string.Equals(current, _finalPath, StringComparison.OrdinalIgnoreCase);
                 }
                 catch (IOException) { return false; }
@@ -318,10 +320,6 @@ namespace LiteDB.Engine
             private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int infoClass,
                 out FILE_STANDARD_INFO info, int size);
 
-            [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-            private static extern int GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path,
-                int length, int flags);
-
             private const uint FILE_SUPPORTS_POSIX_UNLINK_RENAME = 0x00000400;
 
             [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -347,22 +345,6 @@ namespace LiteDB.Engine
                 if (!GetFileInformationByHandleEx(handle, FileStandardInfo, out var info, Marshal.SizeOf<FILE_STANDARD_INFO>()))
                     return false;
                 return !info.DeletePending && info.NumberOfLinks > 0;
-            }
-
-            internal static string FinalPath(SafeFileHandle handle)
-            {
-                var buffer = new StringBuilder(MAX_PATH_BUFFER);
-                var length = GetFinalPathNameByHandleW(handle, buffer, buffer.Capacity, 0);
-                if (length <= 0 || length >= buffer.Capacity)
-                {
-                    if (length <= 0) throw new IOException("Cannot resolve the path of a cached file handle.",
-                        Marshal.GetHRForLastWin32Error());
-                    buffer = new StringBuilder(length + 1);
-                    length = GetFinalPathNameByHandleW(handle, buffer, buffer.Capacity, 0);
-                    if (length <= 0 || length >= buffer.Capacity)
-                        throw new IOException("Cannot resolve the path of a cached file handle.");
-                }
-                return buffer.ToString();
             }
         }
     }

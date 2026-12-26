@@ -27,16 +27,13 @@ namespace LiteDB.Engine
         {
             get
             {
-                _indexLock.TryEnterReadLock(-1);
-                try { return _index.Count == 0 || _backfillVersion >= _currentReadVersion; }
-                finally { _indexLock.ExitReadLock(); }
+                using (UninterruptedLock.EnterRead(_indexLock)) { return _index.Count == 0 || _backfillVersion >= _currentReadVersion; }
             }
         }
 
         internal int PinSnapshot(TransactionPages write = null)
         {
-            _indexLock.EnterWriteLock();
-            try
+            using (UninterruptedLock.EnterWrite(_indexLock))
             {
                 var version = write != null ? _currentReadVersion : Math.Min(_currentReadVersion, _disk.CommitReadVersionLimit);
                 if (write != null) _disk.CaptureCommitDependency(write);
@@ -47,17 +44,14 @@ namespace LiteDB.Engine
                 _snapshots[version] = count + 1;
                 return version;
             }
-            finally { _indexLock.ExitWriteLock(); }
         }
 
         internal void UnpinSnapshot(int version)
         {
-            _indexLock.EnterWriteLock();
-            try
+            using (UninterruptedLock.EnterWrite(_indexLock))
             {
                 if (--_snapshots[version] == 0) _snapshots.Remove(version);
             }
-            finally { _indexLock.ExitWriteLock(); }
         }
 
         /// <summary>
@@ -104,29 +98,48 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Checkpoint on engine close. A close that can reclaim always runs; shared
-        /// engines ration partial work under live leases like commits do.
+        /// engines ration partial work under live leases like commits do. A log that goes with the
+        /// engine is copied up to its last commit, whatever the calls still pin that this close cut
+        /// off: they can read nothing any more (<see cref="DiskReader.Abandon"/>).
         /// </summary>
-        public int TryCloseCheckpoint() => this.TryCheckpoint(rationed: _rationClose);
+        public int TryCloseCheckpoint() => this.TryCheckpoint(rationed: _rationClose, closing: true);
 
         /// <summary>
         /// Backfill only committed versions visible to every snapshot. Frames that
         /// no live or future snapshot can resolve are cleared and become reusable.
         /// </summary>
-        private int TryCheckpoint(bool rationed, bool drain = false, bool soleParticipant = false)
+        private int TryCheckpoint(bool rationed, bool drain = false, bool soleParticipant = false, bool closing = false)
         {
             var stopBegun = false;
             var stopOwned = false;
-            try { return TryCheckpointCore(rationed, drain, soleParticipant, ref stopBegun, ref stopOwned); }
+            var refused = false;
+            try { return TryCheckpointCore(rationed, drain, soleParticipant, closing && _disk.LogIsVolatile, closing || drain, ref refused, ref stopBegun, ref stopOwned); }
             catch (Exception error)
             {
-                _disk.StopAfterCheckpointFailure(error, stopBegun, stopOwned);
+                if (!refused) _disk.StopAfterCheckpointFailure(error, stopBegun, stopOwned);
                 throw;
             }
         }
 
-        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, ref bool stopBegun, ref bool stopOwned)
+        /// <summary>
+        /// The wait for this process's transactions. It can also end with an exception: a wait that only its
+        /// own caller could end, a close. Nothing is locked or written by then, so the engine
+        /// goes on (<paramref name="refused"/>).
+        /// </summary>
+        private bool TryEnterExclusive(int wait, out bool mustExit, ref bool refused)
         {
-            if (_disk.GetFileLength(FileOrigin.Log) == 0) return 0;
+            refused = true;
+            var entered = _locker.TryEnterExclusive(out mustExit, waitForReaders: wait != 0,
+                milliseconds: wait != 0 ? wait : NO_WAIT_MILLISECONDS);
+            refused = false;
+            return entered;
+        }
+
+        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, bool last, bool closing, ref bool refused, ref bool stopBegun, ref bool stopOwned)
+        {
+            // A commit that passed its last check may be writing its first frame just now. A log file would
+            // keep it, but this is the last look at a log that goes with the engine: wait for the commit.
+            if (!last && _disk.GetFileLength(FileOrigin.Log) == 0) return 0;
             // No checkpoint writes or syncs through handles a recorded failure stopped.
             _disk.RequireNoWriteFailure();
             // One-file Shared may empty the WAL next to attached processes: reader leases and
@@ -169,7 +182,7 @@ namespace LiteDB.Engine
             var costed = peers && rationed && wait;
             var started = costed ? _backoff.Now() : 0;
             var outcome = "refused:local-transaction";
-            var exclusive = _locker.TryEnterExclusive(out var mustExit, waitForReaders: wait, milliseconds: wait ? readerWait : NO_WAIT_MILLISECONDS);
+            var exclusive = this.TryEnterExclusive(readerWait, out var mustExit, ref refused);
             // Partial work under readers costs a WAL scan and several syncs.
             // A commit only pays for it on the same back-off as the waiting attempt.
             if (!exclusive && !wait)
@@ -177,15 +190,12 @@ namespace LiteDB.Engine
                 _disk.ReportCheckpoint(outcome);
                 return 0;
             }
-            var indexEntered = false;
-            var commitEntered = false;
-            var writerEntered = false;
+            // An interrupted checkpoint finishes: one that ends after its first write stops the engine.
+            UninterruptedLock commit = default, index = default, writer = default;
             var structural = false;
             IDisposable truncate = null;
-            object commitLock = null;
             try
             {
-                commitLock = _getCommitLock();
                 // A coordinator's clients open snapshots without a lock: tell them before
                 // the lease scan, so a snapshot registered after it is never accepted.
                 if (_signals != null)
@@ -213,14 +223,22 @@ namespace LiteDB.Engine
                         mapped.WalHeld(_disk.GetFileLength(FileOrigin.Log), this.CheckpointThreshold(), shared.Min());
                 }
                 _disk.CheckpointStage("before-commit-lock");
-                System.Threading.Monitor.Enter(commitLock, ref commitEntered);
+                commit = UninterruptedLock.Enter(_getCommitLock());
                 _disk.CheckpointStage("before-index-lock");
-                _indexLock.EnterWriteLock();
-                indexEntered = true;
-                System.Threading.Monitor.Enter(_disk.WalWriterLock, ref writerEntered);
+                index = UninterruptedLock.EnterWrite(_indexLock);
+                writer = UninterruptedLock.Enter(_disk.WalWriterLock);
                 // Admission may have passed before a failing WAL writer published its stop.
                 _disk.RequireNoWriteFailure();
-                var live = this.LiveVersions(shared);
+                // Not after a Dispose, or beside it: it closes the log, which a failed sync here could not write again.
+                if (!closing && _disk.EngineClosing)
+                {
+                    // The commit that asked for this one is saved.
+                    if (rationed) { outcome = "refused:closing"; return 0; }
+                    refused = true;
+                    throw LiteException.EngineDisposed();
+                }
+                if (last && _disk.GetFileLength(FileOrigin.Log) == 0) { outcome = "nothing:empty"; return 0; }
+                var live = last ? Array.Empty<int>() : this.LiveVersions(shared);
                 var target = live.Length == 0 ? _currentReadVersion : live[0];
                 var reclaim = exclusive && live.Length == 0;
                 var why = !exclusive ? "local-transaction" : shared.Length != 0 ? "lease" : live.Length != 0 ? "local-snapshot" : "gate";
@@ -258,7 +276,7 @@ namespace LiteDB.Engine
                     }
                 }
 
-                var obsolete = reclaim ? new List<long>() : this.FindObsoleteFrames(live);
+                var obsolete = reclaim || last ? new List<long>() : this.FindObsoleteFrames(live);
                 if (pages.Count == 0 && obsolete.Count == 0 && !reclaim) { outcome = "nothing:" + why; return 0; }
 
                 // WAL must be durable before its pages can reach the data file.
@@ -317,7 +335,7 @@ namespace LiteDB.Engine
                 }
                 return pages.Count;
             }
-            catch (Exception error) when (writerEntered)
+            catch (Exception error) when (writer.Taken)
             {
                 // Stop before the WAL writer is released (see DiskService.BeginCheckpointStop).
                 stopBegun = _disk.BeginCheckpointStop(error, out stopOwned);
@@ -325,9 +343,9 @@ namespace LiteDB.Engine
             }
             finally
             {
-                if (writerEntered) System.Threading.Monitor.Exit(_disk.WalWriterLock);
-                if (indexEntered) _indexLock.ExitWriteLock();
-                if (commitEntered) System.Threading.Monitor.Exit(commitLock);
+                writer.Dispose();
+                index.Dispose();
+                commit.Dispose();
                 if (mustExit) _locker.ExitExclusive();
                 try { if (structural) _signals.StructuralEnd(_currentReadVersion); }
                 finally

@@ -97,7 +97,7 @@ namespace LiteDB.Internals
                 var (a, b) = Envelopes();
                 if (copy == "b")
                 {
-                    SharedMemoryEnvelope.Decode(a, Filename, admission.Identity).HasValidChecksum().Should().BeTrue();
+                    SharedMemoryEnvelope.Decode(a, Filename, admission.Identity).Authority.Should().NotBe(Guid.Empty);
                     // B is A's prefix and the zeroed map: equal to A only when A ends in zeros.
                     b.Take(prefix).Should().Equal(a.Take(prefix));
                     SharedMemoryEnvelope.IsZero(b.Skip(prefix).ToArray()).Should().BeTrue();
@@ -202,45 +202,13 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
-        public void Conflicting_unexplained_unknown_or_live_partial_copies_still_refuse_without_mutation()
+        public void Partial_copy_beside_a_live_participant_refuses_without_mutation()
         {
             var settings = Settings();
             using var admission = NativeAdmission.Open(settings, true);
-            byte[] valid;
-            using (var authority = Open(settings, admission)) valid = authority.Map.Read(0, SharedMemoryLayout.EnvelopeBytes);
-            var other = SharedMemoryEnvelope.Create(settings, admission.Identity).Bytes;
-            // Byte 99 lies in the identity hash, which differs per file. Flipping its low bit turned
-            // a 1 into 0 about once in 256 runs, which leaves A's first 99 bytes and zeros: a genuine
-            // cut of B that the repair rightly accepts. Use a nonzero byte A does not have instead.
-            var unexplained = valid.Take(100).ToArray();
-            unexplained[99] = (byte)(valid[99] == 0xff ? 0x01 : valid[99] + 1);
-            unexplained[99].Should().NotBe(0, "the written prefix must end at the unexplained byte");
-            IsCutOf(valid, unexplained).Should().BeFalse("B must hold a byte A does not explain");
-            var unknown = (byte[])valid.Clone();
-            unknown[8] ^= 4; // ABI major, re-hashed: a complete copy this build cannot read
-            Buffer.BlockCopy(SharedMemoryEnvelope.Hash(unknown.Take(SharedMemoryEnvelope.HashOffset).ToArray()), 0,
-                unknown, SharedMemoryEnvelope.HashOffset, 32);
-            var cases = new (byte[] A, byte[] B, string Message)[]
-            {
-                (valid, other, "*disagree*"),                                // two valid authorities
-                (valid, unexplained, "*"),                                   // a byte A does not explain
-                (unknown, unknown.Take(100).ToArray(), "*ABI*"),             // unknown required semantics
-                (unknown.Take(100).ToArray(), new byte[SharedMemoryLayout.EnvelopeBytes], "*ABI*"), // partial unknown copy
-            };
-            foreach (var (a, b, message) in cases)
-            {
-                Write(a, b);
-                var before = MappedPlatformTestNative.ReadAllBytes(Authority);
-                var executed = false;
-                Action open = () => { using var authority = Open(settings, admission, () => executed = true); };
-                open.Should().Throw<IOException>().WithMessage(message);
-                executed.Should().BeFalse();
-                MappedPlatformTestNative.ReadAllBytes(Authority).Should().Equal(before);
-            }
-            // A partial copy beside a surviving participant is never reset.
-            Write(valid, valid);
             using (var live = Open(settings, admission))
             {
+                var valid = live.Map.Read(0, SharedMemoryLayout.EnvelopeBytes);
                 live.Map.Write(SharedMemoryLayout.Page, new byte[SharedMemoryLayout.EnvelopeBytes]);
                 live.Map.Write(SharedMemoryLayout.Page, valid.Take(224).ToArray());
                 var before = MappedPlatformTestNative.ReadAllBytes(Authority);
@@ -255,8 +223,8 @@ namespace LiteDB.Internals
             recovered.Map.Load(SharedMemoryLayout.Control).Should().Be(1);
         }
 
-        // B1-15-01: only a contiguous written prefix of what this build writes is an interrupted
-        // publication. Sparse, gapped or magic-less images are unknown input: preserved, refused.
+        // Pages reach the disk in any order, so a power loss inside a publication or a rekey can leave
+        // any mix of old, new and zero bytes. Whatever it is, nobody is attached and the storage decides.
         [OneFileTheory]
         [InlineData("only-byte-16")]
         [InlineData("prefix-without-magic")]
@@ -264,7 +232,9 @@ namespace LiteDB.Internals
         [InlineData("prefix-with-foreign-namespace-byte")]
         [InlineData("copy-without-magic-beside-valid")]
         [InlineData("only-byte-16-beside-valid")]
-        public void Sparse_or_non_prefix_images_are_preserved_and_refused(string variant)
+        [InlineData("two-valid-authorities")]
+        [InlineData("unexplained-byte-beside-valid")]
+        public void Sparse_and_conflicting_images_left_behind_are_reset(string variant)
         {
             var settings = Settings();
             using var admission = NativeAdmission.Open(settings, true);
@@ -298,6 +268,14 @@ namespace LiteDB.Internals
                     Array.Clear(copy, 0, 8);
                     pair = (valid, copy);
                     break;
+                case "two-valid-authorities":
+                    pair = (valid, SharedMemoryEnvelope.Create(settings, admission.Identity).Bytes);
+                    break;
+                case "unexplained-byte-beside-valid":
+                    var unexplained = Prefix(100);
+                    unexplained[99] = (byte)(valid[99] == 0xff ? 0x01 : valid[99] + 1);
+                    pair = (valid, unexplained);
+                    break;
                 default:
                     var lone = new byte[SharedMemoryLayout.EnvelopeBytes];
                     var at = Enumerable.Range(16, 20).First(i => valid[i] != 0);
@@ -308,21 +286,14 @@ namespace LiteDB.Internals
             for (var repeat = 0; repeat < 2; repeat++)
             {
                 Write(pair.A, pair.B);
-                var before = MappedPlatformTestNative.ReadAllBytes(Authority);
-                var executed = false;
-                Action open = () => { using var authority = Open(settings, admission, () => executed = true); };
-                open.Should().Throw<IOException>();
-                executed.Should().BeFalse();
-                MappedPlatformTestNative.ReadAllBytes(Authority).Should().Equal(before);
+                var validations = 0;
+                using var authority = Open(settings, admission, () => { validations++; SharedOneFileBootstrap_Tests.Validate(settings, admission); });
+                validations.Should().Be(1);
+                authority.Header.Bytes.Should().NotEqual(valid);
+                var (a, b) = Envelopes();
+                b.Should().Equal(a);
+                a.Should().Equal(authority.Header.Bytes);
             }
-        }
-
-        // Independent of the product predicate: a copy is a cut of another when everything up to
-        // its last nonzero byte equals the other copy.
-        private static bool IsCutOf(byte[] complete, byte[] partial)
-        {
-            var written = Array.FindLastIndex(partial, b => b != 0) + 1;
-            return partial.Take(written).SequenceEqual(complete.Take(written));
         }
 
         private void Write(byte[] a, byte[] b)

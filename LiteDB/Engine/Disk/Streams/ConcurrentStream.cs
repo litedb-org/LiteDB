@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -28,6 +29,9 @@ namespace LiteDB.Engine
             _held = held;
         }
 
+        /// <summary>The caller's stream; use it only under its lock.</summary>
+        internal Stream Stored => _stream;
+
         public override bool CanRead => _stream.CanRead;
 
         public override bool CanSeek => _stream.CanSeek;
@@ -38,7 +42,7 @@ namespace LiteDB.Engine
         {
             get
             {
-                lock (_stream)
+                using (UninterruptedLock.Enter(_stream))
                 {
                     _held?.WriteOn(_stream, this);
                     return _stream.Length;
@@ -50,7 +54,7 @@ namespace LiteDB.Engine
 
         public override void Flush()
         {
-            lock (_stream)
+            using (UninterruptedLock.Enter(_stream))
             {
                 this.BeforeWrite();
                 try { _stream.Flush(); }
@@ -61,7 +65,7 @@ namespace LiteDB.Engine
 
         internal void FlushToDisk()
         {
-            lock (_stream)
+            using (UninterruptedLock.Enter(_stream))
             {
                 this.BeforeWrite();
                 try { _stream.FlushToDisk(); }
@@ -73,7 +77,7 @@ namespace LiteDB.Engine
         public override void SetLength(long value)
         {
             // WAL rollback can truncate while another wrapper is reading.
-            lock (_stream)
+            using (UninterruptedLock.Enter(_stream))
             {
                 this.BeforeWrite();
                 try { _stream.SetLength(value); }
@@ -97,7 +101,7 @@ namespace LiteDB.Engine
 
         public override long Seek(long offset, SeekOrigin origin)
         {
-            lock(_stream)
+            using (UninterruptedLock.Enter(_stream))
             {
                 var position =
                     origin == SeekOrigin.Begin ? offset :
@@ -113,7 +117,7 @@ namespace LiteDB.Engine
         public override int Read(byte[] buffer, int offset, int count)
         {
             // lock internal stream and set position before read
-            lock (_stream)
+            using (UninterruptedLock.Enter(_stream))
             {
                 _held?.WriteOn(_stream, this);
                 _stream.Position = _position;
@@ -128,7 +132,7 @@ namespace LiteDB.Engine
             if (_canWrite == false) throw new NotSupportedException("Current stream are readonly");
 
             // lock internal stream and set position before write
-            lock (_stream)
+            using (UninterruptedLock.Enter(_stream))
             {
                 this.BeforeWrite();
                 // Held from here: a write that fails part-way may leave part of it in the stream.

@@ -59,7 +59,7 @@ namespace LiteDB
         #region Deserialize
 
         /// <summary>
-        /// Deserialize a Json string into a BsonValue
+        /// Deserialize a Json string into a BsonValue. The string must hold one value only
         /// </summary>
         public static BsonValue Deserialize(string json)
         {
@@ -69,12 +69,17 @@ namespace LiteDB
             {
                 var reader = new JsonReader(sr);
 
-                return reader.Deserialize();
+                var value = reader.Deserialize();
+
+                reader.ExpectEnd();
+
+                return value;
             }
         }
 
         /// <summary>
-        /// Deserialize a Json TextReader into a BsonValue
+        /// Deserialize the next value of a Json TextReader into a BsonValue. What follows the value is not checked:
+        /// a reader can go on after it, or be a connection that has no end yet
         /// </summary>
         public static BsonValue Deserialize(TextReader reader)
         {

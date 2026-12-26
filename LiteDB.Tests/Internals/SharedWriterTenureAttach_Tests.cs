@@ -29,7 +29,7 @@ namespace LiteDB.Internals
         public async Task Attacher_whose_request_lapsed_is_served_by_a_tenure_that_began_after_its_claim()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using (var holder = new SharedEngine(files.Settings))
+            using (var holder = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             using (var child = new MvccProcess("one-file-attach-lapsed", files.Filename, null))
             {
                 var authority = holder.MappedReaderTable.Authority;
@@ -67,7 +67,7 @@ namespace LiteDB.Internals
         public void Request_record_that_nobody_renews_stops_counting_at_its_expiry()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using (var holder = new SharedEngine(files.Settings))
+            using (var holder = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             {
                 holder.Update("docs", new[] { Row(1, 1) }).Should().Be(1);
                 var authority = holder.MappedReaderTable.Authority;
@@ -109,7 +109,7 @@ namespace LiteDB.Internals
         public async Task Requester_killed_while_waiting_does_not_keep_the_holder_yielding()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using (var holder = new SharedEngine(files.Settings))
+            using (var holder = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             {
                 holder.Update("docs", new[] { Row(1, 1) }).Should().Be(1);
                 var authority = holder.MappedReaderTable.Authority;

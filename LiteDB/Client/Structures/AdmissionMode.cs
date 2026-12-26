@@ -14,9 +14,10 @@ namespace LiteDB
         Native = 0,
 
         /// <summary>
-        /// Unsafe: open such storage anyway, without cross-process locking, as LiteDB 5 did. Connections of this
-        /// process still share one engine, but other processes, hosts or VMs that open the same file are not kept
-        /// out, and concurrent writers can corrupt the database. A warning is raised once per file on the
+        /// Unsafe: open such storage anyway, without cross-process locking, as LiteDB 5 did. In this process,
+        /// Direct connections that use the same path still share one engine, and Direct and Shared connections
+        /// still refuse each other. Other processes, hosts or VMs that open the same file are not kept out, and
+        /// concurrent writers can corrupt the database. A warning is raised once per file on the
         /// <c>LiteDB.Admission</c> event source. Shared one-file and experimental checkpoint modes stay refused
         /// there (connection string <c>Admission=unsafe-shared-storage</c>).
         /// </summary>

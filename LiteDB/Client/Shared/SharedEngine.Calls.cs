@@ -46,7 +46,7 @@ namespace LiteDB
 
         private int AdmittedDepth()
         {
-            lock (_useLock) return _admitted.TryGetValue(Environment.CurrentManagedThreadId, out var depth) ? depth : 0;
+            using (UninterruptedLock.Enter(_useLock)) return _admitted.TryGetValue(Environment.CurrentManagedThreadId, out var depth) ? depth : 0;
         }
 
         // User callbacks and custom streams may open readers that escape the call.
@@ -72,7 +72,7 @@ namespace LiteDB
         /// <summary>Run a public call; the admission it made, if any, ends when it returns.</summary>
         private T Call<T>(Func<T> call)
         {
-            using var budget = new TransactionWaitBudget(SharedHandleTimeout);
+            using var budget = new TransactionWaitBudget(SharedHandleTimeout, _mutexName);
             var readers = default(ConversionTurns);
             while (true)
             {
@@ -215,7 +215,7 @@ namespace LiteDB
         /// that owns the mutex: the next owner waits for the turn, so whoever took it first and then waited
         /// for the mutex would block every writer. True if this call took it, and has to give it back.
         /// </summary>
-        private bool EnterMappedWriter(bool abandonedOwner = false)
+        private bool EnterMappedWriter()
         {
 #if NET8_0_OR_GREATER
             if (!_settings.SharedOneFile) return false;
@@ -227,7 +227,7 @@ namespace LiteDB
             }
             if (!(_readers is SharedMemoryReaders mapped))
                 throw new InvalidOperationException("SharedOneFile has no mapped participant.");
-            mapped.Table.EnterWriter(abandonedOwner);
+            mapped.Table.EnterWriter();
             _mappedWriterHeld = true;
             return true;
 #else
@@ -259,7 +259,7 @@ namespace LiteDB
         private void EndAdmissions(int depth)
         {
             var thread = Environment.CurrentManagedThreadId;
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
                 if (!_admitted.TryGetValue(thread, out var current) || current <= depth) return;
                 _admittedCalls -= current - depth;
@@ -278,19 +278,16 @@ namespace LiteDB
         /// </summary>
         private void WaitForAdmittedCalls()
         {
-            var waited = Stopwatch.StartNew();
             var thread = Environment.CurrentManagedThreadId;
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
-                while (true)
+                UninterruptedLock.WaitUntil(_useLock, DisposeCallWait, () =>
                 {
                     _admitted.TryGetValue(thread, out var own);
-                    if (_admittedCalls - own <= 0) return;
+                    if (_admittedCalls - own <= 0) return true;
                     Reachability.Sometimes("maintenance:shared-dispose-during-active-call");
-                    var remaining = DisposeCallWait - waited.Elapsed;
-                    if (remaining <= TimeSpan.Zero) return;
-                    Monitor.Wait(_useLock, remaining);
-                }
+                    return false;
+                });
             }
         }
     }

@@ -43,14 +43,14 @@ namespace LiteDB.Engine
             var reusePublished = false;
             Exception removedAppendFailure = null;
             (_signals as IWriteAdmissionSignals)?.ValidateWrite();
-            var stream = _writer.Value;
+            var stream = this.WalWriter;
             var group = CommitGroup;
             long commitTicket = 0;
             Exception flushFailure = null;
             var ownsFailure = false;
 
             // do a global write lock - only 1 thread can write on disk at time
-            lock (stream)
+            using (UninterruptedLock.Enter(stream))
             {
                 _state.Validate();
                 // Track plain-file extents for internal cache-only transactions.
@@ -58,7 +58,7 @@ namespace LiteDB.Engine
                 // The first query stays inside WriteLogPage's uncertain preparation;
                 // every batch re-reads after padding, checkpoint or header journaling.
                 var trackLength = !_durableCommits && transactionState != null && !_logMayBuffer && ChecksumsEnabled &&
-                    stream is ChecksummedWalStream wal && wal.RawStream.GetType() == typeof(FileStream);
+                    stream is ChecksummedWalStream wal && wal.RawStream.IsPlainFile();
                 long? batchLength = null;
                 var previousVersion = checked((int)(_checksums.LastConfirmedPosition / PAGE_SIZE + 1));
                 var uncertain = false;
@@ -294,6 +294,7 @@ namespace LiteDB.Engine
                 // Cached snapshots cannot be installed while Shared ownership is held.
                 if (page.Position < previousStreamLength.Value) this.PublishWalReuse(ref reusePublished);
                 this.RecordLogPosition(pageID, page.Position);
+                this.SlotWritten(page.Position);
                 this.RecordLogTransactionID(page.ReadUInt32(BasePage.P_TRANSACTION_ID));
                 page.Origin = FileOrigin.Log;
                 stream.Position = page.Position;
@@ -314,7 +315,7 @@ namespace LiteDB.Engine
                 uncertain = true;
                 var checksummed = stream as ChecksummedWalStream;
                 var coalesce = isConfirmed && !overwrite && !_logMayBuffer &&
-                    checksummed != null && checksummed.RawStream.GetType() == typeof(FileStream);
+                    checksummed != null && checksummed.RawStream.IsPlainFile();
                 if (coalesce)
                 {
                     checksummed.WriteFinalPadded(page.Array, page.Offset);

@@ -142,6 +142,25 @@ namespace LiteDB.Internals
             SharedExclusiveRequest.LastOutcome.Should().Be("acquired", "with Shared support the same open asks the peer to leave");
         }
 
+        // An account without a directory for named mutexes (a container with a numeric user) cannot ask either.
+        [OneFileFact]
+        public void Direct_open_without_a_named_mutex_store_keeps_the_refusal_of_a_lingering_peer()
+        {
+            if (DatabaseFileIdentity.Windows) return;
+            Seed();
+            var peer = StartPeer(Lingering);
+            peer.Do("open");
+            peer.Do("close");
+            SharedMutexFactory.SimulateNoMutexStore.Value = true;
+            try
+            {
+                Action open = () => { using var db = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Direct }); };
+                var refused = open.Should().Throw<IOException>().Which;
+                NativeAdmission.IsRefusedByAnotherProcess(refused).Should().BeTrue(refused.ToString());
+            }
+            finally { SharedMutexFactory.SimulateNoMutexStore.Value = false; }
+        }
+
         // X4, second half: the idle process dies during its drain. The requester (this process) gets in
         // once its locks are gone and recovers as after any crash; nothing is lost.
         [OneFileFact]
