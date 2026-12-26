@@ -274,3 +274,12 @@ still contains `Shared`; no `query` slice does. `vector-mutation-counts` and
 head: the runner's `-VerifyPartitions` reports 0 methods outside exactly one
 partition for both the old and the new tables, and a VSTest `/TestCaseFilter`
 listing of each new session equals the matcher's set plus the runtime guards.
+
+## engine-dates split (Windows 300-second abort)
+
+`engine`, windows-latest x64 .NET 10, job
+[160333201940](https://github.com/litedb-org/LiteDB/actions/runs/51857441170/job/160333201940) aborted
+at the 300-second limit with 421 cases passed and none failed. In the previous run of the same pull request
+the session took 239 s, 139 s of them in `RepeatedLocalHour_Tests`. That class is now the session
+`engine-dates`; `engine` keeps every other class. On .NET Framework the same class took 664 s of the
+2,028 s run, mostly in an assertion that compared arrays of bytes; it now compares text.

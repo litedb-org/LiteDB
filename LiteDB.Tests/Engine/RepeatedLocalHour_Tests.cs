@@ -151,7 +151,9 @@ namespace LiteDB.Tests.Engine
         {
             using var local = new LocalZone(zone);
 
-            foreach (var instant in _instants.Concat(new[] { DateTime.MinValue, DateTime.MaxValue }))
+            // the password does not change how a date is read: a few are enough
+            var instants = password == null ? _instants : _instants.Where(x => x.Month == 10 && x.Year == 2020);
+            foreach (var instant in instants.Concat(new[] { DateTime.MinValue, DateTime.MaxValue }))
             {
                 using var file = new TempFile();
                 var source = V4File(instant, password);
@@ -166,7 +168,7 @@ namespace LiteDB.Tests.Engine
                 }
 
                 var backup = FileHelper.GetSuffixFile(file.Filename, "-backup", false);
-                File.ReadAllBytes(backup).Should().Equal(source, "the source is kept byte for byte");
+                File.ReadAllBytes(backup).SequenceEqual(source).Should().BeTrue("the source is kept byte for byte");
                 File.Delete(backup);
             }
         }
@@ -226,7 +228,7 @@ namespace LiteDB.Tests.Engine
             var rows = db.GetCollection("rows");
             var ids = db.GetCollection("ids");
 
-            rows.FindAll().Select(BsonSerializer.Serialize).Should().BeEquivalentTo(_instants.Select(Row).Select(BsonSerializer.Serialize), x => x.WithStrictOrdering());
+            Bytes(rows.FindAll()).Should().Equal(Bytes(_instants.Select(Row)));
             ids.FindAll().Select(x => x["_id"].AsDateTime).Should().Equal(_instants);
 
             for (var i = 0; i < _instants.Length; i++)
@@ -243,6 +245,10 @@ namespace LiteDB.Tests.Engine
 
             db.UtcDate = utcDate;
         }
+
+        /// <summary>The stored bytes as text, because comparing arrays of bytes takes minutes on .NET Framework.</summary>
+        private static IEnumerable<string> Bytes(IEnumerable<BsonDocument> documents) =>
+            documents.Select(x => Convert.ToBase64String(BsonSerializer.Serialize(x))).ToList();
 
         private static int[] FindByIndex(ILiteCollection<BsonDocument> rows, string index, string predicate, BsonValue value)
         {

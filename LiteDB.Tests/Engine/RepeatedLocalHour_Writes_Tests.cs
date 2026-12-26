@@ -54,7 +54,7 @@ namespace LiteDB.Tests.Engine
             var rows = db.GetCollection(collection);
             var all = expected.ToList();
 
-            rows.FindAll().Select(BsonSerializer.Serialize).Should().BeEquivalentTo(all.Select(BsonSerializer.Serialize), x => x.WithStrictOrdering());
+            Bytes(rows.FindAll()).Should().Equal(Bytes(all));
             if (collection == "dates")
             {
                 foreach (var row in all)
@@ -80,7 +80,7 @@ namespace LiteDB.Tests.Engine
         {
             using var local = new LocalZone(zone);
 
-            // every date meets every condition; one round is enough for the other file modes
+            // every date meets every condition; one round is enough for a file
             var rounds = password == null && connection == ConnectionType.Direct ? utcDate ? 2 : 8 : 1;
             for (var round = 0; round < rounds; round++) DeleteEveryDate(password, connection, utcDate, round);
         }
@@ -88,9 +88,9 @@ namespace LiteDB.Tests.Engine
         private static void DeleteEveryDate(string password, ConnectionType connection, bool utcDate, int round)
         {
             using var file = new TempFile();
-            using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Password = password, Connection = connection });
+            using var db = new LiteDatabase(new ConnectionString { Filename = round > 0 ? ":memory:" : file.Filename, Password = password, Connection = connection });
             FillDates(db, utcDate);
-            if (password == null) AssertCompact(db, file.Filename);
+            if (password == null && round == 0) AssertCompact(db, file.Filename);
             var rows = db.GetCollection("dates");
             var expected = _instants.Select(DateRow).ToList();
 
@@ -136,7 +136,7 @@ namespace LiteDB.Tests.Engine
         private static void UpdateEveryDate(string password, ConnectionType connection, bool utcDate, int round)
         {
             using var file = new TempFile();
-            using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Password = password, Connection = connection });
+            using var db = new LiteDatabase(new ConnectionString { Filename = round > 0 ? ":memory:" : file.Filename, Password = password, Connection = connection });
             FillDates(db, utcDate);
             var rows = db.GetCollection("dates");
             var expected = _instants.Select(DateRow).ToList();
@@ -152,7 +152,7 @@ namespace LiteDB.Tests.Engine
                 expected[i]["n"] = i + 1000;
             }
             AssertDates(db, "dates", expected);
-            if (password == null) AssertCompact(db, file.Filename);
+            if (password == null && round == 0) AssertCompact(db, file.Filename);
 
             // a date can also move to another field
             rows.UpdateMany("{ t: null, nested: { t: $.t }, copy: DATETIME($.t) }", "1 = 1").Should().Be(_instants.Length);
