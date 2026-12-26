@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using FluentAssertions;
 using LiteDB.Tests.Utils;
@@ -124,6 +125,66 @@ namespace LiteDB.Tests.Issues
 
             docs["_chunks"].Select(x => x.Split(' ').Last()).Should().BeEquivalentTo("0", "1", "2");
             errors.Should().HaveCount(3).And.ContainSingle(x => x.Contains("(_id \"fx00001\") was not found"));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Document_found_by_its_extend_page_does_not_hide_the_one_its_entry_leads_to(bool isRepeated)
+        {
+            var builder = new V7Builder();
+            var rows = isRepeated
+                ? builder.Add("rows", Issue2823_Damage_Tests.Document(5, "a", 5000), Issue2823_Damage_Tests.Document(5, "b", 5000), Issue2823_Damage_Tests.Document(7, "c", 5000), Issue2823_Damage_Tests.Document(8, "d", 20))
+                : builder.Add("rows", Issue2823_Damage_Tests.Document(5, "a", 5000), Issue2823_Damage_Tests.Document(6, "c", 5000), Issue2823_Damage_Tests.Document(7, "b", 5000), Issue2823_Damage_Tests.Document(8, "d", 20));
+            var other = builder.Add("other", Issue2823_Damage_Tests.Document(1, "o", 20), Issue2823_Damage_Tests.Document(2, "p", 20));
+            var damaged = rows[isRepeated ? 2 : 1];
+            builder.Build();
+            builder.Set(other[0].NodePage, other[0].LinkOffset + 16, (ushort)77);
+            builder.Set(damaged.Page, damaged.BlockOffset + 2, 0xFFFFFFu);
+            builder.Relink(damaged, rows[isRepeated ? 1 : 2]);
+
+            var (docs, errors) = Issue2823_Damage_Tests.Read(builder);
+
+            docs["rows"].Should().BeEquivalentTo(isRepeated ? new[] { "5 a", "5 b", "7 c", "8 d" } : new[] { "5 a", "6 c", "7 b", "8 d" });
+            errors.Should().ContainSingle(x => x.Contains($"was read from extend page {damaged.Extend}"));
+        }
+
+        [Fact]
+        public void Large_document_is_not_read_again_for_each_entry_with_its_key()
+        {
+            const int count = 300;
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", new[] { Issue2823_Damage_Tests.Document(1, "first", 20) }
+                .Concat(Enumerable.Range(0, count).Select(x => Issue2823_Damage_Tests.Document(1, "r" + x, x == 0 ? 15000000 : 4100))).ToArray());
+            var other = builder.Add("other", Issue2823_Damage_Tests.Document(1, "o", 20), Issue2823_Damage_Tests.Document(2, "p", 20));
+            builder.Build();
+            for (var i = 2; i <= count; i++) builder.Set(rows[i].Page, rows[i].BlockOffset + 2, rows[1].Extend);
+            builder.Set(other[0].NodePage, other[0].LinkOffset + 16, (ushort)77);
+
+            var watch = Stopwatch.StartNew();
+            var (docs, _) = Issue2823_Damage_Tests.Read(builder);
+
+            docs["rows"].Should().Contain("1 first");
+            watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(6), "it takes 0.2 seconds, and 11 if each entry reads the document");
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void Documents_that_many_collections_lead_to_have_at_most_two_copies(int entries)
+        {
+            const int documents = 40;
+            var builder = new V7Builder();
+            var all = Enumerable.Range(0, 12).Select(c => builder.Add("c" + c, Enumerable.Range(0, documents * entries)
+                .Select(x => Issue2823_Damage_Tests.Document(x / entries, $"c{c} {x}", c == 0 && x % entries == 0 ? 3000 : 1)).ToArray())).ToList();
+            builder.Build();
+            foreach (var rows in all)
+                for (var i = 0; i < rows.Count; i++) builder.Relink(rows[i], all[0][i / entries * entries]);
+
+            var (docs, errors) = Issue2823_Damage_Tests.Read(builder);
+
+            docs.Values.SelectMany(x => x).GroupBy(x => x).Should().HaveCount(documents).And.OnlyContain(x => x.Count() == 2);
+            errors.Should().Contain(x => x.Contains("several other collections already have"));
         }
 
         private static void Damage(V7Builder builder, List<V7Builder.Entry> entries, V7Builder.Entry other, string damage)

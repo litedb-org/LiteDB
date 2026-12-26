@@ -4,7 +4,8 @@
 
 `Upgrade=true` no longer fails when a v4 file holds an `_id` twice, or keys that are equal in the collation of the new
 file. One copy is imported and every other copy is reported in `_rebuild_errors`, with its content if it differs. A
-unique index on another field that has duplicates becomes an ordinary index. See
+unique index on another field that has duplicates becomes an ordinary index, and a call such as
+`EnsureIndex(x => x.Email, unique: true)` then fails until the repeated keys are removed and the index is dropped. See
 [duplicate keys in a v4 upgrade](v4-upgrade-duplicates.md).
 
 ## v4 files with names that v5 refuses can be upgraded
@@ -12,6 +13,7 @@ unique index on another field that has duplicates becomes an ordinary index. See
 Collections such as `my-data` or `2019`, and indexes whose names become equal, no longer stop `Upgrade=true`. They get a
 new name, which `_rebuild_errors` reports. An index on a v4 field with a dash (`first-name`) keeps its meaning. Before, it
 became the subtraction `first - name`. See [names in a v4 upgrade](v4-upgrade-names.md).
+
 ## Dates keep their value in upgrades and rebuilds
 
 Most time zones repeat a local hour, usually at the end of summer time. The v4 upgrade,

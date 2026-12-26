@@ -27,8 +27,8 @@ Valid names never change. The same file always gives the same names. Change the 
   nothing stays becomes `index`.
 - **Field with a dash:** v4 reads `$.first-name` as one field. The index is created on `$.["first-name"]`, so it has the
   same keys as in v4. This is not reported. In your queries, write `$.["first-name"]` too. In the same way, `&&` and `||`
-  in a filter become `AND` and `OR`. If no side of them is a comparison with a value (`@.active && @.shown`), or the
-  condition of `IIF` is only a field, the index is left out, because it would refuse documents without that field.
+  in a filter become `AND` and `OR`. If one side is only a field or a calculation and no side is a comparison with a value
+  (`@.active && @.shown`), or the condition of `IIF` is only a field, the index is left out, because it would refuse documents without that field.
 - **Keys:** if an imported document has a key that an index cannot hold any more (`MinValue`, `MaxValue`, or a function
   fails), the index is left out. The documents are complete.
 - **Expression:** an index is left out if its expression is not valid any more (for example `ALL(...)`), or if it belongs
@@ -51,8 +51,9 @@ Valid names never change. The same file always gives the same names. Change the 
 - **Not reported:**
   - v4 ignores the rest of an expression behind its first complete part, so an index on `$.a = 1` or `$.a && $.b` is created
     on `$.a`, and one on `ITEMS($.a)[0]` on `ITEMS($.a)`.
-  - The same happens in a filter behind another word that v4 does not know, such as `null`: here the index is created on the
-    whole expression, so its keys can differ, and it can refuse later documents without a field of the filter.
+  - v4 does not know `null` as a value in a filter (`@.x = null`) and ignores the rest from there. Here the index is created on
+    the whole expression, so its keys can differ, and it can refuse later documents without a field of the filter. With any
+    other word behind a complete comparison (`@.x > 1 foo`), the index is left out and reported.
   - A second index on `$._id` is left out, because the `_id` index does the same.
   - v4 finds a field only in its exact spelling, and an element only by one digit: an index on `$.Name` (the documents have
     `name`) or `$.a[10]` holds only nulls in v4, and the values after the upgrade.

@@ -138,6 +138,9 @@ namespace LiteDB.Engine
                     // many blocks can lead to the same extend pages, so do not read them for each
                     if (owner == DataOwnerV7.Unknown && state.Recovery.CountEntries(key) > 1) return this.AddLate(state, new LateDocumentV7 { Node = node, Primary = true, Block = block, Key = key });
 
+                    // a repeated key, see ReturnConfirmed: do not read it once for each entry
+                    if (isRefused == false && _indexes.IsIntact == false && owner != DataOwnerV7.Unknown && state.Repeated.Contains(key)) return this.AddLate(state, new LateDocumentV7 { Node = node, Primary = true, Block = block });
+
                     // the document would be refused below, so do not decode it once for each collection that leads to it
                     if (this.IsDoubtful(owner) && state.Recovery.FindUnnamed(key) != null) return this.ReadUnnamed(state, node, key, "that document can belong to another collection");
 
@@ -240,6 +243,9 @@ namespace LiteDB.Engine
             var blocks = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(node.DataBlock.Index);
             var isFree = key is object && blocks?.Count == 1 && state.Returned.Contains(blocks[0].Place) == false && state.ExtraIds.Contains(key) == false && state.Recovery.CountEntries(key) == 1;
             var found = isFree ? _contents.FindLostStart(blocks[0], key) : null;
+
+            // the block itself leads to another document, which its own entry can still ask for
+            if (found != null && (_contents.GetKnown(blocks[0]) ?? _contents.Read(blocks[0], null)).Id is object) found.Place = new AddressV7(found.ExtendPageID, ushort.MaxValue);
 
             if (found != null && _account.AddStart(found))
             {

@@ -20,14 +20,18 @@ To keep keys that differ only in case, upgrade with a case-sensitive collation, 
 
 - **`_id`:** the copy that v4 lists first (`FindAll` order) is imported. A copy
   that no index entry leads to or names, or whose `_id` differs from the key of its entry, comes after all others: the file
-  is damaged, or an update in v4 wrote the `_id` in another spelling that v4 calls equal. The same file always gives the same result.
+  is damaged, or an update in v4 wrote the `_id` in another spelling that v4 calls equal. Dates that v3 cut to the millisecond
+  in the document only are no such difference and keep their place. The same file always gives the same result.
 - **Stored files:** the same rule selects the entry in `_files`. If two file ids differ only in spelling, the chunks of
   the kept one are imported and those of the other are reported, so the two files are not mixed. If the *same* file id is
   there twice, the ids cannot tell whose chunks they are: each chunk follows the `_id` rule, and the report asks you to
   check the file. Chunks without any entry in `_files` are imported like other documents.
 - **Unique indexes on other fields:** documents with different `_id` values are different records, so none is dropped.
-  The index is created without the unique option and the report names it. `EnsureIndex(..., unique: true)` then leaves
-  it as it is. To restore it, remove the repeated keys, drop the index and create it again. A unique index with several
+  The index is created without the unique option and the report names it. If your program calls
+  `EnsureIndex(x => x.Email, unique: true)` or `EnsureIndex("Email", unique: true)` at its start, that call then fails with
+  "already exist and is not unique", as it does for every ordinary index. (With a name and an expression,
+  `EnsureIndex("Email", "$.Email", true)`, it leaves the index as it is.) To restore the unique index, remove the repeated
+  keys, drop the index and create it again. A unique index with several
   keys per document (`$.Tags[*]`) also becomes an ordinary one. It cannot be restored, because v5 has no such index:
   call `EnsureIndex` without `unique: true` for it, otherwise the call fails.
 

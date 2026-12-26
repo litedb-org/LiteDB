@@ -117,8 +117,11 @@ namespace LiteDB.Tests.Issues
                 users.Find("Email = 'ANN@example.org'").Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 2 });
                 IsUnique(db, "users", "Email").Should().BeFalse();
 
-                // the usual call at the start of a program keeps working
+                // as for every ordinary index: only the call with a name and an expression leaves it as it is
                 users.EnsureIndex("Email", "$.Email", true).Should().BeFalse();
+                users.EnsureIndex("Email").Should().BeFalse();
+                Action ensure = () => users.EnsureIndex("Email", true);
+                ensure.Should().Throw<LiteException>().WithMessage("*not unique*");
 
                 // an index without duplicates stays unique and enforces it
                 IsUnique(db, "users", "Code").Should().BeTrue();
@@ -130,7 +133,7 @@ namespace LiteDB.Tests.Issues
 
                 var errors = Errors(db).Where(x => x["pageType"] == "Index").ToList();
                 errors.Select(x => x["collection"].AsString).Should().BeEquivalentTo("users", "tagged");
-                errors.Single(x => x["collection"] == "users")["message"].AsString.Should().Contain("'Email'").And.Contain("1 of its entries");
+                errors.Single(x => x["collection"] == "users")["message"].AsString.Should().Contain("'Email'").And.Contain("1 of its entries").And.Contain("`EnsureIndex` without a name");
             }
         }
 

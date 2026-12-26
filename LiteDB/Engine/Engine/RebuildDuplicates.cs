@@ -271,7 +271,7 @@ namespace LiteDB.Engine
                 return;
             }
 
-            this.ReportIndex($"Unique index '{name}' of collection '{_snapshot.CollectionName}' was imported as an index with duplicate keys, because {reason}. No document was dropped.",
+            this.ReportIndex($"Unique index '{name}' of collection '{_snapshot.CollectionName}' was imported as an index with duplicate keys, because {reason}. No document was dropped. `EnsureIndex` without a name and with `unique: true` fails for it until it is dropped.",
                 new LiteException(LiteException.INDEX_DUPLICATE_KEY, $"Index '{name}' cannot be unique."));
         }
 

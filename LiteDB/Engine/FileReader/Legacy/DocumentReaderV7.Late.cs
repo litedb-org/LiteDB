@@ -56,6 +56,12 @@ namespace LiteDB.Engine
 
             if (state.Returned.Contains(block.Place)) return null;
 
+            if (late.Key is object && _account.AddCopy(block) == false)
+            {
+                state.AddLoss(node, late.Primary, "several other collections already have that document");
+                return null;
+            }
+
             var content = _account.ReadLate(state, late);
 
             if (content.Error != null)
