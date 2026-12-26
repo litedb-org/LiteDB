@@ -4,75 +4,78 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
-using System.Threading.Tasks;
+
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
     /// <summary>
-    /// Internal class to read old LiteDB v4 database version (datafile v7 structure)
+    /// Internal class to read old LiteDB v4 database version (datafile v7 structure).
+    /// Damage never stops the reader: it returns every document it can reach and adds an error for each one that its data
+    /// page or an index entry still names. If both are lost, only the count of the collection tells that it is missing.
+    /// It throws for an unreadable header, a wrong password, a journal of v3, a healthy document over the size limit, and I/O
+    /// errors.
     /// </summary>
     internal class FileReaderV7 : IFileReader
     {
-        // v7 uses 4k page size
-        private const int V7_PAGE_SIZE = 4096;
+        // of v4, for the names and pages of all collections in the header
+        private const int MAX_COLLECTIONS_SIZE = 3000;
 
         private readonly EngineSettings _settings;
-        private Stream _stream;
-        private AesEncryption _aes;
-        private BsonDocument _header;
+        private readonly ReportV7 _report;
 
-        private byte[] _buffer = new byte[V7_PAGE_SIZE];
+        private PageReaderV7 _reader;
+        private DocumentReaderV7 _documents;
+
+        // collections with a readable page
+        private readonly Dictionary<string, PageV7> _collections = new Dictionary<string, PageV7>(StringComparer.OrdinalIgnoreCase);
+        private ILookup<string, KeyValuePair<uint, string>> _intactPages;
+
+        // names of all collections, also of those that lost their page
+        private readonly List<string> _names = new List<string>();
+
+        private readonly HashSet<string> _finished = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private readonly IndexCheckV7 _indexCheck = new IndexCheckV7();
+
+        private bool _isComplete;
         private bool _disposedValue;
-        private static readonly byte[] arrayByteEmpty = new byte[0];
 
         public IDictionary<string, BsonValue> GetPragmas() => new Dictionary<string, BsonValue>()
         {
-            { Pragmas.USER_VERSION, _header["userVersion"].AsInt32 },
+            { Pragmas.USER_VERSION, (int)_reader.Header.UserVersion },
             { Pragmas.CHECKPOINT, 1000 },
             { Pragmas.TIMEOUT, 60 },
             { Pragmas.LIMIT_SIZE, long.MaxValue },
             { Pragmas.UTC_DATE, true },
         };
 
-        public FileReaderV7(EngineSettings settings)
+        public FileReaderV7(EngineSettings settings, IList<FileReaderError> errors)
         {
             _settings = settings;
+            _report = new ReportV7(errors);
         }
 
         public void Open()
         {
+            this.CheckJournalFile();
+
             var streamFactory = _settings.CreateDataFactory(false);
 
             // open datafile from stream factory
-            _stream = streamFactory.GetStream(true, true);
+            var stream = streamFactory.GetStream(true, true);
 
-            // only userVersion was avaiable in old file format versions
-            _header = this.ReadPage(0);
-
-            if (_settings.Password == null && _header["salt"].AsBinary.IsFullZero() == false)
+            try
             {
-                throw LiteException.InvalidPassword();
+                _reader = new PageReaderV7(stream, _settings.Password);
             }
-            else if (_settings.Password != null)
+            catch
             {
-                if (_header["salt"].AsBinary.IsFullZero())
-                {
-                    throw LiteException.FileNotEncrypted();
-                }
-
-                var hash = AesEncryption.HashSHA1(_settings.Password);
-
-                if (hash.SequenceEqual(_header["password"].AsBinary) == false)
-                {
-                    throw LiteException.InvalidPassword();
-                }
+                stream.Dispose();
+                throw;
             }
 
-            _aes = _settings.Password == null ?
-                null :
-                new AesEncryption(_settings.Password, _header["salt"].AsBinary);
+            this.LoadCollections();
         }
 
         /// <summary>
@@ -91,351 +94,367 @@ namespace LiteDB.Engine
         /// </summary>
         public IEnumerable<string> GetCollections()
         {
-            return _header["collections"].AsDocument.Keys;
+            foreach (var collection in _names)
+            {
+                yield return collection;
+            }
+
+            // the caller has read all documents, so what is left has no collection
+            if (_names.All(_finished.Contains) == false) yield break;
+
+            // a file without collections is complete each time
+            if (_isComplete) yield break;
+
+            _isComplete = true;
+            _documents.ReportUnreachable();
+            _report.Complete();
         }
 
         /// <summary>
-        /// Read all indexes from all collection pages
+        /// Read all indexes from all collection pages (except _id index)
         /// </summary>
         public IEnumerable<IndexInfo> GetIndexes(string collection)
         {
-            var pageID = (uint)_header["collections"].AsDocument[collection].AsInt32;
-            var page = this.ReadPage(pageID);
+            if (_collections.TryGetValue(collection, out var page) == false) yield break;
 
-            foreach(var index in page["indexes"].AsArray)
+            var created = new Dictionary<string, (string Expression, bool IsUnique)>();
+
+            var names = new HashSet<string> { "_id" };
+
+            foreach (var index in page.Indexes.Where(x => x.Slot > 0))
             {
-                // not RegexOptions.Compiled: .NET 8 and 10 then fail with ArgumentOutOfRangeException where the stack is low
-                string name = Regex.Replace(index["name"].AsString, @"[^a-z0-9]", "", RegexOptions.IgnoreCase);
-                if(name.Length > INDEX_NAME_MAX_LENGTH)
+                // v4 has each name once
+                if (names.Add(index.Name) == false)
+                {
+                    _report.Add(collection, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` is more than once in the list of collection `{collection}`, so a part of the list was overwritten and other indexes can be lost");
+                    continue;
+                }
+
+                // the upgrade creates no second index on the _id
+                if (index.Expression == "$._id") continue;
+
+                var name = Regex.Replace(index.Name, @"[^a-z0-9]", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+                if (name.Length > INDEX_NAME_MAX_LENGTH)
                 {
                     name = name.Substring(0, INDEX_NAME_MAX_LENGTH);
                 }
+
+                // v3 allows any field. Some names are another expression in v5.
+                var isField = index.Expression == "$." + index.Name;
+                string error = null;
+
+                if (isField && Regex.IsMatch(index.Name, @"^[\w$-]+(\[\*\])*(\.[\w$-]+(\[\*\])*)*\z") == false) error = "its field is not valid as an expression";
+
+                if (error != null || _indexCheck.TryCheck(name, index, out error) == false)
+                {
+                    _report.Add(collection, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` of collection `{collection}` was not created: {error}");
+                    continue;
+                }
+
+                var expression = BsonExpression.Create(index.Expression);
+
+                // the upgrade ignores the same index, and refuses another one with this name
+                if (created.TryGetValue(name, out var other))
+                {
+                    if (IndexExpressionIdentity.WasStoredFor(other.Expression, expression, index.IsUnique) && (other.IsUnique || index.IsUnique == false)) continue;
+
+                    _report.Add(collection, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` of collection `{collection}` was not created: another one has the name `{name}`");
+                    continue;
+                }
+
+                if (index.UniqueFlag > 1)
+                {
+                    _report.Add(collection, page.PageID, PageType.Collection, $"Index `{name}` of collection `{collection}` was created without a check for unique keys, because the mark for it is damaged: it is {index.UniqueFlag} instead of 0 or 1");
+                }
+
+                if (isField == false && Regex.IsMatch(index.Name, @"^[\w.$-]+\z") == false)
+                {
+                    _report.Add(collection, page.PageID, PageType.Collection, $"Index `{name}` of collection `{collection}` can have another name, because v4 does not allow the one in the file: `{ReportV7.Shorten(index.Name)}`");
+                }
+
+                created.Add(name, (expression.ExactSource, index.IsUnique));
 
                 yield return new IndexInfo
                 {
                     Collection = collection,
                     Name = name,
-                    Expression = index["expression"].AsString,
-                    Unique = index["unique"].AsBoolean
+                    Expression = index.Expression,
+                    Unique = index.IsUnique
                 };
             }
         }
 
         /// <summary>
-        /// Get all document using an indexInfo as start point (_id index).
+        /// Get all documents that any index of a collection still names, or that certainly belong to it
         /// </summary>
         public IEnumerable<BsonDocument> GetDocuments(string collection)
         {
-            var colPageID = (uint)_header["collections"].AsDocument[collection].AsInt32;
-            var col = this.ReadPage(colPageID);
-            var headPageID = (uint)col["indexes"][0]["headPageID"].AsInt32;
-
-            var indexPages = this.VisitIndexPages(headPageID);
-
-            foreach(var indexPageID in indexPages)
+            if (_collections.TryGetValue(collection, out var page))
             {
-                var indexPage = this.ReadPage(indexPageID);
+                foreach (var doc in _documents.Read(collection, page.DocumentCount)) yield return doc;
+            }
 
-                foreach(var node in indexPage["nodes"].AsArray)
+            _finished.Add(collection);
+        }
+
+        /// <summary>
+        /// LiteDB v3 keeps the original pages of an unfinished write in a second file, and restores them when it opens
+        /// the database. Only v3 can tell whether they still belong to the file, so refuse to guess.
+        /// </summary>
+        private void CheckJournalFile()
+        {
+            if (string.IsNullOrEmpty(_settings.Filename) || _settings.DataStream != null) return;
+
+            var journal = new FileInfo(FileHelper.GetSuffixFile(_settings.Filename, "-journal", false));
+
+            if (journal.Exists == false || journal.Length < PageV7.PAGE_SIZE) return;
+
+            // a database can have this name as well
+            if (IsJournal(journal) == false) return;
+
+            throw new LiteException(LiteException.INVALID_DATAFILE_STATE, $"The journal file '{journal.FullName}' shows that LiteDB v3 did not finish a write to this database. Open the database once with LiteDB v3, which repairs it, and then upgrade it. If the database was used after the date of the journal file, move the journal file to another folder instead.");
+        }
+
+        /// <summary>
+        /// A v3 journal has copies of pages in any order, but never of page 1, which v3 does not write
+        /// </summary>
+        private static bool IsJournal(FileInfo file)
+        {
+            var buffer = new byte[PageV7.PAGE_SIZE * 2];
+
+            using (var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                stream.ReadRequired(buffer, 0, PageV7.PAGE_SIZE);
+
+                if (file.Length >= buffer.Length) stream.ReadRequired(buffer, PageV7.PAGE_SIZE, PageV7.PAGE_SIZE);
+            }
+
+            var pageID = BitConverter.ToUInt32(buffer, 0);
+            var pageType = buffer[4];
+
+            // the first two pages of a v7 database are its header and the empty page 1
+            if (pageID == 0) return IsVersion(buffer) && (file.Length < buffer.Length || buffer.Skip(PageV7.PAGE_SIZE).Any(x => x != 0));
+
+            return pageID != 1 && pageType <= PageV7.TYPE_EXTEND;
+        }
+
+        private void LoadCollections()
+        {
+            var header = _reader.Header;
+            var allReadable = header.Damage == null;
+
+            _reader.OnMisnamed = page => _report.Add(null, page.PageID, GetPageType(page), $"Page {page.PageID} names itself {page.NamedPageID}" + (page.IsAmbiguous && page.PageType >= PageV7.TYPE_DATA ?
+                ", which exists as well. It can be an old copy of that page. Then the documents that were read from it belong to another collection" :
+                ". Its content is used only where something else confirms it"));
+
+            _reader.OnRepaired = (page, message) => _report.Add(null, page.PageID, GetPageType(page), message);
+
+            if (_reader.HeaderType != PageV7.TYPE_HEADER)
+            {
+                _report.Add(null, 0, PageType.Header, $"Page 0 was repaired: its type is {_reader.HeaderType}, but its content is that of type {PageV7.TYPE_HEADER}");
+            }
+
+            foreach (var problem in _reader.JournalProblems) _report.Add(null, 0, PageType.Header, problem);
+
+            if (_reader.IsSaltDamaged)
+            {
+                _report.Add(null, 0, PageType.Header, "The header has only a part of the values of an encrypted file. The file was read without a password");
+            }
+
+            if (header.Damage != null)
+            {
+                _report.Add(null, 0, PageType.Header, $"The list of collections is damaged behind entry {header.Collections.Count}: {header.Damage}");
+            }
+
+            if (_reader.FilePages < _reader.ExpectedPages)
+            {
+                _report.Add(null, 0, PageType.Header, $"The file is truncated: it has {_reader.FilePages} of {_reader.ExpectedPages} pages");
+            }
+
+            var failed = new List<KeyValuePair<string, uint>>();
+
+            // a wrong number of collections makes hundreds of empty entries
+            foreach (var group in header.Collections.GroupBy(x => x))
+            {
+                var entry = group.Key;
+                var page = _reader.ReadPage(entry.Value, PageV7.TYPE_COLLECTION, out var error);
+                var name = page == null ? null : this.GetName(entry, page, ref error);
+
+                // two damaged names can be the same, and nothing tells which page is the right one
+                if (name != null && _collections.TryGetValue(name, out var first))
                 {
-                    var dataBlock = node["dataBlock"];
-
-                    // if datablock link to a data page
-                    if (dataBlock["pageID"].AsInt32 != -1)
-                    {
-                        // read dataPage and data block
-                        var dataPage = this.ReadPage((uint)dataBlock["pageID"].AsInt32);
-
-                        if (dataPage["pageType"].AsInt32 != 4) continue;
-
-                        var block = dataPage["blocks"].AsArray.FirstOrDefault(x => x["index"] == dataBlock["index"])?.AsDocument;
-
-                        if (block == null) continue;
-
-                        // read byte[] from block or from extend pages
-                        var data = block["extendPageID"] == -1 ?
-                            block["data"].AsBinary :
-                            this.ReadExtendData((uint)block["extendPageID"].AsInt32);
-
-                        if (data.Length == 0) continue;
-
-                        // BSON format still same from all version. Dates stay in UTC: local time cannot name every instant
-                        var doc = BsonSerializer.DeserializeStored(data, utcDate: true);
-
-                        // change _id PK in _chunks collection
-                        if (collection == "_chunks")
-                        {
-                            var parts = doc["_id"].AsString.Split('\\');
-
-                            if (!int.TryParse(parts[1], out var n)) throw LiteException.InvalidFormat("_id");
-
-                            doc["_id"] = new BsonDocument
-                            {
-                                ["f"] = parts[0],
-                                ["n"] = n
-                            };
-                        }
-
-                        yield return doc;
-                    }
+                    error = $"page {first.PageID} has the same name as page {page.PageID}";
+                    name = null;
                 }
+
+                if (name == null)
+                {
+                    _report.Add(entry.Key, entry.Value, PageType.Collection, $"Collection `{ReportV7.Shorten(entry.Key)}` cannot be read: {error}" + (group.Count() > 1 ? $". The header has {group.Count()} entries like this" : ""));
+                    failed.Add(entry);
+                    continue;
+                }
+
+                if (page.Damage != null)
+                {
+                    _report.Add(name, page.PageID, PageType.Collection, $"The page of collection `{name}` is damaged: {page.Damage}. Indexes read: {page.Indexes.Count}");
+                    allReadable = false;
+                }
+
+                if (page.StartDamage != null)
+                {
+                    _report.Add(name, page.PageID, PageType.Collection, $"The page of collection `{name}` is damaged: {page.StartDamage}. Indexes read: {page.Indexes.Count}");
+                }
+
+                this.AddCollection(name, page);
+            }
+
+            // a file without any collection is rare, and its collection pages were overwritten when they were dropped
+            if (failed.Count > 0 || header.Damage != null || header.Collections.Count == 0) this.FindLostCollections(failed);
+
+            if (failed.Count > 0 || (header.Collections.Count == 0 && _collections.Count > 0)) allReadable = false;
+
+            // an entry with a damaged name is no reason to create a collection, or to end the upgrade
+            foreach (var name in failed.Select(x => x.Key).Where(x => IsValidName(x) && x.IsWord()))
+            {
+                if (_names.Contains(name, StringComparer.OrdinalIgnoreCase) == false) _names.Add(name);
+            }
+
+            var indexes = new IndexMapV7(_reader, _collections, allReadable,
+                (collection, pageID, message) => _report.Add(collection, pageID, PageType.Index, message));
+
+            _documents = new DocumentReaderV7(_reader, indexes, _report, allReadable == false);
+        }
+
+        private void AddCollection(string name, PageV7 page)
+        {
+            _collections[name] = page;
+
+            if (_names.Contains(name, StringComparer.OrdinalIgnoreCase) == false) _names.Add(name);
+        }
+
+        /// <summary>
+        /// Search the pages of collections whose header entry is damaged. A collection page has its own name, and v4
+        /// overwrites the page when it drops a collection.
+        /// </summary>
+        /// <param name="failed">Header entries without a page. An entry is removed when its page is found.</param>
+        private void FindLostCollections(List<KeyValuePair<string, uint>> failed)
+        {
+            var used = new HashSet<uint>(_collections.Values.Select(x => x.PageID));
+
+            // the header of v4 has room for less, but the names in it can be damaged
+            var space = MAX_COLLECTIONS_SIZE - _names.Sum(GetHeaderSize);
+            var skipped = new List<KeyValuePair<uint, string>>();
+
+            foreach (var item in this.GetIntactPages().SelectMany(x => x).OrderBy(x => x.Key))
+            {
+                var pageID = item.Key;
+                var name = item.Value;
+
+                if (used.Contains(pageID) || IsValidName(name) == false || _collections.ContainsKey(name)) continue;
+
+                // a shorter name can still fit
+                if (space < GetHeaderSize(name))
+                {
+                    skipped.Add(item);
+                    continue;
+                }
+
+                space -= GetHeaderSize(name);
+
+                var entry = failed.FindIndex(x => IsSameName(x.Key, name));
+
+                // the name in the entry can be damaged as well
+                if (entry < 0 && failed.Count == 0 && _reader.Header.Damage == null && _reader.Header.Collections.Count > 0) break;
+                if (entry >= 0) failed.RemoveAt(entry);
+
+                _report.Add(name, pageID, PageType.Collection, $"Collection `{name}` was read, because its page {pageID} was found, although no intact entry of the header leads to it");
+
+                this.AddCollection(name, _reader.ReadPage(pageID, out _));
+            }
+
+            if (skipped.Count > 0)
+            {
+                _report.Add(null, skipped[0].Key, PageType.Collection, $"The page {skipped[0].Key} of a collection `{skipped[0].Value}` was found, but not its entry in the header, which has no room for more collections. It was not read" +
+                    (skipped.Count > 1 ? $". The same is true for {skipped.Count - 1} more, on pages {string.Join(", ", skipped.Skip(1).Take(100).Select(x => x.Key))}" : ""));
             }
         }
 
         /// <summary>
-        /// Read all database pages from v7 structure into a flexible BsonDocument - only read what really needs
+        /// Get the name of a collection from the header and from its page. If they differ, one of them is damaged, or the
+        /// link between them. Returns null if the page can belong to another collection.
         /// </summary>
-        private BsonDocument ReadPage(uint pageID)
+        private string GetName(KeyValuePair<string, uint> entry, PageV7 page, ref string error)
         {
-            if (pageID * V7_PAGE_SIZE > _stream.Length) return null;
+            var entries = _reader.Header.Collections;
 
-            _stream.Position = pageID * V7_PAGE_SIZE; // v7 uses 4k page size
+            if (entry.Key == page.CollectionName) return entry.Key;
 
-            _stream.ReadRequired(_buffer, 0, V7_PAGE_SIZE);
+            // another entry leads to a page with this name, so the name on this page is damaged, not the link
+            var isPageNameWrong = entries.Any(x => x.Value != entry.Value && IsSameName(x.Key, page.CollectionName) &&
+                _reader.ReadPage(x.Value, out _) is PageV7 other && IsIntact(other) && IsSameName(other.CollectionName, x.Key));
 
-            // decrypt encrypted page (except header page - header are plain data)
-            if (_aes != null && pageID > 0)
+            if (entries.Count(x => x.Value == entry.Value) > 1 || (isPageNameWrong == false && entries.Any(x => x.Value != entry.Value && IsSameName(x.Key, page.CollectionName))))
             {
-                _buffer = _aes.Decrypt(_buffer);
+                error = $"page {page.PageID} belongs to collection `{ReportV7.Shorten(page.CollectionName ?? "")}`";
+                return null;
             }
 
-            var reader = new ByteReader(_buffer);
+            // two entries with the same name: the page tells the right one
+            var isAmbiguous = entries.Count(x => IsSameName(x.Key, entry.Key)) > 1;
 
-            // reading page header
-            var page = new BsonDocument
+            // the collection of this name has its own page, so the link between them is damaged
+            if (isAmbiguous == false && this.GetIntactPages()[entry.Key].Any(x => x.Key != entry.Value))
             {
-                ["pageID"] = (int)reader.ReadUInt32(),
-                ["pageType"] = (int)reader.ReadByte(),
-                ["prevPageID"] = (int)reader.ReadUInt32(),
-                ["nextPageID"] = (int)reader.ReadUInt32(),
-                ["itemCount"] = (int)reader.ReadUInt16()
-            };
-
-            // skip freeByte + reserved
-            reader.ReadBytes(2 + 8);
-
-            #region Header (1)
-
-            // read header
-            if (page["pageType"] == 1)
-            {
-                var info = reader.ReadString(27);
-                var ver = reader.ReadByte();
-
-                if (string.CompareOrdinal(info, HeaderPage.HEADER_INFO) != 0 || ver != 7)
-                {
-                    throw LiteException.InvalidDatabase();
-                }
-
-                // skip ChangeID + FreeEmptyPageID + LastPageID
-                reader.ReadBytes(2 + 4 + 4);
-                page["userVersion"] = (int)reader.ReadUInt16();
-                page["password"] = reader.ReadBytes(20);
-                page["salt"] = reader.ReadBytes(16);
-                page["collections"] = new BsonDocument();
-
-                var cols = reader.ReadByte();
-
-                for (var i = 0; i < cols; i++)
-                {
-                    var name = reader.ReadString();
-                    var colPageID = reader.ReadUInt32();
-
-                    page["collections"][name] = (int)colPageID;
-                }
+                error = $"page {page.PageID} belongs to collection `{ReportV7.Shorten(page.CollectionName ?? "")}`";
+                return null;
             }
 
-            #endregion
+            // of two names, a damaged one is more likely to break the rules of this version
+            var isUsable = IsValidName(entry.Key) && isAmbiguous == false && (isPageNameWrong || entry.Key.IsWord() || IsValidName(page.CollectionName) == false || page.CollectionName.IsWord() == false);
+            var name = isUsable ? entry.Key : page.CollectionName;
 
-            #region Collection (2)
-
-            // collection page
-            else if (page["pageType"] == 2)
+            if (IsValidName(name) == false || _collections.ContainsKey(name))
             {
-                page["collectionName"] = reader.ReadString();
-                page["indexes"] = new BsonArray();
-                reader.ReadBytes(12);
-
-                for(var i = 0; i < 16; i++)
-                {
-                    var index = new BsonDocument();
-
-                    var field = reader.ReadString();
-                    var eq = field.IndexOf('=');
-
-                    if (eq > 0)
-                    {
-                        index["name"] = field.Substring(0, eq);
-                        index["expression"] = field.Substring(eq + 1);
-                    }
-                    else
-                    {
-                        index["name"] = field;
-                        index["expression"] = "$." + field;
-                    }
-
-                    index["unique"] = reader.ReadBoolean();
-                    index["headPageID"] = (int)reader.ReadUInt32();
-
-                    // skip HeadNode (index) + TailNode + FreeIndexPageID
-                    reader.ReadBytes(2 + 6 + 4);
-
-                    if (field.Length > 0)
-                    {
-                        page["indexes"].AsArray.Add(index);
-                    }
-                }
+                error = $"the header and page {page.PageID} have no usable name for it";
+                return null;
             }
 
-            #endregion
+            if (page.CollectionName != null) _report.Add(name, page.PageID, PageType.Collection, $"The header names a collection `{ReportV7.Shorten(entry.Key)}`, but its page {page.PageID} names it `{ReportV7.Shorten(page.CollectionName ?? "")}`. It was copied as `{name}`");
 
-            #region Index (3)
-
-            else if (page["pageType"] == 3)
-            {
-                page["nodes"] = new BsonArray();
-
-                for(var i = 0; i < page["itemCount"].AsInt32; i++)
-                {
-                    var node = new BsonDocument
-                    {
-                        ["index"] = (int)reader.ReadUInt16()
-                    };
-
-                    var levels = reader.ReadByte();
-
-                    // skip Slot + PrevNode + NextNode
-                    reader.ReadBytes(1 + 6 + 6);
-
-                    var length = reader.ReadUInt16();
-
-                    // skip DataType + KeyValue
-                    reader.ReadBytes(1 + length);
-
-                    node["dataBlock"] = new BsonDocument
-                    {
-                        ["pageID"] = (int)reader.ReadUInt32(),
-                        ["index"] = (int)reader.ReadUInt16()
-                    };
-
-                    // reading Prev[0]
-                    node["prev"] = new BsonDocument
-                    {
-                        ["pageID"] = (int)reader.ReadUInt32(),
-                        ["index"] = (int)reader.ReadUInt16()
-                    };
-
-                    // reading Next[0]
-                    node["next"] = new BsonDocument
-                    {
-                        ["pageID"] = (int)reader.ReadUInt32(),
-                        ["index"] = (int)reader.ReadUInt16()
-                    };
-
-                    // skip Prev/Next[1..N]
-                    reader.ReadBytes((levels - 1) * (6 + 6));
-
-                    page["nodes"].AsArray.Add(node);
-                }
-            }
-
-            #endregion
-
-            #region Data (4)
-
-            else if (page["pageType"] == 4)
-            {
-                page["blocks"] = new BsonArray();
-
-                for (var i = 0; i < page["itemCount"].AsInt32; i++)
-                {
-                    var block = new BsonDocument
-                    {
-                        ["index"] = (int)reader.ReadUInt16(),
-                        ["extendPageID"] = (int)reader.ReadUInt32()
-                    };
-
-                    var length = reader.ReadUInt16();
-
-                    block["data"] = reader.ReadBytes(length);
-
-                    page["blocks"].AsArray.Add(block);
-                }
-            }
-
-            #endregion
-
-            #region Extend (5)
-
-            else if (page["pageType"] == 5)
-            {
-                page["data"] = reader.ReadBytes(page["itemCount"].AsInt32);
-            }
-
-            #endregion
-
-            return page;
+            return name;
         }
 
         /// <summary>
-        /// Read extend data block
+        /// Get all intact collection pages of the file with their names. Needed only if the header is damaged.
         /// </summary>
-        private byte[] ReadExtendData(uint extendPageID)
+        private ILookup<string, KeyValuePair<uint, string>> GetIntactPages()
         {
-            // read all extended pages and build byte array
-            using (var buffer = new MemoryStream())
+            if (_intactPages != null) return _intactPages;
+
+            var pages = new List<KeyValuePair<uint, string>>();
+
+            // page 1 is reserved for the file locks of v4
+            for (uint pageID = 2; pageID < _reader.UsedPages; pageID++)
             {
-                while(extendPageID != uint.MaxValue)
-                {
-                    var page = this.ReadPage(extendPageID);
+                var page = _reader.ReadPage(pageID, out _);
 
-                    if (page["pageType"].AsInt32 != 5) return arrayByteEmpty;
-
-                    buffer.Write(page["data"].AsBinary, 0, page["itemCount"].AsInt32);
-
-                    extendPageID = (uint)page["nextPageID"].AsInt32;
-                }
-
-                return buffer.ToArray();
-            }
-        }
-
-        /// <summary>
-        /// Visit all index pages by starting index page. Get a list with all index pages from a collection
-        /// </summary>
-        private HashSet<uint> VisitIndexPages(uint startPageID)
-        {
-            var toVisit = new HashSet<uint>
-            {
-                startPageID
-            };
-
-            var visited = new HashSet<uint>();
-
-            while (toVisit.Count > 0)
-            {
-                var indexPageID = toVisit.First();
-
-                toVisit.Remove(indexPageID);
-
-                var indexPage = this.ReadPage(indexPageID);
-
-                if (indexPage == null || indexPage["pageType"] != 3) continue;
-
-                visited.Add(indexPageID);
-
-                foreach(var node in indexPage["nodes"].AsArray)
-                {
-                    var prev = (uint)node["prev"]["pageID"].AsInt32;
-                    var next = (uint)node["next"]["pageID"].AsInt32;
-
-                    if (!visited.Contains(prev)) toVisit.Add(prev);
-                    if (!visited.Contains(next)) toVisit.Add(next);
-                }
+                if (IsIntact(page)) pages.Add(new KeyValuePair<uint, string>(pageID, page.CollectionName));
             }
 
-            return visited;
+            return _intactPages = pages.ToLookup(x => x.Value, StringComparer.OrdinalIgnoreCase);
         }
+
+        private static bool IsIntact(PageV7 page) => page.PageType == PageV7.TYPE_COLLECTION && page.IsMisnamed == false && page.Damage == null && page.StartDamage == null;
+
+        // the current version has no extend pages
+        private static PageType GetPageType(PageV7 page) => page.PageType == PageV7.TYPE_EXTEND ? PageType.Data : (PageType)page.PageType;
+
+        private static int GetHeaderSize(string name) => name.Length + 8;
+
+        private static bool IsSameName(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsValidName(string name) => CollectionPageRepairV7.IsValidName(name);
 
         protected virtual void Dispose(bool disposing)
         {
@@ -443,8 +462,7 @@ namespace LiteDB.Engine
             {
                 if (disposing)
                 {
-                    _stream?.Dispose();
-                    _aes?.Dispose();
+                    _reader?.Dispose();
                 }
 
                 _disposedValue = true; // no external resources

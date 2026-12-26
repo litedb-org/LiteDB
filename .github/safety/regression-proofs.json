@@ -656,6 +656,18 @@
         "LiteDB.Tests/Issues/Issue3192_Tests.cs#An_index_means_the_expression_it_was_created_with",
         "LiteDB.Tests/Expressions/ExactSource_Tests.cs#Random_expressions_mean_what_the_model_says"
       ]
+    },
+    {
+      "repro": "Issue_2826_LegacyBrokenLinks",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue2826_Tests.cs#Broken_extend_link_loses_at_most_its_document",
+        "LiteDB.Tests/Issues/Issue2826_Tests.cs#Broken_id_index_loses_no_document",
+        "LiteDB.Tests/Issues/Issue2826_RandomDamage_Tests.cs#Every_document_arrives_or_is_reported"
+      ]
     }
   ]
 }

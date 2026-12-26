@@ -50,6 +50,7 @@ class ReproMatrixTests(unittest.TestCase):
         active = [repro for repro in self.inventory() if repro["name"] not in retired]
         self.assertEqual({"Issue_1776_RepeatedLocalHour", "Issue_2561_TransactionMonitor",
                           "Issue_2722_MapperCloneAttributes",
+                          "Issue_2826_LegacyBrokenLinks",
                           "Issue_2981_DeepDocument",
                           "Issue_3193_OversizedVector",
                           "VectorIndexPageSpace",
