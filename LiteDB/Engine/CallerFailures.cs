@@ -10,6 +10,8 @@ namespace LiteDB.Engine
     /// database, also when they are an I/O or data file error (<see cref="EngineState.Handle"/>).
     /// Recorded by identity, per engine and thread: the same exception can be a storage failure of another
     /// engine, or be thrown in operations of several threads at once.
+    /// Filters, not catch blocks, see the errors on their way: a rethrow keeps the stack of the first throw and needs
+    /// more on top, which is not there when a deeply nested document has used it up.
     /// </summary>
     internal sealed class CallerFailures
     {
@@ -66,11 +68,7 @@ namespace LiteDB.Engine
                         }
                         item = enumerator.Current;
                     }
-                    catch (Exception ex)
-                    {
-                        failure = ex;
-                        throw;
-                    }
+                    catch (Exception ex) when ((failure = ex) == null) { throw; }
                     yield return item;
                 }
             }
@@ -94,15 +92,11 @@ namespace LiteDB.Engine
         /// </summary>
         internal T Run<T>(Func<T> callback)
         {
-            try
-            {
-                return callback();
-            }
-            catch (Exception ex)
-            {
-                this.Record(ex);
-                throw;
-            }
+            Exception failure = null;
+            try { return callback(); }
+            catch (Exception ex) when ((failure = ex) == null) { throw; }
+            // Last, after what the callback itself runs on the way out.
+            finally { if (failure != null) this.Record(failure); }
         }
     }
 }
