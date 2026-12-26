@@ -193,10 +193,15 @@ namespace LiteDB.Engine
         /// </summary>
         public override int Read(byte[] array, int offset, int count)
         {
-            ENSURE(this.Position % 16 == 0, "AesRead: position must be AES block aligned. Position={0}, File={1}", this.Position, _name);
-
             int r;
-            try { r = _reader.ReadFully(array, offset, count); }
+            try
+            {
+                ENSURE(this.Position % 16 == 0, "AesRead: position must be AES block aligned. Position={0}, File={1}", this.Position, _name);
+
+                r = _reader.ReadFully(array, offset, count);
+                // Or it ends early, which would look like a file that was cut off.
+                if (r < count && Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(AesStream));
+            }
             catch (Exception ex) when (Volatile.Read(ref _disposed) != 0 && !(ex is ObjectDisposedException))
             {
                 // Closed by another thread during the read (DiskReader.Abandon): a CryptoStream then fails with whatever
