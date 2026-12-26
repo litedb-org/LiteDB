@@ -87,7 +87,6 @@ namespace LiteDB.Engine
                                     {
                                         // Also when a damaged slot leads to the bytes of the other document
                                         snapshot.GetPage<DataPage>(indexer.GetNode(previousNode).DataBlock.PageID).EnsureSeparateSegments();
-                                        snapshot.GetPage<DataPage>(indexer.GetNode(item.Value).DataBlock.PageID).EnsureSeparateSegments();
                                     }
 
                                     // Two primary keys never share a document: one of them has a damaged address

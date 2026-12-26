@@ -82,8 +82,7 @@ namespace LiteDB.Tests.Issues
             {
                 Issue2953_Tests.AssertDamage(Record.Exception(() => db.GetCollection("a").Delete(4)));
             }
-            using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
-            Ids(rebuilt).Should().Equal(id);
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true)) Ids(db).Should().Equal(id);
 
             // Neither does a search use the bytes of the document
             File.WriteAllBytes(file.Filename, bytes);

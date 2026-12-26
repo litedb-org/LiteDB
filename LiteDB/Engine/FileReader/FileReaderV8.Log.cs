@@ -44,6 +44,9 @@ namespace LiteDB.Engine
 
                     ENSURE(read == PAGE_SIZE, "Page position {0} read only than {1} bytes (instead {2})", currentPosition, read, PAGE_SIZE);
 
+                    // The open refuses this log for it, and a commit can miss this page
+                    if (transactionID == uint.MaxValue) this.HandleError($"Log page {currentPosition / PAGE_SIZE} has an impossible transaction ID: changes of page {pageID} are lost, or those of its whole transaction", pageInfo);
+
                     var position = new PagePosition(pageID, currentPosition);
 
                     if (transactions.TryGetValue(transactionID, out var list))

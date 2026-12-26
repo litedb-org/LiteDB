@@ -176,6 +176,7 @@ namespace LiteDB.Tests.Issues
 
                 using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
                 rebuilt.GetCollection("a").Count().Should().Be(40);
+                rebuilt.GetCollection("_rebuild_errors").FindAll().Should().ContainSingle(x => x["message"].AsString.StartsWith("Log page 0 has an impossible transaction ID"));
             }
             finally
             {
