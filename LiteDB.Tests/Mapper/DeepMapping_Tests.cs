@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using FluentAssertions;
 using Xunit;
 
@@ -39,6 +41,35 @@ namespace LiteDB.Tests.Mapper
                     "Error deserializing 'Node.next (x" + (containers - 2) + ") > Node.leaf' from Document: *").Which;
                 // copying the exception in every entity takes quadratic time
                 error.Mapping.IsExtended.Should().Be(containers > 100);
+            });
+        }
+
+        // Throwing took up to 48 KB on Windows. A second throw from the catch block starts below the first one and ended the process there.
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Mapping_error_reuses_the_stack_of_the_original_error(bool deserialize)
+        {
+            NestedDocuments.RunWithStack(1024, () =>
+            {
+                var mapper = new BsonMapper();
+                Action map = deserialize
+                    ? () => mapper.Deserialize<Node>(WithWrongLeaf(3))
+                    : () => mapper.ToDocument(new Failing());
+                Assert.Throws<LiteException>(map);
+
+                var thread = Environment.CurrentManagedThreadId;
+                var positions = new List<long>();
+                EventHandler<FirstChanceExceptionEventArgs> thrown = (_, _) =>
+                {
+                    if (Environment.CurrentManagedThreadId == thread) positions.Add(StackPosition());
+                };
+                AppDomain.CurrentDomain.FirstChanceException += thrown;
+                try { Assert.Throws<LiteException>(map); }
+                finally { AppDomain.CurrentDomain.FirstChanceException -= thrown; }
+
+                positions.Should().HaveCountGreaterThan(1);
+                for (var i = 1; i < positions.Count; i++) (positions[0] - positions[i]).Should().BeLessThan(1024);
             });
         }
 
@@ -170,6 +201,13 @@ namespace LiteDB.Tests.Mapper
                 error.Message.Should().Contain("'Holder.first > Node.leaf'");
                 kept.Message.Should().Be(text);
             }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static unsafe long StackPosition()
+        {
+            byte here;
+            return (long)&here;
         }
 
         private static BsonValue WithWrongLeaf(int containers)

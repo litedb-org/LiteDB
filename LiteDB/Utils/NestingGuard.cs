@@ -15,10 +15,11 @@ namespace LiteDB
         /// <summary>
         /// Stack still used once the runtime reports a low stack (128 KB left, 64 KB on 32-bit). A thread that starts
         /// with less than that must still handle ordinary documents, so the report alone is no reason to refuse.
-        /// The rest is for the innermost call, for throwing, and for the exception filters of the mapper. The runtime does
+        /// The rest is for the innermost call, for throwing, and for the exception filters of the mapper. On 64-bit
+        /// Windows a throw alone took up to 48 KB, and the last 20 KB of a stack cannot be used. The runtime does
         /// not tell how much is left, so recursion that begins with less than about 100 KB is not protected.
         /// </summary>
-        private static readonly long LowStackBytes = 1024 * int.Parse(Environment.GetEnvironmentVariable("LOW") ?? "64"); // TEMPORARY
+        private static readonly long LowStackBytes = IntPtr.Size == 8 ? 32 * 1024 : 16 * 1024;
 
         /// <summary>Where the stack was when it was first reported low, 0 while it is not.</summary>
         [ThreadStatic]

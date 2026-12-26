@@ -20,7 +20,7 @@ static unsafe class Program
     // KB between the end of the stack and the lowest page that was ever touched
     static int Untouched()
     {
-        if (!OperatingSystem.IsWindows()) return -1;
+        if (!(Environment.OSVersion.Platform == PlatformID.Win32NT)) return -1;
         GetCurrentThreadStackLimits(out var low, out _);
         for (var at = low; ;)
         {

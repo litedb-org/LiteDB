@@ -31,7 +31,7 @@ namespace LiteDB
         /// Exception filter: below many entities, or where the stack runs low, add the member to the exception itself and
         /// let it pass. Catching it and throwing an extended copy in every entity holds the stack of each throw until the
         /// last one, which ended the process below about 150 nested entities, and takes quadratic time. The filter runs on
-        /// top of the whole failed call, so it builds no text. A refusal for lack of stack passes as it is.
+        /// top of the whole failed call, so it only notes the member. A refusal for lack of stack passes as it is.
         /// </summary>
         private static bool ExtendMemberFailure(string action, Type entity, MemberMapper member, Exception error)
         {

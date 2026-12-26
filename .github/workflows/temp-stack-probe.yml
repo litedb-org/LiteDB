@@ -7,27 +7,46 @@ permissions:
   contents: read
 jobs:
   probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [fixed, old]
+    name: probe ${{ matrix.product }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
             10.0.x
             8.0.x
-      - run: dotnet build tools/StackProbe -c Release -v q
-      - name: Measure
+      - if: matrix.product == 'old'
         shell: bash
+        run: git checkout a4c5b6618 -- LiteDB/Client/Mapper LiteDB/Utils/NestingGuard.cs
+      - shell: bash
         run: |
           set +e
-          for low in 64 48 32 16 0; do for f in net8.0 net10.0; do
-            p=tools/StackProbe/bin/Release/$f/ConsoleApp1.dll
-            for v in "" "DOTNET_TieredCompilation=0" "DOTNET_ReadyToRun=0"; do
-              echo "=== low $low $f [$v]"
-              for o in map ctor fail ok compare pretty parse; do
-                env LOW=$low $v timeout 100 dotnet $p $o 1024 > out.txt 2>&1; x=$?
-                grep KB out.txt || { echo "$o exit $x"; head -4 out.txt | cut -c1-140; }
-              done
+          dotnet build tools/StackProbe -c Release -v q -clp:ErrorsOnly
+          dotnet build tools/StackProbe -c Release -v q -clp:ErrorsOnly -f net481 -p:PlatformTarget=x86 -o out86
+          measure() { # label, command
+            echo "=== $1"
+            for o in map ctor fail ok compare pretty parse; do
+              timeout 100 $2 $o 1024 > out.txt 2>&1; x=$?
+              grep KB out.txt || { echo "$o exit $x"; head -4 out.txt | cut -c1-140; }
             done
+          }
+          measure "net481 x64" tools/StackProbe/bin/Release/net481/ConsoleApp1.exe
+          measure "net481 x86" out86/ConsoleApp1.exe
+          for f in net8.0 net10.0; do for v in "A=1" "DOTNET_TieredCompilation=0" "DOTNET_TieredCompilation=0 DOTNET_GCgen0size=4000 DOTNET_gcConcurrent=0"; do
+            measure "$f $v" "env $v dotnet tools/StackProbe/bin/Release/$f/ConsoleApp1.dll"
           done; done
+          for f in net8.0 net10.0 net481; do dotnet build LiteDB.Tests -c Release -f $f -p:TestingEnabled=true -v q -clp:ErrorsOnly; done
+          for f in net8.0 net10.0 net481; do for v in "A=1" "DOTNET_TieredCompilation=0" "DOTNET_TieredCompilation=0 DOTNET_GCgen0size=4000 DOTNET_gcConcurrent=0"; do for i in 1 2 3; do
+            echo "=== tests $f $v KB"
+            env $v dotnet test LiteDB.Tests -c Release -f $f --no-build -p:TestingEnabled=true --settings tests.runsettings --filter "FullyQualifiedName~DeepMapping|FullyQualifiedName~DeepNesting|FullyQualifiedName~NestingGuard" > out.txt 2>&1
+            grep -E "Passed!|Failed!|\[FAIL\]|Stack overflow|crash|aborted" out.txt | sed 's/$/ KB/' | cut -c1-200 | sort -u | head -12
+          done; done; done
+          exit 0
