@@ -250,6 +250,8 @@ namespace LiteDB.Tests.Issues
 #endif
                 for (var round = 0; round < 10; round++)
                 {
+                    // The log of the last round belongs to a newer version of the file
+                    File.Delete(FileHelper.GetLogFile(file.Filename));
                     File.WriteAllBytes(file.Filename, bytes);
                     using var db = Issue2953_Tests.Open(file.Filename, null, connection);
                     var threads = Enumerable.Range(0, 6).Select(number => new Thread(() =>

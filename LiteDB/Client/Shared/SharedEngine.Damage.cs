@@ -58,7 +58,7 @@ namespace LiteDB
                 before = Volatile.Read(ref _damagedReads);
                 if (before?.Contains(read) == true) break;
                 // The first one found the damage, which can have closed the engine of the others
-                after = (before ?? Array.Empty<DamagedRead>()).Append(read).ToArray();
+                after = (before ?? Array.Empty<DamagedRead>()).Concat(new[] { read }).ToArray(); // .NET Framework 4.6.2 has no Append
             }
             while (Interlocked.CompareExchange(ref _damagedReads, after, before) != before);
 

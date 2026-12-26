@@ -190,6 +190,21 @@ namespace LiteDB.Engine
                 var entry = item.Entry;
                 var isKnown = scan.UniqueIDs.Contains(entry.Key) || scan.UnprovenIDs?.Contains(entry.Key) == true;
 
+                // The document that is there now belongs to another place
+                if (!isKnown && scan.UnconfirmedIDs.TryGetValue(entry.Value, out var other) && !scan.Rewritten.Contains(entry.Value) && scan.MovedIDs.Contains(other))
+                {
+                    var replaced = this.ReadReplacedDocument(scan, entry.Key, entry.Value);
+
+                    if (replaced != null)
+                    {
+                        this.AddID(scan, entry.Key, isConfirmed: true);
+                        this.UseBlocks(scan, entry.Key, entry.Value);
+
+                        yield return replaced;
+                        continue;
+                    }
+                }
+
                 if (scan.Visited.Contains(entry.Value))
                 {
                     // The scan knew only the address of what it could not read
@@ -209,12 +224,19 @@ namespace LiteDB.Engine
                 // Old releases left keys of deleted documents (#2417). A page of another time has empty slots too.
                 if (isDeleted && !isKnown && doubtfulPages.Contains(entry.Value.PageID))
                 {
+                    doc = this.ReadReplacedDocument(scan, entry.Key, entry.Value);
+
+                    if (doc == null)
                     this.HandleError($"Document {entry.Key} at {entry.Value} is lost: its page lost it, or holds the documents of another page", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
                 }
                 else if (isDeleted && !isKnown && _logIndexMap.TryGetValue(item.IndexPageID, out var keyVersion) &&
                     (!_logIndexMap.TryGetValue(entry.Value.PageID, out var pageVersion) || pageVersion < keyVersion))
                 {
                     this.HandleError($"Document {entry.Key} at {entry.Value} was deleted, or its page in the log is lost", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
+                }
+                else if (isDeleted && !isKnown && this.IsLinkedKey(item.IndexPageID, entry.Value))
+                {
+                    this.HandleError($"Document {entry.Key} at {entry.Value} is lost: its page does not have it", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
                 }
 
                 if (doc == null) continue;
@@ -236,9 +258,16 @@ namespace LiteDB.Engine
         {
             if (indexPages == null) return;
 
+            var unconfirmed = new SortedSet<BsonValue>(scan.UnconfirmedIDs.Values, this.SourceCollation);
+            scan.MovedIDs = new SortedSet<BsonValue>(this.SourceCollation);
+
             foreach (var entry in indexPages.SelectMany(x => this.ReadPrimaryKeys(x)))
             {
-                if (!scan.UnconfirmedIDs.TryGetValue(entry.Value, out var id)) continue;
+                var isUnconfirmed = scan.UnconfirmedIDs.TryGetValue(entry.Value, out var id);
+
+                if (unconfirmed.Contains(entry.Key) && (!isUnconfirmed || !this.WereEqual(id, entry.Key))) scan.MovedIDs.Add(entry.Key);
+
+                if (!isUnconfirmed) continue;
 
                 if (this.WereEqual(id, entry.Key)) scan.Rewritten.Add(entry.Value);
                 else scan.DoubtfulPages.Add(entry.Value.PageID);
@@ -322,6 +351,10 @@ namespace LiteDB.Engine
             if (result.Ok && this.GetOwner(result.Value) != colID &&
                 (result.Value.PageType == PageType.Data || _collections.ContainsValue(this.GetOwner(result.Value))))
             {
+                var replaced = isKept ? null : this.ReadReplacedDocument(scan, id, address);
+
+                if (replaced != null) return replaced;
+
                 // Following the key would copy a document of that collection into this one
                 this.HandleError($"Document {id} at {address} stays with collection page {this.GetOwner(result.Value)}, not {colID}", pageInfo);
 
@@ -350,6 +383,10 @@ namespace LiteDB.Engine
             }
             catch (Exception ex) when (StorageDamage.IsDamage(ex))
             {
+                var replaced = isKept ? null : this.ReadReplacedDocument(scan, id, address);
+
+                if (replaced != null) return replaced;
+
                 this.HandleError(new LiteException(LiteException.INVALID_DATAFILE_STATE, ex,
                     isKept ? "The primary key leads to document {0} at {1}, but a document with this _id is kept from another place: {2}" : "Document {0} at {1} is lost: {2}",
                     id, address, ex.Message), pageInfo);

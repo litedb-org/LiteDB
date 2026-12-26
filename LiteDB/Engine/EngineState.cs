@@ -182,7 +182,8 @@ namespace LiteDB.Engine
             // The close deletes the file of a sort, and a closed CryptoStream does not support writing
             if (ex is ObjectDisposedException || ex is AggregateException || ex is FileNotFoundException || ex is NotSupportedException ||
                 (ex is LiteException lite && (lite.ErrorCode == 0 || lite.ErrorCode == LiteException.ENGINE_DISPOSED ||
-                    lite.ErrorCode == LiteException.LOCK_TIMEOUT || lite.ErrorCode == LiteException.INVALID_DATAFILE_STATE)))
+                    lite.ErrorCode == LiteException.LOCK_TIMEOUT || lite.ErrorCode == LiteException.INVALID_DATAFILE_STATE ||
+                    lite.ErrorCode == LiteException.CHECKSUM_MISMATCH)))
             {
                 throw failure;
             }

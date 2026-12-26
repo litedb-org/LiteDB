@@ -17,6 +17,8 @@ namespace LiteDB.Engine
             var pageInfo = new PageInfo { Origin = FileOrigin.Log };
             var creation = this.ReadCreationTime();
             var isForeign = false;
+            var blankPages = 0;
+            var lostPages = 0;
 
             _logStream.Position = 0;
 
@@ -32,8 +34,13 @@ namespace LiteDB.Engine
                     {
                         // this should not happen, but if it does, it means there's a zeroed page in the file
                         // just skip it
+                        blankPages++;
                         continue;
                     }
+
+                    // Blank pages at the end were never written
+                    lostPages += blankPages;
+                    blankPages = 0;
 
                     var pageID = buffer.ReadUInt32(BasePage.P_PAGE_ID);
                     var isConfirmed = buffer.ReadBool(BasePage.P_IS_CONFIRMED);
@@ -65,7 +72,7 @@ namespace LiteDB.Engine
                     else if (isConfirmed)
                     {
                         // 5.x can use the ID of a finished transaction again after a crash, so finish each one here
-                        foreach (var page in transactions[transactionID]) _logIndexMap[page.PageID] = page.Position;
+                        foreach (var page in transactions[transactionID]) this.UseLogPage(page);
                         transactions.Remove(transactionID);
                     }
                 }
@@ -81,6 +88,14 @@ namespace LiteDB.Engine
 
             // As the open does: the pages of another database must not replace the documents
             if (isForeign) throw WalIndexService.LegacyForeignLog();
+
+            if (lostPages > 0) this.HandleError($"{lostPages} pages in the log are blank: their changes are lost, or those of their whole transaction", new PageInfo { Origin = FileOrigin.Log });
+
+            // A crash leaves such pages too
+            foreach (var transaction in transactions)
+            {
+                this.HandleError($"Transaction {transaction.Key} has no commit in the log: its changes of {transaction.Value.Count} pages are not used", new PageInfo { Origin = FileOrigin.Log, PageID = transaction.Value[0].PageID, Position = transaction.Value[0].Position });
+            }
         }
 
         /// <summary>
