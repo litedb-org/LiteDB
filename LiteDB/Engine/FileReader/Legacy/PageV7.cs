@@ -312,8 +312,6 @@ namespace LiteDB.Engine
 
             if (hasName && this.Indexes.Count > 0 && this.Indexes[0].Name == "_id")
             {
-                if (slot == 0) return;
-
                 // the damage is behind the first index, or in its last bytes
                 this.Damage = null;
                 this.StartDamage = "a part of its list of indexes is lost";
@@ -411,6 +409,8 @@ namespace LiteDB.Engine
 
         private void ReadBlocks(ByteReader reader, int count)
         {
+            var isMisled = false;
+
             for (var i = 0; i < count; i++)
             {
                 var block = this.ReadBlock(reader);
@@ -418,9 +418,20 @@ namespace LiteDB.Engine
                 // a block can have a damaged link, but a second block with index 0 is only the zeros behind the last one
                 if (block.Data.Length == 0 && block.ExtendPageID == 0 && block.Position.Index == 0 && this.FindBlocks(0).Count > 0) throw Damaged("only zeros follow");
 
+                // a wrong length can lead into the next document, whose bytes then look like a block
+                isMisled |= i > 0 && HasOtherLength(block) && HasOtherLength(this.Blocks[i - 1]);
+
                 this.Blocks.Add(block);
             }
+
+            if (isMisled) throw Damaged("the lengths of two documents are not valid");
         }
+
+        /// <summary>
+        /// A document has its length as well, and one in extend pages has no bytes here
+        /// </summary>
+        private static bool HasOtherLength(DataBlockV7 block) =>
+            block.ExtendPageID != uint.MaxValue ? block.Data.Length > 0 || block.ExtendPageID < 2 : block.Data.Length < 4 || BitConverter.ToInt32(block.Data, 0) != block.Data.Length;
 
         private DataBlockV7 ReadBlock(ByteReader reader) => new DataBlockV7
         {

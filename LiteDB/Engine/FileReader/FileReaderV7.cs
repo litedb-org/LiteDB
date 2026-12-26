@@ -20,6 +20,9 @@ namespace LiteDB.Engine
     {
         private const int MAX_EXPRESSION_SYMBOLS = 300;
 
+        // about 10 seconds. The most indexes that a file can have (255 x 15) stay below it if each has an own simple expression.
+        private const int MAX_EXPRESSION_COST = 500000;
+
         // of v4, for the names and pages of all collections in the header
         private const int MAX_COLLECTIONS_SIZE = 3000;
 
@@ -37,6 +40,9 @@ namespace LiteDB.Engine
         private readonly List<string> _names = new List<string>();
 
         private readonly HashSet<string> _finished = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private readonly HashSet<string> _expressions = new HashSet<string>();
+        private int _expressionCost;
 
         private bool _isComplete;
         private bool _disposedValue;
@@ -117,7 +123,7 @@ namespace LiteDB.Engine
         {
             if (_collections.TryGetValue(collection, out var page) == false) yield break;
 
-            var expressions = new Dictionary<string, string>();
+            var created = new Dictionary<string, (string Expression, bool IsUnique)>();
 
             foreach (var index in page.Indexes.Where(x => x.Slot > 0))
             {
@@ -136,13 +142,13 @@ namespace LiteDB.Engine
 
                 var expression = BsonExpression.Create(index.Expression);
 
-                // the upgrade ignores the same index, and refuses another one with this name
-                if (expressions.TryGetValue(name, out var other) == false)
+                // the upgrade creates no second index on the _id, ignores the same index, and refuses another one with this name
+                if (expression.Source == "$._id") continue;
+
+                if (created.TryGetValue(name, out var other))
                 {
-                    expressions.Add(name, expression.ExactSource);
-                }
-                else if (IndexExpressionIdentity.WasStoredFor(other, expression, index.IsUnique) == false)
-                {
+                    if (IndexExpressionIdentity.WasStoredFor(other.Expression, expression, index.IsUnique) && (other.IsUnique || index.IsUnique == false)) continue;
+
                     _report.Add(collection, page.PageID, PageType.Collection, $"Index `{ReportV7.Shorten(index.Name)}` of collection `{collection}` was not created: another one has the name `{name}`");
                     continue;
                 }
@@ -151,6 +157,8 @@ namespace LiteDB.Engine
                 {
                     _report.Add(collection, page.PageID, PageType.Collection, $"Index `{name}` of collection `{collection}` was created without a check for unique keys, because the mark for it is damaged: it is {index.UniqueFlag} instead of 0 or 1");
                 }
+
+                created.Add(name, (expression.ExactSource, index.IsUnique));
 
                 yield return new IndexInfo
                 {
@@ -418,16 +426,30 @@ namespace LiteDB.Engine
 
         private static bool IsValidName(string name) => CollectionPageRepairV7.IsValidName(name);
 
-        private static bool TryCheckIndex(string name, CollectionIndexV7 index, out string error)
+        private bool TryCheckIndex(string name, CollectionIndexV7 index, out string error)
         {
             error = null;
 
             // parsing a long damaged expression would take the time or the stack
-            if (index.Expression.Count(x => char.IsLetterOrDigit(x) == false) > MAX_EXPRESSION_SYMBOLS)
+            var symbols = index.Expression.Count(x => char.IsLetterOrDigit(x) == false);
+
+            if (symbols > MAX_EXPRESSION_SYMBOLS)
             {
                 error = "its expression is too complex";
                 return false;
             }
+
+            // each part of an expression is compiled with all parts in front of it, and the same expression only once
+            var cost = _expressions.Contains(index.Expression) ? 0 : symbols * (symbols + 40);
+
+            if (_expressionCost + cost > MAX_EXPRESSION_COST)
+            {
+                error = "the file has too many complex expressions";
+                return false;
+            }
+
+            _expressions.Add(index.Expression);
+            _expressionCost += cost;
 
             try
             {

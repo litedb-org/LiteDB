@@ -1,0 +1,179 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using FluentAssertions;
+using LiteDB.Engine;
+using LiteDB.Tests.Utils;
+using Xunit;
+
+namespace LiteDB.Tests.Issues
+{
+    /// <summary>
+    /// The list of indexes in a collection page of v4, and which of them the upgrade creates
+    /// </summary>
+    public class Issue2826_Indexes_Tests
+    {
+        private static BsonDocument[] Docs(int count, int size = 10) =>
+            Enumerable.Range(1, count).Select(i => new BsonDocument { ["_id"] = i, ["n"] = i, ["text"] = new string('x', size) }).ToArray();
+
+        /// <summary>
+        /// Write other indexes behind the _id index of a collection. All use its entries.
+        /// </summary>
+        private static void SetIndexes(byte[] page, params (string Name, bool IsUnique)[] indexes)
+        {
+            var id = Encoding.ASCII.GetString(page).IndexOf("_id") + 3;
+            var links = page.Skip(id + 1).Take(16).ToArray();
+            var free = Enumerable.Repeat(new byte[] { 255, 255, 255, 255, 255, 255 }, 2).SelectMany(x => x).Concat(new byte[] { 255, 255, 255, 255 }).ToArray();
+
+            using (var writer = new BinaryWriter(new MemoryStream(page)))
+            {
+                writer.BaseStream.Position = id + 17;
+
+                for (var i = 0; i < 15; i++)
+                {
+                    var name = Encoding.UTF8.GetBytes(i < indexes.Length ? indexes[i].Name : "");
+                    writer.Write(name.Length);
+                    writer.Write(name);
+                    writer.Write(i < indexes.Length && indexes[i].IsUnique);
+                    writer.Write(i < indexes.Length ? links : free);
+                }
+            }
+        }
+
+        private static Dictionary<string, List<BsonDocument>> UpgradeWith(params (string Name, bool IsUnique)[] indexes)
+        {
+            var builder = new V7Builder();
+            builder.Add("rows", Docs(10));
+            builder.Build();
+            SetIndexes(builder[builder.CollectionPage(0)], indexes);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Should().BeEquivalentTo(Enumerable.Range(1, 10));
+            return result;
+        }
+
+        /// <summary>
+        /// v5 creates no second index on the _id, so its name is free
+        /// </summary>
+        [Fact]
+        public void Second_index_on_the_id_does_not_take_a_name() =>
+            UpgradeWith(("id=$._id", false), ("i_d=$.n", false)).Messages().Should().NotContain(x => x.Contains("another one has the name"));
+
+        [Theory]
+        [InlineData(false, true, true)]
+        [InlineData(true, false, false)]
+        [InlineData(true, true, false)]
+        [InlineData(false, false, false)]
+        public void Lost_unique_rule_is_reported(bool isFirstUnique, bool isSecondUnique, bool isReported) =>
+            UpgradeWith(("ab=$.n", isFirstUnique), ("a_b=$.n", isSecondUnique)).Messages().Any(x => x.Contains("another one has the name")).Should().Be(isReported);
+
+        /// <summary>
+        /// Compiling expressions of this size would take a minute. These have a wrong end, which is found much faster.
+        /// </summary>
+        [Fact]
+        public void Many_complex_indexes_are_refused()
+        {
+            var indexes = Enumerable.Range(0, 100).SelectMany(collection => Enumerable.Range(0, 6).Select(i => $"i{i}=$.a+{collection * 6 + i}{string.Concat(Enumerable.Repeat("+1", 250))}+")).ToList();
+            var builder = new V7Builder();
+            for (var i = 0; i < 100; i++) builder.Add("c" + i, Docs(1));
+            builder.Build();
+            for (var i = 0; i < 100; i++) SetIndexes(builder[builder.CollectionPage(i)], indexes.Skip(i * 6).Take(6).Select(x => (x, false)).ToArray());
+
+            using (var reader = new TempReader(builder.ToArray()))
+            {
+                var names = reader.Reader.GetCollections().ToList();
+                var created = names.Sum(x => reader.Reader.GetIndexes(x).Count());
+
+                names.Should().HaveCount(100);
+                created.Should().Be(0);
+                reader.Errors.Count(x => x.Message.Contains("too many complex expressions")).Should().BeInRange(580, 598);
+            }
+        }
+
+        private sealed class TempReader : IDisposable
+        {
+            private readonly TempFile _file = new TempFile();
+            public readonly List<FileReaderError> Errors = new List<FileReaderError>();
+            public readonly FileReaderV7 Reader;
+
+            public TempReader(byte[] bytes)
+            {
+                File.WriteAllBytes(_file.Filename, bytes);
+                Reader = new FileReaderV7(new EngineSettings { Filename = _file.Filename }, Errors);
+                Reader.Open();
+            }
+
+            public void Dispose()
+            {
+                Reader.Dispose();
+                _file.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// The content of a collection page was written again one sector further on. All of the list is there.
+        /// </summary>
+        [Fact]
+        public void Moved_list_of_indexes_is_read()
+        {
+            var builder = new V7Builder();
+            builder.Add("rows", Docs(1));
+            builder.Build();
+            var page = builder[builder.CollectionPage(0)];
+            SetIndexes(page, Enumerable.Range(1, 15).Select(i => ($"index{i:d2}=UPPER($.field{i:d2})", false)).ToArray());
+            var moved = (byte[])page.Clone();
+            Buffer.BlockCopy(page, 0, moved, 512, page.Length - 512);
+
+            var read = new PageV7(builder.CollectionPage(0), moved);
+
+            read.Indexes.Select(x => x.Slot).Should().Equal(Enumerable.Range(0, 16));
+            read.Indexes[15].Name.Should().Be("index15");
+        }
+
+        /// <summary>
+        /// Any content is possible in an extend page, but the header tells that this is a collection
+        /// </summary>
+        [Fact]
+        public void Collection_page_with_the_type_of_an_extend_page_is_read()
+        {
+            var builder = new V7Builder();
+            builder.Add("rows", Docs(20));
+            builder.Build();
+            var page = builder[builder.CollectionPage(0)];
+            page[4] = 5;
+            Array.Clear(page, 9, 40);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Should().BeEquivalentTo(Enumerable.Range(1, 20));
+            result.Messages().Should().NotBeEmpty();
+        }
+
+        /// <summary>
+        /// The wrong length of the first block leads into the second document, and what is there looks like a block up to the end
+        /// </summary>
+        [Fact]
+        public void Wrong_length_that_ends_at_a_possible_block_does_not_hide_the_next_document()
+        {
+            var builder = new V7Builder();
+            var docs = Docs(2, 100);
+            // index 257, a page in the file format of v4, and a length up to the zeros behind the last document
+            var part = new byte[] { 1, 1, 1, 1, 1, 1, 208, 7 };
+            docs[1]["data"] = part.Concat(new byte[1000]).ToArray();
+            var rows = builder.Add("rows", docs);
+            builder.Build();
+            var page = builder[rows[0].Page];
+            var start = Enumerable.Range(0, page.Length - 8).First(i => page.Skip(i).Take(8).SequenceEqual(part));
+            BitConverter.GetBytes((ushort)(start - rows[0].BlockOffset - 8)).CopyTo(page, rows[0].BlockOffset + 6);
+            Array.Clear(page, rows[0].BlockOffset + 8, 8);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Should().Equal(2);
+            result.Messages().Should().Contain(x => x.Contains("the lengths of two documents are not valid"));
+        }
+    }
+}

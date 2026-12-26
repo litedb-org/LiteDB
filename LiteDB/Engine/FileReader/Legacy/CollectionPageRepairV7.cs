@@ -117,8 +117,14 @@ namespace LiteDB.Engine
                 if (position >= end) counts[position] = 1;
                 else if (this.ReadIndex(1, ref next, -1) && counts[next] > 0) counts[position] = counts[next] + 1;
 
-                // the _id index is always the first one, so the end of the list is lost, and nothing tells the slots
-                if (counts[position] > 1 && this.IsIdName(position + 4, BitConverter.ToInt32(_buffer, position))) return -1;
+                // the _id index is always the first one
+                if (counts[position] > 1 && this.IsIdName(position + 4, BitConverter.ToInt32(_buffer, position)))
+                {
+                    slot = 0;
+
+                    // the list is complete, but at another place, or its end is lost, and nothing tells the slots
+                    return counts[position] == PageV7.COLLECTION_INDEXES + 1 ? position : -1;
+                }
 
                 var first = PageV7.COLLECTION_INDEXES - counts[position] + 1;
 

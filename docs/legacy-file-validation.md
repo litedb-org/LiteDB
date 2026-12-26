@@ -112,6 +112,8 @@ entry, these numbers are the only sign.
 
 Some losses cannot be avoided:
 
+- If the first sector of a collection page is lost, or the whole page, its indexes are lost too, and
+  often its documents are only listed, because nothing else tells where the lists of its indexes start.
 - v4 tells field names apart that differ only in case, and v5 does not. One of the
   two fields is kept, and a row counts these documents. The `_id` in exactly this
   spelling is always kept.
@@ -131,7 +133,8 @@ Some losses cannot be avoided:
   directly inside a function such as `MAX`, widths in `LPAD`, `RPAD` or `FORMAT` that are
   not numbers or give 1000 or more together, filters with a path from the root (`$`), `*`
   as a value, more than 3 arrays or documents inside each other, more than 10 paths, and
-  the operators `&&` and `||`. Create such an index again in the syntax of this version.
+  the operators `&&` and `||`. The same applies if a file has very many different expressions
+  with many operators. Create such an index again in the syntax of this version.
 - The name of an index keeps only the letters a to z and digits. An index of whose name nothing
   stays, or whose name then starts with a digit or is that of another index of the collection, is
   not created, and a row names it.

@@ -161,6 +161,8 @@ namespace LiteDB.Engine
         {
             var type = buffer[TYPE_POSITION];
 
+            // the bytes of an extend page follow no rule, so its type alone proves nothing
+            if (isCollection && type == PageV7.TYPE_EXTEND && repair.Value == null && IsCollection(buffer, false)) return Start(pageID, PageV7.TYPE_COLLECTION);
             if (type > PageV7.TYPE_DATA || IsIntact(buffer, pages) || repair.Value != null) return null;
             if (type == PageV7.TYPE_COLLECTION && new CollectionPageRepairV7(buffer).HasStart()) return null;
             if (type == PageV7.TYPE_INDEX && new IndexPageRepairV7(buffer, GetEnd(buffer), pages, pageID).HasStart()) return null;
