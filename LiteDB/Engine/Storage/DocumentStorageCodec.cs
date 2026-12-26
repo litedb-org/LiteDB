@@ -26,7 +26,7 @@ namespace LiteDB.Engine
         internal static WritePlan PrepareWrite(BsonDocument document, Snapshot snapshot)
         {
             var length = document.GetBytesCount(true);
-            if (length > MAX_DOCUMENT_SIZE) throw new LiteException(0, "Document size exceed {0} limit", MAX_DOCUMENT_SIZE);
+            if (length > MAX_DOCUMENT_SIZE) throw LiteException.DocumentSizeExceeded(MAX_DOCUMENT_SIZE);
             // the compact encoder recurses for up to 64 levels, BSON does not need to
             if (NestingGuard.HasStack() && snapshot.ShouldPrepareCompact(document, length))
             {

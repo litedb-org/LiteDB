@@ -424,6 +424,21 @@
         "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
         "LiteDB.Tests/Regressions/LegacyDeepDocument_Tests.cs#File_opens_with_every_document_whole"
       ]
+    },
+    {
+      "id": "3235-vector-free-pages-fixture",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all eleven existing entries keep their path and SHA-256.",
+      "reason": "Adds VectorFreePages_6_0_0_prerelease_355.zip, written by the published 6.0.0-prerelease.355 package (tools/VectorFreePagesFixture), and moves the pin to an artifacts commit that contains the previous pin e49e6d5d5.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#File_of_a_prerelease_takes_inserts_again"
+      ]
     }
   ]
 }

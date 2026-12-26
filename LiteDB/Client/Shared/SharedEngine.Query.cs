@@ -417,7 +417,7 @@ namespace LiteDB
         private static IBsonDataReader TryBuffer(IBsonDataReader reader, out List<BsonValue> prefix)
         {
             var values = new List<BsonValue>();
-            var bytes = 0;
+            var bytes = 0L;
             prefix = null;
             try
             {
@@ -446,7 +446,7 @@ namespace LiteDB
         private IBsonDataReader TryBufferResult(string collection, Query query)
         {
             var values = new List<BsonValue>();
-            var bytes = 0;
+            var bytes = 0L;
             using (var reader = _engine.Query(collection, query))
             {
                 try
