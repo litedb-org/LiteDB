@@ -16,8 +16,6 @@ namespace LiteDB.Tests.Issues
         private static BsonDocument[] Docs(string from, int first, int count, int size = 10) =>
             Enumerable.Range(first, count).Select(i => new BsonDocument { ["_id"] = i, ["from"] = from, ["data"] = new byte[size] }).ToArray();
 
-        private static void Garble(byte[] page, int block) => new Random(block).NextBytes(page.AsSpan(block * 16, 16));
-
         /// <summary>
         /// In an encrypted file, one changed bit makes a block of 16 bytes unreadable and changes one bit of the next one
         /// </summary>
@@ -31,7 +29,7 @@ namespace LiteDB.Tests.Issues
                 var image = new V7Image(encrypted);
                 var page = image[image.CollectionPage(Rows)];
 
-                if (encrypted) Garble(page, block);
+                if (encrypted) Issue2826_Fixture.Garble(page, block);
                 else Array.Clear(page, block * 16, 16);
 
                 // the length of the name
@@ -51,7 +49,7 @@ namespace LiteDB.Tests.Issues
             var rows = builder.Add("rows", Docs("rows", 1, 300));
             builder.Build();
             var page = rows[150].NodePage;
-            Garble(builder[page], 0);
+            Issue2826_Fixture.Garble(builder[page], 0);
 
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 

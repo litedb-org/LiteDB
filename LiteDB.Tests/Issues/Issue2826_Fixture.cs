@@ -118,6 +118,14 @@ namespace LiteDB.Tests.Issues
             }
         }
 
+        /// <summary>What a changed bit in an encrypted file leaves of a block of 16 bytes</summary>
+        public static void Garble(byte[] page, int block)
+        {
+            var bytes = new byte[16];
+            new Random(block).NextBytes(bytes);
+            bytes.CopyTo(page, block * bytes.Length);
+        }
+
         public const string Errors = "_rebuild_errors";
 
         public static List<string> Messages(this Dictionary<string, List<BsonDocument>> result) =>

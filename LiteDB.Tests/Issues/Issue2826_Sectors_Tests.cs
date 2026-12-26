@@ -16,9 +16,6 @@ namespace LiteDB.Tests.Issues
 
         private static BsonDocument[] Docs(int count, int size) => Enumerable.Range(1, count).Select(i => new BsonDocument { ["_id"] = i, ["data"] = new byte[size] }).ToArray();
 
-        /// <summary>What a changed bit in an encrypted file leaves of a block of 16 bytes</summary>
-        private static void Garble(byte[] page, int block) => new Random(block).NextBytes(page.AsSpan(block * 16, 16));
-
         [Fact]
         public void Exchanged_index_pages_with_unordered_ids_are_read_from_the_right_place()
         {
@@ -49,7 +46,7 @@ namespace LiteDB.Tests.Issues
         {
             var image = new V7Image(true);
             var page = image.Documents(Rows)[7].Page;
-            Garble(image[page], 0);
+            Issue2826_Fixture.Garble(image[page], 0);
 
             var result = Issue2826_Fixture.Upgrade(image);
 
@@ -63,7 +60,7 @@ namespace LiteDB.Tests.Issues
             for (var block = 1; block < 14; block++)
             {
                 var image = new V7Image(true);
-                Garble(image[image.CollectionPage(Rows)], block);
+                Issue2826_Fixture.Garble(image[image.CollectionPage(Rows)], block);
 
                 var result = Issue2826_Fixture.Upgrade(image);
 
