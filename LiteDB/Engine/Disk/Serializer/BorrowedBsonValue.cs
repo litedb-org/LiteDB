@@ -158,6 +158,13 @@ namespace LiteDB.Engine
                     return true;
                 }
 
+                // MaxValue stays above every type, as in BsonValue.CompareTo
+                if (this.Type == BsonType.MaxValue || other.Type == BsonType.MaxValue)
+                {
+                    result = this.Type == BsonType.MaxValue ? +1 : -1;
+                    return true;
+                }
+
                 result = Math.Sign(this.Type.CompareTo(other.Type));
                 return true;
             }

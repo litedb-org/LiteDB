@@ -121,7 +121,7 @@ namespace LiteDB
 
         protected BsonValue(float[] value)
         {
-            this.Type = BsonType.Vector;
+            this.Type = value == null ? BsonType.Null : BsonType.Vector;
             this.RawValue = value;
         }
 
@@ -537,6 +537,11 @@ namespace LiteDB
                 {
                     return BsonNumberComparison.Compare(this, other);
                 }
+                // MaxValue stays above every type, including Vector whose type number is higher
+                else if (this.IsMaxValue || other.IsMaxValue)
+                {
+                    return this.IsMaxValue ? +1 : -1;
+                }
                 // if not, order by sort type order
                 else
                 {
@@ -597,6 +602,11 @@ namespace LiteDB
                 default: throw new NotImplementedException();
             }
         }
+
+        // Existing indexes store document and array keys with a nested Vector above MaxValue; keep that order.
+        internal int CompareNestedTo(BsonValue other, Collation collation) =>
+            this.IsMaxValue && other.IsVector ? -1 :
+            this.IsVector && other.IsMaxValue ? +1 : this.CompareTo(other, collation);
 
         public bool Equals(BsonValue other)
         {
