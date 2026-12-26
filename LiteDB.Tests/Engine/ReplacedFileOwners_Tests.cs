@@ -48,6 +48,10 @@ namespace LiteDB.Tests.Engine
 
         private const string Direct = "", OneFile = "Connection=Shared", Legacy = "Connection=Shared;Shared One File=false";
 
+        /// <summary>Without mapped Shared (x86) both are legacy connections, which follow the path together: see below.</summary>
+        private static bool BothLegacy(string first, string second) =>
+            !SharedMemoryAuthority.IsPlatformQualified && first != Direct && second != Direct;
+
         [Theory]
         [InlineData(Direct, Direct)]
         [InlineData(Direct, OneFile)]
@@ -60,6 +64,7 @@ namespace LiteDB.Tests.Engine
         public void A_second_owner_of_the_path_is_refused(string first, string second)
         {
             if (Windows && first == Direct) return; // Windows keeps a file that Direct has open
+            if (BothLegacy(first, second)) return;
             this.MakeBackup("b.db");
             using (var old = this.Open(first))
             {
@@ -80,6 +85,7 @@ namespace LiteDB.Tests.Engine
         public void A_missing_file_is_not_created_beside_the_old_owner(string first, string second)
         {
             if (Windows && first == Direct) return;
+            if (BothLegacy(first, second)) return;
             using (var old = this.Open(first))
             {
                 Put(old, 5000, 20);
