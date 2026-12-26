@@ -209,6 +209,9 @@ namespace LiteDB.Engine
             // If pages were added in the middle of the file, the last ones are behind its end. Otherwise, only old copies are there.
             var moved = end - 1 - BitConverter.ToUInt32(_reader.ReadPlace((uint)end - 1), 0);
 
+            // the added pages can reach the end, so the last place tells the same
+            if (BitConverter.ToUInt32(_reader.ReadPlace((uint)_reader.FilePages - 1), 0) == end - 1) moved = _reader.FilePages - end;
+
             for (var position = end; position < Math.Min(end + moved, _reader.FilePages); position++) this.AddPlace(position);
         }
 

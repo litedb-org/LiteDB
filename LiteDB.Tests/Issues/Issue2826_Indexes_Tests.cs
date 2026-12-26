@@ -93,6 +93,17 @@ namespace LiteDB.Tests.Issues
             }
         }
 
+        [Fact]
+        public void Refused_expression_is_checked_once()
+        {
+            var check = new IndexCheckV7();
+            var index = new CollectionIndexV7 { Name = "n", Expression = "$.a+1)" };
+
+            check.TryCheck("n", index, out var first).Should().BeFalse();
+            check.TryCheck("n", index, out var second).Should().BeFalse();
+            second.Should().NotBeNullOrEmpty().And.BeSameAs(first);
+        }
+
         private sealed class TempReader : IDisposable
         {
             private readonly TempFile _file = new TempFile();
@@ -186,8 +197,10 @@ namespace LiteDB.Tests.Issues
         [Theory]
         [InlineData("a_b.c-$d", false)]
         [InlineData("a|+ b", true)]
-        public void Impossible_name_of_an_index_is_reported(string name, bool isReported) =>
-            UpgradeWith((name + "=$.n", false)).Messages().Any(x => x.Contains("v4 does not allow the one in the file")).Should().Be(isReported);
+        [InlineData("Items[*].Name", false, "=$.Items[*].Name")] // of v3, written again by v4
+        [InlineData("Items[*].Name", false, "")] // of v3
+        public void Impossible_name_of_an_index_is_reported(string name, bool isReported, string expression = "=$.n") =>
+            UpgradeWith((name + expression, false)).Messages().Any(x => x.Contains("v4 does not allow the one in the file")).Should().Be(isReported);
 
         [Fact]
         public void Many_ordinary_indexes_are_created()
@@ -241,18 +254,37 @@ namespace LiteDB.Tests.Issues
             result.Ids("rows").Should().Contain(Enumerable.Range(1, 4)).And.Contain(7).And.Contain(Enumerable.Range(9, 12));
         }
 
+        /// <summary>
+        /// The same, but the changed bit is in the zeros behind the last document
+        /// </summary>
         [Fact]
-        public void Report_is_added_to_a_collection_of_the_source_with_its_name()
+        public void Last_block_between_damage_and_a_changed_bit_is_read()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs(2, 5000));
+            builder.Build();
+            var page = builder[rows[0].Page];
+            for (var i = 0; i < 7; i++) page[rows[0].BlockOffset + i] ^= 0x5a;
+            page[rows[1].BlockOffset + 14] = 1;
+
+            Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").Should().Contain(2);
+        }
+
+        [Theory]
+        [InlineData("text")]
+        [InlineData(double.NaN)]
+        [InlineData(1e300)]
+        public void Report_is_added_to_a_collection_of_the_source_with_its_name(object id)
         {
             var builder = new V7Builder();
             var rows = builder.Add("rows", Docs(10));
-            builder.Add("_rebuild_errors", new BsonDocument { ["_id"] = "text", ["message"] = "own" });
+            builder.Add("_rebuild_errors", new BsonDocument { ["_id"] = new BsonValue(id), ["message"] = "own" });
             builder.Build();
             builder[rows[4].Page][rows[4].BlockOffset + 8] ^= 1;
 
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
-            result["_rebuild_errors"].Should().Contain(x => x["_id"] == "text");
+            result["_rebuild_errors"].Should().Contain(x => x["message"] == "own");
             result["_rebuild_errors"].Count.Should().BeGreaterThan(1);
         }
     }

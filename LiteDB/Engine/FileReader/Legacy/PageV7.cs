@@ -102,6 +102,7 @@ namespace LiteDB.Engine
 
         // collection page
         private bool _areIndexesRead;
+        private bool _isMisled;
 
         public string CollectionName { get; private set; }
         public long DocumentCount { get; private set; }
@@ -185,6 +186,13 @@ namespace LiteDB.Engine
                 if (this.PageType == TYPE_DATA && lostParts != null) this.ReadLastBlocks(buffer, lostParts.FindBlocks(pageID, buffer));
                 if (this.PageType == TYPE_COLLECTION) this.ReadLastIndexes(buffer, lostParts);
                 if (this.PageType == TYPE_INDEX && lostParts != null && (items == 0 || this.Nodes.Count < items)) this.ReadLastNodes(buffer, lostParts.FindNodes(pageID, buffer));
+            }
+
+            if (_isMisled && this.Damage == null && lostParts != null)
+            {
+                this.ReadLastBlocks(buffer, lostParts.FindBlocks(pageID, buffer));
+
+                if (this.LastBlocks > 0) this.Damage = "the lengths of two documents are not valid";
             }
 
             if (repair != null && repair.Items >= 0) this.Damage = repair.Message;
@@ -409,8 +417,6 @@ namespace LiteDB.Engine
 
         private void ReadBlocks(ByteReader reader, int count)
         {
-            var isMisled = false;
-
             for (var i = 0; i < count; i++)
             {
                 var block = this.ReadBlock(reader);
@@ -419,12 +425,10 @@ namespace LiteDB.Engine
                 if (block.Data.Length == 0 && block.ExtendPageID == 0 && block.Position.Index == 0 && this.FindBlocks(0).Count > 0) throw Damaged("only zeros follow");
 
                 // a wrong length can lead into the next document, whose bytes then look like a block
-                isMisled |= i > 0 && HasOtherLength(block) && HasOtherLength(this.Blocks[i - 1]);
+                _isMisled |= i > 0 && HasOtherLength(block) && HasOtherLength(this.Blocks[i - 1]);
 
                 this.Blocks.Add(block);
             }
-
-            if (isMisled) throw Damaged("the lengths of two documents are not valid");
         }
 
         /// <summary>
@@ -478,22 +482,5 @@ namespace LiteDB.Engine
         }
 
         private static AddressV7 ReadAddress(ByteReader reader) => new AddressV7(reader.ReadUInt32(), reader.ReadUInt16());
-    }
-
-    internal sealed class CollectionIndexV7
-    {
-        public int Slot { get; set; }
-        public string Name { get; set; }
-        public string Expression { get; set; }
-
-        /// <summary>
-        /// 1 for a unique index and 0 for others. Any other value is damaged.
-        /// </summary>
-        public byte UniqueFlag { get; set; }
-
-        public bool IsUnique => this.UniqueFlag == 1;
-
-        public AddressV7 Head { get; set; }
-        public AddressV7 Tail { get; set; }
     }
 }

@@ -151,7 +151,8 @@ Some losses cannot be avoided:
 - One changed bit in the number of writes in the header, together with a write that
   stopped before it got to the header, can look like a complete write.
 - v7 has no checksums. Changed bytes inside a document that is still valid, or in the
-  name, the field or the unique mark of an index, cannot be found, and neither can two
+  name, the field or the unique mark of an index, cannot be found. The same is true if only the case of a
+  letter changes in a field name inside an `_id`. Neither can the upgrade find two
   exchanged links of the same kind. A unique index with a changed field can get the same
   key for all documents, and then the upgrade fails as described below.
 

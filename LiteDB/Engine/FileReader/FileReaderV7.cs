@@ -162,7 +162,8 @@ namespace LiteDB.Engine
                     _report.Add(collection, page.PageID, PageType.Collection, $"Index `{name}` of collection `{collection}` was created without a check for unique keys, because the mark for it is damaged: it is {index.UniqueFlag} instead of 0 or 1");
                 }
 
-                if (Regex.IsMatch(index.Name, @"^[\w.$-]+$") == false)
+                // v3 allows any name, but writes no expression: then both are the same
+                if (index.Expression != "$." + index.Name && Regex.IsMatch(index.Name, @"^[\w.$-]+$") == false)
                 {
                     _report.Add(collection, page.PageID, PageType.Collection, $"Index `{name}` of collection `{collection}` can have another name, because v4 does not allow the one in the file: `{ReportV7.Shorten(index.Name)}`");
                 }

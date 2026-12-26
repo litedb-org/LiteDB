@@ -364,6 +364,15 @@ namespace LiteDB.Engine
                 if (first < 0 || counts[position] >= counts[first]) first = position;
             }
 
+            // the damage reaches the end, or the zeros behind it have a changed bit
+            if (first < 0 && isStartLost == false)
+            {
+                var last = items[items.Count - 1];
+                var single = Enumerable.Range(last + 1, Math.Max(0, end - last - 1)).Where(x => IsExtendBlock(buffer, x, isExtendStart)).Take(2).ToList();
+
+                if (single.Count == 1) return single;
+            }
+
             // In an encrypted page, one changed bit damages 16 bytes, and one bit in the 16 behind them. If all documents are in extend
             // pages, an intact block can be between the two, in front of one damaged block.
             if (isStartLost == false && first > start + 16 && IsExtendBlock(buffer, first - 16, isExtendStart)) result.Add(first - 16);

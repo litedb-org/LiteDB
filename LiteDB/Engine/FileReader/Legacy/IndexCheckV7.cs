@@ -16,6 +16,7 @@ namespace LiteDB.Engine
         private const int MAX_EXPRESSION_COST = 500000;
 
         private readonly HashSet<string> _expressions = new HashSet<string>();
+        private readonly Dictionary<string, string> _refused = new Dictionary<string, string>();
         private int _expressionCost;
         private int _expressionParts;
 
@@ -24,7 +25,8 @@ namespace LiteDB.Engine
         /// </summary>
         public bool TryCheck(string name, CollectionIndexV7 index, out string error)
         {
-            error = null;
+            // the engine does not keep an expression that throws
+            if (_refused.TryGetValue(index.Expression, out error)) return false;
 
             // parsing a long damaged expression would take the time or the stack
             var symbols = index.Expression.Count(x => char.IsLetterOrDigit(x) == false);
@@ -64,7 +66,11 @@ namespace LiteDB.Engine
                 // a hostile file could make these run for minutes or fill the memory
                 error = ExpressionGuardV7.FindReasonAgainst(index.Expression);
 
-                if (error != null) return false;
+                if (error != null)
+                {
+                    _refused.Add(index.Expression, error);
+                    return false;
+                }
 
                 var expression = BsonExpression.Create(index.Expression);
 
@@ -75,6 +81,7 @@ namespace LiteDB.Engine
             catch (Exception ex) when (ex is OutOfMemoryException == false)
             {
                 error = ReportV7.Shorten(ex.Message);
+                _refused.Add(index.Expression, error);
             }
 
             return error == null;
