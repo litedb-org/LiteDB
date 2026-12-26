@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
 using Xunit;
 using Xunit.Abstractions;
@@ -27,6 +28,7 @@ namespace LiteDB.Tests.Engine
         [InlineData(true, true)]
         public void A_nested_call_that_stops_the_engine_does_not_hang(bool oneFile, bool insert)
         {
+            if (oneFile && !SharedMemoryAuthority.IsPlatformQualified) return; // 32-bit Windows
             using var file = new TempFile();
             using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { Filename = file.Filename })))
                 db.GetCollection("large").Insert(Enumerable.Range(1, 400).Select(id => Row(id, 5000)));
