@@ -17,8 +17,11 @@ namespace LiteDB.Engine
         private const int TYPE_POSITION = 4;
         private const int COUNT_POSITION = 13;
 
-        // type of the field in a document
+        // types of fields in a document that can end with a small number and zeros
+        private const byte BSON_DATE = 0x09;
+        private const byte BSON_INT32 = 0x10;
         private const byte BSON_INT64 = 0x12;
+        private const byte BSON_DECIMAL = 0x13;
 
         // a block has at least 8 bytes
         private const int MAX_BLOCKS = PageV7.EXTEND_DATA_SIZE / 8;
@@ -319,8 +322,8 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The last character of the name of an Int64 field, the zero behind it and the number look like a block that names an extend
-        /// page. In front of a real block is the end of another one.
+        /// The last character of the name of a field, the zero behind it and a small number look like a block that names an extend
+        /// page. An Int32 needs two more zeros: the ends of the documents around it. In front of a real block is the end of another one.
         /// </summary>
         private static bool IsNumber(byte[] buffer, int position)
         {
@@ -328,7 +331,7 @@ namespace LiteDB.Engine
 
             while (position > PageV7.PAGE_HEADER_SIZE && buffer[position] >= ' ') position--;
 
-            return buffer[position] == BSON_INT64;
+            return buffer[position] is BSON_DATE or BSON_INT32 or BSON_INT64 or BSON_DECIMAL;
         }
 
         private static bool IsExtendBlock(byte[] buffer, int position, Func<uint, bool> isExtendStart) =>

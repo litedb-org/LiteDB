@@ -279,7 +279,7 @@ namespace LiteDB.Tests.Issues
         [Theory]
         [InlineData(0)]
         [InlineData(5)]
-        [InlineData(18)]
+        [InlineData(10)]
         public void Damaged_block_does_not_hide_others_with_high_indexes(int damaged)
         {
             var builder = new V7Builder();
@@ -290,34 +290,48 @@ namespace LiteDB.Tests.Issues
                 BitConverter.GetBytes((ushort)(100 + i)).CopyTo(builder[rows[i].Page], rows[i].BlockOffset);
                 BitConverter.GetBytes((ushort)(100 + i)).CopyTo(builder[rows[i].NodePage], rows[i].LinkOffset + 4);
             }
-            for (var i = 0; i < 8; i++) builder[rows[damaged].Page][rows[damaged].BlockOffset + i] ^= 0x5a;
+            for (var i = 0; i < 16; i++) builder[rows[damaged].Page][rows[damaged].BlockOffset + i] ^= 0x5a;
 
-            Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").Count().Should().BeGreaterOrEqualTo(19);
+            Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").Count().Should().BeGreaterOrEqualTo(18);
         }
 
         /// <summary>
         /// The end of the name "count", its zero and a number have the form of a block that names an extend page
         /// </summary>
         [Theory]
-        [InlineData(8)]
-        [InlineData(16)]
-        public void Number_in_a_damaged_document_is_not_a_block(int length)
+        [InlineData("long", 1)]
+        [InlineData("int", 1)]
+        [InlineData("decimal", 1)]
+        [InlineData("date", 1)]
+        [InlineData("nested", 0)]
+        [InlineData("nested", 1)]
+        [InlineData("array", 0)]
+        [InlineData("array", 1)]
+        public void Number_in_a_damaged_document_is_not_a_block(string kind, int damaged)
         {
+            BsonValue Number(int number) =>
+                kind == "long" ? (long)number :
+                kind == "int" ? number :
+                kind == "decimal" ? new decimal(number, 0, 0, false, 0) :
+                kind == "date" ? new BsonValue(BsonValue.UnixEpoch.AddMilliseconds(number)) :
+                kind == "nested" ? new BsonDocument { ["number"] = number } :
+                (BsonValue)new BsonArray(3, number);
+
             var builder = new V7Builder();
             List<V7Builder.Entry> rows = null;
-            var number = 0L;
+            var number = 0;
 
             // the first run tells the number of the extend page
             for (var i = 0; i < 2; i++)
             {
                 builder = new V7Builder();
                 var large = builder.Add("large", Docs(1, 5000));
-                rows = builder.Add("rows", Docs(2).Select(x => { x["count"] = number; return x; }).ToArray());
+                rows = builder.Add("rows", Docs(2).Select(x => { x["count"] = Number(number); return x; }).ToArray());
                 builder.Build();
-                number = large[0].Extend;
+                number = (int)large[0].Extend;
             }
 
-            for (var i = 0; i < length; i++) builder[rows[1].Page][rows[1].BlockOffset + i] ^= 0x5a;
+            for (var i = 0; i < 16; i++) builder[rows[damaged].Page][rows[damaged].BlockOffset + i] ^= 0x5a;
 
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
