@@ -115,17 +115,11 @@ namespace LiteDB
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata = null)
         {
-            return this.OpenWrite(id, filename, metadata, null);
+            return this.OpenWrite(id, this.SerializeId(id), filename, metadata, null);
         }
 
-        private LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata, StorageGuard upload)
+        private LiteFileStream<TFileId> OpenWrite(TFileId id, BsonValue fileId, string filename, BsonDocument metadata, StorageGuard upload)
         {
-            if (id == null) throw new ArgumentNullException(nameof(id));
-
-            // get _id as BsonValue
-            var fileId = _db.Mapper.Serialize(typeof(TFileId), id);
-            if (fileId == null || fileId.IsNull) throw new ArgumentNullException(nameof(id));
-
             var name = Path.GetFileName(filename);
             var mimeType = MimeTypeConverter.GetMimeType(filename);
 
@@ -160,6 +154,15 @@ namespace LiteDB
             return file.OpenWrite(upload);
         }
 
+        private BsonValue SerializeId(TFileId id)
+        {
+            if (id == null) throw new ArgumentNullException(nameof(id));
+
+            var fileId = _db.Mapper.Serialize(typeof(TFileId), id);
+            if (fileId == null || fileId.IsNull) throw new ArgumentNullException(nameof(id));
+            return fileId;
+        }
+
         /// <summary>
         /// Upload a file based on stream data
         /// Content and metadata are committed together, and a failed upload leaves the previous file intact.
@@ -177,13 +180,16 @@ namespace LiteDB
         {
             if (stream == null) throw new ArgumentNullException(nameof(stream));
 
+            // Runs code of the caller, so before the transaction of the upload begins.
+            var fileId = this.SerializeId(id);
+
             // Refused while the caller's transaction has an open query.
             var ownsTransaction = _db.BeginTrans();
             var guard = new StorageGuard(_db);
             LiteFileStream<TFileId> writer = null;
             try
             {
-                writer = this.OpenWrite(id, filename, metadata, ownsTransaction ? guard : null);
+                writer = this.OpenWrite(id, fileId, filename, metadata, ownsTransaction ? guard : null);
                 // Whole chunks per write keep the stored chunk layout independent of how the source delivers.
                 var buffer = new byte[LiteFileStream<TFileId>.MAX_CHUNK_SIZE];
                 int buffered;

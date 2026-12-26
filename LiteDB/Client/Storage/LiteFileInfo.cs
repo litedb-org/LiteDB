@@ -86,7 +86,7 @@ namespace LiteDB
             if (DocumentWriteCheck.IsDeeperThan(this.Metadata, 32) ||
                 (this.Metadata?.GetBytesCount(true) ?? 0) + (long)(this.Filename?.Length ?? 0) > ushort.MaxValue * 4)
             {
-                var record = _db.Mapper.ToDocument(this);
+                var record = upload == null ? _db.Mapper.ToDocument(this) : upload.RunCallerCode(_records, () => _db.Mapper.ToDocument(this));
                 DocumentWriteCheck.Validate(record);
                 if (record.GetBytesCount(true) > MAX_RECORD_SIZE) throw LiteException.DocumentSizeExceeded(MAX_RECORD_SIZE);
             }

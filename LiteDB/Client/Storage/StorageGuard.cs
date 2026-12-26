@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
+using System.Threading;
 
 namespace LiteDB
 {
@@ -25,9 +26,18 @@ namespace LiteDB
         internal T Write<T>(Func<T> write)
         {
             _failed = true;
-            var result = write();
-            _failed = false;
-            return result;
+            try
+            {
+                var result = write();
+                _failed = false;
+                return result;
+            }
+            catch (ThreadInterruptedException)
+            {
+                // Perhaps before the write began, in a wait for the database.
+                _failed = false;
+                throw;
+            }
         }
 
         /// <summary>

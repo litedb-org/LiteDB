@@ -205,6 +205,59 @@ namespace LiteDB.Tests.Database
             Read(db).Should().Equal(Bytes(5, 1));
         }
 
+        public class Key
+        {
+            public string Value { get; set; }
+        }
+
+        [Theory]
+        [InlineData("direct", "metadata")]
+        [InlineData("shared", "metadata")]
+        [InlineData("direct", "id")]
+        [InlineData("shared", "id")]
+        public void Any_code_of_the_caller_in_an_upload_can_replace_its_transaction(string mode, string hook)
+        {
+            for (var call = 1; ; call++)
+            {
+                using var file = new TempFile();
+                var mapper = new HookedMapper();
+                var calls = 0;
+                var armed = false;
+                var begun = false;
+                ILiteDatabase db = null;
+                void Run()
+                {
+                    if (!armed || ++calls != call) return;
+                    armed = false;
+                    db.Rollback();
+                    begun = db.BeginTrans();
+                    if (begun) db.GetCollection("log").Insert(new BsonDocument { ["_id"] = call });
+                    throw new IOException("of the caller");
+                }
+                if (hook == "metadata") mapper.Hook = Run;
+                mapper.RegisterType<Key>(k => { if (hook == "id") Run(); return k.Value; }, v => new Key { Value = v.AsString });
+                var settings = new EngineSettings { Filename = file.Filename };
+                using var engine = Open(mode, settings);
+                using (db = new LiteDatabase(engine, mapper, disposeOnClose: false))
+                {
+                    var storage = db.GetStorage<Key>();
+                    var key = new Key { Value = "file" };
+                    storage.Upload(key, "old", new MemoryStream(Bytes(5, 1)));
+                    armed = true;
+                    var metadata = hook == "metadata" ? new BsonDocument { ["x"] = new string('a', 300000) } : null;
+                    var error = Record.Exception(() => storage.Upload(key, "new", new MemoryStream(Bytes(9, 2)), metadata));
+                    armed = false;
+                    var because = $"call {call}: {error}";
+                    if (begun)
+                    {
+                        db.Commit().Should().BeTrue(because);
+                        db.GetCollection("log").Count().Should().Be(1, because);
+                    }
+                }
+                if (calls < call) break;
+            }
+        }
+
         /// <summary>
         /// Earlier builds of 6.0 stage the chunks of a replacement from the lowest number up. What an interrupted writer
         /// of this version leaves must not be in their way.
