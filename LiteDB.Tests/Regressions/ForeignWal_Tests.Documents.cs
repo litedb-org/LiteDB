@@ -282,6 +282,21 @@ namespace LiteDB.Tests.Regressions
             files.Open("direct").Message.Should().Contain("'test-log.db'");
         }
 
+        [Fact]
+        public void Unreadable_first_page_without_a_frame_stops_one_open_only()
+        {
+            using var files = new Pair("wal-secret");
+            files.Install(Crash("wal-secret", 1, checkpoint: true).Data, Crash("another", 1).Wal.Take(PAGE_SIZE).ToArray());
+            FluentActions.Invoking(() => { using var db = files.Database("direct"); db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1000 }); })
+                .Should().Throw<LiteException>().Which.Message.Should().Contain("'test-log.db'");
+            using (var db = files.Database("direct"))
+            {
+                db.GetCollection("docs").Count().Should().BeGreaterThan(0);
+                db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1000 });
+            }
+            files.Open("direct").Should().BeNull();
+        }
+
         [Theory]
         [MemberData(nameof(Passwords))]
         public void Header_that_an_interrupted_conversion_repaired_is_not_replaced_by_another(string password)

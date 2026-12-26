@@ -171,6 +171,9 @@ threat model), so it compares content:
   when a power loss keeps no trailer of an unconfirmed log, but a document in it that holds
   the header of a 5.x page at the start of a page.
 - An encrypted log with nothing but zeros is empty.
+- An encrypted log that ends with its first page holds no transaction, so it is the one log that a
+  refusal does not keep: if that page is damaged or has another password, the first write is refused,
+  the close removes the log as it does with every empty one, and the next open works.
 
 A log that starts with frames of the own generation is recovered by the rules below;
 stale frames after them were checkpointed before. One such log is refused: its slots
