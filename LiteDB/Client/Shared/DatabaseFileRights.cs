@@ -37,7 +37,8 @@ namespace LiteDB.Client.Shared
                 "After a change of the rights of the data file, change theirs too";
             if (DatabaseFileIdentity.Windows) return text + ".";
             if (database.EndsWith("-shm", StringComparison.Ordinal)) database = database.Substring(0, database.Length - 4);
-            text += ", for example: chmod 660 '" + database + "'* '" + FileHelper.GetLogFile(database) + "'";
+            // X: two-file Shared has a directory beside the database.
+            text += ", for example: chmod ug=rwX,o= '" + database + "'* '" + FileHelper.GetLogFile(database) + "'";
             if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) text += " '" + Path.Combine(Path.GetDirectoryName(database), ".litedb-admission") + "/'*";
             return text;
         }
