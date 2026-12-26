@@ -86,13 +86,145 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
+        /// A lost sector ends inside the next entry or block, whose index then reads as 0, like that of the first one
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Lost_sector_that_ends_in_an_index_loses_no_item_in_front_of_it(bool isOrdered)
+        {
+            for (var shift = 0; shift < 4; shift++)
+            {
+                var builder = new V7Builder { IsOrdered = isOrdered };
+                var rows = builder.Add("rows", Docs("rows", 1, 300, 2500));
+                builder.Build();
+                var entry = rows.Where(x => x.NodePage == rows[0].NodePage).OrderBy(x => x.LinkOffset).ElementAt(40);
+                // the entry starts 23 bytes in front of the link: frame of 19 bytes, and a key of 4 bytes
+                var end = entry.LinkOffset - 23 + shift;
+                Array.Clear(builder[entry.NodePage], end - 512, 512);
+
+                var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+                result.Ids("rows").Distinct().Count().Should().BeGreaterOrEqualTo(300 - 15, "the entries have 41 bytes");
+                result.Messages().Should().NotBeEmpty();
+            }
+        }
+
+        [Fact]
+        public void Sixteen_lost_bytes_do_not_hide_the_blocks_behind_them()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs("rows", 1, 20, 5000));
+            builder.Build();
+            // the end of a block of 8 bytes, the next one, and the index of the one behind it
+            Array.Clear(builder[rows[8].Page], rows[8].BlockOffset - 6, 16);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Distinct().Count().Should().BeGreaterOrEqualTo(17);
+        }
+
+        /// <summary>
+        /// The last block of the other part ends behind the content of the page
+        /// </summary>
+        [Fact]
+        public void Part_of_another_data_page_does_not_hide_the_blocks_behind_it()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs("rows", 1, 20, 100));
+            var others = builder.Add("others", Docs("others", 101, 1, 3000));
+            builder.Build();
+            var from = builder[others[0].Page];
+            var end = rows[19].BlockOffset + rows[19].Document.Length + 8;
+            // a block that starts in the damaged part and reaches the end of the content
+            var start = rows[5].BlockOffset + 3;
+            var part = new byte[60];
+            Buffer.BlockCopy(from, others[0].BlockOffset, part, 0, part.Length);
+            BitConverter.GetBytes((ushort)7).CopyTo(part, 0);
+            BitConverter.GetBytes((ushort)(end - start - 8)).CopyTo(part, 6);
+            BitConverter.GetBytes(end - start - 8).CopyTo(part, 8);
+            part.CopyTo(builder[rows[0].Page], start);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Distinct().Should().Contain(Enumerable.Range(7, 14));
+        }
+
+        /// <summary>
+        /// A sector of one index page was written over that of another one. The entries of the intact front confirm each other, which
+        /// tells nothing about those behind it.
+        /// </summary>
+        [Theory]
+        [InlineData(40, 1536)]
+        [InlineData(139, 1024)]
+        [InlineData(218, 1024)]
+        [InlineData(324, 1536)]
+        [InlineData(921, 2560)]
+        [InlineData(1112, 2048)]
+        public void Sector_of_another_index_page_does_not_hide_the_entries_around_it(int seed, int sector)
+        {
+            var random = new Random(seed);
+            var builder = new V7Builder { IsOrdered = seed % 3 != 0 };
+            // keys of different lengths, so the entries of the two pages have different positions
+            var keys = Enumerable.Range(1, 120).Select(i => i.ToString("d4") + new string('x', random.Next(seed % 2 == 0 ? 5 : 40))).ToList();
+            var rows = builder.Add("rows", keys.Select(x => new BsonDocument { ["_id"] = x, ["data"] = new byte[2500] }).ToArray());
+            builder.Build();
+            var pages = rows.Select(x => x.NodePage).Distinct().ToList();
+            pages.Should().HaveCount(2);
+            var to = (int)pages[seed == 139 || seed == 921 ? 1 : 0];
+            var from = pages.Single(x => x != to);
+            var bytes = builder.ToArray();
+            Buffer.BlockCopy(builder[from], sector, bytes, to * V7Image.PageSize + sector, 512);
+
+            var result = Issue2826_Fixture.UpgradeAny(bytes);
+
+            result["rows"].Select(x => x["_id"].AsString).Distinct().Count().Should().BeGreaterOrEqualTo(120 - 13, "the entries have 41 to 80 bytes");
+            result.Messages().Should().NotBeEmpty();
+        }
+
+        /// <summary>
+        /// Only the headers of two extend pages were exchanged, and one page is damaged. Its content is at the right place.
+        /// </summary>
+        [Fact]
+        public void Exchanged_headers_of_extend_pages_do_not_mix_documents()
+        {
+            var builder = new V7Builder();
+            var sizes = new[] { 5000, 7000 };
+            var rows = builder.Add("rows", sizes.Select((x, i) => new BsonDocument { ["_id"] = i + 1, ["data"] = Enumerable.Repeat((byte)(i + 1), x).ToArray() }).ToArray());
+            builder.Build();
+            var pages = rows.Select(x => x.Extend + 1).ToArray();
+            var bytes = builder.ToArray();
+            for (var i = 0; i < 2; i++) Buffer.BlockCopy(builder[pages[i]], 0, bytes, (int)pages[1 - i] * V7Image.PageSize, 25);
+            bytes[pages[0] * V7Image.PageSize + 4000] ^= 1;
+
+            foreach (var doc in Issue2826_Fixture.UpgradeAny(bytes)["rows"])
+            {
+                var id = doc["_id"].AsInt32;
+
+                doc["data"].AsBinary.Should().Equal(Enumerable.Repeat((byte)id, sizes[id - 1]));
+            }
+        }
+
+        /// <summary>
         /// The damage starts behind the page number and reaches into the first item
         /// </summary>
         [Theory]
-        [InlineData("collection")]
-        [InlineData("index")]
-        [InlineData("data")]
-        public void Page_that_lost_all_but_its_number_is_read(string kind)
+        [InlineData("collection", 77)]
+        [InlineData("collection", 0)]
+        [InlineData("collection", 1)]
+        [InlineData("collection", 3)]
+        [InlineData("collection", 4)]
+        [InlineData("index", 77)]
+        [InlineData("index", 0)]
+        [InlineData("index", 1)]
+        [InlineData("index", 2)]
+        [InlineData("index", 4)]
+        [InlineData("data", 77)]
+        [InlineData("data", 0)]
+        [InlineData("data", 1)]
+        [InlineData("data", 2)]
+        [InlineData("data", 3)]
+        public void Page_that_lost_all_but_its_number_is_read(string kind, byte type)
         {
             var builder = new V7Builder();
             var rows = builder.Add("rows", Docs("rows", 1, 60));
@@ -100,7 +232,7 @@ namespace LiteDB.Tests.Issues
             var page = builder[kind == "collection" ? builder.CollectionPage(0) : kind == "index" ? rows[0].NodePage : rows[0].Page];
             var bytes = new byte[34];
             new Random(1).NextBytes(bytes);
-            bytes[0] = 77;
+            bytes[0] = type;
             bytes.CopyTo(page, 4);
 
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());

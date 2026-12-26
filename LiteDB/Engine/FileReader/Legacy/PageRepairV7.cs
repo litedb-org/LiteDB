@@ -126,10 +126,10 @@ namespace LiteDB.Engine
             // in a small file, a number that lost only its last bytes is still right
             var isLost = type == 0 && BitConverter.ToUInt16(buffer, COUNT_POSITION) == 0;
 
-            // no page has such a type, and nothing else tells the right one, so the damage starts behind the number
-            isLost |= type > PageV7.TYPE_EXTEND && Find(buffer, pages) == null;
+            // The damage can start behind the number. No page but the first has such a type, and nothing else tells the right one.
+            var isTypeLost = (type < PageV7.TYPE_COLLECTION || type > PageV7.TYPE_EXTEND) && IsIntact(buffer, pages) == false && Find(buffer, pages) == null;
 
-            if (BitConverter.ToUInt32(buffer, 0) == pageID && isLost == false) return null;
+            if (BitConverter.ToUInt32(buffer, 0) == pageID && isLost == false && isTypeLost == false) return FindOther(buffer, pageID, pages, isExtendStart, read);
 
             // the type can be any number, and the list of indexes follows strict rules
             if (type != PageV7.TYPE_COLLECTION && new CollectionPageRepairV7(buffer).FindIndexes(out _) >= 0) return Start(pageID, PageV7.TYPE_COLLECTION);
@@ -144,6 +144,30 @@ namespace LiteDB.Engine
             if (type != PageV7.TYPE_DATA && FindLastBlocks(buffer, isExtendStart).Count > 0) return Start(pageID, PageV7.TYPE_DATA, items: 0);
 
             return null;
+        }
+
+        /// <summary>
+        /// By chance, a damaged type can be that of another kind of page. The own one must not match: then the page still has the items
+        /// in front of the damage.
+        /// </summary>
+        private static PageRepairV7 FindOther(byte[] buffer, uint pageID, long pages, Func<uint, bool> isExtendStart, Func<uint, byte[]> read)
+        {
+            var type = buffer[TYPE_POSITION];
+
+            if (type > PageV7.TYPE_DATA || IsIntact(buffer, pages) || Find(buffer, pages) != null) return null;
+            if (type != PageV7.TYPE_COLLECTION && new CollectionPageRepairV7(buffer).FindIndexes(out _) >= 0) return Start(pageID, PageV7.TYPE_COLLECTION);
+
+            if (type != PageV7.TYPE_INDEX)
+            {
+                var index = new IndexPageRepairV7(buffer, GetEnd(buffer), pages, pageID, read);
+                var count = index.CountWithoutHeader();
+
+                if (count > 0) return Start(pageID, PageV7.TYPE_INDEX, count);
+                if (index.FindLast(out _) > 0) return Start(pageID, PageV7.TYPE_INDEX, items: 0);
+            }
+
+            // the last bytes of an index entry can look like a block
+            return type != PageV7.TYPE_DATA && FindLastBlocks(buffer, isExtendStart).Count > 2 ? Start(pageID, PageV7.TYPE_DATA, items: 0) : null;
         }
 
         /// <summary>
@@ -296,6 +320,7 @@ namespace LiteDB.Engine
 
             // position => position behind this block, if the blocks from there reach the end
             var next = new int[buffer.Length + 1];
+            var counts = new int[buffer.Length + 1];
             var first = -1;
 
             // without the page header, the first block can be the damaged one, and have the index of another one
@@ -314,7 +339,10 @@ namespace LiteDB.Engine
                 if (extend != uint.MaxValue && isExtendStart(extend) == false) continue;
 
                 next[position] = behind;
-                first = position;
+                counts[position] = 1 + (behind < end ? counts[behind] : 0);
+
+                // a block from another page can also end where the content ends
+                if (first < 0 || counts[position] > counts[first]) first = position;
             }
 
             for (var position = first; position > 0 && position < end; position = next[position]) result.Add(position);

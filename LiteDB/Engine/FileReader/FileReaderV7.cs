@@ -427,7 +427,7 @@ namespace LiteDB.Engine
                 else if (expression.IsIndexable == false) error = $"`{ReportV7.Shorten(index.Expression)}` cannot be indexed";
                 else if (expression.IsScalar == false && index.IsUnique) error = "an index with many keys for each document cannot be unique";
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is OutOfMemoryException == false)
             {
                 error = ReportV7.Shorten(ex.Message);
             }

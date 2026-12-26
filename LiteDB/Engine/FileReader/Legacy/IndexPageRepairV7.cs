@@ -11,7 +11,7 @@ namespace LiteDB.Engine
     /// valid, because the bytes of a key follow no rule. The links between the entries of the page tell the right one: in v4,
     /// each entry links back to those that lead to it.
     /// </summary>
-    internal sealed class IndexPageRepairV7
+    internal sealed partial class IndexPageRepairV7
     {
         private const int MAX_KEY_LENGTH = 512; // of v4
         private const int MAX_LEVELS = 32;
@@ -22,6 +22,9 @@ namespace LiteDB.Engine
 
         // false entries in front of a row of right ones
         private const int MAX_CHANCES = 3;
+
+        // Wrong lengths that make a damaged page valid are rare. A page of empty keys can have thousands.
+        private const int MAX_READINGS = 1000;
 
         // links to other pages that are checked for one page
         private const int MAX_CHECKS = 8;
@@ -61,6 +64,7 @@ namespace LiteDB.Engine
         private readonly Func<uint, byte[]> _read;
 
         private bool _ignoresUpperLevels;
+        private int _readings;
 
         // position => number of entries from there to the end of the page plus 1, or -1 if they break a rule
         private int[] _rest;
@@ -95,7 +99,7 @@ namespace LiteDB.Engine
 
             if (isComplete == false || this.IsUnique(entries) == false) return 0;
 
-            return this.IsLinkedHere(entries, entries) ? entries.Count : 0;
+            return this.IsLinkedHere(entries, isAll: true) ? entries.Count : 0;
         }
 
         /// <summary>
@@ -136,48 +140,13 @@ namespace LiteDB.Engine
 
             if (this.IsUnique(entries) == false) return -1;
 
-            // if the keys have no order, most links of the last entries lead to those in front of the damage
-            var indexes = new HashSet<ushort>(entries.Select(x => BitConverter.ToUInt16(_buffer, x.Position)));
-            var known = this.ReadEntries(out _).TakeWhile(x => this.IsRight(x) && x.End <= first && indexes.Add(BitConverter.ToUInt16(_buffer, x.Position)));
+            if (this.IsLinkedHere(entries)) return first;
 
-            return this.IsLinkedHere(known.Concat(entries).ToList(), entries) ? first : -1;
-        }
+            // the damaged part can end with entries of another page, which nothing here links to
+            entries = entries.SkipWhile(x => this.RateLast(entries, x).Confirmed == 0).ToList();
+            count = entries.Count;
 
-        /// <summary>
-        /// The links of the entries prove that they belong to this page
-        /// </summary>
-        /// <param name="entries">All entries that can be read</param>
-        /// <param name="unproven">Those that can be from another page</param>
-        private bool IsLinkedHere(List<Entry> entries, List<Entry> unproven)
-        {
-            var reading = this.Rate(entries, null);
-
-            if (reading.Confirmed > reading.Broken) return true;
-            if (_read == null) return false;
-
-            // all neighbours can be on other pages
-            var links = unproven.SelectMany(x => new[] { (Entry: x, Link: x.Next), (Entry: x, Link: x.Prev) })
-                .Where(x => BitConverter.ToUInt32(_buffer, x.Link) != _pageID && BitConverter.ToUInt32(_buffer, x.Link) != uint.MaxValue)
-                .Take(MAX_CHECKS).ToList();
-
-            var confirmed = links.Count(x => this.HasAddress(_read(BitConverter.ToUInt32(_buffer, x.Link)), BitConverter.ToUInt16(_buffer, x.Entry.Position)));
-
-            return reading.Confirmed + confirmed > reading.Broken + links.Count - confirmed;
-        }
-
-        /// <summary>
-        /// Another index page has the address of an entry of this page
-        /// </summary>
-        private bool HasAddress(byte[] page, ushort index)
-        {
-            if (page == null || page[4] != PageV7.TYPE_INDEX) return false;
-
-            for (var i = PageV7.PAGE_HEADER_SIZE; i <= page.Length - ADDRESS_SIZE; i++)
-            {
-                if (BitConverter.ToUInt32(page, i) == _pageID && BitConverter.ToUInt16(page, i + 4) == index) return true;
-            }
-
-            return false;
+            return count > 0 && this.IsLinkedHere(entries) ? entries[0].Position : -1;
         }
 
         /// <summary>
@@ -250,6 +219,9 @@ namespace LiteDB.Engine
 
             isReadable = asItIs != null;
 
+            // another value can be the right one
+            if (_readings == MAX_READINGS) return null;
+
             // A wrong link in an entry moves nothing. The page can be read without a repair.
             if (asItIs != null && (best.Count == 0 || asItIs.Confirmed >= best[0].Confirmed)) return null;
 
@@ -294,7 +266,7 @@ namespace LiteDB.Engine
 
             var levels = _buffer[entry.Position + 2];
             var length = BitConverter.ToUInt16(_buffer, entry.Position + 16);
-            var fixedLength = GetKeyLength(_buffer[entry.Position + 18]);
+            var fixedLength = IndexNodeV7.GetKeyLength(_buffer[entry.Position + 18]);
             var first = fixedLength >= 0 ? fixedLength : 0;
             var last = fixedLength >= 0 ? fixedLength : MAX_KEY_LENGTH;
 
@@ -317,8 +289,12 @@ namespace LiteDB.Engine
 
         private void AddChange(List<Reading> result, List<Entry> entries, int number, int count, Entry changed, Func<PageRepairV7> create)
         {
+            if (_readings == MAX_READINGS) return;
+
             // the cheapest check comes first, because there are hundreds of values
             if (changed.End > _buffer.Length || number + 1 + this.CountRest(changed.End) != count || this.IsRight(changed) == false) return;
+
+            _readings++;
 
             var all = entries.Take(number).ToList();
 
@@ -410,7 +386,7 @@ namespace LiteDB.Engine
             if (entry.Levels < 1 || entry.Levels > MAX_LEVELS || entry.KeyLength > MAX_KEY_LENGTH || entry.End > _buffer.Length) return false;
 
             var type = _buffer[entry.Position + 18];
-            var fixedLength = GetKeyLength(type);
+            var fixedLength = IndexNodeV7.GetKeyLength(type);
 
             if (_buffer[entry.Position + 3] >= PageV7.COLLECTION_INDEXES || type > (byte)BsonType.MaxValue) return false;
             if (fixedLength >= 0 && fixedLength != entry.KeyLength) return false;
@@ -420,7 +396,7 @@ namespace LiteDB.Engine
 
             for (var position = entry.DataBlock; position < end; position += ADDRESS_SIZE)
             {
-                if (IsAddress(_buffer, position, _pages) == false) return false;
+                if (AddressV7.IsValid(_buffer, position, _pages) == false) return false;
             }
 
             return true;
@@ -433,14 +409,20 @@ namespace LiteDB.Engine
             return entries.All(x => indexes.Add(BitConverter.ToUInt16(_buffer, x.Position)));
         }
 
-        private Reading Rate(List<Entry> entries, PageRepairV7 repair)
+        /// <param name="entries">Entries of the page</param>
+        /// <param name="repair">What makes the page have these entries</param>
+        /// <param name="last">Rate only the links of these entries, which are behind a damaged part. Links to entries in that part
+        /// tell nothing, and those between the others do not either.</param>
+        private Reading Rate(List<Entry> entries, PageRepairV7 repair, Entry[] last = null)
         {
             var result = new Reading { Entries = entries, Repair = repair };
             var byIndex = entries.ToDictionary(x => BitConverter.ToUInt16(_buffer, x.Position));
 
-            foreach (var entry in entries)
+            var isMissing = last == null ? false : (bool?)null;
+
+            foreach (var entry in last ?? entries.AsEnumerable())
             {
-                foreach (var isLinked in new[] { this.IsLinked(byIndex, entry, entry.Next, false), this.IsLinked(byIndex, entry, entry.Prev, true) })
+                foreach (var isLinked in new[] { this.IsLinked(byIndex, entry, entry.Next, false, isMissing), this.IsLinked(byIndex, entry, entry.Prev, true, isMissing) })
                 {
                     if (isLinked == true) result.Confirmed++;
                     if (isLinked == false) result.Broken++;
@@ -448,48 +430,6 @@ namespace LiteDB.Engine
             }
 
             return result;
-        }
-
-        /// <summary>
-        /// Tell if the other entry of a link on the lowest level links back. Returns null if it is on another page.
-        /// </summary>
-        private bool? IsLinked(Dictionary<ushort, Entry> byIndex, Entry entry, int link, bool isPrev)
-        {
-            if (BitConverter.ToUInt32(_buffer, link) != _pageID) return null;
-            if (byIndex.TryGetValue(BitConverter.ToUInt16(_buffer, link + 4), out var other) == false) return false;
-
-            var back = isPrev ? other.Next : other.Prev;
-
-            return BitConverter.ToUInt32(_buffer, back) == _pageID && BitConverter.ToUInt16(_buffer, back + 4) == BitConverter.ToUInt16(_buffer, entry.Position);
-        }
-
-        public static bool IsAddress(byte[] buffer, int position, long pages)
-        {
-            var pageID = BitConverter.ToUInt32(buffer, position);
-
-            return pageID == uint.MaxValue ? BitConverter.ToUInt16(buffer, position + 4) == ushort.MaxValue : pageID > 1 && pageID < pages;
-        }
-
-        /// <summary>
-        /// Number of bytes that every key of this type has, or -1
-        /// </summary>
-        private static int GetKeyLength(byte type)
-        {
-            switch ((BsonType)type)
-            {
-                case BsonType.MinValue:
-                case BsonType.Null:
-                case BsonType.MaxValue: return 0;
-                case BsonType.Boolean: return 1;
-                case BsonType.Int32: return 4;
-                case BsonType.Int64:
-                case BsonType.Double:
-                case BsonType.DateTime: return 8;
-                case BsonType.ObjectId: return 12;
-                case BsonType.Decimal:
-                case BsonType.Guid: return 16;
-                default: return -1;
-            }
         }
     }
 }

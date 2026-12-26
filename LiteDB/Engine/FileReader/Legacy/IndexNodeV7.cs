@@ -110,6 +110,28 @@ namespace LiteDB.Engine
             // the maximum is a value of its own, also in the document
             return milliseconds > last ? DateTime.MaxValue : BsonValue.UnixEpoch.AddMilliseconds(milliseconds);
         }
+
+        /// <summary>
+        /// Number of bytes that every key of this type has, or -1
+        /// </summary>
+        public static int GetKeyLength(byte type)
+        {
+            switch ((BsonType)type)
+            {
+                case BsonType.MinValue:
+                case BsonType.Null:
+                case BsonType.MaxValue: return 0;
+                case BsonType.Boolean: return 1;
+                case BsonType.Int32: return 4;
+                case BsonType.Int64:
+                case BsonType.Double:
+                case BsonType.DateTime: return 8;
+                case BsonType.ObjectId: return 12;
+                case BsonType.Decimal:
+                case BsonType.Guid: return 16;
+                default: return -1;
+            }
+        }
     }
 
     internal sealed class DataBlockV7

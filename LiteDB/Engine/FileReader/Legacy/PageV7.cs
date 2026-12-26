@@ -27,6 +27,16 @@ namespace LiteDB.Engine
         public override int GetHashCode() => unchecked((int)(this.PageID * 397) ^ this.Index);
 
         public override string ToString() => this.IsEmpty ? "(empty)" : this.PageID + ":" + this.Index;
+
+        /// <summary>
+        /// The bytes at this position are an address that v4 can have written: a page of the file, or nothing
+        /// </summary>
+        public static bool IsValid(byte[] buffer, int position, long pages)
+        {
+            var pageID = BitConverter.ToUInt32(buffer, position);
+
+            return pageID == uint.MaxValue ? BitConverter.ToUInt16(buffer, position + 4) == ushort.MaxValue : pageID > 1 && pageID < pages;
+        }
     }
 
     /// <summary>
@@ -337,7 +347,7 @@ namespace LiteDB.Engine
             // what does not end in front of them started in the damaged part
             var indexes = new HashSet<ushort>(this.Nodes.Select(x => x.Position.Index));
 
-            this.Nodes.InsertRange(0, known.TakeWhile(x => x.End <= position && indexes.Contains(x.Position.Index) == false));
+            this.Nodes.InsertRange(0, known.TakeWhile(x => x.End <= position).Where(x => indexes.Contains(x.Position.Index) == false));
         }
 
         private void ReadNodes(ByteReader reader, byte[] buffer, int count)
@@ -412,7 +422,8 @@ namespace LiteDB.Engine
             var last = PAGE_HEADER_SIZE + this.Blocks.Sum(x => 8 + x.Data.Length);
 
             // A changed byte in the zeros behind the last block. The first block of a page has index 0, and there is only one.
-            if (this.Blocks.Count > 0 && positions[0] >= last && BitConverter.ToUInt16(buffer, positions[0]) == 0 &&
+            // If the header counts more blocks, they are not in the zeros.
+            if (this.Blocks.Count > 0 && this.Blocks.Count + positions.Count > this.ItemCount && positions[0] >= last && BitConverter.ToUInt16(buffer, positions[0]) == 0 &&
                 this.FindBlocks(0).Count > 0 && buffer.Skip(last).Take(positions[0] - last).All(x => x == 0)) return;
 
             // what was read from there started in the damaged part

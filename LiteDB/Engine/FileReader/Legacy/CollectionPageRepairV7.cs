@@ -171,7 +171,7 @@ namespace LiteDB.Engine
             // v4 does not clear the end of a dropped index
             var isRight = length == 0 ?
                 BitConverter.ToUInt32(_buffer, unique + 1) == uint.MaxValue :
-                IndexPageRepairV7.IsAddress(_buffer, unique + 1, long.MaxValue) && IndexPageRepairV7.IsAddress(_buffer, unique + 7, long.MaxValue);
+                AddressV7.IsValid(_buffer, unique + 1, long.MaxValue) && AddressV7.IsValid(_buffer, unique + 7, long.MaxValue);
 
             if (isRight == false) return false;
 
