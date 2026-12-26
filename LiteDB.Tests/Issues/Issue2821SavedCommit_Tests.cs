@@ -270,16 +270,17 @@ namespace LiteDB.Tests.Issues
         {
             using var file = new SeededFile(null);
             using var data = new FileStream(file.Filename, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite);
-            using var db = new LiteDatabase(data);
+            // With fewer syncs the header is published by the first.
+            using var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = data, CheckpointSyncs = 4 }));
             db.CheckpointSize = 1;
             db.GetCollection("rows").Insert(Row(1));
             var syncs = 0;
             using (new SyncErrno(path => ++syncs == failing ? EIO : 0))
             {
-                Action insert = () => db.GetCollection("rows").Insert(Row(2));
-                insert.Should().Throw<IOException>();
+                var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(2)));
+                syncs.Should().BeGreaterThanOrEqualTo(failing);
+                insert.Should().BeAssignableTo<IOException>();
             }
-            syncs.Should().BeGreaterThanOrEqualTo(failing);
         }
 
         /// <summary>The checkpoint finds the log damaged: the commit may not survive a reopen, and damage is never hidden.</summary>

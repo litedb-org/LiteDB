@@ -133,7 +133,10 @@ namespace LiteDB.Tests.Issues
         [Theory]
         [InlineData("read-only")]
         [InlineData("gone")] // also its cache, and the first to notice is a read
+        [InlineData("wrapped")] // a lost connection of a caller's stream
+        [InlineData("denied")]
         [InlineData("full")]
+        [InlineData("wrapped full")]
         [InlineData("handles")]
         public void Opted_out_commit_when_the_checkpoint_cannot_write(string storage)
         {
@@ -141,10 +144,16 @@ namespace LiteDB.Tests.Issues
             file.Seed();
             using var engine = new LiteEngine(file.Settings(durable: false));
             using var db = new LiteDatabase(engine, disposeOnClose: false);
-            var failure = CannotWrite(storage);
+            Exception failure = storage switch
+            {
+                "wrapped" => new IOException("lost", new TimeoutException()),
+                "denied" => new UnauthorizedAccessException("denied"),
+                "wrapped full" => new IOException("cannot write", CannotWrite("full")),
+                _ => CannotWrite(storage)
+            };
             engine.CheckpointStage = stage => { if (stage == "before-index-lock") throw failure; };
             var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
-            if (storage is "read-only" or "gone") insert.Should().BeSameAs(failure);
+            if (storage is not ("full" or "wrapped full" or "handles")) insert.Should().BeSameAs(failure);
             else insert.Should().BeNull();
         }
 

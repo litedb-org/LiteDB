@@ -129,7 +129,9 @@ handles are synced natively (`fsync`; `F_FULLFSYNC` with `fsync` fallback on mac
 and the raw errno decides between "cannot sync" and a failed sync. "Read-only" (`EROFS`) is a failed
 one: LiteDB syncs what it has just written, so the system switched the storage to read-only after an error and
 drops what it had not written. For a commit that no sync covered yet, any failure but a refused operation (no space,
-no file handle, a file that others hold) counts the same way: storage that is gone answers with many codes.
+quota, size or file handle left, a file that others hold) counts the same way: storage that is gone answers with many
+codes. Limit: NFS can answer a later write with "no space" for earlier ones that it dropped, so there a commit without a
+sync (`DurableCommits=false`) can be reported as saved and be lost.
 
 Caller streams require their own correct I/O behavior. In-memory fault models do
 not validate a real filesystem, controller or device cache. Real-file and process

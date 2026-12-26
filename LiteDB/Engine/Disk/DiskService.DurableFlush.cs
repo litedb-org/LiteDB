@@ -65,7 +65,8 @@ namespace LiteDB.Engine
         private int _logSyncsRunning;
 
         // Commits that ended without a proven sync are numbered: the caller opted out, the storage cannot sync, or
-        // the log goes with the engine. A later sync of the log, or a whole checkpoint, saves all up to a number.
+        // the log goes with the engine. Not where only the directory cannot be synced: that says nothing about the
+        // file, whose sync succeeded, and no later failure changes it. A later sync of the log, or a whole checkpoint, saves all up to a number.
         private long _unsavedCommits;
         private long _savedCommits;
 
