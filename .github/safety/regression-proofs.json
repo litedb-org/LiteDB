@@ -490,6 +490,29 @@
       ]
     },
     {
+      "repro": "Issue_3193_OversizedVector",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3193_Tests.cs#Refused_vector_changes_nothing_and_leaves_the_database_usable",
+        "LiteDB.Tests/Issues/Issue3193_Tests.cs#File_keeps_committed_data_and_is_not_marked_as_damaged"
+      ]
+    },
+    {
+      "repro": "VectorIndexPageSpace",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#Index_takes_inserts_deletes_and_updates",
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#File_of_a_prerelease_takes_inserts_again",
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#Pages_that_are_too_full_leave_the_list_one_after_the_other"
+      ]
+    },
+    {
       "repro": "SharedSymlinkedTmpfsCoordination",
       "knownBad": {
         "kind": "dev-commit",

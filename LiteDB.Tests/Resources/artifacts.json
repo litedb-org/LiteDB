@@ -1,5 +1,5 @@
 {
-  "revision": "e49e6d5d5c765e8559ce2ef509f571aeca975483",
+  "revision": "ddc261e755030feaa5c3a3ca0c3a93021c988b4d",
   "files": {
     "DamagedDocument_5_0_21.zip": {
       "path": "compatibility/fixtures/DamagedDocument_5_0_21.zip",
@@ -12,6 +12,10 @@
     "DropIndex_5_0_21.zip": {
       "path": "compatibility/fixtures/DropIndex_5_0_21.zip",
       "sha256": "ea5cf8ae44699ad3f153066f9210fc260126d060a20337afa56a54fd51b4b029"
+    },
+    "VectorFreePages_6_0_0_prerelease_355.zip": {
+      "path": "compatibility/fixtures/VectorFreePages_6_0_0_prerelease_355.zip",
+      "sha256": "25870d4b7c54b8585dc1fea0fe231c5d947f41af36b46f26f422ed21c8f17a8f"
     },
     "Vectors_6_0_0_prerelease_114.zip": {
       "path": "compatibility/fixtures/Vectors_6_0_0_prerelease_114.zip",
