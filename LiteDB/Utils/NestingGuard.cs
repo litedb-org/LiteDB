@@ -18,7 +18,7 @@ namespace LiteDB
         /// The rest is for the innermost call, for throwing, and for the exception filters of the mapper. The runtime does
         /// not tell how much is left, so recursion that begins with less than about 100 KB is not protected.
         /// </summary>
-        private static readonly long LowStackBytes = IntPtr.Size == 8 ? 64 * 1024 : 32 * 1024;
+        private static readonly long LowStackBytes = 1024 * int.Parse(Environment.GetEnvironmentVariable("LOW") ?? "64"); // TEMPORARY
 
         /// <summary>Where the stack was when it was first reported low, 0 while it is not.</summary>
         [ThreadStatic]
