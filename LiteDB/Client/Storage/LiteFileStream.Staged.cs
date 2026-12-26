@@ -71,6 +71,16 @@ namespace LiteDB
         private static BsonDocument FindStored(ILiteCollection<BsonDocument> collection, BsonValue id) =>
             FindStored(collection, "_id = @0", id);
 
+        /// <summary>
+        /// The stored record without a lock: a writer that holds only the chunks must not wait for the files.
+        /// </summary>
+        private BsonDocument PeekRecord()
+        {
+            var query = _records.QueryCurrent().Where("_id = @0", _fileId);
+            (query as LiteQueryable<BsonDocument>)?.SkipReadTransform();
+            return query.FirstOrDefault();
+        }
+
         private static BsonDocument FindStored(ILiteCollection<BsonDocument> collection, string predicate, params BsonValue[] args)
         {
             var query = collection.Query().Where(predicate, args);
@@ -93,7 +103,7 @@ namespace LiteDB
         {
             if (!this.OwnsChunks()) return false;
             if (!_marked) return true;
-            if (_unread != null) return IsSameRecord(FindStored(_records, _fileId), _unread);
+            if (_unread != null) return IsSameRecord(this.PeekRecord(), _unread);
             if (_published == null) return _replaces || _exclusive || current == null;
             return IsSameContent(current, _published);
         }
@@ -285,14 +295,24 @@ namespace LiteDB
         /// </summary>
         private bool Replace()
         {
+            // An upload has no marker before its first chunk. Then only the record shows another writer.
+            var previous = _marked ? null : FindStored(_records, _fileId);
             var record = RunCallerCode(_records, this.CreateRecord);
             this.RequireTransaction();
+
+            // The code of the caller can have stored, opened or deleted the same file since the first check.
+            var stored = record == null ? null : FindStored(_records, _fileId);
+            if (record != null && (!this.OwnsChunks() || (!_marked && !IsSameRecord(stored, previous)))) record = this.Superseded();
 
             if (record == null)
             {
                 if (_disposed && this.OwnsMarker()) this.DeleteUnpublished();
                 return false;
             }
+
+            // The ID as the chunks have it: the collection of LiteFileInfo would generate one for 0 or an empty Guid.
+            // A stored file keeps its ID, which can differ from this one where the collation finds no difference.
+            record["_id"] = stored?["_id"] ?? _fileId;
 
             try { this.Store(record); }
             catch
@@ -312,11 +332,7 @@ namespace LiteDB
         {
             var current = _files.FindCurrent(_fileId);
 
-            if (!this.IsUnchanged(current))
-            {
-                if (_published == null || _chunkCount > _publishedChunks || _buffer.Length > 0) throw this.NotReplaced();
-                return null;
-            }
+            if (!this.IsUnchanged(current)) return this.Superseded();
 
             // A rollback of the caller can have removed some.
             for (var number = _publishedChunks; number < _chunkCount; number++)
@@ -328,13 +344,16 @@ namespace LiteDB
             _file.Length = _streamPosition;
             _file.Chunks = _chunkCount + (int)((_buffer.Length + MAX_CHUNK_SIZE - 1) / MAX_CHUNK_SIZE);
 
-            // The ID as the chunks have it: the collection of LiteFileInfo would generate one for 0 or an empty Guid.
-            var record = _db.Mapper.ToDocument(_file);
-            // A stored file keeps its ID, which can differ from this one where the collation finds no difference.
-            record["_id"] = FindStored(_records, _fileId)?["_id"] ?? _fileId;
-            // The code of the caller that ran since the first check can have stored or opened the same file.
-            if (!this.OwnsChunks()) throw this.NotReplaced();
-            return record;
+            return _db.Mapper.ToDocument(_file);
+        }
+
+        /// <summary>
+        /// Another writer has the file: an error if this stream has content that is not stored, otherwise no record.
+        /// </summary>
+        private BsonDocument Superseded()
+        {
+            if (_published == null || _chunkCount > _publishedChunks || _buffer.Length > 0) throw this.NotReplaced();
+            return null;
         }
 
         private void Store(BsonDocument record)
@@ -383,8 +402,22 @@ namespace LiteDB
         private static bool IsSameContent(LiteFileInfo<TFileId> current, LiteFileInfo<TFileId> other) =>
             current != null && IsSameDate(current.UploadDate, other.UploadDate) && current.Length == other.Length && current.Chunks == other.Chunks;
 
-        private static bool IsSameRecord(BsonDocument current, BsonDocument other) =>
-            current != null && other != null && new[] { "uploadDate", "length", "chunks" }.All(x => current[x] == other[x]);
+        // A registered mapper names the fields as it likes, so compare all. A change of the metadata is no other content.
+        private static bool IsSameRecord(BsonDocument current, BsonDocument other)
+        {
+            if (current == null || other == null) return current == null && other == null;
+            return Fields(current).Equals(Fields(other));
+
+            BsonDocument Fields(BsonDocument record)
+            {
+                var fields = new BsonDocument();
+                foreach (var field in record.GetElements())
+                {
+                    if (!field.Key.Equals("metadata", StringComparison.OrdinalIgnoreCase)) fields[field.Key] = field.Value;
+                }
+                return fields;
+            }
+        }
 
         // The pragma UTC_DATE decides in which kind the database returns a date.
         private static bool IsSameDate(DateTime first, DateTime second) => first.ToUniversalTime() == second.ToUniversalTime();
