@@ -153,6 +153,8 @@ namespace LiteDB.Engine
                         if (refusable && _writerWaitRefused) throw LiteException.EngineDisposed();
                         if (!Wait(timeout, elapsed)) return false;
                     }
+                    // Also when the last lease was given back before this thread woke up.
+                    if (refusable && _writerWaitRefused) throw LiteException.EngineDisposed();
                     _writer = thread;
                     return true;
                 }

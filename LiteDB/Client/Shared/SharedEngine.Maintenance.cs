@@ -37,9 +37,10 @@ namespace LiteDB
                     catch
                     {
                         // Rebuild can have closed the core before failing. Drain it
-                        // before this facade can reuse a disposed or replaced state. A rebuild
-                        // refused before that leaves the core, and an open transaction in it, alone.
-                        if (opened.Closing) _pin?.RequestRelease(force: true);
+                        // before this facade can reuse a disposed or replaced state, also one that
+                        // Rebuild opened again. A rebuild refused before that leaves the core, and an
+                        // open transaction in it, alone.
+                        if (opened.Closing || _engine?.IsOpen != true) _pin?.RequestRelease(force: true);
                         throw;
                     }
                 }
