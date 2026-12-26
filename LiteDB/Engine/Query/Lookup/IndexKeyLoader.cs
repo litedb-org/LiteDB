@@ -26,7 +26,7 @@ namespace LiteDB.Engine
         {
             ENSURE(node.DataBlock.IsEmpty == false, "Never should be empty rawid");
 
-            // Index keys use legacy date decoding for comparisons. Read date-bearing
+            // Index keys decode dates as UTC, for comparisons only. Read date-bearing
             // projections from the document to honor UtcDate and preserve the stored
             // value without changing the interpretation/order of existing indexes.
             if (ContainsDate(node.Key))

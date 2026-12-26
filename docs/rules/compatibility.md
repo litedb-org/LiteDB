@@ -18,6 +18,12 @@ unindexed reads, uniqueness, updates/deletes, and reopen. Either preserve the ol
 contract or design an explicit version/migration boundary; do not silently stamp
 old indexes as compatible.
 
+Code that reads stored documents to write them again, or to generate index keys, must
+decode dates as UTC. Local time cannot name every instant: zones repeat hours, and
+dates near both ends of the range do not fit. Only index expressions whose result
+depends on the kind of a date, such as `HOUR($.t)`, read local dates; `IndexDateKind`
+decides. Test such changes with `LocalZone`; CI machines run in UTC and hide the fault.
+
 Use the current branch's format constants and merged design as authoritative.
 Version numbers proposed by concurrent PRs can collide. Do not copy an unmerged
 feature's format number or migration policy into general repository guidance.

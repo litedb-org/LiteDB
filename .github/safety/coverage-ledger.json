@@ -82,6 +82,17 @@
       "reason": "Retain the unfiltered net462/net481 assembly while raising the Windows Framework job limit from 20 to 35 minutes. Recent net481 evidence took 1,079 seconds and the current run reached 1,215 seconds before cancellation; 35 minutes leaves at least 42.1% headroom at that observed point. No test, filter, assertion or evidence partition is removed."
     },
     {
+      "id": "ci-linux-default-tier",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "intentional-change",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3249",
+      "invariant": "Every commit on dev that is published as a prerelease passed the complete suite on Linux, Windows, .NET Framework and macOS, and the full matrix and the repros run on dev every night. No test, partition, filter, limit or guard changes.",
+      "reason": "A maintainer decided that pull requests test Linux only, to shorten the CI queue. Windows, .NET Framework and macOS now run after the merge, so a defect that only they show reaches dev and is found there: of 419 CI runs with results for both systems, 58 failed on Windows only. The run after a merge uses the platforms tier, the old pr tier plus macOS; the rest of the full tier (x86, ARM64, .NET 9, net462, the second Windows image, Windows on ICU) and the repros moved from every merge to every night. A failure on dev is reported in an issue that lists the commits since the last passing run, and a label runs either tier before a merge. In the linux tier a test that ran on no leg is a warning, because Windows-only tests cannot run there; the other tiers still fail."
+    },
+    {
       "id": "3027-stream-checkpoint-pragma",
       "kind": "test-removed",
       "subjects": [
