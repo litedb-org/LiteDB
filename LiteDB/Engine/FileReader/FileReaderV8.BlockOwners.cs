@@ -167,7 +167,7 @@ namespace LiteDB.Engine
 
             if (result.Fail)
             {
-                // a failed read stops the rebuild; damage was reported when the pages were loaded
+                // an IOException stops the rebuild; damage was reported when the pages were loaded and leaves the dimensions unknown
                 if (result.Exception is IOException) this.HandleError(result.Exception, pageInfo);
 
                 owners.SetDimensionsUnknown();
