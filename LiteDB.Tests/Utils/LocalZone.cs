@@ -51,6 +51,9 @@ namespace LiteDB.Tests
             // TimeZoneInfo.Utc is not what a machine in UTC has: its local dates would get another kind
             if (name == "UTC") return TimeZoneInfo.CreateCustomTimeZone("Local UTC", TimeSpan.Zero, "Local UTC", "Local UTC");
 
+            // Windows has only whole hours also for the first centuries
+            if (name == "UTC-5") return TimeZoneInfo.CreateCustomTimeZone(name, TimeSpan.FromHours(-5), name, name);
+
             try
             {
                 return TimeZoneInfo.FindSystemTimeZoneById(name);

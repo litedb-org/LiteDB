@@ -14,8 +14,8 @@ namespace LiteDB
         private const int KnownInstant = 1 << 30;
 
         /// <summary>
-        /// A date from an index key, without the cut to milliseconds. Only DateTime.MaxValue has smaller ticks. East of UTC
-        /// its key is an earlier time that nothing else marks as MaxValue, so the cut would make it another value.
+        /// A date from an index key, without the cut to milliseconds. Only DateTime.MaxValue has smaller ticks. Before
+        /// revision 3 its key east of UTC was an earlier time, which only these ticks tell from an ordinary date.
         /// </summary>
         internal static BsonValue FromDecodedDateTime(DateTime value) => new BsonValue(BsonType.DateTime, value);
 
@@ -59,16 +59,11 @@ namespace LiteDB
         /// </summary>
         internal static DateTime ToInstant(DateTime date)
         {
-            // a document does not store the kind of min/max values, so their order must not depend on it
-            if (IsMinOrMax(date)) return DateTime.SpecifyKind(date, DateTimeKind.Unspecified).ToUniversalTime();
+            // Min/max values mean "no date". They are the ends of the range in every zone, whatever their kind.
+            if (IsMinOrMax(date)) return DateTime.SpecifyKind(date, DateTimeKind.Utc);
 
             return date.Kind == DateTimeKind.Utc ? date : date.ToUniversalTime();
         }
-
-        /// <summary>
-        /// This date in UTC for text. One that is UTC already stays as it is, also a min/max value
-        /// </summary>
-        internal DateTime AsUtcDateTime => this.AsDateTime.Kind == DateTimeKind.Utc ? this.AsDateTime : this.UtcInstant;
 
         /// <summary>
         /// The date to write into a document. Min/max date values are not converted to UTC - #19
@@ -87,16 +82,6 @@ namespace LiteDB
             new DateTime((WholeMilliseconds(local) - (_instant - KnownInstant)) * TimeSpan.TicksPerMillisecond, DateTimeKind.Utc);
 
         private static bool IsMinOrMax(DateTime date) => date == DateTime.MinValue || date == DateTime.MaxValue;
-
-        /// <summary>
-        /// This date as UTC. Min/max values mean "no date", and stay what they are
-        /// </summary>
-        internal BsonValue ToUtcDate()
-        {
-            var date = this.AsDateTime;
-
-            return _instant == 0 && IsMinOrMax(date) ? DateTime.SpecifyKind(date, DateTimeKind.Utc) : this.UtcInstant;
-        }
 
         /// <summary>
         /// This date as local time, without losing the instant if it is known. Min/max values stay what they are.

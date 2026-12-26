@@ -49,6 +49,7 @@ namespace LiteDB.Engine
         {
             // cached services
             string last = null;
+            Snapshot snapshot = null;
             IndexService indexer = null;
             CollectionIndex index = null;
             IDocumentLookup lookup = null;
@@ -94,7 +95,7 @@ namespace LiteDB.Engine
                 {
                     last = refCol.AsString;
 
-                    var snapshot = this.OpenIncluded(last);
+                    snapshot = this.OpenIncluded(last);
                     indexer = new IndexService(snapshot, _pragmas.Collation, _maxItemsCount);
                     lookup = new DatafileLookup(new DataService(snapshot, _maxItemsCount), _pragmas.UtcDate, null);
 
@@ -109,7 +110,7 @@ namespace LiteDB.Engine
                     try
                     {
                         refDoc = _pragmas.IndexesOrdered
-                            ? LoadNode(lookup, indexer.Find(index, refId, false, Query.Ascending))
+                            ? LoadNode(lookup, _pragmas.DateKeys.FindPrimary(snapshot, indexer, refId))
                             : this.ScanPrimaryKey(indexer, index, lookup, refId);
                     }
                     catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }

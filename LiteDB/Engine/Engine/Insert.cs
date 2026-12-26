@@ -70,6 +70,10 @@ namespace LiteDB.Engine
                 throw LiteException.InvalidDataType("_id", id);
             }
 
+            // the primary key finds a duplicate only under its right key
+            if (this.ComputedIndexesOutdated && _header.Pragmas.DateKeys.FindPrimary(snapshot, indexer, id) != null)
+                throw LiteException.IndexDuplicateKey("_id", id);
+
             // the new row does not belong to the result of a query that is already open in this transaction
             snapshot.BeforeInsertOrDropIndex();
 

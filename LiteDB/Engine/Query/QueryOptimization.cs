@@ -16,13 +16,15 @@ namespace LiteDB.Engine
         private readonly bool _indexesOrdered;
         private readonly bool _computedKeysCurrent;
         private readonly bool _utcDate;
+        private readonly IndexDateKeys _dateKeys;
         private readonly QueryPlan _queryPlan;
         private readonly List<BsonExpression> _terms = new List<BsonExpression>();
         private bool _vectorOrderConsumed;
         private bool _vectorPrimaryOrderMatched;
 
         public QueryOptimization(Snapshot snapshot, Query query, IEnumerable<BsonDocument> source, Collation collation,
-            bool indexesOrdered = true, bool computedKeysCurrent = true, bool utcDate = false)
+            bool indexesOrdered = true, bool computedKeysCurrent = true, bool utcDate = false,
+            IndexDateKeys dateKeys = null)
         {
             if (query.Select == null) throw new ArgumentNullException(nameof(query.Select));
 
@@ -32,6 +34,7 @@ namespace LiteDB.Engine
             _indexesOrdered = indexesOrdered;
             _computedKeysCurrent = computedKeysCurrent;
             _utcDate = utcDate;
+            _dateKeys = dateKeys;
 
             _queryPlan = new QueryPlan(snapshot.CollectionName)
             {
@@ -224,7 +227,8 @@ namespace LiteDB.Engine
                     {
                         _queryPlan.Index = indexCost.Index;
                         _queryPlan.IndexCost = indexCost.Cost;
-                        _queryPlan.IndexExpression = indexCost.IndexExpression;
+                        // a wrong key must not be returned instead of the _id
+                        _queryPlan.IndexExpression = indexCost.Index is IndexOutdatedPrimary ? null : indexCost.IndexExpression;
                     }
                     else
                     {
@@ -233,7 +237,8 @@ namespace LiteDB.Engine
 
                         _queryPlan.Index = new IndexAll("_id", Query.Ascending);
                         _queryPlan.IndexCost = _queryPlan.Index.GetCost(pk);
-                        _queryPlan.IndexExpression = "$._id";
+                        // without the expression, the order of its keys is not used
+                        _queryPlan.IndexExpression = this.HasCurrentDates(pk) ? "$._id" : null;
                     }
 
                     // get selected expression used as index

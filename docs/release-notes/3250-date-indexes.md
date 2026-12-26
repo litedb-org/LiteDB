@@ -1,20 +1,25 @@
 ## Indexes on dates agree with queries without an index
 
 - An index did not find `DateTime.MaxValue` east of UTC, and a unique index accepted it twice. Both work now,
-  also in existing files, with the exceptions in the next point. A 5.x file with a unique index that
+  also in existing files, which their first writable open corrects. A 5.x file with a unique index that
   already holds `MaxValue` twice is still refused at its first writable open, with a duplicate key error. If a 6.0
-  prerelease already stored it twice, the file opens, but `Rebuild()` needs one of the documents deleted first.
-- **Files of a 6.0 prerelease can hold index keys that no longer fit.** Computed indexes over dates, such as
-  `STRING($.t)`, `TO_UTC($.t)`, `TO_LOCAL($.t)` or `HOUR($.t)`, are rebuilt once at the first writable open. If a unique
-  index would then hold a key twice, for example `FORMAT($.t, 'yyyy-MM-dd HH:mm')` in a repeated hour, the file opens
-  without using such indexes until you drop that index. **Run `Rebuild()` once** if you stored `DateTimeOffset.MinValue` or
-  `MaxValue` in an indexed field together with dates within a day of them: until then the index can miss documents.
-  Files of 5.x are corrected at their first open. A 5.x file with a unique index as above is refused at its first
-  writable open and stays unchanged: drop the index with 5.x.
+  prerelease already stored it twice, the file opens uncorrected until one of the documents is deleted.
+- **Files of 5.x and of 6.0 prereleases can hold index keys that no longer fit.** Their first writable open corrects
+  the keys of dates and their order, and rebuilds computed indexes, such as `STRING($.t)` or `HOUR($.t)`. Before, such an index could
+  miss documents, or find the one of the other pass of a repeated hour. If a unique index would then hold a key twice,
+  for example `FORMAT($.t, 'yyyy-MM-dd HH:mm')` in a repeated hour, a 5.x file is refused and stays unchanged: drop that
+  index with 5.x. A file of a 6.0 prerelease opens uncorrected: drop the index and open it again.
 - `DateTimeOffset.MaxValue`, `DateTimeOffset.MinValue` and `default` in a query did not match the same value in a
   document, east or west of UTC. East of UTC, `DeleteMany(x => x.Expires < DateTimeOffset.MaxValue)` also deleted the documents
-  that never expire. Such values are now equal, whatever their `Kind`, and sort as local times: dates within one UTC
-  offset of the end of the range can still lie beyond them.
+  that never expire. Such values are now equal, whatever their `Kind`.
+- `DateTime.MinValue` and `DateTime.MaxValue` mean "no date". They are now the first and the last date in every time
+  zone. Before, their index keys were local times: after moving a file to a machine in another zone, an index did not
+  find them, and dates within one UTC offset of the end of the range could sort beyond them. **Existing files are
+  corrected at their first writable open.** If two machines stored such a value twice in a unique index, or as `_id`, a
+  file of a 6.0 prerelease opens uncorrected: delete one of the two documents (`DeleteMany` with a condition that only
+  one of them meets chooses between two with the same `_id`) and open it again. Until the correction, queries do not use
+  an index with wrong keys, but another unique index than `_id` can accept such a value again. Exported JSON and CSV now name these values the
+  same way in every zone (`9999-12-31T23:59:59.9999999Z`).
 - `TO_UTC` and `TO_LOCAL` (`ToUniversalTime()` and `ToLocalTime()` in LINQ) no longer move `DateTime.MinValue` and
   `DateTime.MaxValue`. They became ordinary dates, so a filter such as `TO_UTC($.t) < @0` with `MaxValue` also found
   the documents that hold it.
@@ -30,6 +35,7 @@
   only left out if the query compares it with a date or groups by it. Around a change of summer time, sorting by
   such an index can still place a date one hour off, and an index on something made from the sum, such as
   `STRING($.t + 1)`, can miss a document. `TO_UTC($.t) + 1` has no such limits.
-- Keys of `DateTime.MinValue`, `DateTime.MaxValue` and date parts still belong to the time zone that wrote them.
-  After moving a file to a machine in another zone, run `Rebuild()`. In exported JSON, `DateTime.MinValue` and
-  `MaxValue` are recognized only by a machine in UTC or in the zone that wrote them, unless they were UTC dates.
+- Keys of date parts, such as `HOUR($.t)`, still belong to the time zone that wrote them. After moving a file with such an
+  index to a machine in another zone, run `Rebuild()`. JSON that an older version exported in another zone can hold
+  `DateTime.MinValue` and `MaxValue` as local times of that zone; they are then read as ordinary dates.
+  JSON of the same zone is read right, also in `INSERT ... VALUES`. In a query or an `UPDATE`, `$date` always names the exact instant.

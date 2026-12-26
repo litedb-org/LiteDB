@@ -46,7 +46,7 @@ namespace LiteDB.Tests.Engine
                         var settings = new ConnectionString { Filename = file.Filename, Connection = shared };
                         using (var other = new LiteDatabase(settings)) other.GetCollection("other").Insert(new BsonDocument());
                         using var db = new LiteDatabase(settings);
-                        try { reachable[revision - 1] += db.GetCollection("rows").FindAll().Count(); }
+                        try { reachable[revision == EnginePragmas.INDEX_ORDER_VERSION ? 0 : 1] += db.GetCollection("rows").FindAll().Count(); }
                         catch (LiteException ex) when (ex.ErrorCode == LiteException.CHECKSUM_MISMATCH) { }
                     }
                 }

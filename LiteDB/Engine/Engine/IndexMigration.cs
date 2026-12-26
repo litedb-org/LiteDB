@@ -81,15 +81,18 @@ namespace LiteDB.Engine
                 {
                     var snapshot = validation.CreateSnapshot(LockMode.Read, collection.Key, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
+                    // indexes on member paths need this only if they hold outdated dates
+                    var outdated = computedOnly ? this.FindStaleMemberPathKeys(snapshot, indexer, capacity, true).Indexes : null;
                     if (computedOnly)
                     {
-                        if (snapshot.CollectionPage.GetCollectionIndexes().All(x => IndexExpressionIdentity.IsMemberPath(x.BsonExpr))) continue;
+                        if (outdated.Count == 0 && snapshot.CollectionPage.GetCollectionIndexes()
+                            .All(x => IndexExpressionIdentity.IsMemberPath(x.BsonExpr))) continue;
                         this.PreflightComputedCollection(snapshot, indexer);
                     }
                     collections.Add(collection.Key);
                     foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
                     {
-                        if (computedOnly && IndexExpressionIdentity.IsMemberPath(index.BsonExpr)) continue;
+                        if (computedOnly && IndexExpressionIdentity.IsMemberPath(index.BsonExpr) && !outdated.Contains(index.Name)) continue;
                         if (index.IndexType != 0)
                         {
                             this.ValidateVectorMigration(snapshot, indexer, index, capacity);
@@ -134,7 +137,7 @@ namespace LiteDB.Engine
                             }
                         }
                     }
-                    if (!computedOnly) this.FindStaleMemberPathDocuments(snapshot, indexer, capacity, null);
+                    if (!computedOnly) this.FindStaleMemberPathKeys(snapshot, indexer, capacity, false);
                 }
                 capacity.Validate(validation.CreateSnapshot(LockMode.Read, "$migration_capacity", false), _header);
                 if (computedOnly && collections.Count != 0) this.RequireRepeatableCheckpoint(capacity.MaximumLength);
@@ -156,7 +159,7 @@ namespace LiteDB.Engine
                 {
                     var snapshot = transaction.CreateSnapshot(LockMode.Write, collection, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
-                    if (!computedOnly) this.ReorderMemberPathIndexes(snapshot, indexer);
+                    this.ReorderMemberPathIndexes(snapshot, indexer, computedOnly);
                     var indexes = snapshot.CollectionPage.GetCollectionIndexes()
                         .Where(x => !IndexExpressionIdentity.IsMemberPath(x.BsonExpr))
                         .Select(x => new

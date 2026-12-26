@@ -356,7 +356,7 @@ namespace LiteDB
                     case "$binary": return BsonExpressionMethods.BINARY(values[0]);
                     case "$oid": return BsonExpressionMethods.OBJECTID(values[0]);
                     case "$guid": return BsonExpressionMethods.GUID(values[0]);
-                    case "$date": return BsonExpressionMethods.DATE(Collation.Binary, values[0]);
+                    case "$date": return DateText.TryParseLiteral(values[0].AsString, Collation.Binary.Culture.DateTimeFormat, out var date) ? date : BsonValue.Null;
                     case "$numberLong": return BsonExpressionMethods.LONG(values[0]);
                     case "$numberDecimal": return BsonExpressionMethods.DECIMAL(Collation.Binary, values[0]);
                     case "$minValue": return BsonExpressionMethods.MINVALUE();

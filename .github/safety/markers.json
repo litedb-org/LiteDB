@@ -405,7 +405,7 @@
       "doc": "docs/collation-runtime-compatibility.md",
       "gate": "advisory",
       "gateReason": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
-      "reason": "A revision 1 file whose computed indexes cannot be rebuilt opens without using them instead of being refused."
+      "reason": "A revision 1 or 2 file whose indexes cannot be rebuilt opens without using outdated ones instead of being refused."
     },
     {
       "name": "refusal:index-migration-duplicate-key",
@@ -448,7 +448,7 @@
       "doc": "docs/collation-runtime-compatibility.md",
       "gate": "advisory",
       "gateReason": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
-      "reason": "An index migration that would exceed LIMIT_SIZE is rejected without writing migration changes; a file of index revision 1 still opens."
+      "reason": "An index migration that would exceed LIMIT_SIZE is rejected without writing migration changes; a file of index revision 1 or 2 still opens."
     },
     {
       "name": "refusal:legacy-tail-after-publication",

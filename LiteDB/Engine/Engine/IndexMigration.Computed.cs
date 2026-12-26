@@ -9,13 +9,13 @@ namespace LiteDB.Engine
         private bool _committingComputedRebuild;
         private bool _computedRebuildPostponed;
 
-        /// <summary>Computed indexes may hold outdated keys, so queries do not use them.</summary>
+        /// <summary>Computed indexes and date keys may be outdated, so queries do not use them.</summary>
         internal bool ComputedIndexesOutdated => !_header.Pragmas.ComputedKeysCurrent;
 
         /// <summary>
-        /// Files of revision 1 are ordered by the current comparer; only keys that an index expression
-        /// computes can differ from what the engine computes now. The first writable open regenerates
-        /// them. When it cannot, the file opens as it is: queries do not use computed indexes while
+        /// Files of revision 1 or 2 are ordered by the current comparer, except for some dates; only keys that an index expression
+        /// computes, and dates, can differ from what the engine computes now. The first writable open corrects them. When it
+        /// cannot, the file opens as it is: queries do not use computed indexes, nor indexes with wrong dates, while
         /// <see cref="EnginePragmas.ComputedKeysCurrent"/> is false, and the next open tries again.
         /// </summary>
         private void RebuildComputedIndexes()
@@ -115,7 +115,7 @@ namespace LiteDB.Engine
         }
 
         internal static void WarnComputedRebuildPostponed(Exception reason) =>
-            EngineDiagnostics.Warn("The computed indexes of this database are outdated and could not be rebuilt; " +
-                "queries scan documents instead of using them: " + reason.Message);
+            EngineDiagnostics.Warn("Indexes of this database can hold outdated keys and could not be rebuilt; " +
+                "queries scan documents instead of using such an index: " + reason.Message);
     }
 }

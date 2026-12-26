@@ -133,8 +133,7 @@ namespace LiteDB.Tests.Engine
         }
 
         /// <summary>
-        /// The keys of DateTime.MinValue and MaxValue carry the offset of the zone that wrote them. In another zone they
-        /// must be corrected, and shifted dates always, even if LIMIT_SIZE leaves no room.
+        /// Shifted dates, and DateTime.MinValue and MaxValue, must be corrected even if LIMIT_SIZE leaves no room.
         /// </summary>
         [Theory]
         [InlineData("Europe/Vienna", "Europe/Vienna", false)]
@@ -184,7 +183,6 @@ namespace LiteDB.Tests.Engine
                 Count("$.array = [@0, 0]", shifted.AddHours(1)).Should().Be(0);
                 Count("$.t > @0", shifted).Should().Be(count / 2 - 1);
                 Count("$.t < @0", shifted).Should().Be(count / 2);
-                if (opened != "UTC") return; // elsewhere these two are never found
 
                 Count("$.t = @0", DateTime.MaxValue).Should().Be(count / 2 - 1);
                 Count("$.t = @0", DateTime.MinValue).Should().Be(count / 2);

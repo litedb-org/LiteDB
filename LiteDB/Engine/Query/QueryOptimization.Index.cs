@@ -26,6 +26,26 @@ namespace LiteDB.Engine
                     !_query.Includes.Any(include => IncludeChangesIndex(include, x.BsonExpr)))
                 .ToArray();
 
+            // Date keys can be outdated until the file is migrated. Only the index that the query would use is
+            // examined, so that a damaged one cannot break queries that do not need it.
+            while (true)
+            {
+                _booleanCoveredTerms = null;
+                var lowest = this.ChooseIndex(indexes, fields);
+                if (lowest == null || lowest.Index is IndexEmpty) return lowest;
+                var index = indexes.First(x => x.Name == lowest.Index.Name);
+                // wrong date keys do not affect a seek for an _id without dates
+                var ids = index.Name != "_id" ? null :
+                    lowest.Index is IndexEquals equals ? new BsonArray { equals.Value } : (lowest.Index as IndexIn)?.Values;
+                if (ids?.Any(IndexDateKeys.HasDate) == false) return lowest;
+                if (this.HasCurrentDates(index)) return lowest;
+                if (ids != null) return new IndexCost(index, null, new IndexOutdatedPrimary(index.Name, ids, _snapshot, _dateKeys));
+                indexes = indexes.Where(x => x != index).ToArray();
+            }
+        }
+
+        private IndexCost ChooseIndex(CollectionIndex[] indexes, HashSet<string> fields)
+        {
             // if query contains a single field used, give preferred if this index exists
             var preferred = fields.Count == 1 && !IsIncludedRootField(fields.First()) ? GetFieldIndexExpression(fields.First()) : null;
 
@@ -140,6 +160,8 @@ namespace LiteDB.Engine
 
             return zone.BaseUtcOffset == TimeSpan.Zero && zone.GetAdjustmentRules().Length == 0;
         }
+
+        private bool HasCurrentDates(CollectionIndex index) => _dateKeys == null || _dateKeys.IsCurrent(_snapshot, index);
 
         private CollectionIndex FindPredicateIndex(CollectionIndex[] indexes, BsonExpression expression, out BsonExpression value)
         {
