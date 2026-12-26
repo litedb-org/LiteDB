@@ -37,6 +37,27 @@ previous completed `net481` run leaves 1,021 seconds, or 48.6%. This is a timeou
 capacity guard, not a claim that the Framework suite is fast; future growth or
 another cancellation should trigger a dedicated xunit partitioning change.
 
+### Framework sessions (supersedes the single session above)
+
+That cancellation came: `net481` reached the 35-minute limit in run
+[51903711622](https://github.com/litedb-org/LiteDB/actions/runs/51903711622) after
+6,609 cases without a failure. Other runs of that day needed 1,127 to 1,862 seconds
+of the 2,100. As on the v6 branches, each Framework leg now runs as three jobs
+(matrix `framework` x `session`), each with the unchanged 35-minute limit:
+
+| Session | xunit.console filter | Test time in the cancelled run |
+| --- | --- | ---: |
+| `engine` | `-namespace LiteDB.Tests.Engine` | 586 s |
+| `query-issues-regressions` | `-namespace` LiteDB.Tests.QueryTest, .Issues, .Regressions | 806 s |
+| `complement` | `-nonamespace` for each of those four | 632 s |
+
+The complement excludes every named namespace with the same matcher, so the sessions
+are disjoint, their union is the whole assembly, and a new namespace lands in the
+complement. The two sessions without the Engine namespace run `TestHost_Tests` in a
+separate guard-only pass, so every job proves its runtime and architecture.
+`ci-evidence.json` lists `session` as a leg dimension, so Safety evidence requires a
+clean, nonempty result from every framework x session job.
+
 The new filters regroup each TRX result using its TestDefinitions class/method
 name and VSTest's case-insensitive FullyQualifiedName matching. Sum the recorded
 result durations for each new slice, excluding the two repeated TestHost guards.
