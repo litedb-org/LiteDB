@@ -1,0 +1,53 @@
+name: Temporary model probe
+# Never merge: repeats one test that hung for five minutes in a macOS Native AOT job.
+on:
+  push:
+    branches: ['claude/project-thread-4ybqq5']
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: Probe (${{ matrix.ref }}, ${{ matrix.copy }})
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [89806bf361b7bc2688baf52ac14827632dfe92b1, feceb398b0449b55037f443f650514da8a19faa9]
+        copy: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ matrix.ref }}', persist-credentials: false }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Publish
+        run: dotnet publish LiteDB.AotTestHost/LiteDB.AotTestHost.csproj -c Release -r osx-arm64 --self-contained true -o host -p:HostTargetFramework=net8.0 -p:StripSymbols=false > publish.log 2>&1 || { tail -40 publish.log; exit 1; }
+      - name: Repeat
+        run: |
+          mkdir -p out
+          end=$((SECONDS+2000))
+          one() {
+            n=0
+            while [ $SECONDS -lt $end ]; do
+              n=$((n+1)); s=$SECONDS
+              ./host/LiteDB.Tests "out/$1.tsv" 'Confirmed_commits_survive' > "out/$1.log" 2>&1 &
+              pid=$!
+              while kill -0 $pid 2>/dev/null; do
+                sleep 1
+                if [ $((SECONDS-s)) -gt 240 ]; then
+                  echo "HUNG slot $1 run $n after $((SECONDS-s)) s"; cut -f1,2 "out/$1.tsv" || true
+                  for p in $pid $(pgrep -P $pid); do sample $p 3 -file "out/hang-$1-$n-$p.txt" || true; done
+                  pkill -P $pid; kill -9 $pid; break
+                fi
+              done
+              wait $pid; echo "slot $1 run $n exit $? $((SECONDS-s)) s"
+            done
+          }
+          one a & one b & one c & wait
+          for f in out/hang-*; do [ -e "$f" ] && { echo "== $f"; head -c 60000 "$f"; }; done; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'probe-${{ matrix.ref }}-${{ matrix.copy }}', path: out }

@@ -34,7 +34,7 @@ on:
         default: false
   # Bootstrap dispatch on the fork without installing this workflow on its default branch.
   push:
-    branches: ['claude/project-thread-4ybqq5']
+    branches: ['never']
 
 permissions:
   contents: read
