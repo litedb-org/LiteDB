@@ -1,14 +1,22 @@
 using System;
 using System.Collections.Generic;
-using LiteDB.Engine;
 
 namespace LiteDB
 {
     public partial class BsonValue
     {
         /// <summary>
+        /// Largest size <see cref="GetBytesCount"/> returns, with room for the headers callers add. Values shared by
+        /// reference count each time, so a document can reach this size without using that much memory.
+        /// </summary>
+        internal const int MAX_BYTES_COUNT = int.MaxValue - 1024;
+
+        private protected static int LimitBytesCount(long length) => (int)Math.Min(length, MAX_BYTES_COUNT);
+
+        /// <summary>
         /// Returns how many bytes this BsonValue will consume when converted into binary BSON
         /// If recalc = false, use cached length value (from Array/Document only)
+        /// Returns <see cref="MAX_BYTES_COUNT"/> for anything larger
         /// </summary>
         internal virtual int GetBytesCount(bool recalc)
         {
@@ -31,7 +39,7 @@ namespace LiteDB
 
                 case BsonType.Boolean: return 1;
                 case BsonType.DateTime: return 8;
-                case BsonType.Vector: return 2 + (4 * this.AsVector.Length);
+                case BsonType.Vector: return LimitBytesCount(2 + (4L * this.AsVector.Length));
 
                 case BsonType.Document: return this.AsDocument.GetBytesCount(recalc);
                 case BsonType.Array: return this.AsArray.GetBytesCount(recalc);
@@ -45,7 +53,7 @@ namespace LiteDB
         /// </summary>
         protected int GetBytesCountElement(string key, BsonValue value)
         {
-            return GetElementOverhead(key, value) + value.GetBytesCount(true);
+            return LimitBytesCount((long)GetElementOverhead(key, value) + value.GetBytesCount(true));
         }
 
         private static int GetElementOverhead(string key, BsonValue value)
@@ -67,8 +75,8 @@ namespace LiteDB
         internal static int CountDeepContainer(BsonValue container)
         {
             var walk = new ContainerWalk(container);
-            var parents = new Stack<int>();
-            var length = 5;
+            var parents = new Stack<long>();
+            var length = 5L;
 
             while (true)
             {
@@ -89,8 +97,8 @@ namespace LiteDB
                 }
                 else
                 {
-                    walk.Container.SetBytesCount(length);
-                    if (!walk.Leave()) return length;
+                    walk.Container.SetBytesCount(LimitBytesCount(length));
+                    if (!walk.Leave()) return LimitBytesCount(length);
                     length += parents.Pop();
                 }
             }
