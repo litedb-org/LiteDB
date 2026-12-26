@@ -10,10 +10,13 @@ namespace LiteDB.Engine
         /// <summary>
         /// Get the calling thread's transaction for Commit/Rollback. Only Commit rejects a foreign thread:
         /// Rollback runs in catch/finally blocks, where throwing would replace the caller's real error.
+        /// The caller leaves a transaction it gets with <see cref="TransactionMonitor.ExitCall"/>.
         /// </summary>
         private TransactionService GetTransactionForCompletion(bool commit)
         {
-            var transaction = _monitor.GetTransaction(false, false, out _);
+            TransactionService transaction;
+            try { transaction = _monitor.EnterTransaction(false, false, out _); }
+            catch (Exception ex) when (_state.ClosedUnderCall(ex)) { throw LiteException.CallCutOff(ex); }
 
             // A failed operation already rolled back this thread's own explicit transaction, so an
             // empty thread slot is expected here and says nothing about the other threads.

@@ -114,6 +114,9 @@ namespace LiteDB.AotSmokeTests
             ("LIFTED_COMPARE~4", "LIFTED_COMPARE($.age, 30, '>', false)"),
             ("LIFTED_COMPARE~4", "LIFTED_COMPARE($.nothing, 30, '<', true)"),
 
+            // parsed text (LINQ parsers of captured text)
+            ("PARSED~3", "PARSED(INT32('30'), '30', 'INT32') = 30"),
+
             // strings
             ("LOWER~1", "LOWER($.name)"),
             ("UPPER~1", "UPPER($.name)"),
@@ -143,6 +146,12 @@ namespace LiteDB.AotSmokeTests
 
             // vectors
             ("VECTOR_SIM~2", "VECTOR_SIM($.vec, [1.0, 0.0])")
+        };
+
+        // Methods that only refuse. The text they are given is part of the refusal.
+        private static readonly (string Key, string Expression)[] Refusals =
+        {
+            ("NOT_CAPTURED~1", "NOT_CAPTURED('sweep reason')")
         };
 
         // Key: FUNCTION_NAME~number of arguments after the source and the mapping expression.

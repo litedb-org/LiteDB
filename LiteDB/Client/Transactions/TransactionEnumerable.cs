@@ -7,10 +7,11 @@ namespace LiteDB
     /// <summary>Includes deserialization and iterator cleanup in each public operation.</summary>
     internal sealed class TransactionEnumerable<T> : IEnumerable<T>
     {
+        private static readonly Func<TransactionEnumerable<T>, IEnumerator<T>> EnumeratorOf = query => new Enumerator(query._owner, query._source.GetEnumerator());
         private readonly LiteTransaction _owner;
         private readonly IEnumerable<T> _source;
         internal TransactionEnumerable(LiteTransaction owner, IEnumerable<T> source) { _owner = owner; _source = source; }
-        public IEnumerator<T> GetEnumerator() => _owner.Run(() => (IEnumerator<T>)new Enumerator(_owner, _source.GetEnumerator()));
+        public IEnumerator<T> GetEnumerator() => _owner.Run(this, EnumeratorOf, step: true);
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
         private sealed class Enumerator : IEnumerator<T>
@@ -24,9 +25,9 @@ namespace LiteDB
             internal Enumerator(LiteTransaction owner, IEnumerator<T> inner) { _owner = owner; _inner = inner; _validate = Validate; }
             private IEnumerator<T> Inner => _inner ?? throw new ObjectDisposedException(nameof(IEnumerator<T>));
             private void Validate() { if (_inner == null) throw new ObjectDisposedException(nameof(IEnumerator<T>)); }
-            public T Current { get { var inner = Inner; return _owner.Run(inner, CurrentOf, _validate); } }
+            public T Current { get { var inner = Inner; return _owner.Run(inner, CurrentOf, _validate, step: true); } }
             object IEnumerator.Current => Current;
-            public bool MoveNext() { var inner = Inner; return _owner.Run(inner, MoveNextOf, _validate); }
+            public bool MoveNext() { var inner = Inner; return _owner.Run(inner, MoveNextOf, _validate, step: true); }
             public void Reset() => throw new NotSupportedException();
             public void Dispose()
             {
@@ -50,11 +51,11 @@ namespace LiteDB
         internal GuardedTransactionReader(LiteTransaction owner, IBsonDataReader inner) { _owner = owner; _inner = inner; _validate = Validate; }
         private IBsonDataReader Inner => _inner ?? throw new ObjectDisposedException(nameof(IBsonDataReader));
         private void Validate() { if (_inner == null) throw new ObjectDisposedException(nameof(IBsonDataReader)); }
-        public BsonValue Current { get { var inner = Inner; return _owner.Run(inner, CurrentOf, _validate); } }
-        public BsonValue this[string field] { get { var inner = Inner; return _owner.Run((inner, field), FieldOf, _validate); } }
-        public string Collection { get { var inner = Inner; return _owner.Run(inner, CollectionOf, _validate); } }
-        public bool HasValues { get { var inner = Inner; return _owner.Run(inner, HasValuesOf, _validate); } }
-        public bool Read() { var inner = Inner; return _owner.Run(inner, ReadOf, _validate); }
+        public BsonValue Current { get { var inner = Inner; return _owner.Run(inner, CurrentOf, _validate, step: true); } }
+        public BsonValue this[string field] { get { var inner = Inner; return _owner.Run((inner, field), FieldOf, _validate, step: true); } }
+        public string Collection { get { var inner = Inner; return _owner.Run(inner, CollectionOf, _validate, step: true); } }
+        public bool HasValues { get { var inner = Inner; return _owner.Run(inner, HasValuesOf, _validate, step: true); } }
+        public bool Read() { var inner = Inner; return _owner.Run(inner, ReadOf, _validate, step: true); }
         public void Dispose()
         {
             var inner = _inner;

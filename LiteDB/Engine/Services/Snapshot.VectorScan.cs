@@ -45,7 +45,7 @@ namespace LiteDB.Engine
                     // can be committed or reused after its WAL pin. Classify their
                     // current images; readers must retain their pinned ownership.
                     var latest = _mode == LockMode.Write;
-                    if (id >= dataPages && !(latest && _transPages.DirtyPages.ContainsKey(id)) &&
+                    if ((id >= dataPages || !latest && id > this.LastPageID) && !(latest && _transPages.DirtyPages.ContainsKey(id)) &&
                         _walIndex.GetPageIndex(id, latest ? int.MaxValue : _readVersion, out _) == long.MaxValue)
                     {
                         // The global bound includes pages invisible to an older

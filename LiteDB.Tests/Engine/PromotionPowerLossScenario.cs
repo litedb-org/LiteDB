@@ -132,9 +132,13 @@ namespace LiteDB.Tests.Engine
             inspectFiles?.Invoke(savedData, savedLog);
             using var recoveredData = new PromotionPowerLossStream(savedData);
             using var recoveredLog = new PromotionPowerLossStream(savedLog, cachedLog);
+            // A write can tear the header, so its journal has to be on the device first.
+            if (cachedLog != null)
+                recoveredData.TearNextWrite = (bytes, offset, count) =>
+                    Require(recoveredLog.DurableBytes.SequenceEqual(cachedLog), "A valid header was rewritten from an OS-cached journal");
             using (var recovered = Open(recoveredData, recoveredLog, password, CompactStorageMode.Auto, readOnly))
             {
-                if (cachedLog != null) Require(recoveredData.WriteCount == 0, "A valid header was unnecessarily rewritten from an OS-cached journal");
+                recoveredData.TearNextWrite = null;
                 Verify(recovered, acknowledged, vector);
                 if (!readOnly)
                 {

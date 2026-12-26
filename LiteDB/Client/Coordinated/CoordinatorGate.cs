@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using System;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Coordinated
 {
@@ -30,7 +31,7 @@ namespace LiteDB.Client.Coordinated
             }
             lock (_sync)
             {
-                while (_closed) Monitor.Wait(_sync);
+                while (_closed) UninterruptedLock.WaitOn(_sync);
                 _active++;
             }
             _depth.Value = 1;
@@ -39,7 +40,7 @@ namespace LiteDB.Client.Coordinated
         internal void Exit()
         {
             if (--_depth.Value > 0) return;
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 _active--;
                 Monitor.PulseAll(_sync);
@@ -62,7 +63,7 @@ namespace LiteDB.Client.Coordinated
                 while (_active > 0 || _closed)
                 {
                     var remaining = deadline - DateTime.UtcNow;
-                    if (remaining <= TimeSpan.Zero || !Monitor.Wait(_sync, remaining)) return false;
+                    if (remaining <= TimeSpan.Zero || !UninterruptedLock.WaitOn(_sync, remaining)) return false;
                 }
                 _closed = true;
                 return true;
@@ -71,7 +72,7 @@ namespace LiteDB.Client.Coordinated
 
         internal void Open()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 _closed = false;
                 Monitor.PulseAll(_sync);

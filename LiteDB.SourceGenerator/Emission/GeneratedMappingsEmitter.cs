@@ -93,6 +93,7 @@ internal static class GeneratedMappingsEmitter
         source.AppendLine("            var result = new global::LiteDB.BsonDocument();");
         source.AppendLine("            foreach (var pair in values)");
         source.AppendLine("            {");
+        source.AppendLine("                if (result.ContainsKey(pair.Key)) throw new global::LiteDB.LiteException(0, $\"Dictionary keys serialize to the same BSON field name '{pair.Key}'.\");");
         source.AppendLine("                result[pair.Key] = SerializeDynamicValue(pair.Value, options, depth + 1);");
         source.AppendLine("            }");
         source.AppendLine("            return result;");

@@ -6,6 +6,7 @@ using System.IO.Pipes;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 using static LiteDB.Client.Coordinated.CoordinatorProtocol;
 
 namespace LiteDB.Client.Coordinated
@@ -74,6 +75,8 @@ namespace LiteDB.Client.Coordinated
                 session.Dispose();
                 throw new CoordinatorLostException(ex);
             }
+            // The answer still comes: the next request on this session would take it for its own.
+            catch (ThreadInterruptedException) { session.Dispose(); throw; }
         }
 
         /// <summary>Send documents one at a time; see <c>CoordinatorHost.Pull</c>.</summary>
@@ -114,6 +117,8 @@ namespace LiteDB.Client.Coordinated
                 session.Dispose();
                 throw new CoordinatorLostException(ex);
             }
+            // The answer still comes: the next request on this session would take it for its own.
+            catch (ThreadInterruptedException) { session.Dispose(); throw; }
         }
 
         internal IBsonDataReader QueryOverIpc(string collection, Query query)
@@ -138,6 +143,8 @@ namespace LiteDB.Client.Coordinated
                 session.Dispose();
                 throw new CoordinatorLostException(ex);
             }
+            // The answer still comes: the next request on this session would take it for its own.
+            catch (ThreadInterruptedException) { session.Dispose(); throw; }
             return new BufferedDataReader(rows, result["c"].IsNull ? collection : result["c"].AsString);
         }
 
@@ -182,7 +189,7 @@ namespace LiteDB.Client.Coordinated
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            lock (_leaseLock)
+            using (UninterruptedLock.Enter(_leaseLock))
             {
                 this.CloseSnapshots();
                 this.DropLeaseStream();

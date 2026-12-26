@@ -6,6 +6,7 @@ using System.Threading;
 using FluentAssertions;
 using LiteDB.Client.Direct;
 using LiteDB.Engine;
+using LiteDB.Utils;
 using Xunit;
 
 namespace LiteDB.Tests.Engine
@@ -131,29 +132,19 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
-        public void Interrupted_release_before_admission_is_retryable_and_counts_once()
+        public void Interrupted_release_before_admission_finishes_and_counts_once()
         {
             var first = new LiteEngine(Filename);
             var second = new LiteEngine(Filename);
             var lifecycle = Lifecycle(second);
-            Exception unexpected = null;
-            var interrupted = false;
-            Thread releasing;
-            lock (lifecycle)
+            InterruptedWait.OnThread(() =>
             {
-                releasing = Start(() =>
-                {
-                    try { second.Dispose(); }
-                    catch (ThreadInterruptedException) { interrupted = true; }
-                }, e => unexpected = e);
-                BlockedInWait(releasing);
-                releasing.Interrupt();
-                releasing.Join(Bound).Should().BeTrue();
-            }
-            interrupted.Should().BeTrue("the release must be interrupted while waiting for the host");
-            unexpected.Should().BeNull();
+                using var interrupted = InterruptedWait.Arm(lifecycle);
+                second.Dispose();
+                interrupted.ReturnedToCaller();
+            });
 
-            // The retry must release the facade's reference; the remaining facade is then sole.
+            // The interrupted release and this one are one reference; the remaining facade is then sole.
             second.Dispose();
             using (var db = new LiteDatabase(first))
             {
@@ -200,7 +191,7 @@ namespace LiteDB.Tests.Engine
             // Match the releasing thread, not the file name: the host's canonical path can differ
             // from Filename (macOS /var -> /private/var).
             DirectProcessHost.BeforeReleaseCompletion = _ => { if (Thread.CurrentThread == releasing) completing.Set(); };
-            DirectProcessHost.MonitorEntryInterrupted = () => { if (Thread.CurrentThread == releasing) observed.Set(); };
+            UninterruptedLock.EntryInterrupted = () => { if (Thread.CurrentThread == releasing) observed.Set(); };
             var taken = false;
             try
             {
@@ -225,7 +216,7 @@ namespace LiteDB.Tests.Engine
             {
                 if (taken) Monitor.Exit(lifecycle);
                 DirectProcessHost.BeforeReleaseCompletion = null;
-                DirectProcessHost.MonitorEntryInterrupted = null;
+                UninterruptedLock.EntryInterrupted = null;
             }
             releasing.Join(Bound).Should().BeTrue();
             unexpected.Should().BeNull();

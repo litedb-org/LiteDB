@@ -140,8 +140,9 @@ namespace LiteDB.Tests.Engine
         [Fact]
         public void Network_storage_opens_creates_and_rebuilds_with_the_unsafe_shared_storage_opt_in()
         {
-            var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
-            using (AdmissionTestHooks.UnsupportedVolume(canonical))
+            // The whole directory, so that the rebuild's temporary file is on that storage too.
+            var directory = Path.GetDirectoryName(DatabaseFileIdentity.CanonicalPath(Filename));
+            using (AdmissionTestHooks.VolumeUnder(directory, StorageClass.Network, "nfs4"))
             {
                 using (var db = new LiteDatabase(OptIn(Filename)))
                 {

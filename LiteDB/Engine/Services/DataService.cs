@@ -27,6 +27,8 @@ namespace LiteDB.Engine
 
         private Func<SchemaCatalog> _readSchemas;
 
+        internal RemovedAddresses TrackRemovals() => _snapshot.TrackRemovals();
+
         internal Result<BsonDocument> ReadDocument(BufferReader reader, HashSet<string> fields, bool utcDate, PageAddress address) =>
             DocumentStorageCodec.Read(reader, fields, _readSchemas ??= () => _snapshot.Schemas, utcDate, _snapshot.CollectionName, address);
 
@@ -211,6 +213,8 @@ namespace LiteDB.Engine
         /// </summary>
         public void Delete(PageAddress blockAddress)
         {
+            _snapshot.OnRemovingDocument(blockAddress);
+
             // delete all document blocks
             while(blockAddress != PageAddress.Empty)
             {

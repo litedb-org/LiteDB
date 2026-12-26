@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Threading;
 using LiteDB.Engine;
+using LiteDB.Utils;
 using Protocol = LiteDB.Client.Shared.SharedCoordinationProtocol;
 
 namespace LiteDB.Client.Shared
@@ -98,7 +99,7 @@ namespace LiteDB.Client.Shared
         // cannot strand readers: they merely yield, and the hint expires independently.
         internal long RequestWriterTurn(long now)
         {
-            lock (_writeLock)
+            using (UninterruptedLock.Enter(_writeLock))
             {
                 if (_disposed || !this.HeaderMatches()) return 0;
                 // One atomic word holds a wrapping deadline, a request sequence and
@@ -116,14 +117,14 @@ namespace LiteDB.Client.Shared
 
         internal void EndWriterTurn(long request)
         {
-            lock (_writeLock)
+            using (UninterruptedLock.Enter(_writeLock))
                 if (!_disposed && request != 0 && this.HeaderMatches())
                     Interlocked.CompareExchange(ref _header[Protocol.WriterHintOffset / sizeof(long)], request & ~1L, request);
         }
 
         internal bool ShouldYieldToWriter(long now)
         {
-            lock (_writeLock)
+            using (UninterruptedLock.Enter(_writeLock))
             {
                 if (_disposed) return false;
                 var request = this.Load(Protocol.WriterHintOffset);
@@ -134,14 +135,14 @@ namespace LiteDB.Client.Shared
 
         internal bool TryRead(out SharedCoordinationStatus status)
         {
-            lock (_writeLock) return this.TryReadCore(out status, checkRevocation: true);
+            using (UninterruptedLock.Enter(_writeLock)) return this.TryReadCore(out status, checkRevocation: true);
         }
 
         // A hint cannot authorize a read: admission must publish its lease and then
         // call TryRead, including the filesystem revocation checks, before any query.
         internal bool TryReadHint(out SharedCoordinationStatus status)
         {
-            lock (_writeLock) return this.TryReadCore(out status, checkRevocation: false);
+            using (UninterruptedLock.Enter(_writeLock)) return this.TryReadCore(out status, checkRevocation: false);
         }
 
         private bool TryReadCore(out SharedCoordinationStatus status, bool checkRevocation)
@@ -174,7 +175,7 @@ namespace LiteDB.Client.Shared
         // broad recovery fence until an independent engine open has validated storage.
         internal bool BeginOpenRecovery()
         {
-            lock (_writeLock)
+            using (UninterruptedLock.Enter(_writeLock))
             {
                 this.EnsureWritable();
                 if ((this.Load(Protocol.SequenceOffset) & 1) == 0 && (this.Load(Protocol.StructuralOffset) & 1) == 0) return false;
@@ -186,7 +187,7 @@ namespace LiteDB.Client.Shared
         /// <summary>Publish the result of an independently validated open under writer ownership.</summary>
         internal void Opened(int version, bool endStructural = false)
         {
-            lock (_writeLock)
+            using (UninterruptedLock.Enter(_writeLock))
             {
                 if (endStructural) this.StructuralEnd(version);
                 else this.Committed(version);
@@ -196,7 +197,7 @@ namespace LiteDB.Client.Shared
 
         public void StructuralBegin()
         {
-            lock (_writeLock)
+            using (UninterruptedLock.Enter(_writeLock))
             {
                 if (_depth++ != 0) return;
                 var before = this.BeginChange();
@@ -207,7 +208,7 @@ namespace LiteDB.Client.Shared
 
         public void StructuralEnd(int version)
         {
-            lock (_writeLock)
+            using (UninterruptedLock.Enter(_writeLock))
             {
                 if (_depth <= 0) throw new InvalidOperationException("Unbalanced Shared structural publication.");
                 if (--_depth != 0) return;
@@ -220,7 +221,7 @@ namespace LiteDB.Client.Shared
 
         public void SlotReused()
         {
-            lock (_writeLock)
+            using (UninterruptedLock.Enter(_writeLock))
             {
                 var before = this.BeginChange();
                 this.Store(Protocol.ReuseOffset, checked(this.Load(Protocol.ReuseOffset) + 1));
@@ -230,7 +231,7 @@ namespace LiteDB.Client.Shared
 
         public void Committed(int version)
         {
-            lock (_writeLock)
+            using (UninterruptedLock.Enter(_writeLock))
             {
                 this.EnsureWritable();
                 var current = this.Load(Protocol.VersionOffset);
@@ -296,7 +297,7 @@ namespace LiteDB.Client.Shared
 
         public void Dispose()
         {
-            lock (_writeLock) this.Close();
+            using (UninterruptedLock.Enter(_writeLock)) this.Close();
             GC.SuppressFinalize(this);
         }
 

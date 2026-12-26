@@ -66,7 +66,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static bool Register(SharedMemoryReaderTable table, long interval)
         {
-            lock (L)
+            using (UninterruptedLock.Enter(L))
             {
                 if (_shutdown) return false;
                 // I9: at most Cap idle and Cap + 1 holding resources. While earlier drains are
@@ -95,7 +95,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static void LeaveForDrain(SharedMemoryReaderTable table)
         {
-            lock (L)
+            using (UninterruptedLock.Enter(L))
             {
                 Set.RemoveAll(entry => ReferenceEquals(entry.Table, table));
                 _draining++;
@@ -104,12 +104,12 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>Under the participant's gate: a close that began from idle finished.</summary>
-        internal static void DrainEnded() { lock (L) _draining--; }
+        internal static void DrainEnded() { using (UninterruptedLock.Enter(L)) _draining--; }
 
         /// <summary>T2 and T3, under the participant's gate.</summary>
         internal static void Unregister(SharedMemoryReaderTable table)
         {
-            lock (L) Set.RemoveAll(entry => ReferenceEquals(entry.Table, table));
+            using (UninterruptedLock.Enter(L)) Set.RemoveAll(entry => ReferenceEquals(entry.Table, table));
         }
 
         // Caller holds L.
@@ -130,13 +130,13 @@ namespace LiteDB.Client.Shared
         /// <summary>One tick. Tests call it directly with an injected clock.</summary>
         internal static void Tick()
         {
-            lock (TickGate)
+            using (UninterruptedLock.Enter(TickGate))
             {
                 try
                 {
                     if (UnloadDetected()) return;
                     Entry[] copy;
-                    lock (L) copy = Set.ToArray();
+                    using (UninterruptedLock.Enter(L)) copy = Set.ToArray();
                     var now = Now;
                     foreach (var entry in copy)
                     {
@@ -160,7 +160,7 @@ namespace LiteDB.Client.Shared
                 {
                     // A registration that raced the evaluation is in the set by now, so there is
                     // no moment at which an idle participant has no armed timer.
-                    lock (L)
+                    using (UninterruptedLock.Enter(L))
                     {
                         if (Set.Count != 0 && !_shutdown)
                         {
@@ -185,7 +185,7 @@ namespace LiteDB.Client.Shared
                 while (true)
                 {
                     Entry victim;
-                    lock (L)
+                    using (UninterruptedLock.Enter(L))
                     {
                         if (Set.Count <= Cap) return;
                         victim = Set[0];
@@ -193,9 +193,9 @@ namespace LiteDB.Client.Shared
                     Stage("cap", victim.Table);
                     // Remove an entry only on a completed transition: an evicted participant left
                     // the set when it began to close (LeaveForDrain), and an entry that no longer
-                    // matches its idle interval is stale. An eviction that failed before that (an
-                    // interrupted gate wait) keeps the participant registered for the ticker.
-                    if (!victim.Table.EvictForCap(victim.Interval)) lock (L) Set.Remove(victim);
+                    // matches its idle interval is stale. An eviction that failed before that keeps
+                    // the participant registered for the ticker.
+                    if (!victim.Table.EvictForCap(victim.Interval)) using (UninterruptedLock.Enter(L)) Set.Remove(victim);
                 }
             }
             catch (Exception) { /* Never fail the Dispose that caused it; the oldest expires anyway. */ }
@@ -259,7 +259,7 @@ namespace LiteDB.Client.Shared
         {
             try
             {
-                lock (WorkGate)
+                using (UninterruptedLock.Enter(WorkGate))
                 {
                     Stage("queued", table);
                     var lane = storageFree ? Quick : Slow;
@@ -301,7 +301,7 @@ namespace LiteDB.Client.Shared
             while (true)
             {
                 Work work;
-                lock (WorkGate)
+                using (UninterruptedLock.Enter(WorkGate))
                 {
                     var owner = storageFree ? _quickThread : _slowThread;
                     if (!ReferenceEquals(owner, Thread.CurrentThread))
@@ -341,7 +341,7 @@ namespace LiteDB.Client.Shared
         {
             try
             {
-                lock (WorkGate)
+                using (UninterruptedLock.Enter(WorkGate))
                 {
                     if (!ReferenceEquals(_quickThread, Thread.CurrentThread)) return;
                     Reachability.Sometimes("situation:linger-drain-left-unchanged-lane");
@@ -367,7 +367,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static void BeginShutdown()
         {
-            lock (L) _shutdown = true;
+            using (UninterruptedLock.Enter(L)) _shutdown = true;
         }
 
         /// <summary>
@@ -378,36 +378,28 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static void Shutdown(TimeSpan budget)
         {
-            lock (L)
+            using (UninterruptedLock.Enter(L))
             {
                 _shutdown = true;
                 _armed = false;
                 Set.Clear();
-                _timer?.Dispose();
+                SharedBackground.End(_timer);
                 _timer = null;
             }
-            var deadline = Environment.TickCount64 + (long)budget.TotalMilliseconds;
-            lock (WorkGate)
-            {
-                while (_quickThread != null || _slowThread != null || _detached != 0)
-                {
-                    var remaining = deadline - Environment.TickCount64;
-                    if (remaining <= 0) return;
-                    Monitor.Wait(WorkGate, TimeSpan.FromMilliseconds(remaining));
-                }
-            }
+            using (UninterruptedLock.Enter(WorkGate))
+                UninterruptedLock.WaitUntil(WorkGate, budget, () => _quickThread == null && _slowThread == null && _detached == 0);
         }
 
 #if DEBUG || TESTING
-        internal static int Count { get { lock (L) return Set.Count; } }
-        internal static bool Armed { get { lock (L) return _armed; } }
-        internal static bool IsShutdown { get { lock (L) return _shutdown; } }
-        internal static bool HasTimer { get { lock (L) return _timer != null; } }
-        internal static bool WorkerRunning { get { lock (WorkGate) return _quickThread != null || _slowThread != null || _detached != 0; } }
-        internal static int Draining { get { lock (L) return _draining; } }
+        internal static int Count { get { using (UninterruptedLock.Enter(L)) return Set.Count; } }
+        internal static bool Armed { get { using (UninterruptedLock.Enter(L)) return _armed; } }
+        internal static bool IsShutdown { get { using (UninterruptedLock.Enter(L)) return _shutdown; } }
+        internal static bool HasTimer { get { using (UninterruptedLock.Enter(L)) return _timer != null; } }
+        internal static bool WorkerRunning { get { using (UninterruptedLock.Enter(WorkGate)) return _quickThread != null || _slowThread != null || _detached != 0; } }
+        internal static int Draining { get { using (UninterruptedLock.Enter(L)) return _draining; } }
         internal static bool Contains(SharedMemoryReaderTable table)
         {
-            lock (L) return Set.Exists(entry => ReferenceEquals(entry.Table, table));
+            using (UninterruptedLock.Enter(L)) return Set.Exists(entry => ReferenceEquals(entry.Table, table));
         }
 #endif
     }

@@ -9,6 +9,7 @@ namespace LiteDB.Client.Shared
     {
         internal delegate int MakeDirectoryCall(string path, int mode);
         internal delegate int ChangeModeCall(SafeFileHandle handle, int mode);
+        internal delegate int ChangeOwnerCall(SafeFileHandle handle, uint owner, uint group);
         // Linux fgetxattr/fsetxattr; Darwin's take extra position and option arguments and are not bound.
         internal delegate IntPtr GetAttributeCall(SafeFileHandle handle, string name, byte[] value, UIntPtr size);
         internal delegate int SetAttributeCall(SafeFileHandle handle, string name, byte[] value, UIntPtr size, int flags);
@@ -33,6 +34,7 @@ namespace LiteDB.Client.Shared
             internal OpenCall Open;
             internal MakeDirectoryCall MakeDirectory;
             internal ChangeModeCall ChangeMode;
+            internal ChangeOwnerCall ChangeOwner;
             internal GetAttributeCall GetAttribute;
             internal SetAttributeCall SetAttribute;
             internal Func<uint> EffectiveUser;
@@ -84,7 +86,7 @@ namespace LiteDB.Client.Shared
         private static bool Arm32 => RuntimeInformation.ProcessArchitecture == Architecture.Arm;
 
         // Fields of the buffer Stat fills, per supported ABI:
-        // - Darwin struct stat (64-bit inode): st_dev u32 0, st_mode u16 4, st_nlink u16 6, st_ino u64 8, st_ctimespec 64.
+        // - Darwin struct stat (64-bit inode): st_dev u32 0, st_mode u16 4, st_nlink u16 6, st_ino u64 8, st_uid 16, st_gid 20, st_ctimespec 64.
         // - Linux x86-64 (arch/x86/include/uapi/asm/stat.h): st_dev 0, st_ino 8, st_nlink u64 16, st_mode u32 24, st_ctime 104.
         // - Linux arm64 (include/uapi/asm-generic/stat.h): st_dev 0, st_ino 8, st_mode u32 16, st_nlink u32 20, st_ctime 104.
         // - Linux 32-bit ARM struct stat64 (arch/arm/include/uapi/asm/stat.h; glibc's fstat64 and musl's fstat
@@ -92,6 +94,11 @@ namespace LiteDB.Client.Shared
         //   st_ctime_nsec u32 92, then the full 64-bit st_ino at 96 (the one at 12 is truncated).
         internal static int StatMode(byte[] stat) => Darwin ? BitConverter.ToUInt16(stat, 4)
             : (int)BitConverter.ToUInt32(stat, Arm64 || Arm32 ? 16 : 24);
+
+        // st_uid and st_gid (u32 each) follow st_mode and st_nlink, on x86-64 st_mode alone (st_nlink precedes it).
+        internal static uint StatOwner(byte[] stat) => BitConverter.ToUInt32(stat, Darwin ? 16 : Arm64 || Arm32 ? 24 : 28);
+
+        internal static uint StatGroup(byte[] stat) => BitConverter.ToUInt32(stat, Darwin ? 20 : Arm64 || Arm32 ? 28 : 32);
 
         internal static ulong StatLinks(byte[] stat) => Darwin ? BitConverter.ToUInt16(stat, 6)
             : Arm64 || Arm32 ? BitConverter.ToUInt32(stat, 20) : BitConverter.ToUInt64(stat, 16);
@@ -139,7 +146,7 @@ namespace LiteDB.Client.Shared
                 case "libc":
                     binding = new Binding
                     {
-                        Open = DatabaseUnixBindings.Generic.Open, MakeDirectory = DatabaseUnixBindings.Generic.MakeDirectory, ChangeMode = DatabaseUnixBindings.Generic.ChangeMode,
+                        Open = DatabaseUnixBindings.Generic.Open, MakeDirectory = DatabaseUnixBindings.Generic.MakeDirectory, ChangeMode = DatabaseUnixBindings.Generic.ChangeMode, ChangeOwner = DatabaseUnixBindings.Generic.ChangeOwner,
                         GetAttribute = DatabaseUnixBindings.Generic.GetAttribute, SetAttribute = DatabaseUnixBindings.Generic.SetAttribute,
                         EffectiveUser = DatabaseUnixBindings.Generic.EffectiveUser, Stat = DatabaseUnixBindings.Generic.Stat,
                         FileSystemStat = DatabaseUnixBindings.Generic.FileSystemStat,
@@ -157,7 +164,7 @@ namespace LiteDB.Client.Shared
                 case "libc.so.6":
                     binding = new Binding
                     {
-                        Open = DatabaseUnixBindings.Glibc.Open, MakeDirectory = DatabaseUnixBindings.Glibc.MakeDirectory, ChangeMode = DatabaseUnixBindings.Glibc.ChangeMode,
+                        Open = DatabaseUnixBindings.Glibc.Open, MakeDirectory = DatabaseUnixBindings.Glibc.MakeDirectory, ChangeMode = DatabaseUnixBindings.Glibc.ChangeMode, ChangeOwner = DatabaseUnixBindings.Glibc.ChangeOwner,
                         GetAttribute = DatabaseUnixBindings.Glibc.GetAttribute, SetAttribute = DatabaseUnixBindings.Glibc.SetAttribute,
                         EffectiveUser = DatabaseUnixBindings.Glibc.EffectiveUser, Stat = DatabaseUnixBindings.Glibc.Stat,
                         FileSystemStat = DatabaseUnixBindings.Glibc.FileSystemStat,
@@ -170,7 +177,7 @@ namespace LiteDB.Client.Shared
                 case "/usr/lib/libSystem.B.dylib":
                     binding = new Binding
                     {
-                        Open = DatabaseUnixBindings.System.Open, MakeDirectory = DatabaseUnixBindings.System.MakeDirectory, ChangeMode = DatabaseUnixBindings.System.ChangeMode,
+                        Open = DatabaseUnixBindings.System.Open, MakeDirectory = DatabaseUnixBindings.System.MakeDirectory, ChangeMode = DatabaseUnixBindings.System.ChangeMode, ChangeOwner = DatabaseUnixBindings.System.ChangeOwner,
                         EffectiveUser = DatabaseUnixBindings.System.EffectiveUser, Stat = DatabaseUnixBindings.System.Stat,
                         FileSystemStat = DatabaseUnixBindings.System.FileSystemStat,
                         RealPath = DatabaseUnixBindings.System.RealPath, ReadLink = DatabaseUnixBindings.System.ReadLink,
@@ -185,7 +192,7 @@ namespace LiteDB.Client.Shared
                 case "libc.musl-x86_64.so.1":
                     binding = new Binding
                     {
-                        Open = DatabaseUnixBindings.MuslX64.Open, MakeDirectory = DatabaseUnixBindings.MuslX64.MakeDirectory, ChangeMode = DatabaseUnixBindings.MuslX64.ChangeMode,
+                        Open = DatabaseUnixBindings.MuslX64.Open, MakeDirectory = DatabaseUnixBindings.MuslX64.MakeDirectory, ChangeMode = DatabaseUnixBindings.MuslX64.ChangeMode, ChangeOwner = DatabaseUnixBindings.MuslX64.ChangeOwner,
                         GetAttribute = DatabaseUnixBindings.MuslX64.GetAttribute, SetAttribute = DatabaseUnixBindings.MuslX64.SetAttribute,
                         EffectiveUser = DatabaseUnixBindings.MuslX64.EffectiveUser, Stat = DatabaseUnixBindings.MuslX64.Stat,
                         FileSystemStat = DatabaseUnixBindings.MuslX64.FileSystemStat,
@@ -198,7 +205,7 @@ namespace LiteDB.Client.Shared
                 case "libc.musl-aarch64.so.1":
                     binding = new Binding
                     {
-                        Open = DatabaseUnixBindings.MuslArm64.Open, MakeDirectory = DatabaseUnixBindings.MuslArm64.MakeDirectory, ChangeMode = DatabaseUnixBindings.MuslArm64.ChangeMode,
+                        Open = DatabaseUnixBindings.MuslArm64.Open, MakeDirectory = DatabaseUnixBindings.MuslArm64.MakeDirectory, ChangeMode = DatabaseUnixBindings.MuslArm64.ChangeMode, ChangeOwner = DatabaseUnixBindings.MuslArm64.ChangeOwner,
                         GetAttribute = DatabaseUnixBindings.MuslArm64.GetAttribute, SetAttribute = DatabaseUnixBindings.MuslArm64.SetAttribute,
                         EffectiveUser = DatabaseUnixBindings.MuslArm64.EffectiveUser, Stat = DatabaseUnixBindings.MuslArm64.Stat,
                         FileSystemStat = DatabaseUnixBindings.MuslArm64.FileSystemStat,
@@ -233,7 +240,7 @@ namespace LiteDB.Client.Shared
             catch (EntryPointNotFoundException) { glibc = false; }
             var binding = new Binding
             {
-                MakeDirectory = DatabaseUnixBindings.Glibc.MakeDirectory, ChangeMode = DatabaseUnixBindings.Glibc.ChangeMode,
+                MakeDirectory = DatabaseUnixBindings.Glibc.MakeDirectory, ChangeMode = DatabaseUnixBindings.Glibc.ChangeMode, ChangeOwner = DatabaseUnixBindings.Glibc.ChangeOwner,
                 GetAttribute = DatabaseUnixBindings.Glibc.GetAttribute, SetAttribute = DatabaseUnixBindings.Glibc.SetAttribute,
                 EffectiveUser = DatabaseUnixBindings.Glibc.EffectiveUser, MountIdentity = DatabaseUnixBindings.Glibc.MountIdentity,
                 RealPath = DatabaseUnixBindings.Glibc.RealPath, ReadLink = DatabaseUnixBindings.Glibc.ReadLink,

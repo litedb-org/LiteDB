@@ -324,6 +324,16 @@ namespace LiteDB
             return new LiteException(INVALID_FORMAT, "Invalid format: {0}", field);
         }
 
+        internal static LiteException InvalidText(BsonValue text, string function, Collation collation)
+        {
+            return new LiteException(INVALID_FORMAT, "{0} cannot convert {1} in this query (culture of the database: '{2}').", function, text, collation.Culture.Name);
+        }
+
+        internal static LiteException NotCaptured(string reason)
+        {
+            return new LiteException(INVALID_FORMAT, "This query needs a value that cannot be computed: {0}", reason);
+        }
+
         internal static LiteException DocumentMaxDepth(int depth, Type type)
         {
             return new LiteException(DOCUMENT_MAX_DEPTH, "Document has more than {0} nested documents in '{1}'. Check for circular references (use DbRef).", depth, type == null ? "-" : type.FullName);
@@ -389,6 +399,20 @@ namespace LiteDB
         internal static LiteException EngineDisposed()
         {
             return new LiteException(ENGINE_DISPOSED, "This engine instance already disposed.");
+        }
+
+        /// <summary>Another thread disposed the database while this call was running.</summary>
+        internal static LiteException CallCutOff(Exception inner = null)
+        {
+            return new LiteException(ENGINE_DISPOSED, inner,
+                "This engine instance was disposed while the operation was running. The operation was stopped and changes it had not committed were rolled back.");
+        }
+
+        /// <summary>Another thread closed the engine while this call was committing.</summary>
+        internal static LiteException CommitCutOff(Exception inner)
+        {
+            return new LiteException(ENGINE_DISPOSED, inner,
+                "This engine instance was disposed while a commit was running. Reopen the database to see whether the commit was saved: {0}", inner.Message);
         }
 
         internal static LiteException InvalidNullCharInString()

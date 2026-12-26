@@ -136,13 +136,13 @@ namespace LiteDB.Internals
             using var holder = new SharedRangeLocks(SharedMemoryAuthority.PathFor(files.Filename));
             holder.ShareDms(TimeSpan.FromSeconds(5));
             var stages = new ConcurrentQueue<string>();
-            SharedMemoryAuthority.DmsWait = TimeSpan.FromMilliseconds(200);
+            SharedOpenWait.TestLimit = TimeSpan.FromMilliseconds(200);
             try
             {
                 Action open = () => { using var engine = OpenWithStages(files, stages, stage => { if (stage == "dms-share-wait") Thread.Sleep(300); }); };
-                open.Should().Throw<IOException>().WithMessage("Live Shared authority is not Ready: another process*");
+                open.Should().Throw<LiteException>().WithMessage("*another process still holds the coordination lock (DMS) on*").Which.ErrorCode.Should().Be(LiteException.LOCK_TIMEOUT);
             }
-            finally { SharedMemoryAuthority.DmsWait = null; }
+            finally { SharedOpenWait.TestLimit = null; }
             stages.Should().Contain("not-ready-wait").And.NotContain("not-ready-retry");
             Control(files).Should().Be(0);
         }
@@ -158,18 +158,85 @@ namespace LiteDB.Internals
                 var stages = new ConcurrentQueue<string>();
                 var open = Task.Run(() =>
                 {
-                    SharedMemoryAuthority.DmsWait = TimeSpan.FromMilliseconds(300);
+                    SharedOpenWait.TestLimit = TimeSpan.FromMilliseconds(300);
                     try { using var engine = OpenWithStages(files, stages, _ => { }); }
-                    finally { SharedMemoryAuthority.DmsWait = null; }
+                    finally { SharedOpenWait.TestLimit = null; }
                 });
                 Func<Task> wait = () => open.WaitAsync(TimeSpan.FromSeconds(30));
-                wait.Should().ThrowAsync<IOException>().WithMessage("Live Shared authority is not Ready: another process still holds the coordination lock (DMS) on*").GetAwaiter().GetResult();
+                wait.Should().ThrowAsync<LiteException>().WithMessage("*another process still holds the coordination lock (DMS) on*").GetAwaiter().GetResult();
                 stages.Count(stage => stage == "not-ready-retry").Should().BeGreaterThan(1, "the opener retries until its budget ends");
                 Control(files).Should().Be(0);
             }
             using var reopened = new SharedEngine(files.Settings);
             using var db = new LiteDatabase(reopened, disposeOnClose: false);
             Verify(db, 11);
+        }
+
+        // Review finding 6 of #3146 (15 of #3132). Without a common bootstrap mutex (accounts, containers) two openers
+        // meet at a map that is not Ready. Each kept shared DMS while it waited for exclusive DMS, so for the other one.
+        [OneFileFact]
+        public void Two_openers_without_a_common_bootstrap_do_not_wait_for_each_other_and_one_becomes_first()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            var path = SharedMemoryAuthority.PathFor(files.Filename);
+            for (var round = 0; round < 25; round++)
+            {
+                // Both must have waited at least once behind the last holder before it leaves.
+                using var leaving = new SharedRangeLocks(path);
+                leaving.TryShareDms().Should().BeTrue();
+                using var both = new CountdownEvent(2);
+                using var entered = new CountdownEvent(2);
+                int ready = 0, alone = 0, firsts = 0;
+                Action open = () =>
+                {
+                    using var locks = new SharedRangeLocks(path);
+                    var waited = false;
+                    var first = locks.EnterDms(() => Volatile.Read(ref ready) == 1, notReady =>
+                    {
+                        if (!waited) { notReady.Should().BeTrue(); waited = true; both.Signal(); }
+                        Thread.Sleep(1);
+                    });
+                    if (first)
+                    {
+                        Interlocked.Increment(ref firsts);
+                        Interlocked.Increment(ref alone).Should().Be(1);
+                        Thread.Yield();
+                        Interlocked.Decrement(ref alone);
+                        Volatile.Write(ref ready, 1);
+                        locks.DowngradeDms();
+                    }
+                    else Volatile.Read(ref alone).Should().Be(0);
+                    // Stay until the other one is in: after the last one left, the next one is the first again.
+                    entered.Signal();
+                    entered.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("nobody waits in a circle");
+                };
+                var openers = new[] { Task.Run(open), Task.Run(open) };
+                both.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+                leaving.Dispose();
+                Task.WaitAll(openers, TimeSpan.FromSeconds(30)).Should().BeTrue("nobody waits in a circle");
+                firsts.Should().Be(1);
+            }
+        }
+
+        // The same with a real open: at every retry the other opener, which holds shared DMS as earlier builds do, can become first.
+        [OneFileFact]
+        public void An_opener_that_waits_leaves_the_way_to_another_one_free()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            Retire(files);
+            using var other = new SharedRangeLocks(SharedMemoryAuthority.PathFor(files.Filename));
+            other.TryShareDms().Should().BeTrue();
+            var stages = new ConcurrentQueue<string>();
+            var retries = 0;
+            using (var engine = OpenWithStages(files, stages, stage =>
+            {
+                if (stage != "not-ready-retry") return;
+                retries++;
+                if (retries == 1) other.TryExclusiveDms().Should().BeTrue("the waiting opener holds nothing");
+                if (retries == 3) other.Dispose();
+            }))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false)) Verify(db, 11);
+            retries.Should().Be(3, "it became first only after the other one had left");
         }
 
         // Bootstrap excludes openers until the map is Ready: a peer never sees a

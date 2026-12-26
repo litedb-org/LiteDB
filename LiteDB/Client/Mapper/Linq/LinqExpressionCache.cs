@@ -41,9 +41,11 @@ namespace LiteDB
                 {
                     if (!cached.Matches(shape, mapper.EnumAsInteger, predicate)) continue;
                     try { return cached.Bind(mapper, shape); }
-                    catch (Exception exception)
+                    catch (Exception)
                     {
-                        throw new NotSupportedException($"Invalid BsonExpression when converted from Linq expression: {expression} - {exception.Message}", exception);
+                        // A value cannot be computed. The translator decides whether the query fails now or only for
+                        // a document that needs the value.
+                        return new LinqExpressionTranslator(mapper, expression).Resolve(predicate);
                     }
                 }
             }
@@ -59,7 +61,9 @@ namespace LiteDB
                 if (slots[i] < 0 || translator.Bindings[i] == null ||
                     shape.Expressions.IndexOf(translator.Bindings[i], slots[i] + 1) >= 0) return result;
             }
-            var entry = new Entry(shape.Tokens.ToArray(), slots, translator.MemberGuards.ToArray(),
+            var wallClock = translator.WallClockBindings.Count == 0 ? null : new bool[slots.Length];
+            foreach (var index in translator.WallClockBindings) wallClock[index] = true;
+            var entry = new Entry(shape.Tokens.ToArray(), slots, wallClock, translator.MemberGuards.ToArray(),
                 result.Bind(new BsonDocument()), mapper.EnumAsInteger, predicate, shape);
             Publish(bucket, entry, shape, mapper.EnumAsInteger, predicate);
             return result;
@@ -99,6 +103,7 @@ namespace LiteDB
         {
             private readonly LinqQueryShape.Token[] _tokens;
             private readonly int[] _slots;
+            private readonly bool[] _wallClock;
             private readonly string[] _names;
             private readonly Lazy<Func<List<Expression>, object>>[] _evaluators;
             private readonly LinqMemberGuard[] _members;
@@ -106,11 +111,12 @@ namespace LiteDB
             private readonly bool _enumAsInteger;
             private readonly bool _predicate;
 
-            internal Entry(LinqQueryShape.Token[] tokens, int[] slots, LinqMemberGuard[] members,
+            internal Entry(LinqQueryShape.Token[] tokens, int[] slots, bool[] wallClock, LinqMemberGuard[] members,
                 BsonExpression template, bool enumAsInteger, bool predicate, LinqQueryShape shape)
             {
                 _tokens = tokens;
                 _slots = slots;
+                _wallClock = wallClock;
                 _members = members;
                 _template = template;
                 _enumAsInteger = enumAsInteger;
@@ -133,7 +139,7 @@ namespace LiteDB
             }
 
             [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
-                Justification = "BsonDocument bindings use SerializeGeneratedConstant; typed runtime queries enter through annotated BsonMapper LINQ APIs. Generated queries bypass this cache.")]
+                Justification = "Queries that carry no warning use SerializeDocumentConstant; typed runtime queries enter through annotated BsonMapper LINQ APIs. Generated queries bypass this cache.")]
             internal BsonExpression Bind(BsonMapper mapper, LinqQueryShape shape)
             {
                 var parameters = new BsonDocument();
@@ -143,9 +149,10 @@ namespace LiteDB
                 {
                     var value = _evaluators[i] == null ? LinqExpressionTranslator.Evaluate(shape.Expressions[_slots[i]]) :
                         _evaluators[i].Value(shape.Expressions);
+                    if (_wallClock != null && _wallClock[i]) value = LinqExpressionTranslator.WallClock(value);
                     parameters[_names[i]] = value == null ? BsonValue.Null : value is BsonValue bson ? bson : value is string text ?
-                        new BsonValue(text) : shape.Expressions[0] is LambdaExpression lambda && lambda.Parameters[0].Type == typeof(BsonDocument) ?
-                        mapper.SerializeGeneratedConstant(value) : mapper.Serialize(value.GetType(), value);
+                        new BsonValue(text) : shape.Expressions[0] is LambdaExpression lambda && LinqExpressionTranslator.RejectsApplicationObjects(lambda.Parameters[0].Type) ?
+                        mapper.SerializeDocumentConstant(value) : mapper.Serialize(value.GetType(), value);
                 }
                 return _template.Bind(parameters);
             }

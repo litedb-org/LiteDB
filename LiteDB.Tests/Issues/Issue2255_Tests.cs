@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using Xunit;
 
 namespace LiteDB.Tests.Issues;
@@ -222,33 +223,79 @@ public class Issue2255_Tests
         Assert.Contains("same", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public void Resaving_a_dictionary_should_keep_its_existing_field_name()
+    [Theory]
+    [InlineData("de-DE")]
+    [InlineData("en-GB")]
+    [InlineData("en-US")]
+    [InlineData("sv-SE")]
+    [InlineData("th-TH")]
+    [InlineData("")]
+    public void DateTimeOffset_dictionary_keys_round_trip_under_every_culture(string culture)
     {
-        var previousCulture = CultureInfo.CurrentCulture;
-
-        try
+        // Day and month are both at most 12: read in the wrong order they still are a date.
+        var keys = new[]
         {
-            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+            new DateTimeOffset(2024, 4, 3, 15, 27, 33, TimeSpan.FromHours(2)).AddTicks(1234567),
+            new DateTimeOffset(2024, 4, 13, 0, 0, 0, TimeSpan.FromHours(-5))
+        };
+        InCulture(culture, () =>
+        {
+            using var db = new LiteDatabase(new MemoryStream());
+            var col = db.GetCollection<DatedRow>("rows");
+            col.Insert(new DatedRow { Id = 1, Values = keys.ToDictionary(key => key, key => key.Day) });
 
-            var key = new DateTimeOffset(2026, 8, 10, 15, 27, 33, TimeSpan.FromHours(2));
-            var fieldNameWrittenByPreviousVersions = key.ToString(CultureInfo.CurrentCulture);
-            var documentFromExistingDatabase = new BsonDocument
-            {
-                [fieldNameWrittenByPreviousVersions] = "saved before upgrade"
-            };
+            var fields = db.GetCollection("rows").FindById(1)["Values"].AsDocument;
+            Assert.Equal(new[] { "2024-04-03T15:27:33.1234567+02:00", "2024-04-13T00:00:00.0000000-05:00" }, fields.Keys);
+            var values = col.FindById(1).Values;
+            // Not Assert.Equal: it has no native code for a sequence of these types (Native AOT).
+            Assert.True(keys.SequenceEqual(values.Keys));
+            Assert.All(values, pair => Assert.Equal(pair.Key.Day, pair.Value));
+            Assert.True(keys.Select(key => key.Offset).SequenceEqual(values.Keys.Select(key => key.Offset)));
+        });
+    }
 
+    [Theory]
+    [InlineData("de-DE")]
+    [InlineData("en-GB")]
+    [InlineData("en-US")]
+    [InlineData("")]
+    public void DateTimeOffset_dictionary_keys_of_earlier_versions_are_read_in_the_culture_that_wrote_them(string culture)
+    {
+        var key = new DateTimeOffset(2024, 4, 3, 15, 27, 33, TimeSpan.FromHours(2));
+        InCulture(culture, () =>
+        {
+            var existing = new BsonDocument { [key.ToString(CultureInfo.CurrentCulture)] = "saved before upgrade" };
             var mapper = new BsonMapper();
-            var values = mapper.Deserialize<Dictionary<DateTimeOffset, string>>(documentFromExistingDatabase);
-            var rewrittenDocument = mapper.Serialize(values).AsDocument;
 
-            Assert.True(
-                rewrittenDocument.ContainsKey(fieldNameWrittenByPreviousVersions),
-                $"Expected the existing field name '{fieldNameWrittenByPreviousVersions}' to be preserved.");
-        }
-        finally
+            var values = mapper.Deserialize<Dictionary<DateTimeOffset, string>>(existing);
+
+            Assert.Equal(key, Assert.Single(values).Key);
+            Assert.Equal("2024-04-03T15:27:33.0000000+02:00", Assert.Single(mapper.Serialize(values).AsDocument.Keys));
+        });
+    }
+
+    [Fact]
+    public void An_invariant_DateTimeOffset_key_that_is_no_date_in_the_current_culture_is_still_read()
+    {
+        InCulture("de-DE", () =>
         {
-            CultureInfo.CurrentCulture = previousCulture;
-        }
+            var existing = new BsonDocument { ["04/13/2024 00:00:00 +02:00"] = "month first" };
+            var values = new BsonMapper().Deserialize<Dictionary<DateTimeOffset, string>>(existing);
+            Assert.Equal(new DateTimeOffset(2024, 4, 13, 0, 0, 0, TimeSpan.FromHours(2)), Assert.Single(values).Key);
+        });
+    }
+
+    private static void InCulture(string culture, Action action)
+    {
+        var previous = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+        try { action(); }
+        finally { CultureInfo.CurrentCulture = previous; }
+    }
+
+    private class DatedRow
+    {
+        public int Id { get; set; }
+        public Dictionary<DateTimeOffset, int> Values { get; set; }
     }
 }

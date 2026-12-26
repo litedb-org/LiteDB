@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -10,6 +11,23 @@ namespace LiteDB.Engine
             !_sortDisk.HasSpilled &&
             _disk.Cache.AllocatedBytes <= 4L * 1024 * 1024 &&
             _disk.GetFileLength(FileOrigin.Log) <= 4L * 1024 * 1024;
+
+        /// <summary>The read streams of this idle Shared snapshot hold no .NET file lock (<see cref="HoldReadLocks"/>).</summary>
+        internal bool ReadLocksReleased => Volatile.Read(ref _readLocksReleased);
+        private bool _readLocksReleased;
+
+        /// <summary>
+        /// An idle Shared snapshot keeps its read streams, but not the lock .NET takes with them on Unix, so that
+        /// File.Create and File.Copy may replace the files. Before the snapshot is used again the lock is taken
+        /// back; when it cannot be, <see cref="ReadLocksReleased"/> stays true and the snapshot must not be used.
+        /// </summary>
+        internal void HoldReadLocks(bool hold)
+        {
+            if (hold != _readLocksReleased) return;
+            var held = hold && _disk.HoldReadLocks(true);
+            Volatile.Write(ref _readLocksReleased, !held);
+            if (!held) _disk.HoldReadLocks(false);
+        }
 
         /// <summary>
         /// Experimental coordinator: advance this read-only snapshot engine to the newest

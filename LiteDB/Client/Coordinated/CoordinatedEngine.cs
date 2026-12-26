@@ -140,7 +140,7 @@ namespace LiteDB.Engine
 
         private void Lost(CoordinatorClient client)
         {
-            lock (_roleLock)
+            using (UninterruptedLock.Enter(_roleLock))
             {
                 if (_client != client) return;
                 _client.Dispose();
@@ -297,7 +297,7 @@ namespace LiteDB.Engine
 
         public void Dispose()
         {
-            lock (_roleLock)
+            using (UninterruptedLock.Enter(_roleLock))
             {
                 if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
                 _host?.Dispose();

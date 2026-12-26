@@ -30,6 +30,26 @@ namespace LiteDB.Engine
         /// <summary>A failure stopped this engine (<see cref="BeginStop"/>).</summary>
         internal bool Stopped => Volatile.Read(ref _exception) != null;
 
+        /// <summary>
+        /// A Dispose closes or closed this engine; no failure stopped it. Disposed is read first, because a
+        /// stop records its failure before it marks the engine disposed.
+        /// </summary>
+        internal bool ClosedByDispose => this.Disposed && !this.Stopped;
+
+        /// <summary>
+        /// The engine is closed, or a Dispose or a failure has just begun to close it: it refuses every write
+        /// from the first moment, while its transactions and files go one after the other.
+        /// </summary>
+        internal bool Closing => this.Disposed || this.Stopped;
+
+        /// <summary>
+        /// A Dispose closed the engine under the call that failed with <paramref name="ex"/>. The exception
+        /// says only which file or service was gone first, so the caller gets the error of a closed engine
+        /// (137), with this one inside. A failure on an open engine is never one of these.
+        /// </summary>
+        internal bool ClosedUnderCall(Exception ex) =>
+            this.ClosedByDispose && !(ex is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED });
+
         /// <summary>The failure that stopped this engine, or null.</summary>
         internal Exception Failure => Volatile.Read(ref _exception);
 
@@ -72,6 +92,9 @@ namespace LiteDB.Engine
 
         // Test hook: a close found another thread's close in progress and is about to wait for it.
         public Action WaitingForClose;
+
+        // Test hook: runs when a close has refused all further writes, before it ends anything.
+        public Action CloseBegun;
         internal Action<PageBuffer> SimulateDataWriteFail;
         internal static Action<string> SimulateProcessCrash;
         internal static Action<long> ObserveSortSpill;
@@ -112,7 +135,7 @@ namespace LiteDB.Engine
                 if (waitForRunning && owner != thread)
                 {
                     if (!this.HoldsCallerStream()) this.WaitForClose();
-                    else lock (_closeGate) _closeReturnedEarly = true;
+                    else using (UninterruptedLock.Enter(_closeGate)) _closeReturnedEarly = true;
                 }
                 return new List<Exception>();
             }
@@ -120,11 +143,14 @@ namespace LiteDB.Engine
             this.Disposed = true;
             try
             {
+#if DEBUG || TESTING
+                CloseBegun?.Invoke();
+#endif
                 return teardown();
             }
             finally
             {
-                lock (_closeGate)
+                using (UninterruptedLock.Enter(_closeGate))
                 {
                     _closeFinished = true;
                     Monitor.PulseAll(_closeGate);
@@ -134,14 +160,15 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Delete the teardown's empty WAL by its path, unless a close already returned without waiting:
-        /// its caller may have reopened the file and committed into that WAL. Under the close gate, so a
+        /// its caller may have reopened the file and committed into that WAL. Nor when a Shared database's file was
+        /// replaced: the WAL at the path may be the new one's. Under the close gate, so a
         /// close that returns early either sees the delete done or prevents it.
         /// </summary>
         internal void DeleteEmptyLog(Action delete)
         {
-            lock (_closeGate)
+            using (UninterruptedLock.Enter(_closeGate))
             {
-                if (_closeReturnedEarly) return;
+                if (_closeReturnedEarly || _engine?.AdmittedFileReplaced == true) return;
                 delete();
             }
         }
@@ -156,10 +183,8 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
             if (!Volatile.Read(ref _closeFinished)) WaitingForClose?.Invoke();
 #endif
-            lock (_closeGate)
-            {
-                while (!_closeFinished) Monitor.Wait(_closeGate);
-            }
+            using (UninterruptedLock.Enter(_closeGate))
+                UninterruptedLock.WaitUntil(_closeGate, () => _closeFinished);
         }
 
         public void Validate()

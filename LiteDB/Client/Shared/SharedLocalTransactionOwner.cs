@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Collections.Generic;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -33,7 +34,7 @@ namespace LiteDB.Client.Shared
             var thread = Thread.CurrentThread;
             using var budget = new TransactionWaitBudget(timeout ?? TimeSpan.FromDays(20));
             timeout = TransactionWaitBudget.Timeout(timeout ?? TimeSpan.FromDays(20));
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 ReleaseDeadOwnerLocked();
                 if (_current != null && !ReferenceEquals(_current.Facade, facade) &&
@@ -73,7 +74,7 @@ namespace LiteDB.Client.Shared
         internal void Release(Lease lease)
         {
             if (lease == null) return;
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (!ReferenceEquals(_current, lease) || lease.Generation != _generation) return;
                 _current = null;
@@ -83,7 +84,7 @@ namespace LiteDB.Client.Shared
 
         internal bool IsHeldByOther(object facade, Thread thread)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 ReleaseDeadOwnerLocked();
                 return _current != null && !ReferenceEquals(_current.Facade, facade) &&

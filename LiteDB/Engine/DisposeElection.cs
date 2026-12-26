@@ -1,4 +1,5 @@
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Engine
 {
@@ -32,42 +33,23 @@ namespace LiteDB.Engine
 
         private bool TryEnter()
         {
-            lock (_gate)
+            var thread = Thread.CurrentThread;
+            using (UninterruptedLock.Enter(_gate))
             {
-                while (true)
-                {
-                    if (_completed) return false;
-                    if (_owner == null)
-                    {
-                        _owner = Thread.CurrentThread;
-                        return true;
-                    }
-                    if (_owner == Thread.CurrentThread) return false;
-                    Monitor.Wait(_gate);
-                }
+                UninterruptedLock.WaitUntil(_gate, () => _completed || _owner == null || _owner == thread);
+                if (_completed || _owner == thread) return false;
+                _owner = thread;
+                return true;
             }
         }
 
         private void Exit(bool completed)
         {
-            // Waiters hold the gate only briefly; an interrupt must not leave the election owned.
-            var interrupted = false;
-            var taken = false;
-            try
+            using (UninterruptedLock.Enter(_gate))
             {
-                while (!taken)
-                {
-                    try { Monitor.Enter(_gate, ref taken); }
-                    catch (ThreadInterruptedException) { interrupted = true; }
-                }
                 _owner = null;
                 _completed |= completed;
                 Monitor.PulseAll(_gate);
-            }
-            finally
-            {
-                if (taken) Monitor.Exit(_gate);
-                if (interrupted) Thread.CurrentThread.Interrupt();
             }
         }
     }

@@ -18,11 +18,14 @@ namespace LiteDB.Engine
         {
             try
             {
-                if (stream.Length >= PAGE_SIZE) return new AesStream(password, stream, allowRecovery: false);
+                if (stream.Length > PAGE_SIZE) return new AesStream(password, stream, allowRecovery: false);
 
                 var bytes = new byte[(int)stream.Length];
                 stream.Position = 0;
                 stream.ReadRequired(bytes, 0, bytes.Length);
+                // A power loss can keep the length of the first write without its bytes.
+                if (Array.TrueForAll(bytes, x => x == 0)) bytes = Array.Empty<byte>();
+                if (bytes.Length == PAGE_SIZE) return new AesStream(password, stream, allowRecovery: false);
                 if (bytes.Length != 0 && bytes[0] != 1)
                 {
                     Reachability.Sometimes("refusal:encrypted-wal-foreign-preamble");
@@ -87,8 +90,12 @@ namespace LiteDB.Engine
                 stream.FlushToDisk();
                 return new AesStream(password, stream, allowRecovery: false);
             }
-            catch
+            catch (Exception ex)
             {
+                // A failed sync here can leave the salt, and frames of an engine that ended without a sync, in the
+                // cache only (see DiskService.UnsyncedFiles.cs).
+                if (ex is IOException && !(ex is EndOfStreamException) && stream.CanWrite)
+                    DiskService.RewriteQuietly(stream, 0, long.MaxValue);
                 try { stream.Dispose(); } catch { }
                 throw;
             }

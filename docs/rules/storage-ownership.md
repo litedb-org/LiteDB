@@ -33,6 +33,39 @@ stop unsafe continuation, and make detected corruption visible.
   that `Interlocked.CompareExchange` returns when it stores `null` or a constant. On
   ARM64 without LSE atomics (Native AOT for Linux and Windows) a collection can make a
   successful swap look failed, and nobody releases the resource (#3206).
+- Only the last user of a transaction may end it. A `Dispose` on another thread cuts it off
+  (`TransactionService.CutOff`) and leaves the end to a running call; releasing its pages under
+  that call fails an internal assertion, which stops the host for every facade and marks the
+  file as damaged. Every public path that uses a transaction enters and leaves it
+  (`TransactionMonitor.EnterTransaction`, `ExitCall`), or is handed one that its caller
+  entered; never look for "a transaction of this thread". Return a lease only through
+  `TransactionMonitor.ReturnLease`: ordinary leases are counted per thread across facades,
+  so a second return takes another reader's lease (#3208).
+- When `Dispose` returns, no call may open the data file or the log, and the log is not held for writing.
+  Otherwise the first commit of the engine that opens the file next fails with a sharing violation on Windows
+  and stops it (#3208). So open these files only through their `StreamPool`: the close waits for an open in
+  progress and refuses later ones. It also waits for the batch or checkpoint that owns the WAL writer, and for
+  the running device sync of a grouped commit (`WalCommitGroup.WaitForSync`), without a time limit. It does not
+  wait for the calls themselves: one that is reading a page keeps that read-only handle until the page is read.
+- A checkpoint waits for the device call of a grouped commit while it owns the WAL writer (`DiskService.LogSynced`):
+  only that call says whether the checkpoint builds on frames the device has lost. So the call takes no lock.
+- `Thread.Interrupt` may end a call, or come back to its thread after the call. It must never leave a lock, lease,
+  pin, page in state `Loading`, host in `Opening` or mutex behind, make another thread wait, or stop the engine (D-39).
+  - A wait may end by the interrupt only while nothing has changed yet: admission, another writer, a mutex, another
+    process. Keep `lock` and `Wait` there, and clean up; a helper thread that acquires for the caller must be told to
+    give up (`SharedMutexOwner.Withdraw`, #3218).
+  - A release, publication, completion or close, and a commit or rollback that has begun, finishes. Use
+    `UninterruptedLock` for its locks, waits, `Join`, `Set` and `Release`: the last two can throw as well. If one
+    release needs a lock, take it that way everywhere, except to enter a wait that is long on purpose.
+  - Never use `ReaderWriterLockSlim`: a second interrupt during the clean-up of an interrupted wait leaves it closed to
+    readers for ever. Use `ReadWriteLock`. Use `UninterruptedLock.WaitOn` instead of `Monitor.Wait`. Under Native AOT
+    the runtime's own monitors can lose waiters when threads are interrupted; no code of LiteDB can prevent that.
+  - A handler that ends every exception hands the interrupt back (`UninterruptedLock.HandBack`).
+  - Never read or write a file opened with `FileOptions.Asynchronous` through plain `FileStream`: it waits like for a
+    lock, and an interrupt ends that wait while the system still uses the buffer. On Windows the log's writer is such
+    a file; `WalFileStream` waits in the system instead.
+  - On .NET Framework an interrupt can end the load of an assembly, with an `IOException`. Code of the engine must not be
+    the first to need an assembly in the middle of a commit or checkpoint (`SpanAssemblies`).
 - Cursors retain all snapshots they use, including referenced collections through
   INCLUDE. Upgrading a collection snapshot for writing must not dispose a snapshot
   still reachable by an active cursor or replay pipeline.
@@ -43,8 +76,11 @@ stop unsafe continuation, and make detected corruption visible.
   transaction's own pages.
 - `$transactions` and `$snapshots` read transactions of other threads while those run
   and end. Such code must not use a member that checks owner state: its `ENSURE` stops
-  the engine and marks the file. Copy collections with `UnsynchronizedCopy`, read only
-  plain fields and never a page buffer, and add no lock to the transaction (#3202).
+  the engine and marks the file. Read only plain fields and never a page buffer (#3202).
+  Copy a transaction's snapshots with `CopySnapshots`, under the lock on `_snapshots`: that
+  lock is right in v6 because every change of these collections takes it, once per snapshot
+  and not per page, and nothing waits inside it. Take no lock for the pages of a snapshot,
+  which change with every page: a copy or count of them is an estimate (#3208).
 
 Read [explicit transactions](../explicit-transactions.md),
 [reader ownership](../issue-2991-reader-ownership.md), and

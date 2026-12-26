@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -19,10 +20,21 @@ namespace LiteDB.Client.Shared
             // and exFAT, D-33) or unavailable (unlocked entries).
             internal string Key;
             internal string Path;
+            // Between LockReplacement and the end of the installation: the file at the path may be the new one already.
+            internal bool Replacing;
             // Why an unlocked entry holds no native admission ($database.nativeAdmissionOff).
             internal string OffReason;
-            internal bool Shared, OneFile;
+            // The storage the opt-in opened, for the warning (ReportUnsafeStorage).
+            internal UnqualifiedStorageException Storage;
+            internal bool Shared, OneFile, ProtectedReads;
+            // The strength of a Direct admission: true holds the locks of a read-only opener, which coexists with
+            // other read-only processes (D-24), false the exclusive ones of a writer. The entry keeps it when a
+            // rebuild moves the locks to another file. Always false for Shared and unlocked entries.
+            internal bool ReadOnly;
             internal volatile bool Faulted;
+            // The lock a failed replacement took on the new file, which may be the one at the path: held as long as
+            // the entry, and given back with it, so the database can be opened again once this process closed it.
+            internal DatabaseFileLock Stranded;
             internal int References;
             internal readonly SharedLocalTransactionOwner HandleAdmissions = new SharedLocalTransactionOwner();
             // The one-file coordination identity this process's authorities hold bound on File.
@@ -41,6 +53,31 @@ namespace LiteDB.Client.Shared
         internal bool Unlocked => _entry.File == null;
 
         internal string OffReason => _entry.OffReason;
+
+        /// <summary>
+        /// A Direct open that found this process's entry in the other strength (read-only or writable): it names the
+        /// entry, so the opener can look up its host, and holds no reference. A reference would let a writer run on
+        /// the shared lock of a read-only host that closes meanwhile, next to writers of other processes, and it
+        /// would keep that entry alive, so the opener could never take a lock of its own strength.
+        /// </summary>
+        private static NativeAdmission NamedOnly(Entry entry)
+        {
+            var named = new NativeAdmission(null) { _named = entry };
+            GC.SuppressFinalize(named);
+            return named;
+        }
+
+        private Entry _named;
+
+        /// <summary>
+        /// Whether a Direct host with this read-only setting may run on this admission: it holds a reference, no
+        /// failed replacement left the entry without its locks, and the entry's locks have the opener's strength.
+        /// </summary>
+        internal bool Admits(bool readOnly)
+        {
+            var entry = _entry;
+            return entry != null && !entry.Faulted && !entry.Shared && (entry.File == null || entry.ReadOnly == readOnly);
+        }
 
         // A native entry is keyed by the file's identity, also on Linux and Windows FAT/exFAT: the entry's descriptor
         // pins the inode (and its number) while it is registered. A rename can change a Linux vfat file ID, so a
@@ -97,6 +134,7 @@ namespace LiteDB.Client.Shared
             using var probe = new DatabaseFileLock(path, true, false, path, qualify: false, readOnlyFallback: dataInodeFallback, admission: true);
             // A folder-keyed admission has no file ID to compare (D-33): its lock file is the directory's.
             if (!file.FolderKeyed && probe.Identity != file.Identity) throw new IOException("Database file changed during admission; retry opening.");
+            if (probe.OnlyReaders) return; // nobody to exclude
             bool enforced;
             try { enforced = probe.Conflicts(DatabaseFileLock.Admission) && file.TrialRefused(probe, exclusive); }
             catch (IOException error) when (DatabaseFileLock.LocksUnsupported(error))
@@ -107,35 +145,49 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
-        /// The opt-in (Admission=unsafe-shared-storage) on storage that cannot hold native admission. Called
-        /// with <see cref="Gate"/> held. A Shared open returns null and keeps the legacy protocol; a Direct open
-        /// gets an unlocked entry, so facades of this process still share one host.
+        /// The opt-in (Admission=unsafe-shared-storage) on storage that cannot hold native admission. Both opens get an
+        /// unlocked entry: Direct facades of this process still share one host, and Direct and Shared still exclude each
+        /// other in it. Shared keeps the legacy protocol.
         /// </summary>
         private static NativeAdmission OpenUnqualified(EngineSettings settings, bool shared, UnqualifiedStorageException storage)
         {
             var reason = UnsafeSharedStorage + ": " + storage.Volume + ", " + storage.Reason;
-            if (!settings.RebuildCandidate) AdmissionDiagnostics.UnsafeStorage(settings.Filename, storage.Volume.ClassName, storage.Volume.FileSystem, storage.Reason);
             settings.NativeAdmissionOff = reason;
-            return shared ? null : OpenUnlocked(settings, reason);
+            using (UninterruptedLock.Enter(Gate))
+            {
+                var admission = OpenUnlocked(settings, reason, shared);
+                if (!settings.RebuildCandidate) admission._entry.Storage = storage;
+                return admission;
+            }
         }
 
-        /// <summary>A Direct open on a platform without the native lock ABI: an unlocked entry, no native call.</summary>
-        internal static NativeAdmission OpenPlatformUnlocked(EngineSettings settings, string reason)
+        /// <summary>
+        /// The warning of the opt-in, once per file. It runs trace and event listeners, which are the application's
+        /// code and may open a database themselves: call it without a lock, never where the admission is taken.
+        /// </summary>
+        internal static void ReportUnsafeStorage(Entry entry)
         {
-            lock (Gate) return OpenUnlocked(settings, reason);
+            var storage = entry.Storage;
+            if (storage != null) AdmissionDiagnostics.UnsafeStorage(entry.Path, storage.Volume.ClassName, storage.Volume.FileSystem, storage.Reason);
         }
 
-        private static NativeAdmission OpenUnlocked(EngineSettings settings, string reason)
+        /// <summary>An open on a platform without the native lock ABI: an unlocked entry, no native call.</summary>
+        internal static NativeAdmission OpenPlatformUnlocked(EngineSettings settings, string reason, bool shared = false)
+        {
+            using (UninterruptedLock.Enter(Gate)) return OpenUnlocked(settings, reason, shared);
+        }
+
+        private static NativeAdmission OpenUnlocked(EngineSettings settings, string reason, bool shared)
         {
             var key = PathKey(settings.Filename);
             if (Entries.TryGetValue(key, out var entry))
             {
-                if (entry.Shared || entry.File != null) throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.");
+                if (entry.Shared != shared || entry.File != null) throw RefusedByThisProcess(new LocalConflictException(Alias));
                 if (entry.Faulted) throw new IOException("Native replacement failed. Close all local connections before reopening.");
                 entry.References++;
                 return new NativeAdmission(entry);
             }
-            entry = new Entry { Key = key, Path = settings.Filename, OffReason = reason, References = 1 };
+            entry = new Entry { Key = key, Path = settings.Filename, OffReason = reason, Shared = shared, References = 1 };
             Entries.Add(key, entry);
             return new NativeAdmission(entry);
         }

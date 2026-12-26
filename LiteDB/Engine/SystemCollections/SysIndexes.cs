@@ -8,14 +8,14 @@ namespace LiteDB.Engine
 {
     public partial class LiteEngine
     {
-        private IEnumerable<BsonDocument> SysIndexes()
+        private IEnumerable<BsonDocument> SysIndexes(TransactionService transaction)
         {
-            // get any transaction from current thread ID
-            var transaction = _monitor.GetThreadTransaction();
-
             foreach (var collection in _header.GetCollections())
             {
                 var snapshot = transaction.CreateSnapshot(LockMode.Read, collection.Key, false);
+
+                // dropped since the header was read
+                if (snapshot.CollectionPage == null) continue;
 
                 foreach(var index in snapshot.CollectionPage.GetCollectionIndexes())
                 {

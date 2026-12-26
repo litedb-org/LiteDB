@@ -25,6 +25,9 @@ Local storage is also refused, with the same opt-in, when its locks are not
 enforced: the writer's trial lock through a second file description is granted,
 or the lock calls fail (ENOLCK, ENOSYS, EOPNOTSUPP).
 
+Only the visible mount of a path counts. An `ntfs-3g` drive that systemd mounts on
+demand lies over an `autofs` mount on the same directory, and is still local.
+
 The refusal is an `IOException` whose message names the path, the storage
 class, the file system, why such storage cannot keep a second writer out, and
 the opt-in. A refused create leaves the directory unchanged: no database file
@@ -53,11 +56,11 @@ classes below apply there. Other platforms are in the last row.
 | Linux | 9p (QEMU, WSL2 `/mnt/c`), virtiofs (Docker Desktop, Kata, libvirt), vboxsf | Virtual | Guest locks are not visible to the host or to other guests |
 | Linux | WSL1 drvfs and lxfs | Virtual | Recognised by mount type |
 | Linux | anything else without a block device, or a sandbox that denies `fstatfs` | Unknown | |
-| Windows | NTFS, ReFS, FAT, FAT32, exFAT on a removable, fixed or RAM drive | Local | Both the drive type and the file system name must be local. The name is the one the file system reports about itself: a user-mode driver that reports `NTFS` or `FAT32` (a Dokan mirror, some cloud drives) is taken at its word. FAT file IDs can change on rename; a rebuild re-registers the file by its new ID |
+| Windows | NTFS, ReFS, FAT, FAT32, exFAT on a removable, fixed or RAM drive | Local | Both the drive type and the file system name must be local. The name is the one the file system reports about itself: a user-mode driver that reports `NTFS` or `FAT32` (a Dokan mirror, some cloud drives) is taken at its word. FAT file IDs can change on rename; a rebuild re-registers the file by its new ID. For a RAM disk that is not registered with the mount manager (ImDisk) Windows gives no path name. LiteDB then uses the full path you opened, and does not see that a junction or `subst` drive leads to the same file: it refuses the second spelling as an alias |
 | Windows | UNC paths (`\\server\share`), mapped network drives, Cluster Shared Volumes (`CSVFS`) | Network | Windows share modes still refuse a second writing open on SMB, but not a reader, and not a writer that does not use them |
 | Windows | WinFsp FUSE drives (file system name `FUSE-…`) | Virtual | |
 | Windows | any other file system, also on a local drive letter (Dokan, cloud and `rclone` drives, CD-ROM), or an unknown drive type | Unknown | |
-| macOS | APFS, HFS+, exFAT, FAT (`msdos`) and any other volume with `MNT_LOCAL` | Local | Locks live on `.litedb-admission/<device>-<inode>.lock` next to the file. On FAT and exFAT file IDs are not stable, so admission is per directory: **one writer per folder** (D-33, see below). On every macOS volume the lock files are in the database's directory: moving an open database into another directory is unsupported |
+| macOS | APFS, HFS+, exFAT, FAT (`msdos`) and any other volume with `MNT_LOCAL` | Local | Locks live on `.litedb-admission/<device>-<inode>.lock` next to the file. On FAT and exFAT file IDs are not stable, so admission is per directory: **one writer per folder** (D-33, see below). On every macOS volume the lock files are in the database's directory: moving an open database into another directory is unsupported. A volume that is mounted read-only (a `.dmg` image) cannot get a lock file and needs none: `ReadOnly=true` opens a database there, see [read-only volumes](#macos-read-only-volumes) |
 | macOS | smbfs, nfs, afpfs, webdav (no `MNT_LOCAL`) | Network | |
 | macOS | macFUSE and other FUSE volumes | Virtual | |
 | x86 Linux, FreeBSD and other Unixes, glibc before 2.28 on 32-bit ARM | any local file system | Local, without native admission | Not refused (D-27): LiteDB has no native lock support for these platforms, and the warning reports reason `platform`. On Linux the mount table of the real path (symlinks resolved) still recognises network and virtual mounts, which are refused unless opted in; `$database` then names the storage. Any other format there counts as local, including formats this table does not list (OrangeFS, PVFS2), so checkpoint modes 2 and 1 are accepted on it. Where the storage cannot be classified (other Unixes, no mount table), `nativeAdmissionOff` ends with `; storage not classified` and checkpoint modes 2 and 1 are refused. No `.litedb-admission` directory is created |
@@ -126,6 +129,20 @@ directory's one lock file, `.litedb-admission/dir.lock` (owner decision D-33):
   storage") before any file ID is compared. Shared on these volumes is the legacy
   protocol, so no Shared coordination there depends on a file ID.
 
+## macOS: read-only volumes
+
+macOS keeps native admission in a lock file next to the database. A volume that is
+mounted read-only, such as a `.dmg` image with a prebuilt database, cannot get one.
+`ReadOnly=true` in Direct mode works there without it, whatever the rights of the file
+say: the mount keeps every writer out, and LiteDB takes a read lock on the database
+file itself. Several processes can read at once. The same
+holds for a file without write bits in a directory that is not writable. Limits:
+
+- Shared mode with `ReadOnly=true` still needs a `<database>-lock` file in the image
+  ([migration guide](migration-v6.md#unix-read-only-shared)).
+- On a FAT or exFAT image one process opens one database of a folder at a time.
+- Do not remount the volume writable while a database on it is open.
+
 ## The opt-in
 
 `Admission=unsafe-shared-storage` in the connection string, or
@@ -137,7 +154,9 @@ than one process, host or VM writes the file:
   path share one engine (the Direct process host), one transaction monitor and
   one commit group, so they cannot corrupt each other. Two spellings of one
   file (a case variant on a case-insensitive share, two mounts of one export)
-  are two engines, as in LiteDB 5.
+  are two engines, as in LiteDB 5. Direct and Shared connections to one path refuse
+  each other, whichever opens first, as they do on local storage. The same holds
+  on platforms without native lock support.
 - **Across processes, hosts and VMs**, nothing keeps a second writer out beyond
   the runtime's best-effort file-sharing locks (Windows share modes; a shared
   `flock` on Linux and macOS, which does not exclude another writer). Two
@@ -153,10 +172,13 @@ than one process, host or VM writes the file:
     source, for `dotnet-trace`, `EventListener` and other EventSource
     consumers. Native AOT turns EventSource off by default; set
     `<EventSourceSupport>true</EventSourceSupport>` to keep it.
+
+  Listeners run on the opening thread, outside every admission lock: they may
+  open and close databases themselves.
 - `$database.nativeAdmission` is `off`, and `nativeAdmissionOff` gives the
   reason, for example `unsafe-shared-storage: network storage (nfs4), network`.
-- Legacy Shared keeps its named mutex and `-lock` file; they do not reach other
-  hosts or VMs either. Shared one-file (`Shared One File=true`) is refused even
+- Legacy Shared keeps its named mutex and `-lock` file; do not count on them
+  across hosts or VMs either. On Linux NFS every account needs write access to `-lock`. Shared one-file (`Shared One File=true`) is refused even
   with the opt-in: its memory-mapped coordination needs one kernel.
 - Checkpoint modes 2 and 1 (experimental, D-03) are refused under the opt-in: they
   rely on write ordering that such storage does not guarantee.
@@ -181,10 +203,17 @@ Samba without `strict sync`, a FUSE file system that ignores fsync).
 ## Evidence
 
 - Classification: [StorageClassification_Tests](../LiteDB.Tests/Engine/StorageClassification_Tests.cs).
+- RAM disks without path names: [WindowsRamDisk_Tests](../LiteDB.Tests/Engine/WindowsRamDisk_Tests.cs)
+  through a test hook. A real ImDisk drive was tried by hand on a hosted runner.
+- Read-only disk images (APFS, HFS+, exFAT, FAT32) on macOS:
+  [MacReadOnlyVolume_Tests](../LiteDB.Tests/Engine/MacReadOnlyVolume_Tests.cs).
 - Refusal and opt-in: [DirectHostSafety_Tests](../LiteDB.Tests/Engine/DirectHostSafety_Tests.cs),
   [UnsafeSharedStorage_Tests](../LiteDB.Tests/Engine/UnsafeSharedStorage_Tests.cs).
+- Accounts without a directory for named mutexes (a numeric user, `www-data`, a read-only
+  root file system) in the official .NET 8 runtime image, Direct create, checkpoint, rebuild and reopen:
+  `.github/scripts/direct-container-accounts.sh` (CI `storage-matrix` job, Linux).
 - Real mounts across processes (CI `storage-matrix` job, each session listed in
-  the job summary): exFAT, vfat and `ntfs-3g` (`fuseblk`) loop images (with a
+  the job summary): exFAT, vfat and `ntfs-3g` (`fuseblk`, over another mount) loop images (with a
   rebuild), bindfs default and lock-forwarding mounts (Direct and Shared trial
   locks), loopback NFS, a Windows `New-SmbShare` UNC path and macOS exFAT and FAT32
   disk images: [RealStorageAdmission_Tests](../LiteDB.Tests/Engine/RealStorageAdmission_Tests.cs).

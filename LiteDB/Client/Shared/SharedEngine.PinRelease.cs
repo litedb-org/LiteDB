@@ -33,7 +33,7 @@ namespace LiteDB
         private AcquiringScope EnterAcquiring()
         {
             var thread = Thread.CurrentThread;
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
                 _acquiring.TryGetValue(thread, out var depth);
                 _acquiring[thread] = depth + 1;
@@ -43,7 +43,8 @@ namespace LiteDB
 
         private void ExitAcquiring(Thread thread)
         {
-            lock (_useLock)
+            // Also on an interrupted thread: Dispose waits for the count to go down.
+            using (UninterruptedLock.Enter(_useLock))
             {
                 if (_acquiring[thread] > 1) _acquiring[thread]--;
                 else _acquiring.Remove(thread);
@@ -63,7 +64,7 @@ namespace LiteDB
             _acquiring.Count > (_acquiring.ContainsKey(current) ? 1 : 0);
 
 #if DEBUG || TESTING
-        internal int EndingPinCount { get { lock (_useLock) return _endingPins.Count; } }
+        internal int EndingPinCount { get { using (UninterruptedLock.Enter(_useLock)) return _endingPins.Count; } }
 #endif
 
         /// <summary>Under _useLock, on the holder thread, as the pin starts to close.</summary>
@@ -93,17 +94,12 @@ namespace LiteDB
             var clock = Stopwatch.StartNew();
             TimeSpan Waited() => clock.Elapsed + spent;
             var current = Thread.CurrentThread;
-            var overdue = false;
-            lock (_useLock)
+            bool overdue;
+            using (UninterruptedLock.Enter(_useLock))
             {
                 // Acquisitions of other threads see the disposal within a poll and give their
                 // references back; a pin they already got closes like any other and is noted.
-                while (this.OthersAcquiring(current))
-                {
-                    var left = DisposeCallWait - Waited();
-                    if (left <= TimeSpan.Zero) { overdue = true; break; }
-                    Monitor.Wait(_useLock, left);
-                }
+                overdue = !UninterruptedLock.WaitUntil(_useLock, DisposeCallWait - Waited(), () => !this.OthersAcquiring(current));
                 pins.AddRange(_endingPins);
                 _endingPins.Clear();
             }
@@ -147,7 +143,7 @@ namespace LiteDB
                 this.WaitForAdmittedCalls();
                 this.DisposeOwnedResources();
             }
-            finally { _disposeDone.Set(); }
+            finally { UninterruptedLock.Set(_disposeDone); }
         }
 
         // Set once the first Dispose (or the outermost call it was deferred to) has closed.
@@ -169,8 +165,8 @@ namespace LiteDB
             if (_disposeDone.IsSet || ReferenceEquals(_disposingThread, Thread.CurrentThread) ||
                 SharedMutexPin.OnHolderThread || SharedCallFrames.IsTearingDown(this) ||
                 this.AdmittedDepth() != 0) return;
-            lock (_useLock) if (_acquiring.ContainsKey(Thread.CurrentThread)) return;
-            _disposeDone.Wait(DisposeCallWait);
+            using (UninterruptedLock.Enter(_useLock)) if (_acquiring.ContainsKey(Thread.CurrentThread)) return;
+            UninterruptedLock.Wait(_disposeDone, DisposeCallWait);
         }
     }
 }

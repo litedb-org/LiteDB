@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -31,7 +32,7 @@ namespace LiteDB
         private readonly ManualResetEventSlim _finished = new ManualResetEventSlim(false);
 
 #if DEBUG || TESTING
-        internal int ActiveCount { get { lock (_gate) return _active.Count; } }
+        internal int ActiveCount { get { using (UninterruptedLock.Enter(_gate)) return _active.Count; } }
 #endif
 
         internal bool IsClosed => _closed;
@@ -44,7 +45,7 @@ namespace LiteDB
         /// <summary>Admit one begin; it must end with <see cref="Register"/> or <see cref="Abandon"/>.</summary>
         internal Engine.TransactionBeginScope EnterPending()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_closed) throw new ObjectDisposedException(nameof(LiteDatabase));
                 _pending++;
@@ -54,7 +55,7 @@ namespace LiteDB
 
         internal void Abandon()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 _pending--;
                 Monitor.PulseAll(_gate);
@@ -64,7 +65,7 @@ namespace LiteDB
         /// <summary>Publish an admitted handle. A closing database rolls it back like the others.</summary>
         internal bool Register(LiteTransaction transaction)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_closed) return false;
                 _pending--;
@@ -76,7 +77,7 @@ namespace LiteDB
 
         internal void Completed(LiteTransaction transaction)
         {
-            lock (_gate) _active.Remove(transaction);
+            using (UninterruptedLock.Enter(_gate)) _active.Remove(transaction);
         }
 
         /// <summary>
@@ -85,7 +86,7 @@ namespace LiteDB
         /// </summary>
         internal void ThrowIfClosingFromHandleCall()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_active.Any(transaction => transaction.IsExecutingOnCurrentThread))
                     throw new InvalidOperationException("Cannot close a database from inside its executing transaction handle operation.");
@@ -101,13 +102,15 @@ namespace LiteDB
         /// their handles back and then calls <paramref name="release"/> with the close failure,
         /// if any. No call is abandoned and the engine stays open under it until then. A later
         /// close waits for that thread within the same bound and returns false.
+        /// <paramref name="endOrdinary"/> ends the database's ordinary transactions first: their threads
+        /// can no longer complete them, and an executing handle call may wait for a lock of one.
         /// </summary>
-        internal bool Close(Action<Exception> release, string name)
+        internal bool Close(Action<Exception> release, string name, Action endOrdinary = null)
         {
             this.ThrowIfClosingFromHandleCall();
             Thread finisher;
             bool idle;
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 _closed = true;
                 finisher = _finisher;
@@ -117,7 +120,7 @@ namespace LiteDB
             var clock = Stopwatch.StartNew();
             if (finisher != null)
             {
-                if (!ReferenceEquals(finisher, Thread.CurrentThread) && !_finished.Wait(CloseCallWait))
+                if (!ReferenceEquals(finisher, Thread.CurrentThread) && !UninterruptedLock.Wait(_finished, CloseCallWait))
                     SharedDiagnostics.HandleCallOverdue(name, clock.Elapsed);
                 return false;
             }
@@ -130,9 +133,11 @@ namespace LiteDB
             void Settle()
             {
                 List<Exception> failures = null;
+                try { endOrdinary?.Invoke(); }
+                catch (Exception error) { (failures ??= new List<Exception>()).Add(error); }
                 try { this.Settle(null, ref failures); }
                 catch (Exception error) { (failures ??= new List<Exception>()).Add(error); }
-                lock (_gate)
+                using (UninterruptedLock.Enter(_gate))
                 {
                     run.Errors = failures;
                     run.Settled = true;
@@ -147,7 +152,7 @@ namespace LiteDB
                     release(failure);
                 }
                 catch (Exception) { /* Dispose already returned; nothing can observe this close's failure. */ }
-                finally { _finished.Set(); }
+                finally { UninterruptedLock.Set(_finished); }
             }
             var thread = new Thread(Settle) { IsBackground = true, Name = "LiteDB transaction handle close" };
             try { thread.Start(); }
@@ -155,38 +160,22 @@ namespace LiteDB
             {
                 // No thread could be started: settle on this one, as an unbounded close would.
                 List<Exception> errors = null;
+                try { endOrdinary?.Invoke(); }
+                catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
                 this.Settle(null, ref errors);
                 Throw(errors);
                 return true;
             }
             // The wait is already bounded. An interrupt must not separate this caller from the
-            // close owner (neither would release the engine), so it is restored afterwards.
-            var interrupted = false;
-            var taken = false;
-            while (!taken)
-            {
-                try { Monitor.Enter(_gate, ref taken); }
-                catch (ThreadInterruptedException) { interrupted = true; }
-            }
-            try
-            {
-                while (!run.Settled)
+            // close owner (neither would release the engine).
+            using (UninterruptedLock.Enter(_gate))
+                if (!UninterruptedLock.WaitUntil(_gate, CloseCallWait - clock.Elapsed, () => run.Settled))
                 {
-                    var left = CloseCallWait - clock.Elapsed;
-                    if (left <= TimeSpan.Zero)
-                    {
-                        // Past the bound the close owner keeps the engine open until it settles,
-                        // then releases it. A later close waits for it within the same bound.
-                        run.Abandoned = true;
-                        _finisher = thread;
-                        break;
-                    }
-                    try { Monitor.Wait(_gate, left); }
-                    catch (ThreadInterruptedException) { interrupted = true; }
+                    // Past the bound the close owner keeps the engine open until it settles,
+                    // then releases it. A later close waits for it within the same bound.
+                    run.Abandoned = true;
+                    _finisher = thread;
                 }
-            }
-            finally { Monitor.Exit(_gate); }
-            if (interrupted) Thread.CurrentThread.Interrupt();
             if (run.Abandoned)
             {
                 SharedDiagnostics.HandleCallOverdue(name, clock.Elapsed);
@@ -217,12 +206,12 @@ namespace LiteDB
             while (true)
             {
                 LiteTransaction[] active;
-                lock (_gate)
+                using (UninterruptedLock.Enter(_gate))
                 {
                     while (_active.Count == 0 && _pending != 0)
                     {
                         if (Overdue(out var left)) return false;
-                        Monitor.Wait(_gate, left);
+                        UninterruptedLock.WaitOn(_gate, TimeSpan.FromMilliseconds(left));
                     }
                     if (_active.Count == 0) return true;
                     active = _active.ToArray();

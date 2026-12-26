@@ -238,8 +238,8 @@ namespace LiteDB
         /// </summary>
         public ILiteStorage<string> FileStorage
         {
-            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The ID type is string, which uses BSON-native conversion; LiteFileInfo<string> has a statically authored map. No application type is reflected.")]
-            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "String IDs and the statically authored LiteFileInfo<string> map require no runtime type construction.")]
+            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The ID type is string. LiteStorage keeps the members of LiteFileInfo<string>, all of which are BSON-native. No application type is reflected.")]
+            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "LiteFileInfo<string> has only BSON-native members, so mapping it constructs no array or generic type at run time.")]
             get { return _fs ??= this.GetStorage<string>(); }
         }
 
@@ -467,7 +467,9 @@ namespace LiteDB
             Exception failure = null;
             // False past the close's bound: the thread that finishes the close then releases the engine.
             var settled = false;
-            try { settled = _transactionHandles.Close(this.ReleaseAfterClose, _closeName); }
+            // An engine that stays open keeps its ordinary transactions: they are the engine owner's.
+            var endOrdinary = _disposeOnClose && _engine is LiteEngine direct ? direct.EndOrdinaryTransactions : (Action)null;
+            try { settled = _transactionHandles.Close(this.ReleaseAfterClose, _closeName, endOrdinary); }
             catch (Exception error) { failure = error; settled = true; throw; }
             finally { if (settled && _disposeOnClose) this.ReleaseEngine(failure); }
         }

@@ -117,7 +117,7 @@ namespace LiteDB.Tests.Issues
             registry.Invoking(r => r.Add(transaction)).Should().Throw<ObjectDisposedException>();
 
             registry.Snapshot().Should().BeEmpty();
-            registry.Remove(transaction).Should().BeFalse("GetTransaction returns the lease of a failed registration itself");
+            registry.Remove(transaction).Should().BeFalse("closing never saw it, and it has taken itself back");
             Count(registry).Should().Be(0);
         }
 
@@ -217,8 +217,9 @@ namespace LiteDB.Tests.Issues
             if (failure == "before publication") query.Should().Throw<InvalidOperationException>().WithMessage("injected");
             if (failure == "closing") query.Should().Throw<ObjectDisposedException>();
 
-            locker.TransactionsCount.Should().Be(leases, "the failed call returns what it took");
-            if (failure == "closing") return; // the engine's close releases what the registry handed over
+            // The engine's close returns the lease of the open reader too.
+            locker.TransactionsCount.Should().Be(failure == "closing" ? 0 : leases, "the failed call returns what it took");
+            if (failure == "closing") return;
             Count(registry).Should().Be(readers.Count);
             var held = new List<int>();
             registry.RegistrationStage = stage => { if (stage == "claimed") held.Add(locker.TransactionsCount); };

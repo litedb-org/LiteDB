@@ -55,6 +55,11 @@ class ContractIndexTests(unittest.TestCase):
         cases = {
             "does not resolve": contract(evidence=[{"test": f"{TESTS}#Gone", "proves": "Something observable."}]),
             "has no heading anchor": contract(docs=[f"{DOC}#missing"]),
+            "has the same 'proves' text as": contract(evidence=[
+                {"test": f"{TESTS}#Survives", "proves": "Acknowledged commits survive."},
+                {"fuzz": "power-loss", "proves": "Acknowledged  commits survive."}]),
+            "is listed twice with the same text": contract(
+                evidence=[{"test": f"{TESTS}#Survives", "proves": "Acknowledged commits survive."}] * 2),
             "is not run by": contract(evidence=[{"fuzz": "power-loss", "proves": "Something observable."}]),
             "is not run by any workflow": contract(evidence=[{"script": "scripts/test-v9-compatibility.py",
                                                                "proves": "Something observable."}]),

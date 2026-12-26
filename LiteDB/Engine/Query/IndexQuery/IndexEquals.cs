@@ -33,7 +33,8 @@ namespace LiteDB.Engine
             // IN can also reach this path with user-supplied MinValue/MaxValue.
             if (_value.IsMinValue || _value.IsMaxValue) yield break;
 
-            if (indexer.StepOverDocument)
+            // A unique index holds one node per key: there is nothing to walk while the consumer has it.
+            if (indexer.OnWriteSnapshot && !index.Unique)
             {
                 var range = new IndexRange(this.Name, _value, _value, true, true, this.Order);
 

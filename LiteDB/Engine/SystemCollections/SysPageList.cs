@@ -11,28 +11,23 @@ namespace LiteDB.Engine
     internal class SysPageList : SystemCollection
     {
         private readonly HeaderPage _header;
-        private readonly TransactionMonitor _monitor;
-        private Dictionary<uint, string> _collections;
 
-        public SysPageList(HeaderPage header, TransactionMonitor monitor) : base("$page_list")
+        public SysPageList(HeaderPage header) : base("$page_list")
         {
             _header = header;
-            _monitor = monitor;
         }
 
-        public override IEnumerable<BsonDocument> Input(BsonValue options)
+        public override IEnumerable<BsonDocument> Input(BsonValue options, TransactionService transaction)
         {
             var pageID = GetOption(options, "pageID");
 
-            // get any transaction from current thread ID
-            var transaction = _monitor.GetThreadTransaction();
             var snapshot = transaction.CreateSnapshot(LockMode.Read, "$", false);
 
-            _collections = _header.GetCollections().ToDictionary(x => x.Value, x => x.Key);
+            var collections = _header.GetCollections().ToDictionary(x => x.Value, x => x.Key);
 
             var result = pageID != null ?
-                this.GetList((uint)pageID.AsInt32, null, transaction, snapshot) :
-                this.GetAllList(transaction, snapshot);
+                this.GetList((uint)pageID.AsInt32, null, transaction, snapshot, collections) :
+                this.GetAllList(transaction, snapshot, collections);
 
             foreach (var page in result)
             {
@@ -40,22 +35,25 @@ namespace LiteDB.Engine
             }
         }
 
-        private IEnumerable<BsonDocument> GetAllList(TransactionService transaction, Snapshot snapshot)
+        private IEnumerable<BsonDocument> GetAllList(TransactionService transaction, Snapshot snapshot, Dictionary<uint, string> collections)
         {
             // get empty page list, from the header as this snapshot sees it
-            foreach (var page in this.GetList(snapshot.FreeEmptyPageList, null, transaction, snapshot))
+            foreach (var page in this.GetList(snapshot.FreeEmptyPageList, null, transaction, snapshot, collections))
             {
                 yield return page;
             }
 
             // get lists from data pages/index list
-            foreach (var collection in _collections)
+            foreach (var collection in collections)
             {
                 var snap = transaction.CreateSnapshot(LockMode.Read, collection.Value, false);
 
+                // dropped since the header was read
+                if (snap.CollectionPage == null) continue;
+
                 for (var slot = 0; slot < PAGE_FREE_LIST_SLOTS; slot++)
                 {
-                    var result = this.GetList(snap.CollectionPage.FreeDataPageList[slot], null, transaction, snap);
+                    var result = this.GetList(snap.CollectionPage.FreeDataPageList[slot], null, transaction, snap, collections);
 
                     foreach (var page in result)
                     {
@@ -67,7 +65,7 @@ namespace LiteDB.Engine
 
                 foreach (var index in indexes)
                 {
-                    var result = this.GetList(index.FreeIndexPageList, index.Name, transaction, snap);
+                    var result = this.GetList(index.FreeIndexPageList, index.Name, transaction, snap, collections);
 
                     foreach (var page in result)
                     {
@@ -78,7 +76,7 @@ namespace LiteDB.Engine
             }
         }
 
-        private IEnumerable<BsonDocument> GetList(uint pageID, string indexName, TransactionService transaction, Snapshot snapshot)
+        private IEnumerable<BsonDocument> GetList(uint pageID, string indexName, TransactionService transaction, Snapshot snapshot, Dictionary<uint, string> collections)
         {
             // A page this snapshot cannot see (a start page given by the caller) lists nothing.
             if (pageID == uint.MaxValue || !snapshot.HasPage(pageID)) yield break;
@@ -87,7 +85,7 @@ namespace LiteDB.Engine
 
             while (page != null)
             {
-                _collections.TryGetValue(page.ColID, out var collection);
+                collections.TryGetValue(page.ColID, out var collection);
 
                 yield return new BsonDocument
                 {

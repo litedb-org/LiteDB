@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -41,16 +42,17 @@ namespace LiteDB.Engine
         public uint TransactionID => _transPages.TransactionID;
         public TransactionState State => _state;
         public LockMode Mode => _mode;
+        internal bool HasChanges => _mode == LockMode.Write || _transPages.HeaderChanged;
         public TransactionPages Pages => _transPages;
         public DateTime StartTime => _startTime;
         public IEnumerable<Snapshot> Snapshots => _snapshots.Values.Concat(_cursorSnapshots);
 
         /// <summary>
-        /// The snapshots for a diagnostic query on any thread: a copy, because the owner thread may add,
-        /// replace or dispose snapshots meanwhile. Use only <see cref="Snapshot"/> members that check no owner state.
+        /// A copy of the snapshots for a thread that does not use this transaction. Only the call that
+        /// uses it changes the two collections, and does so under this lock, also when it is interrupted:
+        /// a snapshot that is missing here is never released.
         /// </summary>
-        internal IEnumerable<Snapshot> CopySnapshots() =>
-            UnsynchronizedCopy.Of(_snapshots.Values).Concat(UnsynchronizedCopy.Of(_cursorSnapshots));
+        internal Snapshot[] CopySnapshots() { using (UninterruptedLock.Enter(_snapshots)) return this.Snapshots.ToArray(); }
 
         public bool QueryOnly { get; }
         internal int MaxObservedTransactionSize { get; private set; }
@@ -78,7 +80,7 @@ namespace LiteDB.Engine
             {
                 // The copy reads the size and then the items: a removal between the two
                 // would leave a null or a duplicate in it. The lock excludes that.
-                lock (_openCursors)
+                using (UninterruptedLock.Enter(_openCursors))
                 {
                     var copy = new CursorInfo[_openCursors.Count];
 #if DEBUG || TESTING
@@ -99,13 +101,13 @@ namespace LiteDB.Engine
         // value it returns is one the list held at some instant, before or after a concurrent
         // add or removal. No caller holds the lock across its decision, so that is all the
         // answer can mean. The lock only orders the read with those updates.
-        public int OpenCursorCount { get { lock (_openCursors) return _openCursors.Count; } }
+        public int OpenCursorCount { get { using (UninterruptedLock.Enter(_openCursors)) return _openCursors.Count; } }
 
-        public void AddCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Add(cursor); }
+        public void AddCursor(CursorInfo cursor) { using (UninterruptedLock.Enter(_openCursors)) _openCursors.Add(cursor); }
 
-        public void RemoveCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Remove(cursor); }
+        public void RemoveCursor(CursorInfo cursor) { using (UninterruptedLock.Enter(_openCursors)) _openCursors.Remove(cursor); }
 
-        // 1 while the monitor's registry owns this transaction's admission lease
+        // 1 while this transaction is in the monitor's registry
         private int _registered;
 
         /// <summary>
@@ -149,6 +151,7 @@ namespace LiteDB.Engine
         /// </summary>
         public Snapshot CreateSnapshot(LockMode mode, string collection, bool addIfNotExists)
         {
+            this.ThrowIfCutOff();
             ENSURE(_state == TransactionState.Active, "transaction must be active to create new snapshot");
             // Its snapshots still name pages the failed write handed to the disk writer: a point read
             // (no safepoint) could return another page's document. Only Rollback may use it now.
@@ -169,15 +172,20 @@ namespace LiteDB.Engine
                     // Includes can hold secondary collection snapshots not named
                     // by CursorInfo.Collection, so retain conservatively for any cursor.
                     // A retained read snapshot keeps its WAL version (Snapshot.ReadPage).
-                    if (snapshot.Mode == LockMode.Read && this.OpenCursorCount > 0) _cursorSnapshots.Add(snapshot);
-                    else snapshot.Dispose();
-                    _snapshots[collection] = snapshot = replacement;
+                    var retain = snapshot.Mode == LockMode.Read && this.OpenCursorCount > 0;
+                    if (!retain) snapshot.Dispose();
+                    using (UninterruptedLock.Enter(_snapshots))
+                    {
+                        if (retain) _cursorSnapshots.Add(snapshot);
+                        _snapshots[collection] = snapshot = replacement;
+                    }
                 }
             }
             else
             {
                 // if not exits, let's create here
-                _snapshots[collection] = snapshot = create();
+                snapshot = create();
+                using (UninterruptedLock.Enter(_snapshots)) _snapshots[collection] = snapshot;
             }
 
             // update transaction mode to write in first write snaphost request
@@ -191,6 +199,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void Safepoint()
         {
+            this.ThrowIfCutOff();
             if (_state != TransactionState.Active) throw new LiteException(0, "This transaction are invalid state");
             if (this.WriteFailure != null) throw WriteFailed(this.WriteFailure);
 
@@ -372,17 +381,18 @@ namespace LiteDB.Engine
 
             LOG($"commit transaction ({_transPages.TransactionSize} pages)", "TRANSACTION");
 
-            if ((_mode == LockMode.Write || _transPages.HeaderChanged) &&
+            if (this.HasChanges &&
                 !(_disk.CommitGroup?.TryCommit(this, _header) ?? false))
             {
-                lock (_header)
+                // A commit that ended here could be neither finished nor rolled back in order.
+                using (UninterruptedLock.Enter(_header))
                 {
                     // Header callbacks republish the collection map, so only those commits keep new
                     // snapshots out until the WAL index confirms them. No other commit may make
                     // readers wait for the durable log flush.
                     if (_transPages.HasCommitCallbacks)
                     {
-                        lock (_header.PublicationLock) this.PersistAndConfirm();
+                        using (UninterruptedLock.Enter(_header.PublicationLock)) this.PersistAndConfirm();
                     }
                     else this.PersistAndConfirm();
                 }
@@ -416,8 +426,11 @@ namespace LiteDB.Engine
         internal void ReleaseCommitSnapshots()
         {
             foreach (var snapshot in this.Snapshots) snapshot.Dispose();
-            _snapshots.Clear();
-            _cursorSnapshots.Clear();
+            using (UninterruptedLock.Enter(_snapshots))
+            {
+                _snapshots.Clear();
+                _cursorSnapshots.Clear();
+            }
         }
         internal void PersistAndConfirm()
         {
@@ -464,8 +477,7 @@ namespace LiteDB.Engine
             {
                 foreach (var snapshot in this.Snapshots)
                 {
-                    TransactionPageCleanup.Release(snapshot, _disk.Cache,
-                        _ownerThread == Thread.CurrentThread, ref errors);
+                    TransactionPageCleanup.Release(snapshot, _disk.Cache, ref errors);
                 }
             }
 

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -34,7 +35,7 @@ namespace LiteDB.Engine
             // opened (a full checkpoint whose WAL reset was refused): stamp what the file holds.
             var header = new byte[PAGE_SIZE];
             var data = _dataPool.Writer.Value;
-            lock (data)
+            using (UninterruptedLock.Enter(data))
             {
                 data.Position = 0;
                 data.ReadRequired(header, 0, header.Length);
@@ -101,8 +102,8 @@ namespace LiteDB.Engine
             _state.ThrowIfStopped();
             this.RequireNoWriteFailure();
             if (!this.OnlyOptedOut || this.GetFileLength(FileOrigin.Log) == 0) return false;
-            var stream = _writer.Value;
-            lock (stream)
+            var stream = this.WalWriter;
+            using (UninterruptedLock.Enter(stream))
             {
                 this.RequireNoWriteFailure();
                 this.CrashPoint("opt-out-repair-before-sync");
@@ -137,9 +138,9 @@ namespace LiteDB.Engine
         {
             if (_readOnly) return;
 
-            var stream = _writer.Value;
+            var stream = this.WalWriter;
 
-            lock (stream)
+            using (UninterruptedLock.Enter(stream))
             {
                 this.RequireNoWriteFailure();
                 // Sync both the header recovery copy and preceding WAL before
@@ -180,16 +181,23 @@ namespace LiteDB.Engine
         /// </summary>
         private void SyncLogBarrier(Stream log)
         {
+            this.SyncCreatedHeader();
             try
             {
                 log.FlushToDisk();
                 if (!this.LogSyncUnverified) _logSyncProven = true;
+                this.LogSynced();
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
                 // The pages were written successfully; only the sync request was refused.
                 log.Flush();
                 this.MarkLogFlushDegraded(ex);
+            }
+            catch (Exception)
+            {
+                this.RewriteUnsyncedLog();
+                throw;
             }
         }
 
@@ -206,17 +214,24 @@ namespace LiteDB.Engine
             if (_logSyncProven) return true;
             // An unverifiable sync proves nothing, and retrying it per allocation would only cost.
             if (_logFlushDegraded || this.LogSyncUnverified) return false;
-            var stream = _writer.Value;
+            var stream = this.WalWriter;
             var raw = stream is ChecksummedWalStream wal ? wal.RawStream : stream;
+            this.SyncCreatedHeader();
             try
             {
                 raw.FlushToDisk();
                 _logSyncProven = true;
+                this.LogSynced();
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
                 raw.Flush();
                 this.MarkLogFlushDegraded(ex);
+            }
+            catch (Exception)
+            {
+                this.RewriteUnsyncedLog();
+                throw;
             }
             return _logSyncProven;
         }

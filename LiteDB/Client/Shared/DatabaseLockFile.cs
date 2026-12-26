@@ -40,7 +40,11 @@ namespace LiteDB.Client.Shared
         {
             var filename = Filename(database, identity);
             var directory = Path.GetDirectoryName(filename);
-            if (create) AdmissionDirectory.Ensure(directory);
+            if (create)
+            {
+                AdmissionDirectory.Ensure(directory);
+                DatabaseFileRights.Create(filename, database);
+            }
             var attributes = File.GetAttributes(directory);
             if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
                 throw new IOException("Database admission lock directory must be a real directory.");
@@ -58,6 +62,7 @@ namespace LiteDB.Client.Shared
                 {
                     var code = Marshal.GetLastWin32Error();
                     var error = DatabaseFileLock.Error("Opening database admission lock file");
+                    if (code == 13) error = new IOException("Access to '" + filename + "' is denied. " + DatabaseFileRights.Advice(database), error) { Data = { [SharedLockFile.ErrnoKey] = code } };
                     if (code == 13 || code == 30 || code == 1) error.Data["AdmissionPermissionFailure"] = true;
                     throw error;
                 }
@@ -74,13 +79,15 @@ namespace LiteDB.Client.Shared
         internal static bool IsPermissionFailure(Exception error) =>
             error is UnauthorizedAccessException ||
             (error is IOException && ((error.Data["AdmissionPermissionFailure"] is bool denied && denied) ||
-                (error.HResult & 0xffff) == 30));
+                (error.HResult & 0xffff) == 30 || // read-only file system: .NET, then a lock file of our own (or EPERM)
+                (error.Data[SharedLockFile.ErrnoKey] is int errno && (errno == 30 || errno == 1))));
 
         internal static bool IsImmutable(SafeFileHandle handle)
         {
             var stat = new byte[256];
             if (DatabaseUnixNative.Stat(handle, stat) != 0) throw DatabaseFileLock.Error("Read-only admission fstat");
-            return (BitConverter.ToUInt16(stat, 4) & 0x92) == 0; // Darwin mode: no 0222 write bits.
+            // Darwin mode: no 0222 write bits. On a volume mounted read-only the bits do not matter.
+            return (BitConverter.ToUInt16(stat, 4) & 0x92) == 0 || DatabaseVolumePolicy.DarwinReadOnly(handle);
         }
 
         private static int LinuxOpenFlags()

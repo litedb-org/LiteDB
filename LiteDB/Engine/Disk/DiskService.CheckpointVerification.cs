@@ -9,9 +9,9 @@ namespace LiteDB.Engine
         internal bool TryVerifyCheckpointBody(ISet<uint> transactions, out uint body)
         {
             body = 0;
-            var wal = (ChecksummedWalStream)_writer.Value;
-            if (wal.RawStream.GetType() != typeof(FileStream) || wal.RawStream.Length % PAGE_SIZE != 0) return false;
-            var raw = wal.RawReader();
+            var wal = (ChecksummedWalStream)this.WalWriter;
+            if (!wal.RawStream.IsPlainFile() || wal.RawStream.Length % PAGE_SIZE != 0) return false;
+            var raw = wal.RawStream;
             // BeginHeaderJournal materializes zero padding. Reuse a hash only if
             // that write will leave every byte hashed by this scan unchanged.
             var padding = new byte[raw.Length % WalChecksum.FrameSize];

@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -38,12 +39,15 @@ namespace LiteDB
             if (!NativeAdmission.IsFile(_settings))
                 throw new NotSupportedException("Shared transaction handles require filename-backed storage without caller streams.");
             TransactionHolderContext.Validate();
-            using var budget = new TransactionWaitBudget(SharedHandleTimeout);
+            using var budget = new TransactionWaitBudget(SharedHandleTimeout, _mutexName);
             return this.Call(() =>
             {
                 this.ThrowIfForeignLocalTransaction(writing: true);
                 if (_transactionRunning && ReferenceEquals(_transactionThread, Thread.CurrentThread))
                     throw LiteException.SameThreadTransaction();
+                // The handle needs a tenure of its own, and this one ends only after the read has returned.
+                if (this.InRetainedRead())
+                    throw new InvalidOperationException("Cannot begin a transaction handle from a callback of a result that keeps this connection's Shared ownership. Begin it after the read has returned.");
                 this.ThrowIfCallerRetainsOwnership();
                 var identity = TransactionLease.Handle(new object());
                 SharedLocalTransactionOwner.Lease local = null;
@@ -159,13 +163,13 @@ namespace LiteDB
                 _depth = _shared.AdmittedDepth();
                 if (!_pin.TryEnter(_identity))
                 {
-                    _pin.WaitReleased();
+                    if (!_shared.InRetainedRead()) _pin.WaitReleased();
                     throw new InvalidOperationException("The Shared handle tenure ended.");
                 }
                 try
                 {
                     _shared._admission?.EnsureValid();
-                    lock (_shared._useLock)
+                    using (UninterruptedLock.Enter(_shared._useLock))
                     {
                         _shared.AdmitLocked();
                         if (!ReferenceEquals(_shared._pin, _pin) || !ReferenceEquals(_shared._engine, Context.Engine))
@@ -173,7 +177,7 @@ namespace LiteDB
                     }
                     if (_shared._mappedWriterHeld)
                     {
-                        _shared.EnterMappedWriter();
+                        _shared.ValidateMappedWriter();
 #if NET8_0_OR_GREATER
                         if ((_shared._readers as SharedMemoryReaders)?.Table.WriterTenure != _tenure)
                             throw new InvalidOperationException("Stale mapped handle tenure.");
@@ -186,7 +190,7 @@ namespace LiteDB
                     _shared.EndAdmissions(_depth);
                     _pin.RequestRelease(force: true);
                     _pin.Exit(false);
-                    try { _pin.WaitReleased(); }
+                    try { if (!_shared.InRetainedRead()) _pin.WaitReleased(); }
                     catch (Exception cleanup) { error.Data["LiteDB.SharedHandleCleanup"] = cleanup; }
                     throw;
                 }

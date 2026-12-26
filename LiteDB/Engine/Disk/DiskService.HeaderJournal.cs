@@ -11,16 +11,18 @@ namespace LiteDB.Engine
         private void BeginHeaderJournal(byte[] header, bool conversion = false, bool promotion = false,
             uint? verifiedBody = null, int barriers = 4)
         {
+            // No recovery ever reads a log that goes with the engine.
+            if (LogIsVolatile && !conversion) return;
             // Every caller overwrites existing data or its sole header. Commit
             // fallback may lose recent transactions, but a failed sync must never
             // let an in-place overwrite proceed without durable recovery information.
             // Storage that cannot sync at all proceeds in write order (#2242).
             if (_checksums.JournalBytes != 0)
             {
-                SyncLogBarrier(_writer.Value);
+                SyncLogBarrier(this.WalWriter);
                 return;
             }
-            var log = ((ChecksummedWalStream)_writer.Value).RawStream;
+            var log = ((ChecksummedWalStream)this.WalWriter).RawStream;
             // Keep the footer aligned too: released engines trim unaligned WAL
             // tails before checking the primary header's newer format version.
             if (ChecksumsEnabled)
@@ -114,20 +116,27 @@ namespace LiteDB.Engine
                 // Repair and sync the header before removing its recovery copy.
                 // Legacy redo stays until checkpoint also repairs converted pages.
                 var data = _dataPool.Writer.Value;
-                if (_recoveredHeader != null)
+                if (_recoveredHeader != null || published)
                 {
                     // Make an OS-cached recovery copy durable before repairing its primary.
-                    SyncLogBarrier(((ChecksummedWalStream)_writer.Value).RawStream);
+                    SyncLogBarrier(((ChecksummedWalStream)this.WalWriter).RawStream);
                     SyncLogDirectory();
                     this.CrashPoint("promotion-recovery-before-header-write");
                     data.Position = 0;
-                    data.Write(header, 0, header.Length);
+                    if (_recoveredHeader != null) data.Write(header, 0, header.Length);
+                    else
+                    {
+                        // A published header can be a page that only the cache still has: a process that was
+                        // killed right after a failed sync had no time to write it again.
+                        var hidden = data is AesStream ? PAGE_SIZE : 0;
+                        Rewrite(data, hidden, hidden + PAGE_SIZE);
+                    }
                     this.CrashPoint("promotion-recovery-after-header-write");
                 }
-                data.FlushToDisk();
+                SyncPublishedHeader(data);
                 this.CrashPoint("promotion-recovery-after-header-flush");
                 if (journal.Legacy && !published) return;
-                var writer = ((ChecksummedWalStream)_writer.Value).RawStream;
+                var writer = ((ChecksummedWalStream)this.WalWriter).RawStream;
                 writer.SetLength(journal.Legacy ? 0 : WalPadding.AlignedLength(journal.Position));
                 SyncLogBarrier(writer);
                 _checksums.JournalBytes = 0;

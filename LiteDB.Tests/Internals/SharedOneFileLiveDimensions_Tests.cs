@@ -117,12 +117,13 @@ namespace LiteDB.Internals
 
         [OneFileTheory]
         [InlineData("stride")] [InlineData("size")]
-        public void Checksummed_impossible_dimensions_refuse_without_storage_mutation(string field)
+        public void Checksummed_impossible_dimensions_that_nobody_uses_are_reset_without_storage_mutation(string field)
         {
             using var files = new SharedOneFilePublicationFixture();
             using (var engine = new SharedEngine(files.Settings)) { }
             var map = MappedPlatformTestNative.ReadAllBytes(files.Filename + "-shm");
             var header = map.Take(256).ToArray();
+            var original = header.ToArray();
             Buffer.BlockCopy(BitConverter.GetBytes(field == "stride" ? 1 : 4096), 0, header, field == "stride" ? 32 : 16, 4);
             Buffer.BlockCopy(SharedMemoryEnvelope.Hash(header.Take(224).ToArray()), 0, header, 224, 32);
             Buffer.BlockCopy(header, 0, map, 0, 256);
@@ -131,11 +132,11 @@ namespace LiteDB.Internals
             var data = MappedPlatformTestNative.ReadAllBytes(files.Filename);
             for (var repeat = 0; repeat < 2; repeat++)
             {
-                Action attach = () => { using var engine = new SharedEngine(files.Settings); };
-                attach.Should().Throw<IOException>();
+                using (var engine = new SharedEngine(files.Settings))
+                    engine.MappedReaderTable.Authority.Header.Bytes.Take(48).Should().Equal(original.Take(48), "the identity, dimensions and limits are those of the settings again");
                 MappedPlatformTestNative.ReadAllBytes(files.Filename).Should().Equal(data);
-                MappedPlatformTestNative.ReadAllBytes(files.Filename + "-shm").Should().Equal(map);
             }
+            using var cold = new LiteDatabase(files.Filename); Verify(cold, 0);
         }
     }
 }

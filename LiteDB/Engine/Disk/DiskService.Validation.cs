@@ -138,8 +138,11 @@ namespace LiteDB.Engine
                 if ((wholeFrame && WalChecksum.IsFrame(frame, 0)) || WalChecksum.HasFirstFrameTrailer(frame))
                     throw new LiteException(LiteException.INVALID_DATABASE, "Cannot open this database: its log file holds " +
                         "WAL frames of a converted database while its data file still has the legacy (v5) header, so the " +
-                        "conversion's header never reached the device. Replaying those frames would corrupt the data file. " +
-                        "Move the log file aside to open the database as it was before the conversion.");
+                        "conversion's header never reached the device, or the data file was restored without its log. " +
+                        "Replaying those frames would corrupt the data file, also with LiteDB 5.x. Neither file was changed. " +
+                        "Keep both: the log can hold transactions committed after the conversion. Put the data file that " +
+                        "belongs to this log back beside it. A copy of the data file alone, in another place, opens as the " +
+                        "database was before the conversion.");
             }
             finally
             {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -68,7 +69,7 @@ namespace LiteDB.Engine
             var key = this.GetReadableKey(position, origin);
             PageBuffer page;
 
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 this.ThrowIfDisposedLocked();
 
@@ -81,9 +82,9 @@ namespace LiteDB.Engine
 #if TESTING
                             LoadingWaiterWaiting?.Invoke();
 #endif
-                            Monitor.Wait(_sync);
+                            UninterruptedLock.WaitOn(_sync);
 #if TESTING
-                            LoadingWaiterResuming?.Invoke(() => Monitor.Wait(_sync));
+                            LoadingWaiterResuming?.Invoke(() => UninterruptedLock.WaitOn(_sync));
 #endif
                             this.ThrowIfDisposedLocked();
                             continue;
@@ -113,7 +114,7 @@ namespace LiteDB.Engine
             }
             catch
             {
-                lock (_sync)
+                using (UninterruptedLock.Enter(_sync))
                 {
                     if (_index.TryGetValue(key, out var indexed) && ReferenceEquals(indexed, page))
                     {
@@ -128,7 +129,7 @@ namespace LiteDB.Engine
                 throw;
             }
 
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 ENSURE(_index.TryGetValue(key, out var indexed) && ReferenceEquals(indexed, page), "loader must own indexed frame until publication");
                 ENSURE(page.State == FrameState.Loading, "loaded frame must be loading before publication");
@@ -155,7 +156,7 @@ namespace LiteDB.Engine
         public PageBuffer NewPage()
         {
             PageBuffer page;
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 this.ThrowIfDisposedLocked();
                 page = this.AcquireWritableLocked(long.MaxValue, FileOrigin.None);
@@ -167,12 +168,12 @@ namespace LiteDB.Engine
 
         public bool TryMoveToReadable(PageBuffer page)
         {
-            lock (_sync) return this.PublishWritableLocked(page, false);
+            using (UninterruptedLock.Enter(_sync)) return this.PublishWritableLocked(page, false);
         }
 
         public PageBuffer MoveToReadable(PageBuffer page)
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 ENSURE(this.PublishWritableLocked(page, true), "writable page position must not already exist in readable cache");
                 return page;
@@ -207,7 +208,7 @@ namespace LiteDB.Engine
 
         public void DiscardPage(PageBuffer page)
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 this.EnsureWritableOwnedLocked(page);
                 this.TransitionToFreeLocked(page);
@@ -218,7 +219,7 @@ namespace LiteDB.Engine
         {
             ENSURE(ReferenceEquals(page.Cache, this), "page must belong to this cache");
             if (SharedPageReads.TryReleaseShared(page)) return;
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 ENSURE(!_disposed, "cannot release a page from a disposed cache");
                 ENSURE(page.State == FrameState.Readable, "only readable pages can be released");
@@ -311,7 +312,7 @@ namespace LiteDB.Engine
 
         public int Invalidate()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 this.ThrowIfDisposedLocked();
                 ENSURE(_pinnedPages == 0, "must have no pages in use when invalidating cache");
@@ -331,7 +332,7 @@ namespace LiteDB.Engine
         /// <summary>Remove an idle version before overwriting an unconfirmed WAL slot.</summary>
         internal void Invalidate(long position, FileOrigin origin)
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 this.ThrowIfDisposedLocked();
                 if (_index.TryGetValue(this.GetReadableKey(position, origin), out var page))
@@ -347,7 +348,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal bool TryInvalidate(long position, FileOrigin origin)
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 this.ThrowIfDisposedLocked();
                 if (_index.TryGetValue(this.GetReadableKey(position, origin), out var page))
@@ -368,7 +369,7 @@ namespace LiteDB.Engine
             // completed point lookup when no segment can be released.
             if (!_pool.ExceedsLimit(this.LimitPagesRounded)) return;
 
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 if (_disposed) return;
 
@@ -433,7 +434,7 @@ namespace LiteDB.Engine
 
         public void Dispose()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 if (_disposed) return;
                 _pool.EnsureIdleForDisposalLocked();

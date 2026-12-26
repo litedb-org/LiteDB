@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Collections.Generic;
+using LiteDB.Utils;
 
 namespace LiteDB.Engine
 {
@@ -10,10 +11,10 @@ namespace LiteDB.Engine
     {
         private readonly object _gate = new object();
         private bool _running, _closing;
-        internal bool Running { get { lock (_gate) return _running; } }
+        internal bool Running { get { using (UninterruptedLock.Enter(_gate)) return _running; } }
         internal void Enter()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_closing) throw LiteException.EngineDisposed();
                 if (_running) throw new InvalidOperationException("Overlapping handle storage operation.");
@@ -22,9 +23,9 @@ namespace LiteDB.Engine
         }
         internal void Exit()
         {
-            lock (_gate) { _running = false; Monitor.PulseAll(_gate); }
+            using (UninterruptedLock.Enter(_gate)) { _running = false; Monitor.PulseAll(_gate); }
         }
-        internal void Refuse() { lock (_gate) _closing = true; }
+        internal void Refuse() { using (UninterruptedLock.Enter(_gate)) _closing = true; }
     }
 
     // Independent of the transaction registry: a terminal call can unregister its
@@ -35,7 +36,7 @@ namespace LiteDB.Engine
         private bool _closing;
         internal void Enter(HandleCallLifetime call)
         {
-            lock (_calls)
+            using (UninterruptedLock.Enter(_calls))
             {
                 if (_closing) throw LiteException.EngineDisposed();
                 call.Enter();
@@ -44,9 +45,13 @@ namespace LiteDB.Engine
         }
         internal void Exit(HandleCallLifetime call)
         {
-            lock (_calls) { call.Exit(); _calls.Remove(call); Monitor.PulseAll(_calls); }
+            using (UninterruptedLock.Enter(_calls)) { call.Exit(); _calls.Remove(call); Monitor.PulseAll(_calls); }
         }
-        internal void Refuse() { lock (_calls) _closing = true; }
-        internal void Drain() { lock (_calls) while (_calls.Count != 0) Monitor.Wait(_calls); }
+        internal bool Running { get { using (UninterruptedLock.Enter(_calls)) return _calls.Count != 0; } }
+        internal void Refuse() { using (UninterruptedLock.Enter(_calls)) _closing = true; }
+        internal void Drain()
+        {
+            using (UninterruptedLock.Enter(_calls)) UninterruptedLock.WaitUntil(_calls, () => _calls.Count == 0);
+        }
     }
 }

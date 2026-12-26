@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 using static LiteDB.Client.Coordinated.CoordinatorProtocol;
 
 namespace LiteDB.Client.Coordinated
@@ -47,7 +48,7 @@ namespace LiteDB.Client.Coordinated
         /// <summary>Sessions still being served (connected clients).</summary>
         internal int SessionCount
         {
-            get { lock (_sessions) return _sessions.Count; }
+            get { using (UninterruptedLock.Enter(_sessions)) return _sessions.Count; }
         }
 
 #if DEBUG || TESTING
@@ -63,7 +64,8 @@ namespace LiteDB.Client.Coordinated
             // page's heartbeat has expired for every one of them. The marker detects that
             // death even when the OS reports no abandoned mutex.
             _marker = CoordinatorMarker.TryHold(settings.Filename, out var predecessorDied);
-            if (predecessorDied || mutex.TookOverAbandoned) CoordinatorStatusPage.WaitOutHeartbeats();
+            try { if (predecessorDied || mutex.TookOverAbandoned) CoordinatorStatusPage.WaitOutHeartbeats(); }
+            catch { _marker?.Dispose(); throw; }
             _pipeName = PipeName(settings.Filename);
             _filename = settings.Filename;
             var registry = new SharedReaderRegistry(settings.Filename, settings.SharedReaderFiles);
@@ -138,7 +140,7 @@ namespace LiteDB.Client.Coordinated
                     continue;
                 }
                 var thread = new Thread(() => this.Serve(server)) { IsBackground = true, Name = "LiteDB coordinator session" };
-                lock (_sessions)
+                using (UninterruptedLock.Enter(_sessions))
                 {
                     if (_stop.IsCancellationRequested)
                     {
@@ -173,7 +175,7 @@ namespace LiteDB.Client.Coordinated
                 catch (Exception) { }
                 stream.Dispose();
                 // Stop joins a copy of this list; a finished session leaves it.
-                lock (_sessions) _sessions.RemoveAll(session => ReferenceEquals(session.Stream, stream));
+                using (UninterruptedLock.Enter(_sessions)) _sessions.RemoveAll(session => ReferenceEquals(session.Stream, stream));
             }
         }
 
@@ -243,11 +245,11 @@ namespace LiteDB.Client.Coordinated
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             _stop.Cancel();
-            _accept.Join();
+            UninterruptedLock.Finish(_accept.Join);
             List<(Thread Thread, Stream Stream)> sessions;
-            lock (_sessions) sessions = new List<(Thread, Stream)>(_sessions);
+            using (UninterruptedLock.Enter(_sessions)) sessions = new List<(Thread, Stream)>(_sessions);
             foreach (var session in sessions) session.Stream.Dispose();
-            foreach (var session in sessions) session.Thread.Join(TimeSpan.FromSeconds(10));
+            foreach (var session in sessions) UninterruptedLock.Finish(() => session.Thread.Join(TimeSpan.FromSeconds(10)));
             try
             {
                 if (crash) _engine.Close(checkpoint: false);

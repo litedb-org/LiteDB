@@ -1982,6 +1982,17 @@
       ]
     },
     {
+      "name": "BeforeReaperStart",
+      "protocol": "start of the timer that collects abandoned Shared readers",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Engine/SharedLeaseFileFaults_Tests.cs#Reads_go_on_when_the_cleanup_timer_cannot_start",
+          "model": "exception",
+          "proves": "A timer that cannot start, as without free file handles, fails no read, is tried again by the next reader, and starts once the fault is gone."
+        }
+      ]
+    },
+    {
       "name": "DispatchOverride",
       "protocol": "abandoned Shared reader cleanup dispatch",
       "evidence": [
@@ -2030,6 +2041,16 @@
           "test": "LiteDB.Tests/Engine/SharedTransactionThreadClear_Tests.cs#Forgetting_an_ended_transaction_thread_never_clears_a_new_owner",
           "model": "exception",
           "proves": "The ended-transaction-thread stage pauses a close between its no-transaction check and its write while the owner publishes a new transaction: the new owner's thread is never cleared."
+        },
+        {
+          "test": "LiteDB.Tests/Issues/Issue3208SharedWrite_Tests.cs#A_write_that_meets_a_dispose_before_its_admission_gives_everything_back",
+          "model": "exception",
+          "proves": "The before-admission stage holds a write that owns the mutex and the mapped write turn while Dispose closes its connection: the write is refused, and other connections, also of the same process, can write."
+        },
+        {
+          "test": "LiteDB.Tests/Issues/Issue3212_Tests.cs#A_call_while_another_thread_closes_the_connection_is_refused",
+          "model": "interleaving",
+          "proves": "The before-connection-close and before-tenure-close stages hold a Dispose before it ends the transaction of another thread, with and without a holder thread: commit, begin, insert and checkpoint are refused, rollback answers false, and only the row saved before is there after a cold open."
         }
       ]
     },
@@ -2906,13 +2927,15 @@
         {
           "test": "LiteDB.Tests/Internals/SharedLingerTickerRaces_Tests.cs#Reopen_while_the_idle_participant_drains_goes_cold_without_an_error",
           "model": "interleaving",
-          "proves": "A drain that begins while an opener inspects the idle participant releases nothing until the inspection ends; the writable and the read-only opener go cold without an error."
+          "proves": "A drain that begins while an opener inspects the idle participant releases nothing until the inspection ends (for one second neither its final close nor its close ends, for a writable and a read-only participant); the writable and the read-only opener then go cold without an error."
         }
       ],
       "gap": "In-process interleavings only; the attach itself is unchanged by linger slice S3a."
     }
   ],
   "observers": {
+  "WrittenAgain": "Reports what DiskService writes to a file again after a failed sync; FailedGroupSync_Tests models a system cache that drops the pages of a failed sync, and uses it to know which of them are dirty again.",
+    "BeforeHostRegistry": "Pauses a Direct open between its native admission and the host registry; DirectHostAdmissionStrength_Tests forces the last close, or a failed replacement, of the host it found and checks from other processes that the new host holds an admission of its own strength.",
     "BeforeHostConstruction": "Pauses a reserved Direct cold open outside the registry; DirectProcessHostLifecycle_Tests.Cold_open_releases_registry_and_wakes_same_file_waiters_after_success_or_failure proves unrelated progress and same-file cleanup on success/failure.",
     "BeforeHostWait": "Observes a same-file opener queued behind cold construction; the lifecycle cold-open test proves wakeup after success or failure with file-backed sentinel preservation.",
     "BeforeWait": "CollectionLock waiter observer, compiled only in DEBUG/TESTING; OwnershipLease_Tests.Collection_waiter_advances_only_after_final_owner_release forces a contended lock before exact-owner release.",
@@ -2929,6 +2952,9 @@
     "CoreStage": "Ownership observer: reports the opened/closing/closed lifecycle of each Shared core that requires writer exclusion; it never injects a fault.",
     "CoordinationStage": "Observes in-process Shared admission stages (opening, pin-sampled, cached-pin, lease-published, admitted, expiring), including forced holder detachment between pin sampling and use; pin-sampled also forces peer commit/checkpoint in SharedWriterTenureCoordinatedAdmission_Tests; lease-file persistence is listed under unhookedTransitions.",
     "Contended": "Interleaving observer: reports that a blocking Shared lock-file acquisition found the flock held by another mutex domain, so a process test can prove real contention before checking exclusion; it never injects a fault.",
+    "Created": "Observer: DatabaseFileRights has created a file beside a database (log, sort file, coordination or lock file) and not given it the rights of the data file yet; DatabaseFileRights_Tests asserts that it never grants more than the data file. No persistent state changes.",
+    "Refused": "Observer: AdmissionDirectory was denied the creation of a lock file and is about to look whether to try again; AwaitedRights_Tests acts there as the account that has just created the directory. No persistent state changes.",
+    "Looking": "Observer: an open that waits for another process (SharedOpenWait) is about to look whether the files of the database changed; SharedOpenWait_Tests changes one there to prove that visible work is waited for. No persistent state changes.",
     "CopyingOpenCursors": "Interleaving hook inside a copy of a transaction's open-cursor list, between sizing and filling it; TransactionOpenCursors_Tests.Removal_during_the_owners_copy_waits_for_the_copy forces a concurrent removal there. In-memory only.",
     "ExclusiveWaitBegun": "Interleaving signal raised when an exclusive caller (a waiting checkpoint attempt or rebuild) starts waiting for admitted readers; it only reports the wait and injects no fault. Issue2814Backoff_Tests uses it to release a reader a fixed time after the wait began.",
     "FinalizedInUse": "Detects page buffers finalized while in use (leak diagnostics), not a fault boundary.",
@@ -2943,16 +2969,22 @@
     "SnapshotCaptured": "Interleaving hook after checkpoint captures its snapshot; checkpoint persistence is covered by checkpoint-stage and process-crash hooks.",
     "BeforeFinalClose": "Pauses the last Direct facade close before engine disposal; DirectProcessHost_Tests.Open_during_last_close_waits_then_opens_fresh forces the open/close interleaving.",
     "BeforeReleaseCompletion": "Observes a non-final Direct facade release after its owner cleanup returned and before it waits for the host lifecycle monitor; it never injects a fault and adds no persistent transition. DirectHostReleaseReentry_Tests.Interrupted_release_after_owner_cleanup_still_releases_the_reference uses it to interrupt exactly that wait.",
-    "MonitorEntryInterrupted": "Observes a Direct host monitor entry that caught an interrupt and keeps waiting (EnterUninterruptibly); it never injects a fault and adds no persistent transition. DirectHostReleaseReentry_Tests.Interrupted_release_after_owner_cleanup_still_releases_the_reference uses it to hold the lifecycle monitor until the interrupt reached that wait.",
+    "EntryInterrupted": "Observes a wait of UninterruptedLock that caught an interrupt of its thread and goes on; it never injects a fault and adds no persistent transition. InterruptedWait in LiteDB.Tests keeps the contended lock until this point, so InterruptedRelease_Tests, SharedInterruptedRelease_Tests, DirectHostReleaseReentry_Tests and SharedLingerTickerRaces_Tests interrupt a thread exactly at the lock of a release or publication.",
     "UnsupportedPlatform": "Treats this process as a platform without native admission for one path (D-23); opens then take the no-admission path that real unsupported platforms take. No fault is injected and no persistent transition is added. DirectHostSafety_Tests.Unsupported_platform_creates_opens_and_rebuilds_without_native_admission covers Direct create/open/rebuild and Shared legacy.",
     "Reports": "Observes each once-per-file EventSource warning of a database opened without native admission (AdmissionDiagnostics); it never injects a fault and adds no persistent transition. UnsafeSharedStorage_Tests asserts the warning fires once per file with path, class, file system and reason.",
     "ForcedVolume": "Replaces the storage classification of one canonical path (or, from LITEDB_TEST_STORAGE_CLASS, of every path) with network, virtual, unknown or native storage (D-23, docs/storage-support.md). Opens then take the refusal or, with Admission=unsafe-shared-storage, the no-admission path that real storage of that class takes. No fault is injected and no persistent transition is added. DirectHostSafety_Tests, UnsafeSharedStorage_Tests and the storage-admission CI job use it.",
     "IgnoredLocks": "Makes the SETLK trial of the native-admission enforcement probe succeed for one canonical path, as on a lock-forwarding FUSE mount that grants a conflicting lock; admission then refuses the storage unless opted in. No fault is injected and no persistent transition is added. UnsafeSharedStorage_Tests covers the refusal and the opt-in; RealStorageAdmission_Tests checks the same outcome on a real lock-forwarding bindfs mount.",
+    "NoFinalPath": "Makes Windows report no path name for the files of one directory, as GetFinalPathNameByHandleW does on an ImDisk RAM disk (error 1); the full path then stands for it. No fault is injected and no persistent transition is added. WindowsRamDisk_Tests covers Direct, both Shared modes and a rebuild.",
+    "PathMissing": "Interleaving observer: resolving a database path found no file and is about to look for a dangling link; it never injects a fault or changes persistent state. AdmissionGate_Tests.A_file_created_while_its_path_is_resolved_is_not_taken_for_a_link creates the file there.",
     "WaitObserved": "Observes the mapped holder sample, pressure recheck, native wait and return to force wake interleavings and inspect the actual timeout/error; no persistent mutation.",
     "NativeWakeStage": "Observes a Darwin timeout post and native wait return so SharedPlatformWake_Tests.Native_backend_opens_peer_handles_and_recreates_a_retired_authority can force a queued callback to retain the semaphore until it drains; no persistent mutation.",
+    "BeforeMaintenance": "Observes Direct maintenance after its checks outside the host and before it takes the host's lifecycle lock; it never injects a fault and adds no persistent transition. Issue3208Maintenance_Tests.Maintenance_of_a_disposed_database_is_refused uses it to let a Dispose of the calling database overtake the maintenance.",
     "BeforeMaintenanceRelease": "Observes successful Direct maintenance after facade services refresh and before releasing its per-host lease, outside the registry/native gates. DirectProcessHostRekey_Tests.Facade_rebuild_keeps_admission_at_every_rekey_stage_and_until_maintenance_release forces a second-thread attach refusal and exception cleanup; no persistent transition is added.",
     "ConversionWindow": "Interleaving observer: runs on the converting thread where a shared native admission is converted to exclusive (ExclusiveOffline, LockReplacement, TryProbeExclusive); on Windows that point is inside the unlock/relock window. SharedAdmissionConversionWindow_Tests starts a Direct and a read-only Direct admission there (native and in a child process) and asserts both are refused; it injects no fault and changes no persistent state.",
     "ReplacementStage": "Observes each in-memory native identity rekey step under NativeAdmission.Gate; no persistent transition is added. DirectProcessHostRekey_Tests.Facade_rebuild_keeps_admission_at_every_rekey_stage_and_until_maintenance_release attempts reentrant attachment before rekey, after old identity removal, after replacement assignment and after publication. Other-thread admission cannot interleave within this gate.",
+    "BeforeOpen": "Interleaving observer: a stream pool has counted an open and is about to open its file; it never injects a fault or changes persistent state. Issue3208LateOpen_Tests closes the engine there, interrupts the opening thread, and disposes from inside a caller's stream.",
+    "AroundOpen": "Models the sharing rules of Windows for file opens (WindowsSharing in LiteDB.Tests): it may refuse an open before it happens, as the system would, and learns the opened stream. A refusal changes no file. Used by Issue3208LateOpen_Tests.",
+    "CloseBegun": "Interleaving observer: a close has marked the engine disposed and has not ended any transaction or closed a file yet; it never injects a fault or changes persistent state. Issue3208LastClose_Tests.A_commit_that_the_beginning_close_overtakes_never_says_it_was_undone holds a close there.",
     "WaitingForClose": "Interleaving observer: a close found another thread's engine teardown running and is about to wait for it; it never injects a fault or changes persistent state.",
     "Clock": "Injectable clock of the Shared linger idle ticker (design 9.3: the tick and the clock must be injectable). It moves deadlines, not state: a due participant still leaves the idle state only through the ticker's evaluation (TickerStage)."
   },

@@ -23,17 +23,24 @@ namespace LiteDB.Engine
 
             // A read-only engine accepts explicit transactions, as 5.0.21 did, so that code which
             // reads in one works on it. Every write is still rejected, when it is made.
-            var transacion = _monitor.GetTransaction(true, false, out var isNew);
+            var transacion = this.EnterTransaction(out var isNew);
 
-            if (transacion.OpenCursorCount > 0) throw new LiteException(0, "This thread contains an open cursors/query. Close cursors before Begin()");
+            try
+            {
+                if (transacion.OpenCursorCount > 0) throw new LiteException(0, "This thread contains an open cursors/query. Close cursors before Begin()");
 
-            if (isNew) transacion.ExplicitTransaction = true;
+                if (isNew) transacion.ExplicitTransaction = true;
 
-            _monitor.ConsumeExplicitAbort();
+                _monitor.ConsumeExplicitAbort();
 
-            LOG(isNew, $"begin trans", "COMMAND");
+                LOG(isNew, $"begin trans", "COMMAND");
 
-            return isNew;
+                return isNew;
+            }
+            finally
+            {
+                transacion.ExitCall();
+            }
         }
 
         /// <summary>
@@ -46,7 +53,9 @@ namespace LiteDB.Engine
 
             var transaction = this.GetTransactionForCompletion(commit: true);
 
-            if (transaction != null)
+            if (transaction == null) return false;
+
+            try
             {
                 // do not accept explicit commit transaction when contains open cursors running
                 if (transaction.OpenCursorCount > 0) throw new LiteException(0, "Current transaction contains open cursors. Close cursors before run Commit()");
@@ -70,6 +79,10 @@ namespace LiteDB.Engine
                     return true;
                 }
             }
+            finally
+            {
+                transaction.ExitCall();
+            }
 
             return false;
         }
@@ -84,14 +97,20 @@ namespace LiteDB.Engine
 
             var transaction = this.GetTransactionForCompletion(commit: false);
 
-            if (transaction != null && transaction.State == TransactionState.Active)
+            if (transaction == null) return false;
+
+            try
             {
+                if (transaction.State != TransactionState.Active) return false;
+
                 this.RollbackAndReleaseTransaction(transaction);
 
                 return true;
             }
-
-            return false;
+            finally
+            {
+                transaction.ExitCall();
+            }
         }
 
         /// <summary>
@@ -112,16 +131,45 @@ namespace LiteDB.Engine
             if (write && _settings.ReadOnlyStorage && _settings.LogStream == null)
                 throw new IOException("Cannot modify read-only storage without a caller-supplied writable log stream.");
 
-            if (write) _monitor.EnsureWriteAllowed();
-            var transaction = _monitor.GetTransaction(true, false, out var isNew);
+            var transaction = this.EnterTransaction(out var isNew, write);
 
+            try
+            {
+                return this.ExecuteInTransaction(transaction, isNew, fn);
+            }
+            finally
+            {
+                transaction.ExitCall();
+            }
+        }
+
+        private TransactionService EnterTransaction(out bool isNew, bool write = false)
+        {
+            try
+            {
+                if (write) _monitor.EnsureWriteAllowed();
+                return _monitor.EnterTransaction(true, false, out isNew);
+            }
+            catch (Exception ex) when (_state.ClosedUnderCall(ex))
+            {
+                throw LiteException.CallCutOff(ex);
+            }
+        }
+
+        private T ExecuteInTransaction<T>(TransactionService transaction, bool isNew, Func<TransactionService, T> fn)
+        {
+            // A commit says itself what became of it.
+            var committing = false;
             try
             {
                 var result = fn(transaction);
 
                 // if this transaction was auto-created for this operation, commit & dispose now
                 if (isNew)
+                {
+                    committing = true;
                     this.CommitAndReleaseTransaction(transaction);
+                }
 
                 return result;
             }
@@ -137,11 +185,13 @@ namespace LiteDB.Engine
 
                 var context = TransactionContext.For(this);
                 if (context != null) context.Outcome = LiteTransactionState.Failed;
-                if (_state.Handle(ex) && transaction.State == TransactionState.Active)
+                // On a closed engine there is nothing to roll back to: the call that leaves the
+                // transaction last releases what it holds.
+                if (_state.Handle(ex) && transaction.State == TransactionState.Active && !_state.Disposed)
                 {
                     // Constraint errors can also reveal a pending predecessor.
                     // Establish that dependency before returning the original error.
-                    // The wait can be interrupted or fail; the statement's transaction must
+                    // The wait can fail; the statement's transaction must
                     // still be rolled back and unregistered, or the next write on this thread
                     // would reuse it and be acknowledged without a commit. A dependency
                     // failure then replaces the original error; a rollback failure after it
@@ -165,6 +215,7 @@ namespace LiteDB.Engine
                     if (dependency != null) ExceptionDispatchInfo.Capture(dependency).Throw();
                 }
 
+                if (!committing && _state.ClosedUnderCall(ex)) throw LiteException.CallCutOff(ex);
                 throw;
             }
         }
@@ -176,6 +227,11 @@ namespace LiteDB.Engine
 
         private void CommitAndReleaseTransaction(TransactionService transaction)
         {
+            // Last look before anything is confirmed. From here the commit wins over a Dispose, which
+            // leaves the transaction to this call: it completes, and its success is reported.
+            transaction.ThrowIfCutOff();
+            if (transaction.HasChanges) this.RequireAdmittedFile();
+
             var state = _state;
             var context = TransactionContext.For(this);
             if (context != null) context.Outcome = LiteTransactionState.Indeterminate;
@@ -197,12 +253,31 @@ namespace LiteDB.Engine
                 // write reuse this transaction and report success without committing.
                 if (IsStorageFailure(ex)) state.Disk?.RecordWriteFailure("A commit", ex);
                 state.Stop(ex);
+                // The engine did not fail: it was closed under this commit, whose confirmation may
+                // already be in the log, but whose sync had not begun. After the sync a commit succeeds.
+                // A failed write or sync says itself, as an IOException, that the outcome is unknown.
+                if (state.ClosedByDispose && !IsStorageFailure(ex)) throw LiteException.CommitCutOff(ex);
                 throw;
             }
 
+            try
+            {
+                this.CheckpointAfterCommit(state);
+            }
+            // The commit is saved. A close that began meanwhile takes the files from this checkpoint and
+            // does its own: only a failure of an engine that is still open reaches the caller.
+            catch (Exception ex) when (state.ClosedByDispose)
+            {
+                LOG($"checkpoint after a commit ended by a close: {ex.Message}", "CHECKPOINT");
+            }
+        }
+
+        private void CheckpointAfterCommit(EngineState state)
+        {
             // After another thread's failure stopped the engine, or recorded a failure whose stop is
             // still in progress, nothing more may be written or synced on its handles.
-            if (state.Stopped || state.WriteFailure != null) return;
+            // A close that began meanwhile does its own checkpoint.
+            if (state.Stopped || state.WriteFailure != null || state.Disposed) return;
 
             var checkpointPages = this.CheckpointPages;
 
@@ -231,6 +306,7 @@ namespace LiteDB.Engine
             {
                 if (IsStorageFailure(ex)) _state.Disk?.RecordWriteFailure("A rollback", ex);
                 _state.Stop(ex);
+                if (_state.ClosedUnderCall(ex)) throw LiteException.CallCutOff(ex);
                 throw;
             }
         }

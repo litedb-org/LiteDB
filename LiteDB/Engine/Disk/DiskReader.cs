@@ -28,6 +28,8 @@ namespace LiteDB.Engine
         private readonly Lazy<Stream> _dataStream;
         private readonly Lazy<Stream> _logStream;
         private int _disposed;
+        private readonly object _end = new object();
+        private volatile bool _abandoned;
         private readonly DataChecksumPolicy _checksums;
 
         public DiskReader(EngineState state, MemoryCache cache, StreamPool dataPool, StreamPool logPool, DataChecksumPolicy checksums = null)
@@ -44,7 +46,7 @@ namespace LiteDB.Engine
 
         public PageBuffer ReadPage(long position, bool writable, FileOrigin origin)
         {
-            if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(DiskReader));
+            if (_abandoned || Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(DiskReader));
             ENSURE(position % PAGE_SIZE == 0, "invalid page position");
 
             var stream = origin == FileOrigin.Data ?
@@ -58,6 +60,15 @@ namespace LiteDB.Engine
             var page = writable ?
                 _cache.GetWritablePage(position, origin, (pos, buf) => this.ReadStream(stream, pos, buf)) :
                 _cache.GetReadablePage(position, origin, (pos, buf) => this.ReadStream(stream, pos, buf));
+
+            // The closing checkpoint may have overwritten this page of the data file with a newer version
+            // before it was read. It starts after Abandon, so a page read before that is always the right one.
+            if (_abandoned && origin == FileOrigin.Data)
+            {
+                if (writable) _cache.DiscardPage(page);
+                else page.Release();
+                throw new ObjectDisposedException(nameof(DiskReader));
+            }
 
 #if DEBUG || TESTING
             try
@@ -105,7 +116,13 @@ namespace LiteDB.Engine
         /// </summary>
         public void Dispose()
         {
+            using var end = UninterruptedLock.Enter(_end);
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (_abandoned)
+            {
+                this.CloseStreams();
+                return;
+            }
             try
             {
                 if (_dataStream.IsValueCreated) _dataPool.Return(_dataStream.Value);
@@ -113,6 +130,32 @@ namespace LiteDB.Engine
             finally
             {
                 if (_logStream.IsValueCreated) _logPool.Return(_logStream.Value);
+            }
+        }
+
+        /// <summary>
+        /// The engine closes while a call may still be reading here: release the files at once. The
+        /// streams never go back to their pools, where the closing checkpoint could rent one that this
+        /// call is still moving. A stream the call opens meanwhile is closed by <see cref="Dispose"/>.
+        /// </summary>
+        internal void Abandon()
+        {
+            using var end = UninterruptedLock.Enter(_end);
+            // A call that is just ending returned the streams already: they belong to the pools again.
+            if (_disposed != 0) return;
+            _abandoned = true;
+            this.CloseStreams();
+        }
+
+        private void CloseStreams()
+        {
+            try
+            {
+                if (_dataStream.IsValueCreated) _dataPool.Close(_dataStream.Value);
+            }
+            finally
+            {
+                if (_logStream.IsValueCreated) _logPool.Close(_logStream.Value);
             }
         }
     }

@@ -21,15 +21,16 @@ namespace LiteDB.Engine
         public override IEnumerable<IndexNode> Execute(IndexService indexer, CollectionIndex index)
         {
             var edge = indexer.GetNode(this.Order == Query.Ascending ? index.Head : index.Tail);
-            var next = edge.GetNextPrev(0, this.Order);
+            using var scan = indexer.OpenScan(index, this.Order, edge.GetNextPrev(0, this.Order));
             var counter = 0ul;
-            while (!next.IsEmpty)
+            while (!scan.Next.IsEmpty)
             {
-                if (counter++ >= indexer.MaxTraversalItemsCount)
+                if (scan.TakeChanged()) counter = 0;
+                if (counter++ >= 2 * indexer.MaxTraversalItemsCount)
                 {
                     ENSURE(false, "Detected loop in exclusion scan({0})", this.Name);
                 }
-                var node = indexer.GetNode(next);
+                var node = indexer.GetNode(scan.Next);
                 if (node.Key.IsMinValue || node.Key.IsMaxValue) yield break;
 
                 if (node.Key.CompareTo(_value, indexer.Collation) == 0)
@@ -40,7 +41,7 @@ namespace LiteDB.Engine
 
                 // Callers can release page-backed nodes at a safepoint while
                 // suspended. Retain only the next address across each yield.
-                next = indexer.GetFollowing(node, this.Order);
+                scan.Next = node.GetNextPrev(0, this.Order);
                 yield return node;
                 indexer.Safepoint();
             }

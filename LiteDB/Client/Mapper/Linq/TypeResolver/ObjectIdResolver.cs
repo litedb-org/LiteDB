@@ -46,7 +46,7 @@ namespace LiteDB
                 // string value
                 if (pars[0].ParameterType == typeof(string))
                 {
-                    return c => c.Call("OBJECTID", c.Argument(0));
+                    return c => c.Parse("OBJECTID");
                 }
             }
 

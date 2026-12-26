@@ -15,6 +15,7 @@ namespace LiteDB
                 throw new NotSupportedException("Multidimensional query arrays are not supported.");
             var target = Translate(node.Object);
             var index = Evaluate(node.Arguments[0], typeof(string), typeof(int));
+            ValidateIndexOwner(node.Object, index);
             if (index is string field)
             {
                 if (field.Length == 0) throw new NotSupportedException("Empty row dictionary keys are not supported by BSON paths.");
@@ -48,6 +49,8 @@ namespace LiteDB
             if (node.NodeType == ExpressionType.UnaryPlus && node.Method == null) return true;
             if (node.NodeType != ExpressionType.Convert && node.NodeType != ExpressionType.ConvertChecked &&
                 node.NodeType != ExpressionType.TypeAs) return false;
+            // the engine reads the date or the ID; the conversion to a BsonValue changes nothing
+            if (node.Type == typeof(BsonValue) && (node.Operand.Type == typeof(DateTime) || node.Operand.Type == typeof(Guid))) return true;
             if (node.Method != null || node.Type == typeof(byte) || node.Type == typeof(sbyte) ||
                 node.Type == typeof(short) || node.Type == typeof(ushort)) return false;
             if (node.Type.IsAssignableFrom(node.Operand.Type)) return true;
