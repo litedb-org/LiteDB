@@ -33,6 +33,11 @@ namespace LiteDB.Engine
         /// </summary>
         public static bool IsValidName(string name) => name != null && Regex.IsMatch(name, @"^[\w-]{1,60}\z");
 
+        /// <summary>
+        /// The name and the first index follow the rules
+        /// </summary>
+        public bool HasStart() => this.ReadPage(-1, out var slot, out var position) || slot > 0 || (slot == 0 && this.ReadIndex(0, ref position, -1));
+
         public bool IsIntact() => this.ReadPage(-1, out _, out _);
 
         /// <summary>
@@ -65,9 +70,10 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// The start of the page is damaged. Find the first index that is intact, with all indexes behind it. This can be the _id
-        /// index or the one behind it. Returns the position of its name, or -1.
+        /// index or the one behind it, and any other if nothing but the type tells that this is a collection page. Returns the
+        /// position of its name, or -1.
         /// </summary>
-        public int FindIndexes(out int slot)
+        public int FindIndexes(out int slot, bool isCollection = false)
         {
             foreach (var start in this.FindIdNames())
             {
@@ -86,7 +92,41 @@ namespace LiteDB.Engine
                 if (this.IsIntactFrom(1, position)) return position;
             }
 
-            return -1;
+            return isCollection ? this.FindLastIndexes(out slot) : -1;
+        }
+
+        /// <summary>
+        /// Find the longest row of indexes that reaches the end of the list. The last slot has a fixed number, so their number tells
+        /// the slot of the first one.
+        /// </summary>
+        private int FindLastIndexes(out int slot)
+        {
+            // position => number of slots from there to the end of the list plus 1
+            var counts = new int[END + 1];
+            var end = END;
+            var result = -1;
+
+            slot = PageV7.COLLECTION_INDEXES;
+
+            while (end > PageV7.PAGE_HEADER_SIZE && _buffer[end - 1] == 0) end--;
+
+            for (var position = END; position >= PageV7.PAGE_HEADER_SIZE; position--)
+            {
+                var next = position;
+
+                if (position >= end) counts[position] = 1;
+                else if (this.ReadIndex(1, ref next, -1) && counts[next] > 0) counts[position] = counts[next] + 1;
+
+                var first = PageV7.COLLECTION_INDEXES - counts[position] + 1;
+
+                // a free slot tells nothing
+                if (first < 2 || first >= slot || BitConverter.ToInt32(_buffer, position) == 0) continue;
+
+                slot = first;
+                result = position;
+            }
+
+            return result;
         }
 
         private PageRepairV7 Create(int position, int length, string name) =>
@@ -162,7 +202,7 @@ namespace LiteDB.Engine
 
             var length = changedLength >= 0 ? changedLength : BitConverter.ToInt32(_buffer, position);
 
-            if (length < 0 || length > END - position - 4 - INDEX_SIZE) return false;
+            if (length < 0 || length > Math.Min(MAX_NAME_LENGTH, END - position - 4 - INDEX_SIZE)) return false;
 
             var unique = position + 4 + length;
 

@@ -145,7 +145,7 @@ namespace LiteDB.Engine
         /// </summary>
         public byte[] Data { get; private set; }
 
-        public PageV7(uint pageID, byte[] buffer, PageRepairV7 repair = null, bool isAmbiguous = false, Func<uint, bool> isExtendStart = null, Func<uint, byte[], KeyValuePair<int, int>> findLastNodes = null)
+        public PageV7(uint pageID, byte[] buffer, PageRepairV7 repair = null, bool isAmbiguous = false, LostPartsV7 lostParts = null)
         {
             this.IsAmbiguous = isAmbiguous;
             this.IsStartLost = repair?.IsStart == true;
@@ -182,9 +182,9 @@ namespace LiteDB.Engine
                 // only memory is read here, so any failure is caused by the content of the page
                 this.Damage = ex is LiteException ? ex.Message : "a number in it is out of range";
 
-                if (this.PageType == TYPE_DATA && isExtendStart != null) this.ReadLastBlocks(buffer, isExtendStart);
-                if (this.PageType == TYPE_COLLECTION) this.ReadLastIndexes(buffer);
-                if (this.PageType == TYPE_INDEX && findLastNodes != null && (items == 0 || this.Nodes.Count < items)) this.ReadLastNodes(buffer, findLastNodes(pageID, buffer));
+                if (this.PageType == TYPE_DATA && lostParts != null) this.ReadLastBlocks(buffer, lostParts.FindBlocks(pageID, buffer));
+                if (this.PageType == TYPE_COLLECTION) this.ReadLastIndexes(buffer, lostParts);
+                if (this.PageType == TYPE_INDEX && lostParts != null && (items == 0 || this.Nodes.Count < items)) this.ReadLastNodes(buffer, lostParts.FindNodes(pageID, buffer));
             }
 
             if (repair != null && repair.Items >= 0) this.Damage = repair.Message;
@@ -291,16 +291,30 @@ namespace LiteDB.Engine
         /// <summary>
         /// The name of the collection or its first index is damaged. The list of indexes can still be complete.
         /// </summary>
-        private void ReadLastIndexes(byte[] buffer)
+        private void ReadLastIndexes(byte[] buffer, LostPartsV7 lostParts)
         {
             var hasName = CollectionPageRepairV7.IsValidName(this.CollectionName);
 
-            // the damage is behind the first index, or it hides no other index
-            if (hasName && this.Indexes.Count > 0 && (this.Indexes[0].Name == "_id" || _areIndexesRead)) return;
+            // the damage hides no other index
+            if (hasName && this.Indexes.Count > 0 && _areIndexesRead) return;
 
-            var position = new CollectionPageRepairV7(buffer).FindIndexes(out var slot);
+            var found = lostParts?.FindIndexes(this.PageID, buffer) ?? LostPartsV7.FindIndexes(buffer);
+            var position = found.Key;
+            var slot = found.Value;
 
             if (position < 0) return;
+
+            if (hasName && this.Indexes.Count > 0 && this.Indexes[0].Name == "_id")
+            {
+                if (slot == 0) return;
+
+                // the damage is behind the first index, or in its last bytes
+                this.Damage = null;
+                this.StartDamage = "a part of its list of indexes is lost";
+                this.Indexes.RemoveAll(x => x.Slot >= slot);
+                this.ReadIndexes(new ByteReader(buffer) { Position = position }, buffer, slot);
+                return;
+            }
 
             // the first index is intact, but the name does not end in front of it
             if (slot == 0) hasName = false;
@@ -413,17 +427,15 @@ namespace LiteDB.Engine
         /// <summary>
         /// Damage of a data page hides the blocks behind it only if nothing tells where they start
         /// </summary>
-        private void ReadLastBlocks(byte[] buffer, Func<uint, bool> isExtendStart)
+        private void ReadLastBlocks(byte[] buffer, ushort[] positions)
         {
-            var positions = PageRepairV7.FindLastBlocks(buffer, isExtendStart);
-
-            if (positions.Count == 0) return;
+            if (positions.Length == 0) return;
 
             var last = PAGE_HEADER_SIZE + this.Blocks.Sum(x => 8 + x.Data.Length);
 
             // A changed byte in the zeros behind the last block. The first block of a page has index 0, and there is only one.
             // If the header counts more blocks, they are not in the zeros.
-            if (this.Blocks.Count > 0 && this.Blocks.Count + positions.Count > this.ItemCount && positions[0] >= last && BitConverter.ToUInt16(buffer, positions[0]) == 0 &&
+            if (this.Blocks.Count > 0 && this.Blocks.Count + positions.Length > this.ItemCount && positions[0] >= last && BitConverter.ToUInt16(buffer, positions[0]) == 0 &&
                 this.FindBlocks(0).Count > 0 && buffer.Skip(last).Take(positions[0] - last).All(x => x == 0)) return;
 
             // what was read from there started in the damaged part
@@ -434,7 +446,7 @@ namespace LiteDB.Engine
 
             foreach (var position in positions) this.Blocks.Add(this.ReadBlock(new ByteReader(buffer) { Position = position }));
 
-            this.LastBlocks = positions.Count;
+            this.LastBlocks = positions.Length;
         }
 
         /// <summary>

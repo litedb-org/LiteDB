@@ -155,6 +155,8 @@ namespace LiteDB.Engine
             var type = buffer[TYPE_POSITION];
 
             if (type > PageV7.TYPE_DATA || IsIntact(buffer, pages) || Find(buffer, pages) != null) return null;
+            if (type == PageV7.TYPE_COLLECTION && new CollectionPageRepairV7(buffer).HasStart()) return null;
+            if (type == PageV7.TYPE_INDEX && new IndexPageRepairV7(buffer, GetEnd(buffer), pages, pageID).HasStart()) return null;
             if (type != PageV7.TYPE_COLLECTION && new CollectionPageRepairV7(buffer).FindIndexes(out _) >= 0) return Start(pageID, PageV7.TYPE_COLLECTION);
 
             if (type != PageV7.TYPE_INDEX)
@@ -342,7 +344,8 @@ namespace LiteDB.Engine
                 counts[position] = 1 + (behind < end ? counts[behind] : 0);
 
                 // a block from another page can also end where the content ends
-                if (first < 0 || counts[position] > counts[first]) first = position;
+                // The last bytes of a document can look like a block as well, so the first one counts if both rows are as long.
+                if (first < 0 || counts[position] >= counts[first]) first = position;
             }
 
             for (var position = first; position > 0 && position < end; position = next[position]) result.Add(position);

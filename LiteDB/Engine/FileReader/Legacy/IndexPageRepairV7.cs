@@ -83,6 +83,11 @@ namespace LiteDB.Engine
             _pageID = pageID ?? BitConverter.ToUInt32(buffer, 0);
         }
 
+        /// <summary>
+        /// The first entry follows the rules
+        /// </summary>
+        public bool HasStart() => this.IsRight(this.ReadEntry(PageV7.PAGE_HEADER_SIZE));
+
         public bool IsIntact(int count)
         {
             var entries = this.ReadEntries(out var isComplete);
