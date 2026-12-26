@@ -12,22 +12,39 @@ static unsafe class Program
     class CNode { public CNode(CNode next, bool leaf) { this.next = next; this.leaf = leaf; } public CNode next { get; } public bool leaf { get; } }
     class Failing { public Failing next { get; set; } public int value => next == null ? throw new InvalidOperationException("broken") : 1; }
 
-    [StructLayout(LayoutKind.Sequential)]
-    struct Info { public nint Base, AllocationBase; public uint AllocationProtect; public ushort Partition; public nuint Size; public uint State, Protect, Type; }
-    [DllImport("kernel32")] static extern void GetCurrentThreadStackLimits(out nint low, out nint high);
-    [DllImport("kernel32")] static extern nuint VirtualQuery(nint address, out Info info, nuint size);
+    class Bad<T> { public Bad<T> next { get; set; } public T bad { get; set; } }
+    class Throwing { public Throwing() => throw new InvalidOperationException("broken"); }
+    class BsonThrowing { [BsonCtor] public BsonThrowing(int x) => throw new InvalidOperationException("broken"); }
+    interface IUnknown { }
+    class Broken { public int member { get; set; } }
 
-    // KB between the end of the stack and the lowest page that was ever touched
+    [DllImport("kernel32")] static extern void GetCurrentThreadStackLimits(out IntPtr low, out IntPtr high);
+    [DllImport("kernel32")] static extern IntPtr VirtualQuery(IntPtr address, byte* info, IntPtr size);
+
+    // KB between the end of the stack and the lowest page that was ever written (new pages are zero)
     static int Untouched()
     {
-        if (!(Environment.OSVersion.Platform == PlatformID.Win32NT)) return -1;
+        if (Environment.OSVersion.Platform != PlatformID.Win32NT) return -1;
         GetCurrentThreadStackLimits(out var low, out _);
-        for (var at = low; ;)
+        var info = stackalloc byte[48];
+        for (var page = 0; ; page++)
         {
-            VirtualQuery(at, out var info, (nuint)sizeof(Info));
-            if (info.State == 0x1000 && (info.Protect & 0x100) == 0) return (int)((at - low) / 1024);
-            at = info.Base + (nint)info.Size;
+            var at = (byte*)low + page * 4096;
+            if (VirtualQuery((IntPtr)at, info, (IntPtr)(IntPtr.Size == 8 ? 48 : 28)) == IntPtr.Zero) return -2;
+            var state = *(uint*)(info + (IntPtr.Size == 8 ? 32 : 16));
+            var protect = *(uint*)(info + (IntPtr.Size == 8 ? 36 : 20));
+            if (state != 0x1000 || protect != 4) continue;
+            for (var i = 0; i < 4096; i += 8) if (*(long*)(at + i) != 0) return page * 4;
         }
+    }
+
+    static Func<Action> WithBad<T>(int n)
+    {
+        var mapper = new BsonMapper();
+        var resolve = mapper.ResolveMember;
+        mapper.ResolveMember = (type, member, map) => { if (type == typeof(Broken)) throw new InvalidOperationException("broken"); resolve?.Invoke(type, member, map); };
+        var d = Nest(n, new BsonDocument { ["bad"] = new BsonDocument { ["x"] = 1 } });
+        return () => () => mapper.Deserialize<Bad<T>>(d);
     }
 
     static BsonValue Nest(int levels, BsonValue leaf)
@@ -42,6 +59,10 @@ static unsafe class Program
         switch (name)
         {
             case "map": { var d = Nest(n, new BsonDocument { ["leaf"] = "x" }); return () => () => mapper.Deserialize<Node>(d); }
+            case "newthrows": return WithBad<Throwing>(n);
+            case "bsonctor": return WithBad<BsonThrowing>(n);
+            case "iface": return WithBad<IUnknown>(n);
+            case "mapfail": return WithBad<Broken>(n);
             case "ctor": { var d = Nest(n, new BsonDocument { ["leaf"] = "x" }); return () => () => mapper.Deserialize<CNode>(d); }
             case "fail": { var f = new Failing(); for (var i = 0; i < n; i++) f = new Failing { next = f }; mapper.MaxDepth = 1 << 20; return () => () => mapper.ToDocument(f); }
             case "ok": { var d = Nest(n, new BsonDocument { ["leaf"] = true }); return () => () => mapper.Deserialize<Node>(d); }

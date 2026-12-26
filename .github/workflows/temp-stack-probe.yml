@@ -25,7 +25,7 @@ jobs:
             8.0.x
       - if: matrix.product == 'old'
         shell: bash
-        run: git checkout a4c5b6618 -- LiteDB/Client/Mapper LiteDB/Utils/NestingGuard.cs
+        run: git checkout 6bb6e3d71 -- LiteDB/Client/Mapper LiteDB/Utils/NestingGuard.cs LiteDB/Engine/FileReader
       - shell: bash
         run: |
           set +e
@@ -33,7 +33,7 @@ jobs:
           dotnet build tools/StackProbe -c Release -v q -clp:ErrorsOnly -f net481 -p:PlatformTarget=x86 -o out86
           measure() { # label, command
             echo "=== $1"
-            for o in map ctor fail ok compare pretty parse; do
+            for o in map newthrows bsonctor iface mapfail ctor fail ok compare pretty parse; do
               timeout 100 $2 $o 1024 > out.txt 2>&1; x=$?
               grep KB out.txt || { echo "$o exit $x"; head -4 out.txt | cut -c1-140; }
             done
@@ -43,10 +43,11 @@ jobs:
           for f in net8.0 net10.0; do for v in "A=1" "DOTNET_TieredCompilation=0" "DOTNET_TieredCompilation=0 DOTNET_GCgen0size=4000 DOTNET_gcConcurrent=0"; do
             measure "$f $v" "env $v dotnet tools/StackProbe/bin/Release/$f/ConsoleApp1.dll"
           done; done
-          for f in net8.0 net10.0 net481; do dotnet build LiteDB.Tests -c Release -f $f -p:TestingEnabled=true -v q -clp:ErrorsOnly; done
+          for f in net8.0 net10.0 net481; do dotnet build LiteDB.Tests -c Release -f $f -p:TestingEnabled=true -v q -clp:ErrorsOnly 2>&1 | grep -E ' error ' | sort -u | head -5; done
           for f in net8.0 net10.0 net481; do for v in "A=1" "DOTNET_TieredCompilation=0" "DOTNET_TieredCompilation=0 DOTNET_GCgen0size=4000 DOTNET_gcConcurrent=0"; do for i in 1 2 3; do
             echo "=== tests $f $v KB"
             env $v dotnet test LiteDB.Tests -c Release -f $f --no-build -p:TestingEnabled=true --settings tests.runsettings --filter "FullyQualifiedName~DeepMapping|FullyQualifiedName~DeepNesting|FullyQualifiedName~NestingGuard" > out.txt 2>&1
+            grep -qE 'Passed!|Failed!' out.txt || tail -5 out.txt | sed 's/$/ KB/' | cut -c1-300
             grep -E "Passed!|Failed!|\[FAIL\]|Stack overflow|crash|aborted" out.txt | sed 's/$/ KB/' | cut -c1-200 | sort -u | head -12
           done; done; done
           exit 0
