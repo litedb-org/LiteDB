@@ -68,9 +68,10 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Document_in_the_place_of_a_vector_is_kept_when_one_index_page_is_damaged(bool onlySlots)
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public void Document_in_the_place_of_a_vector_is_kept_when_one_index_page_is_damaged(bool onlySlots, bool afterOpening)
         {
             using (var db = new LiteDatabase(Filename))
             {
@@ -93,9 +94,17 @@ namespace LiteDB.Tests.Engine
             Restore(before, x => x == PageType.VectorIndex);
             var pages = PagesOf(PageType.Index).ToList();
             pages.Count.Should().BeGreaterThan(1);
-            Damage(PageType.Index, onlySlots, pages.Last());
+            if (!afterOpening) Damage(PageType.Index, onlySlots, pages.Last());
 
-            Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(
+            var bytes = File.ReadAllBytes(Filename);
+            var errors = new System.Collections.Generic.List<FileReaderError>();
+            using var stream = new MemoryStream(bytes);
+            using var log = new MemoryStream();
+            using var reader = new FileReaderV8(new EngineSettings { DataStream = stream, LogStream = log }, errors);
+            reader.Open();
+            if (afterOpening) bytes[pages.Last() * PAGE_SIZE + PAGE_SIZE / 2] ^= 0xff; // the second read of the page differs
+
+            reader.GetDocuments("rows").Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(
                 Enumerable.Range(1, 5).Concat(Enumerable.Range(1_000, 400)).Concat(Enumerable.Range(2_000, 6)));
             errors.Should().NotBeEmpty();
         }

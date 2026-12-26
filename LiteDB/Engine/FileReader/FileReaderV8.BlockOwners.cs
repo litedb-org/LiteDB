@@ -199,6 +199,7 @@ namespace LiteDB.Engine
 
                 if (page.Fail)
                 {
+                    _hasUnreadablePages = true;
                     this.HandleError(page.Exception, pageInfo);
                     continue;
                 }
