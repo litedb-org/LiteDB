@@ -22,7 +22,7 @@ namespace LiteDB.Engine
             if (!_indexesOrdered) return null;
 
             var indexes = _snapshot.CollectionPage.GetCollectionIndexes()
-                .Where(x => x.IndexType == 0 &&
+                .Where(x => x.IndexType == 0 && this.HasCurrentKeys(x) &&
                     !_query.Includes.Any(include => IncludeChangesIndex(include, x.BsonExpr)))
                 .ToArray();
 
@@ -81,6 +81,10 @@ namespace LiteDB.Engine
 
             return lowest;
         }
+
+        // Keys that an expression computed can be outdated until the file is migrated.
+        private bool HasCurrentKeys(CollectionIndex index) =>
+            _computedKeysCurrent || IndexExpressionIdentity.IsMemberPath(index.BsonExpr);
 
         private CollectionIndex FindPredicateIndex(CollectionIndex[] indexes, BsonExpression expression, out BsonExpression value)
         {

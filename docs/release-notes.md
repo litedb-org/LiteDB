@@ -257,6 +257,21 @@ file; insufficient budgets leave legacy files unchanged. Computed-index pages ar
 `index migration limit size` connection option raises the budget atomically with
 a successful migration and allows retrying previously interrupted v11 migrations.
 
+Files from 6.0 prereleases that already use v11 or later rebuild their computed, multikey
+and computed vector indexes once, on the first writable open. `FIRST`, `LAST` and `MATCH`
+now give null when they have no value, so an index over `DISTINCT`, `UNION` or `EXCEPT` of
+their results can hold outdated keys (#3191). An index over the whole document, such as
+`KEYS($)`, held the keys of empty documents for everything inserted before the index was
+created; files from 5.x and older prereleases get it repaired by the migration above. That
+migration still refuses a file, unchanged, when unique keys collide or a key is invalid, and
+these changes can cause that: drop the index with the version that wrote the file, or change the documents. Files without such an index only get a new
+revision in the header. Until the rebuild has happened, or when it cannot succeed, the file
+opens as usual and queries do not use these indexes; `$database.indexRebuildPending` tells.
+That includes a database opened from a stream other than a `MemoryStream` without a stored log
+stream. [Reasons and remedies](collation-runtime-compatibility.md#files-of-revision-1-60-prereleases).
+Earlier prereleases refuse the file afterwards with "Database index ordering/collation
+differs from this comparer or runtime"; open it with the newer version.
+
 ## Legacy WAL conversion (5.x files)
 
 Conversion first drains a legacy WAL completely. While another shared connection may still

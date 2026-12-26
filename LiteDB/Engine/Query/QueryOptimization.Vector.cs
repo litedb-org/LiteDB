@@ -57,13 +57,14 @@ namespace LiteDB.Engine
                 // ANN top-k is only valid when no remaining operation can discard or reorder candidates.
                 // All other shapes use a complete document scan, including unbounded vector queries.
                 var holdsField = sameForm.Any(x => x.Index == candidate);
-                int? limit = holdsField && !candidate.VectorRepairDeferred && _query.Limit > 0 && _query.Limit < int.MaxValue && _query.Offset == 0 &&
+                int? limit = holdsField && this.HasCurrentKeys(candidate) && !candidate.VectorRepairDeferred && _query.Limit > 0 && _query.Limit < int.MaxValue && _query.Offset == 0 &&
                     _query.GroupBy == null && _query.Includes.Count == 0 &&
                     (_terms.Count == 0 || (_terms.Count == 1 && _terms[0] == consumedTerm)) &&
                     (_query.OrderBy.Count == 0 || _vectorOrderConsumed) ? _query.Limit : (int?)null;
 
                 index = new VectorIndexQuery(candidate.Name, _snapshot, candidate, metadata, (float[])target.Clone(), maxDistance, limit, _collation,
-                    holdsField ? null : field);
+                    holdsField ? null : field)
+                    { OutdatedKeys = !this.HasCurrentKeys(candidate) };
                 _vectorOrderConsumed &= limit.HasValue;
 
                 return true;
