@@ -157,7 +157,7 @@ namespace LiteDB.Engine
             if (!write) this.TrackRead(stream);
             Stream reader = validationOnly ? new ValidationReadStream(stream) : (Stream)stream;
             if (_password == null || !_useAesStream) return reader;
-            return _isLog ? EncryptedLogPreamble.Open(_password, reader) :
+            return _isLog ? EncryptedLogPreamble.Open(_password, reader, _filename) :
                 new AesStream(_password, reader, allowRecovery: false);
         }
 
@@ -203,7 +203,7 @@ namespace LiteDB.Engine
                 {
                     if (_isLog)
                     {
-                        using (var reader = EncryptedLogPreamble.Open(_password, stream)) return reader.Length;
+                        using (var reader = EncryptedLogPreamble.Open(_password, stream, _filename)) return reader.Length;
                     }
                     return stream.ReadByte() == 1 ? 0 : length;
                 }

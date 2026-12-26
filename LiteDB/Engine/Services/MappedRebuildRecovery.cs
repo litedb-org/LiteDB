@@ -53,19 +53,19 @@ namespace LiteDB.Engine
                     marker.FlushToDisk();
                     Stage("marker-file-synced");
                 }
-                Sync(settings);
+                RebuildRecovery.Sync(settings.Filename, required: true);
                 Move(pending, markerName);
                 published = true;
                 Stage("marker-published");
-                Sync(settings);
+                RebuildRecovery.Sync(settings.Filename, required: true);
                 Stage("marker-durable");
             }
             catch
             {
                 // No database file has moved: as for the text marker, nothing needs this guard. One that stays makes
                 // the next open confirm the original pair.
-                try { Delete(published ? markerName : pending); }
-                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
+                if (published) RebuildRecovery.Retract(markerName);
+                else RebuildRecovery.Discard(pending);
                 throw;
             }
         }
@@ -108,7 +108,7 @@ namespace LiteDB.Engine
                     if (fields == null) return false; // unknown/partial marker stays guarded
                     Restore(fields);
                     Stage("recovery-verified");
-                    RebuildRecovery.Complete(settings.Filename, mapped: true);
+                    RebuildRecovery.Complete(settings.Filename, required: true);
                     Stage("recovery-complete");
                     return true;
                 }
@@ -178,20 +178,20 @@ namespace LiteDB.Engine
             if (liveIdentity == replacement)
             {
                 Move(data, candidate);
-                NativeFileSync.SyncDirectory(Path.GetDirectoryName(data));
+                RebuildRecovery.Sync(data, required: true);
                 Stage("recovery-candidate-retracted");
                 liveIdentity = null;
             }
             if (liveIdentity == null)
             {
                 Move(backup, data);
-                NativeFileSync.SyncDirectory(Path.GetDirectoryName(data));
+                RebuildRecovery.Sync(data, required: true);
                 Stage("recovery-source-restored");
             }
             if (liveLog == null && savedLog != null)
             {
                 Move(backupLog, log);
-                NativeFileSync.SyncDirectory(Path.GetDirectoryName(data));
+                RebuildRecovery.Sync(data, required: true);
                 Stage("recovery-log-restored");
             }
             if (Identity(data) != original || (wal == "-" ? FileHelper.ExistsOrThrow(log) : Identity(log) != wal))
@@ -214,11 +214,6 @@ namespace LiteDB.Engine
             RebuildService.Simulate(file, null);
             File.Delete(file);
         }, RebuildService.DeniedTimeoutSeconds);
-
-        internal static void Sync(EngineSettings settings)
-        {
-            if (settings.SharedOneFile) NativeFileSync.SyncDirectory(Path.GetDirectoryName(settings.Filename));
-        }
 
         private static string ExistingIdentity(string path) => FileHelper.ExistsOrThrow(path) ? Identity(path) : null;
         private static string Identity(string path)

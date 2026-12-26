@@ -91,6 +91,14 @@ The owner has not decided it.
 |---|---|---|---|
 | D-41 | **An account that may only read the database reads under the database mutex.** A `readonly=true` Shared connection that may not write `-shm`, or finds none and may not write the data file, takes no part in the one-file protocol: each of its reads owns the database mutex, and on Unix the `-lock` file, until the result is complete, as every Shared read did in 5.0.21. `-shm` is never opened to such accounts. The cost: an open result of this reader blocks writers. Next to a writer that never pauses, the reader can wait until `TIMEOUT`, because an account with a mutex store of its own (current .NET on Unix) has no place in the queue. | Such a reader cannot publish its snapshot, and before this it and the owner refused each other. This is the behaviour 5.0.21 users know, it adds no shared state, and nothing is left behind when the reader ends or is killed. An account that may write `-shm` could disturb the writers. | Applications need long results of read-only accounts next to busy writers. A shared byte range per snapshot would allow it, at the price of a scan of these ranges at every checkpoint. |
 
+## Decided by the implementing agent on 2026-12-25 (Rebuild of streams)
+
+The owner has not decided it.
+
+| ID | Decision | Why | Revisit when |
+|---|---|---|---|
+| D-45 | **`Rebuild` refuses a change it cannot make.** For a database in a stream, `:memory:` or `:temp:`, options that ask for another password, collation or document storage throw `NotSupportedException`. A `CompactStorage` value always counts, because the stored documents may use either form. A plain `Rebuild()` returns 0 there, as in 5.0.18 to 5.0.21 for a caller's stream (`:memory:` and `:temp:` were lost there; up to 5.0.17 all of them were really rebuilt). SQL `REBUILD` refuses unknown options, values of the wrong type and text after the options. | A caller who sets a password and sees success takes readable data for encrypted. Code that never asked for a change is not affected, as D-34 asks; SQL that carries an option LiteDB never knew now fails without changing anything. | A stream database can be encrypted in place. |
+
 ## Earlier owner decisions
 
 | ID | Date | Decision |
@@ -123,6 +131,7 @@ The owner has not decided it.
 | O-05 | From the review of #3147 (transaction handles): (a) `ILiteTransaction.Rollback()` does nothing on a handle that is already rolled back (`Failed`, `RolledBack`), so that `catch { tx.Rollback(); throw; }` keeps its error, as with 5.0.21's `db.Rollback()`. It still throws for `Committed` and `Indeterminate`. (b) A query of a handle can be read inside a call of the same handle on the same thread, which makes it a valid input of its own write, as in a legacy transaction. Every other nested use, any use from another thread, and use from a callback in the middle of an engine operation (caller streams, `ReadTransform`) stays refused. |
 
 ## History
+- 2026-12-25: D-45 (`Rebuild` of a stream refuses changes) decided by the implementing agent.
 - 2026-12-25: D-40 (the file of an open connection is replaced; Direct and Shared in one process without native admission) decided by the implementing agent after the review of #3187.
 - 2026-12-25: D-42 (large `ulong` IDs in raw documents: a documented migration step, no fallback lookup) decided by the owner.
 - 2026-12-25: D-41 (readers without write access to `-shm`) decided by the orchestrating agent. It replaces the refusal of such a reader next to a one-file participant.

@@ -25,10 +25,31 @@ namespace LiteDB.Tests.Issues
             }
 
             NativeLibc.LibraryName.Should().NotBeNull();
-            NativeFileSync.SyncDirectory(directory);
+            var calls = 0;
+            NativeFileSync.SimulateInterrupt = path => { calls++; return false; };
+            try { NativeFileSync.SyncDirectory(directory); }
+            finally { NativeFileSync.SimulateInterrupt = null; }
+            calls.Should().BeGreaterThanOrEqualTo(2, "the directory is opened and then synced");
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                // procfs opens its directories and has no fsync: the answer of the sync itself is reported.
+                Action unsupported = () => NativeFileSync.SyncDirectory("/proc");
+                unsupported.Should().Throw<FileSyncException>().Which.IsUnsupported.Should().BeTrue();
+            }
 
             Action missing = () => NativeFileSync.SyncDirectory(Path.Combine(directory, "litedb-missing-" + Guid.NewGuid().ToString("N")));
             missing.Should().Throw<FileSyncException>().Which.IsUnsupported.Should().BeFalse("ENOENT is a failure, not storage that cannot sync");
+        }
+
+        [Fact]
+        public void A_directory_sync_closes_its_descriptor()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return;
+            int Open() => Directory.GetFileSystemEntries("/proc/self/fd").Length;
+            var before = Open();
+            for (var i = 0; i < 300; i++) NativeFileSync.SyncDirectory(Path.GetTempPath());
+            Open().Should().BeLessThan(before + 150, "a leak keeps all 300");
         }
 
         [Fact]

@@ -57,7 +57,7 @@ namespace LiteDB.Engine
             {
                 Stream stream = new ConcurrentStream(_stream, canWrite, true, _held);
                 if (validationOnly) stream = new ValidationReadStream(stream);
-                return _isLog ? EncryptedLogPreamble.Open(_password, stream) :
+                return _isLog ? EncryptedLogPreamble.Open(_password, stream, "LogStream " + this.Name) :
                     new AesStream(_password, stream, allowRecovery: false);
             }
         }
@@ -86,7 +86,7 @@ namespace LiteDB.Engine
                     {
                         if (_isLog)
                         {
-                            using (var reader = EncryptedLogPreamble.Open(_password, new ConcurrentStream(_stream, false, true, _held)))
+                            using (var reader = EncryptedLogPreamble.Open(_password, new ConcurrentStream(_stream, false, true, _held), "LogStream " + this.Name))
                                 return reader.Length;
                         }
                         _stream.Position = 0;

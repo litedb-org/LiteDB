@@ -19,7 +19,7 @@ throw `LiteException.REBUILD_INCOMPLETE` (139), including read-only opens and op
 requesting upgrade or automatic rebuild. Checking happens before opening or
 creating database files: a missing canonical file cannot become an empty database,
 and original data missing its required WAL cannot silently serve stale rows.
-An empty or partially written marker also blocks access. Marker access errors
+An empty or partially written marker, which a crash can leave, also blocks access. Marker access errors
 propagate rather than being treated as evidence that recovery completed.
 
 A rebuild that is running normally has a marker too, for as long as it installs the
@@ -58,6 +58,66 @@ While a Direct rebuild runs, which can take that much longer now, other calls on
 with error 137 ("already disposed"), and a `Dispose` waits for it. That error does not mean that the connection
 is closed for good: retry after the rebuild returned.
 
+On Unix every rename, the marker and its removal are followed by a sync of the directory, in every
+connection mode ([#3011](https://github.com/litedb-org/LiteDB/issues/3011)). So a power loss at any moment leaves
+the complete old database, a guarded one, or the complete new one, and when `Rebuild` returns the new files stay.
+A failed sync fails the rebuild like a failed rename. When the syncs go on failing, the rollback still puts the
+original pair back and reports `original-restored`, but it keeps the marker: without a sync nothing proves that a
+power loss cannot undo the renames. In Direct and two-file Shared mode the database then stays guarded until you
+[recover it](#recovering-a-guarded-database). In one-file Shared mode, dispose the connection: the next writable
+one-file open restores the original pair, also when the failed rebuild had reported `replacement-published`; the old
+password and collation apply then. A sync waits up to 5 s for a free file descriptor before it counts as failed.
+If only the last sync fails, after the marker is gone, `Rebuild` throws as well, but the replacement is live
+(`replacement-published`) and the requested password and collation apply. In one-file Shared mode a power loss can
+then still bring the marker back, and the next open restores the original without what was committed after the rebuild:
+after such an I/O error, stop and check the disk before you go on.
+
+On storage that cannot sync a directory at all, which the first sync shows, Direct and two-file Shared still rebuild, without this guarantee.
+One-file Shared, the default Shared mode, refuses the rebuild there and changes nothing: use a Direct connection for
+it. Windows has no such sync: there NTFS decides when a rename is on the disk, so a power loss right after `Rebuild`
+can still bring back the old files.
+
+## Files that stay readable
+
+A rebuild that sets, changes or removes a password does not touch other copies of the data:
+
+- **Backup files.** `data-backup.db` and `data-log-backup.db` (with a number after more rebuilds) are the original
+  files. After a first password they hold the whole database **unencrypted**; after a change they still open with the
+  old password. LiteDB never deletes them. Verify the rebuilt database, then delete them yourself.
+  If the closed engine leaves commits in a caller's `LogStream`, which is normal in Shared mode and happens in Direct
+  mode with `CHECKPOINT` 0, the rebuild copies them to `data-log-backup.db`; one that changes the password throws
+  `InvalidOperationException` instead and changes nothing. Call `Checkpoint()` first.
+- **Files of a killed rebuild or upgrade.** While one runs, `data-temp.db` and `data-temp-log.db` hold the new
+  database. If it removes a password, they are readable. When the process dies before the recovery marker exists, they
+  stay, and LiteDB neither removes nor reports them: it cannot know whether a file with this name is its own, or
+  whether somebody has used the copy since. The next attempt takes another name (`data-temp-1.db` and so on), so a
+  service that is killed during every upgrade leaves one more copy each time. A copy of a caller's `LogStream` (`data-log-backup.db` without a
+  `data-backup.db` of the same time) can stay as well. Delete them when no process has the
+  database open and there is no recovery marker (`data-rebuild.db`). A marker names its replacement; a one-file
+  Shared open that recovers the database deletes that one.
+
+Deleting a file does not erase its blocks from the disk.
+
+## A caller's log stream
+
+A database with a `Filename` and a `LogStream` is not rebuilt while a file is at the usual log name (`data-log.db`):
+`Rebuild` throws `InvalidOperationException` and changes nothing. It has to move a log file away, and if the stream is
+on that file, later commits would go to the moved file and be missing at the next open. LiteDB cannot tell for every
+stream. Only if the stream is on that file, open the database without a `LogStream`: LiteDB then uses the file itself.
+Otherwise move the file away and keep the stream, which can hold commits that a rebuild without it would miss. An open
+with `Upgrade` or `AutoRebuild` that has to rebuild the file is refused in the same way.
+
+A `LogStream` that cannot be written makes the database read-only: `Rebuild` then throws `IOException`. If the stream has
+commits, open the database with a writable copy of the stream and call `Checkpoint()`; then rebuild without a `LogStream`.
+An open with `AutoRebuild` does rebuild the file, with the commits of the stream, and so does `Upgrade` for a v4 file.
+
+## Databases without a file
+
+A database in a caller's stream, `:memory:` or `:temp:` is not rebuilt: `Rebuild()` returns 0 and changes nothing.
+Options that ask for another password or collation throw `NotSupportedException`, and so does every
+`CompactStorage` value: it asks to write all documents again. To make such a change, create a new database with the
+settings you want and copy the documents.
+
 ## The connection after a failed rebuild
 
 A rebuild closes the engine before it reads the files. When it fails, the caller gets the rebuild's
@@ -86,16 +146,17 @@ not be opened.
 
 If the engine closes with a failed checkpoint, for example because the disk is full, the log still has every
 commit. The rebuild goes on, and after its failure the database is opened with that log, as after any reopen.
-One-file Shared refuses the rebuild after a failed checkpoint or sync, with an `AggregateException` that has the cause; no file has moved, and
-the connection goes on.
+One-file Shared refuses the rebuild after a failed checkpoint or sync instead, and so does a database with a
+caller's `LogStream`, with an `AggregateException` that has the cause. No file has moved, and the connection goes on,
+unless a sync failed in Direct mode (see above).
 
 A rebuild that is refused before the engine closes changes nothing: an open transaction, conflicting options,
 a second connection, or a Direct connection whose file was moved, deleted or replaced. In Shared mode too the
 open transaction goes on. An engine that a storage
 failure stopped is not opened by a rebuild. A Dispose that runs beside a failing rebuild waits for it and stays
 final. A callback inside the rebuild, for example of your own log stream, may dispose the connection, but must not
-wait for a Dispose on another thread: that one waits for the rebuild. A Shared connection opens the live file at its next call, as it does after every operation. `Rebuild` on
-a database without a file (`:memory:`, `:temp:`, a stream) does nothing and returns 0.
+wait for a Dispose on another thread: that one waits for the rebuild. A Shared connection opens the live file at its
+next call, as it does after every operation; while a recovery marker is there, that call fails with 139.
 
 ## Recovering a guarded database
 
@@ -106,6 +167,9 @@ a database without a file (`:memory:`, `:temp:`, a stream) does nothing and retu
    original WAL**, or use the completed replacement with the password and collation
    requested by rebuild. The original data can still be at the live path if its
    retraction failed. Never combine replacement data with the original WAL.
+   If the database had a `LogStream`, the backup WAL is a copy of it: put it at the log name and open the
+   database **without** a `LogStream`, which would hide the file and its commits. Call `Checkpoint()` before you
+   use a stream again.
 3. Open and verify the recovered copy, including acknowledged WAL-only commits.
    Checkpoint and close it before publishing it at the canonical path. Preserve the
    original evidence until recovery has been verified.
@@ -125,7 +189,7 @@ changes, and original-pair/replacement recoverability.
 
 ### Mapped Shared maintenance
 
-Opt-in `SharedOneFile` maintenance uses the same backup/candidate installation
+One-file Shared (`SharedOneFile`) maintenance uses the same backup/candidate installation
 and bounded rollback, with a checksummed binary recovery guard containing exact
 file identities. It first flushes a pending record and durably publishes the
 guard, then syncs installation renames. Before marker removal, an offline mapped

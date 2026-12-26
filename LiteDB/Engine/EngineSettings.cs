@@ -176,12 +176,17 @@ namespace LiteDB.Engine
         public Stream DataStream { get; set; } = null;
 
         /// <summary>
-        /// Get/Set custom stream to be used as log file. If is null, use a new TempStream (for TempStream datafile) or MemoryStream (for MemoryStream datafile)
+        /// Get/Set custom stream to be used as log file. If is null, use a new TempStream (for TempStream datafile) or MemoryStream (for MemoryStream datafile).
+        /// A rebuild of a database file saves the commits in this stream to a "-log-backup" file; one that changes the
+        /// password refuses when the closed engine leaves any: call Checkpoint before it.
+        /// A stream on the usual log file beside the database refuses every rebuild: leave this null to use that file.
         /// </summary>
         public Stream LogStream { get; set; } = null;
 
         /// <summary>
-        /// Get/Set custom stream to be used as temp file. If is null, a sort uses memory first, then a file of its own beside the database
+        /// Get/Set custom stream to be used as temp file. If is null, a sort uses memory first, then a file of its own beside the database.
+        /// The engine overwrites the content, and a rebuild that changes the password empties the stream. Do not
+        /// share one stream between databases; Direct engines on the same file must be given the same instance.
         /// </summary>
         public Stream TempStream { get; set; } = null;
 

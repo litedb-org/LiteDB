@@ -585,6 +585,17 @@
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#A_late_exited_owner_cleanup_does_not_lose_the_next_owners_release",
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#Dispose_ends_and_frees_the_file_after_a_late_cleanup_of_a_transaction_owner"
       ]
+    },
+    {
+      "repro": "Issue_2549_StreamRebuildIgnoresPassword",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/RebuildWithoutFile_Tests.cs#A_change_that_cannot_be_made_is_refused_and_the_database_goes_on",
+        "LiteDB.Tests/Engine/RebuildWithoutFile_Tests.cs#A_rebuild_that_asks_for_no_change_answers_zero_and_keeps_the_data"
+      ]
     }
   ],
   "inheritedParentEntries": [

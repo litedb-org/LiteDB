@@ -2166,6 +2166,11 @@
           "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#A_rename_refused_for_a_moment_does_not_break_the_rebuild_or_its_undo",
           "model": "exception",
           "proves": "Each rename of the installation and of the undo, the lock of the replacement and the deletion of the marker is refused three times with a sharing violation, one rename at a time: the rebuild succeeds or leaves a complete pair live, no marker or replacement stays, the same LiteDatabase reads and writes, and a cold open shows every row. Windows_files_held_by_another_program does it with real handles on Windows."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#A_marker_held_for_a_moment_does_not_guard_a_complete_database",
+          "model": "exception",
+          "proves": "The deletion of the recovery marker is refused three times, after an installation and after an undo that used up its own time: the marker goes, and the same LiteDatabase and a cold open show every row."
         }
       ]
     },
@@ -2190,6 +2195,19 @@
           "test": "LiteDB.Tests/Issues/WalDirectorySync_Tests.cs#A_directory_that_cannot_sync_reports_the_log_as_not_durable_and_keeps_committing",
           "model": "capability",
           "proves": "Unsupported directory sync degrades durability visibly and keeps committing."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildPowerLoss_Tests.cs#A_failed_directory_sync_fails_the_rebuild_and_leaves_a_complete_database",
+          "model": "exception",
+          "proves": "In Direct mode each directory sync of a rebuild fails with EIO in turn: the rebuild fails, the live state reported once files have moved is right, no marker or replacement stays, and the live database has every row."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildPowerLoss_Tests.cs#Every_state_after_a_power_loss_is_complete_or_guarded",
+          "model": "modeled-power-loss",
+          "proves": "Every directory image between the syncs of a Direct rebuild and its rollback is complete, or guarded and complete after the documented restore.",
+          "via": [
+            "LiteDB.Tests/Engine/RebuildDirectoryCrashDevice.cs"
+          ]
         },
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileMaintenanceFailure_Tests.cs#Each_failed_directory_sync_preserves_a_recoverable_pair",
@@ -2763,7 +2781,7 @@
           ]
         }
       ],
-      "gap": "Process death and exceptions only. No new write or sync ordering: the step is the engine's explicit checkpoint (modelled power-loss cuts: fuzz target power-loss, WalPowerLoss_Tests) followed by the ordinary core close, which only unlinks the already truncated, zero-length -log; that directory-entry step is unmodelled for every engine close (unhookedTransitions). The mapped whole path has no modelled power-loss claim."
+      "gap": "Process death and exceptions only. No new write or sync ordering: the step is the engine's explicit checkpoint (modelled power-loss cuts: fuzz target power-loss, WalPowerLoss_Tests) followed by the ordinary core close, which only unlinks the already truncated, zero-length -log; that directory-entry step is unmodelled for every engine close. The mapped whole path has no modelled power-loss claim."
     },
     {
       "name": "SweepStage",
@@ -3004,19 +3022,12 @@
   },
   "unhookedTransitions": [
     {
-      "protocol": "rebuild install",
-      "transition": "Direct/legacy Shared directory-entry persistence remains unmodeled. Mapped guard publication and every forward/rollback/recovery rename are covered by RebuildDirectoryCrashDevice using the registered directory-sync injector, under atomic-rename/successful-sync assumptions.",
-      "issue": 3011
-    },
-    {
       "protocol": "shared reader leases",
       "transition": "Reader lease-file publication, renewal and expiry have observer stages only (CoordinationStage); no registered fault point interrupts them."
     },
     {
-      "protocol": "rebuild install",
-      "transition": "Directory-entry persistence of the recovery marker and the backup/install renames: rebuild-install hooks fault the operations, but the model does not lose unsynced directory entries.",
-      "issue": 3011,
-      "scope": "Inherited Phase 2 boundary; applies to Direct/legacy Shared. Phase 3 mapped directory sync modeling is registered separately."
+      "protocol": "caller streams at a password change",
+      "transition": "A rebuild that changes the password empties a caller's LogStream without commits, and the TempStream, before it builds the replacement. No hook interrupts it: neither holds a commit. A power loss that undoes the emptying leaves the first page of the log or sort pages of the old password: the first write, or the first sort that needs the stream, then fails with 217 until the stream is emptied, unless the password was removed. The flush before the replacement is built prevents that on a FileStream."
     }
   ],
   "inheritedObserverDescriptions": {

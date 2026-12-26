@@ -14,7 +14,20 @@ namespace LiteDB.Engine
         private const int SaltEnd = 1 + ENCRYPTION_SALT_SIZE;
         private const int CheckEnd = AesPreamble.CHECK_START + AesPreamble.CHECK_SIZE;
 
-        internal static Stream Open(string password, Stream stream)
+        /// <param name="name">The log as the error names it.</param>
+        internal static Stream Open(string password, Stream stream, string name)
+        {
+            try { return Open(password, stream); }
+            catch (LiteException ex) when (ex.ErrorCode == LiteException.INVALID_PASSWORD ||
+                ex.ErrorCode == LiteException.NOT_ENCRYPTED || ex.ErrorCode == LiteException.INVALID_DATABASE)
+            {
+                throw new LiteException(ex.ErrorCode, ex,
+                    "The log '{0}' cannot be opened: {1} If the password opens the data file, the first page of the log is " +
+                    "damaged or the log belongs to another database. It can hold committed changes, so keep both.", name, ex.Message);
+            }
+        }
+
+        private static Stream Open(string password, Stream stream)
         {
             try
             {

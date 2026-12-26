@@ -452,6 +452,43 @@ Rebuild requires shared readers to be closed. See
 [snapshot checkpointing](mvcc-checkpoint.md) and
 [the retirement format](mvcc-retirement-format.md).
 
+## Rebuild: refused changes and leftovers (v6 migration note)
+
+`Rebuild` of a database in a caller's stream does nothing and returns 0, as in 5.0.18 to 5.0.21. **Behavior change:** when its
+options ask for another password or collation, or give any `CompactStorage` value, it now throws
+`NotSupportedException`. Those versions ignored the request and reported success, so an application could take readable data for
+encrypted. `:memory:` and `:temp:` behave the same way; there they failed on every `Rebuild` and lost the database.
+Up to 5.0.17 a database without a file was really rebuilt. Code that copies the bytes of a stream after `Rebuild()`
+has to call `Checkpoint()` or `Dispose()` instead ([#2549](https://github.com/litedb-org/LiteDB/issues/2549)).
+
+SQL `REBUILD` throws `ArgumentException` for an unknown option, such as a misspelled `password`, and for a value of
+the wrong type, and 203 for text between the options and the end of the statement. 5.x ignored all of them.
+
+`Rebuild` keeps the password of an encrypted database unless the options name another one or say
+`RemovePassword = true` (`REBUILD {removePassword: true}`). 5.x removed the encryption whenever it got options without
+a password, also for `REBUILD {collation: 'en-US'}`; 5.0.18 to 5.0.21 then threw 216 as well. Check files that such a
+rebuild ran on. A `null` value keeps what the database has.
+
+On Unix a rebuild now syncs the directory after every rename. A failed sync fails the rebuild, and when the syncs go
+on failing the database can stay guarded (139): see [rebuild recovery](rebuild-recovery.md).
+
+With a caller's `LogStream` that still holds commits when the engine closes, a rebuild that changes the password throws
+`InvalidOperationException` and changes nothing: call `Checkpoint()` first. In Shared mode that is
+the normal case. Any other rebuild saves them to `data-log-backup.db`. **Behavior change:** with a `LogStream` and a file at the
+usual log name, `Rebuild` throws `InvalidOperationException`. In 5.0.21 such a rebuild without a password change succeeded when the close
+had emptied the log (the default), but on Unix later commits went to `data-log-backup.db` and were missing after a crash.
+With commits left in the log it threw `ObjectDisposedException` after it had installed the new file. An open that upgrades a v4 file
+or repairs one with `AutoRebuild` rebuilds too and is refused the same way. See
+[a caller's log stream](rebuild-recovery.md#a-callers-log-stream).
+
+A temporary log that a crash left behind no longer fails the next rebuild when the password has changed. A refused creation (`InitialSize` with a password) leaves no file that asks for a password. One
+that an older version left that way (16384 bytes from 5.x, 8192 from a v6 prerelease) opens only with that password:
+delete it to use another. Damage in the first page of an encrypted log is still reported as 217, 216 or 103, but the message names the log and the file
+stays. In two-file Shared mode reads can still work then, while writes are refused.
+
+A rebuild that sets or changes a password keeps the old files as backups, readable without a password or with the old one:
+see [files that stay readable](rebuild-recovery.md#files-that-stay-readable).
+
 ## Compact storage (v12)
 
 Auto creates v12 files; existing v11 files promote on their first beneficial compact
@@ -755,7 +792,7 @@ checksum conversion, e.g. any 5.0.21 file) it opens read-only with `legacy index
 scan` instead, as 5.0.21 read such streams: explicit transactions still work, write
 operations are rejected. Such storage is never checkpointed, promoted to compact
 storage, marked for rebuild or rebuilt (`Checkpoint()` and `Rebuild()` return 0, as
-in 5.x; a checkpoint of a non-empty caller log throws `NotSupportedException`), and
+in 5.x; for a database file whose log stream cannot be written `Rebuild()` throws `IOException`, while `Upgrade` and `AutoRebuild` still rebuild the file; a checkpoint of a non-empty caller log throws `NotSupportedException`), and
 the caller's `EngineSettings` instance is not modified. A non-writable data stream
 without a caller-supplied log stream rejects writes with `IOException` before they
 are acknowledged, including when opening needs no changes. Explicit transactions

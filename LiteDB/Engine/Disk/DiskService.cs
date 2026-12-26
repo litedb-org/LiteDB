@@ -103,6 +103,7 @@ namespace LiteDB.Engine
                     }
                     LOG($"creating new database: '{Path.GetFileName(_dataFactory.Name)}'", "DISK");
 
+                    ValidateInitialSize(settings);
                     using var structural = new StructuralScope(_signals);
                     if (_dataFactory.Exists()) ResumeEncryptedCreation(_dataPool.Writer.Value);
                     this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
