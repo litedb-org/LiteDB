@@ -95,21 +95,11 @@ namespace LiteDB.Engine
         /// <summary>
         /// Read all index entries that have a document (the first and the last entry of an index have none)
         /// </summary>
-        private IEnumerable<IndexNodeV7> ReadNodes(IEnumerable<uint> indexPages)
-        {
-            foreach (var pageID in indexPages)
-            {
-                // the end of a document can prove later that this is an extend page with a damaged type
-                var page = _reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _);
-
-                if (page == null) continue;
-
-                foreach (var node in page.Nodes)
-                {
-                    if (node.HasDocument) yield return node;
-                }
-            }
-        }
+        private IEnumerable<IndexNodeV7> ReadNodes(IEnumerable<uint> indexPages) => indexPages
+            .Select(x => _reader.ReadPage(x, PageV7.TYPE_INDEX, out _))
+            .Where(x => x != null) // the end of a document can prove later that this is an extend page with a damaged type
+            .SelectMany(x => x.Nodes)
+            .Where(x => x.HasDocument);
 
         /// <summary>
         /// Read the document of an entry of the _id index. The key of the entry tells if it is the right one.
