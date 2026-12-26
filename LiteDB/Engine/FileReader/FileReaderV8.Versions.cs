@@ -19,6 +19,14 @@ namespace LiteDB.Engine
 
         private void UseLogPage(PagePosition page)
         {
+            // Commits write a page in the order of the log. A damaged ID can put an old version into a later commit.
+            if (_logIndexMap.TryGetValue(page.PageID, out var later) && later > page.Position)
+            {
+                this.HandleError($"Log page {page.Position / PAGE_SIZE} has the transaction ID of a later commit, but the log has a newer version of page {page.PageID}: changes of its own commit can be lost",
+                    new PageInfo { Origin = FileOrigin.Log, PageID = page.PageID, Position = page.Position });
+                return;
+            }
+
             _lastCommits[page.PageID] = _commits;
             _committedPages.Add((_commits, page.PageID));
 
@@ -132,13 +140,14 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The collection that this page names has all of its documents on one other page, in the same slots: then the page
-        /// number can be the damaged part, not the collection number. This happens only in the log. Two collections with
-        /// the same _ids look alike, so no other field tells which one is right.
+        /// The collection that this page names has the same documents on another page: then the page number can be the damaged
+        /// part, not the collection number. This happens only in the log. Two collections with the same _ids look alike. When
+        /// the claiming collection has no older version of the page, nothing but this page can be meant by its keys.
         /// </summary>
-        private bool IsFromOtherPage(uint pageID, BasePage page, uint colID)
+        private bool IsFromOtherPage(uint pageID, BasePage page, uint colID, uint claimedColID)
         {
-            if (_checksums.Enabled || !_logIndexMap.ContainsKey(pageID) || !_collectionsIndexPages.TryGetValue(colID, out var indexPages)) return false;
+            if (_checksums.Enabled || !_logIndexMap.ContainsKey(pageID) || !_collectionsIndexPages.TryGetValue(colID, out var indexPages) ||
+                !this.GetReplacedVersions(pageID, claimedColID).Any()) return false;
 
             if (!_addresses.TryGetValue(colID, out var addresses))
             {
@@ -147,16 +156,38 @@ namespace LiteDB.Engine
                 foreach (var entry in indexPages.SelectMany(x => this.ReadPrimaryKeys(x))) addresses[entry.Key] = entry.Value;
             }
 
-            uint? other = null;
+            var others = new HashSet<uint>();
+            var sameSlots = true;
 
             foreach (var start in GetDocumentStarts(pageID, page).Where(x => !x.ID.IsNull))
             {
-                if (!addresses.TryGetValue(start.ID, out var address) || address.Index != start.Address.Index || address.PageID != (other ?? address.PageID)) return false;
+                // A later commit can have deleted this one
+                if (!addresses.TryGetValue(start.ID, out var address) || address.PageID == pageID) continue;
 
-                other = address.PageID;
+                if (this.IsSameBlock(page.Buffer, start.Address.Index, address)) return true;
+
+                sameSlots &= address.Index == start.Address.Index;
+                others.Add(address.PageID);
             }
 
-            return other.HasValue && other != pageID;
+            return sameSlots && others.Count == 1;
+        }
+
+        private bool IsSameBlock(BufferSlice page, byte index, PageAddress address)
+        {
+            var result = this.ReadPage(address.PageID, out var pageInfo);
+
+            this.EnsureAnswer(result, pageInfo);
+
+            if (result.Fail || result.Value.PageType != PageType.Data) return false;
+
+            var other = result.Value.Buffer;
+            int position = page.ReadUInt16(BasePage.CalcPositionAddr(index)), length = page.ReadUInt16(BasePage.CalcLengthAddr(index));
+            int otherPosition = other.ReadUInt16(BasePage.CalcPositionAddr(address.Index));
+
+            return otherPosition != 0 && length == other.ReadUInt16(BasePage.CalcLengthAddr(address.Index)) &&
+                position + length <= PAGE_SIZE && otherPosition + length <= PAGE_SIZE &&
+                page.Array.AsSpan(page.Offset + position, length).SequenceEqual(other.Array.AsSpan(other.Offset + otherPosition, length));
         }
 
         private readonly Dictionary<uint, SortedDictionary<BsonValue, PageAddress>> _addresses = new Dictionary<uint, SortedDictionary<BsonValue, PageAddress>>();

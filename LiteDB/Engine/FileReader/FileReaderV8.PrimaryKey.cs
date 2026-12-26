@@ -128,7 +128,7 @@ namespace LiteDB.Engine
 
                 if (page.Fail || GetDocumentStarts(pageID, page.Value).Any(x => !x.ID.IsNull &&
                     !(claimed.TryGetValue((claim.ColID, x.Address), out var id) && this.WereEqual(x.ID, id))) ||
-                    this.IsFromOtherPage(pageID, page.Value, stored[pageID]))
+                    this.IsFromOtherPage(pageID, page.Value, stored[pageID], claim.ColID))
                 {
                     refused.Add((claim.ColID, pageID));
                     continue;
@@ -147,6 +147,8 @@ namespace LiteDB.Engine
 
                 this.HandleError($"Data page {pageID} belongs to collection page {claim.ColID}, not {stored[pageID]}", pageInfo);
             }
+
+            _addresses.Clear();
         }
 
         /// <summary>The index pages that the collection page itself links to.</summary>

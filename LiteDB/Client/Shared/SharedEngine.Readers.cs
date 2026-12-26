@@ -247,6 +247,7 @@ namespace LiteDB
         {
             if (_settings.ReadOnly || !LogHasContent(_settings.Filename)) return;
             if (!this.TryEnterForDispose(waited, out var abandoned)) return;
+            waited.Stop(); // The checkpoint is work, not waiting
             try
             {
                 if (abandoned || _engine != null || _transactionRunning) return;
@@ -262,6 +263,7 @@ namespace LiteDB
             finally
             {
                 _owner.Exit();
+                waited.Start();
             }
         }
 

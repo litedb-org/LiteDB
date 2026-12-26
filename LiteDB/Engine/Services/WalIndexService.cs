@@ -309,6 +309,8 @@ namespace LiteDB.Engine
                     {
                         if (!_index.TryGetValue(entry.PageID, out var versions))
                             _index[entry.PageID] = versions = new List<KeyValuePair<int, long>>();
+                        // A damaged or reused transaction ID can put an old page into a later commit
+                        if (legacy && versions.Count > 0 && versions[versions.Count - 1].Value > entry.Position) continue;
                         versions.Add(new KeyValuePair<int, long>(version, entry.Position));
                     }
                     positions.Remove(transactionID);

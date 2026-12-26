@@ -274,3 +274,11 @@ still contains `Shared`; no `query` slice does. `vector-mutation-counts` and
 head: the runner's `-VerifyPartitions` reports 0 methods outside exactly one
 partition for both the old and the new tables, and a VSTest `/TestCaseFilter`
 listing of each new session equals the matcher's set plus the runtime guards.
+
+## Damaged 5.x files (#2953, #2854)
+
+The `Issue2953_*` and `Issue2854_*` tests open and rebuild many damaged files. On
+Linux x64 / .NET 8 with four busy cores they took 97 to 131 s, and the other issue
+tests 130 s. Together they would come close to the 180-second target on Windows, so
+`issues-damage` runs them in a session of its own and `issues` keeps the rest. New
+issue classes fall into `issues`. Windows timings are not measured yet.

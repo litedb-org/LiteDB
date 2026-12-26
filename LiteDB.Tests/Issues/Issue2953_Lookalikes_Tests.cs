@@ -43,13 +43,7 @@ namespace LiteDB.Tests.Issues
         [Fact]
         public void A_page_in_the_place_of_another_never_moves_to_a_collection_with_the_same_ids()
         {
-            var bytes = Issue2953_Reports_Tests.Legacy(db =>
-            {
-                foreach (var name in new[] { "a", "b" })
-                {
-                    db.GetCollection(name).Insert(Enumerable.Range(1, 40).Select(x => Issue2953_Versions_Tests.Document(x, name[0], 700)));
-                }
-            }, Collation.Default);
+            var bytes = Twins();
             var pages = Issue2953_Reports_Tests.DataPages(bytes);
             var half = pages.Length / 2;
 
@@ -63,6 +57,53 @@ namespace LiteDB.Tests.Issues
 
                 rows.Should().HaveCount(80);
                 errors.Should().Contain(x => x.Contains("is kept from an older version of its page"));
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_page_in_the_place_of_another_does_not_move_when_a_later_commit_changed_its_documents(bool all)
+        {
+            var before = Issue2953_Reports_Tests.DataPages(Twins());
+            // Two documents of the first page of "b", or all of them but one
+            var after = Twins(db =>
+            {
+                db.GetCollection("b").Delete(3);
+                foreach (var id in Enumerable.Range(1, all ? 40 : 1).Where(x => x != 3)) db.GetCollection("b").Update(Issue2953_Versions_Tests.Document(id, 'c', 700));
+            });
+            var half = before.Length / 2;
+            var log = Issue2953_Versions_Tests.Commit(before[half].ToArray(), before[0].ReadUInt32(BasePage.P_PAGE_ID))
+                .Concat(Issue2953_Versions_Tests.Commit(Issue2953_Reports_Tests.DataPages(after)[half].ToArray())).ToArray();
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            after[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+            File.WriteAllBytes(file.Filename, after);
+            File.WriteAllBytes(FileHelper.GetLogFile(file.Filename), log);
+
+            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+
+            db.GetCollection("a").FindAll().Select(x => x["v"].AsString[0]).Should().Equal(Enumerable.Repeat('a', 40));
+            db.GetCollection("b").FindAll().Count(x => x["_id"] != 3).Should().Be(39);
+            db.GetCollection("_rebuild_errors").Count().Should().BeGreaterThan(0);
+        }
+
+        [Fact]
+        public void A_page_that_only_the_log_has_moves_to_its_collection_in_spite_of_the_same_ids()
+        {
+            var bytes = Twins();
+            var pages = Issue2953_Reports_Tests.DataPages(bytes);
+            var half = pages.Length / 2;
+
+            for (var i = 0; i < pages.Length; i++)
+            {
+                var log = Issue2953_Versions_Tests.Commit(pages[i].ToArray());
+                new BufferSlice(log, 0, PAGE_SIZE).Write(pages[(i + half) % pages.Length].ReadUInt32(BasePage.P_COL_ID), BasePage.P_COL_ID);
+
+                var errors = Issue2953_Versions_Tests.RebuildAll(bytes, log, out var rows, damage: x => Array.Clear(x, pages[i].Offset, PAGE_SIZE));
+
+                rows.Should().HaveCount(80);
+                errors.Should().Contain(x => x.StartsWith("Data page " + pages[i].ReadUInt32(BasePage.P_PAGE_ID) + " belongs to collection page"));
             }
         }
 
@@ -126,6 +167,17 @@ namespace LiteDB.Tests.Issues
             using var rebuilt = Issue2953_Tests.Open(file.Filename, null, connection, autoRebuild: true);
             rebuilt.GetCollection(DamagedLegacyFile.Rows).Count().Should().Be(DamagedLegacyFile.RowCount - 1);
         }
+
+        /// <summary>Two collections with the same _ids in the same slots.</summary>
+        private static byte[] Twins(Action<LiteDatabase> change = null) => Issue2953_Reports_Tests.Legacy(db =>
+        {
+            foreach (var name in new[] { "a", "b" })
+            {
+                db.GetCollection(name).Insert(Enumerable.Range(1, 40).Select(x => Issue2953_Versions_Tests.Document(x, name[0], 700)));
+            }
+
+            change?.Invoke(db);
+        }, Collation.Default);
 
         /// <summary>The primary key node of a document in collection "a".</summary>
         private static BufferSlice PrimaryNode(byte[] bytes, int id)

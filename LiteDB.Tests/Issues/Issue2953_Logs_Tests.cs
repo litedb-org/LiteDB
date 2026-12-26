@@ -37,6 +37,23 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void An_old_page_with_the_transaction_ID_of_a_later_commit_does_not_replace_the_new_one(bool rebuild)
+        {
+            var source = new DamagedLegacyFile();
+            // Page of commit 1 that names transaction 3
+            var old = Commit(source, 'x', 3);
+            old[BasePage.P_IS_CONFIRMED] = 0;
+            var other = source.Buffer(source.CollectionPageID(DamagedLegacyFile.Rows)).ToArray();
+            Confirm(other, 1);
+            var last = (byte[])other.Clone();
+            Confirm(last, 3);
+
+            Value(source, rebuild, old, other, Commit(source, 'y', 2), last).Should().Be('y');
+        }
+
+        [Theory]
         [InlineData(ConnectionType.Direct)]
         [InlineData(ConnectionType.Shared)]
         public void A_damaged_header_byte_without_a_meaning_in_5x_stays_without_one(ConnectionType connection)
