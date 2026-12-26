@@ -84,8 +84,8 @@ transaction back, as every other refused write does. Metadata that `OpenWrite` o
 refuses before the first write, because it is too large or nested too deeply, leaves the
 transaction open: roll it back if its earlier writes must not stay. A `Commit` that the mapper or the
 read transform calls while a file is stored is refused, and a `Rollback` there makes the
-replacement fail. If that code stores, opens or deletes the same file, the replacement around
-it fails as well.
+replacement fail. If that code stores, opens or deletes the same file before the new content
+is written, a stream with content that is not stored yet fails as well.
 
 A file with the id `0`, an empty `Guid` or an empty `ObjectId` is stored under that id.
 Before, its record got a generated one and the file could not be found again. To repair such

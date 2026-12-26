@@ -257,5 +257,59 @@ namespace LiteDB.Tests.Database
                 Read(db).Length.Should().Be(300_001);
             }
         }
+
+        [Fact]
+        public void Metadata_that_changes_after_a_failed_read_does_not_stop_the_writer()
+        {
+            var fail = false;
+            using var db = Open((collection, value) =>
+            {
+                if (collection != "_files" || value["filename"].IsNull) return value;
+                if (fail) throw new IOException("of the caller");
+                value["filename"] = value["filename"].AsString.ToUpperInvariant();
+                return value;
+            }, out var engine);
+            using (engine)
+            {
+                var writer = db.FileStorage.OpenWrite("file", "new");
+                writer.WriteByte(1);
+                fail = true;
+                writer.Flush();
+                // Adding a chunk needs no record.
+                writer.Write(new byte[300_000], 0, 300_000);
+                fail = false;
+                db.FileStorage.SetMetadata("file", new BsonDocument { ["a"] = 1 }).Should().BeTrue();
+                writer.Dispose();
+                Read(db).Length.Should().Be(300_001);
+            }
+        }
+
+        [Theory]
+        [InlineData(1, false)]
+        [InlineData(1, true)]
+        [InlineData(300_000, false)]
+        public void An_upload_notices_an_empty_file_that_its_source_has_stored(int length, bool existing)
+        {
+            using var db = new LiteDatabase(":memory:");
+            if (existing) db.FileStorage.Upload("file", "old", new MemoryStream(new byte[] { 1 }));
+            Action store = () => db.FileStorage.Upload("file", "outer", new NestedUpload(db, new byte[length]));
+            store.Should().Throw<LiteException>().Which.Message.Should().Contain("not replaced");
+            db.FileStorage.Exists("file").Should().Be(existing);
+        }
+
+        private class NestedUpload : MemoryStream
+        {
+            private readonly ILiteDatabase _db;
+            private bool _done;
+
+            public NestedUpload(ILiteDatabase db, byte[] content) : base(content) => _db = db;
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (!_done) _db.FileStorage.Upload("file", "nested", new MemoryStream());
+                _done = true;
+                return base.Read(buffer, offset, count);
+            }
+        }
     }
 }

@@ -37,6 +37,10 @@ namespace LiteDB
         // The stored record itself, when the database could not return it because the caller's code failed.
         private BsonDocument _unread;
 
+        // The stored record when an exclusive writer took over the file. Before its first chunk, that writer has no
+        // marker, and only the record shows another one.
+        private BsonDocument _previous;
+
         private bool _failed;
 
         private BsonValue ChunkId(int number) => new BsonDocument { ["f"] = _fileId, ["n"] = number };
@@ -91,9 +95,10 @@ namespace LiteDB
         private bool OwnsMarker() => FindStored(_chunks, this.ChunkId(MARKER))?["w"] == _writer;
 
         /// <summary>
-        /// Whether no other writer or deletion has touched the chunks. Runs no code of the caller.
+        /// Whether no other writer or deletion has taken the file over. Runs no code of the caller.
         /// </summary>
-        private bool OwnsChunks() => _marked ? this.OwnsMarker() : FindStored(_chunks, CHUNK_RANGE, _fileId, MARKER, int.MaxValue) == null;
+        private bool OwnsChunks() => _marked ? this.OwnsMarker() :
+            FindStored(_chunks, CHUNK_RANGE, _fileId, MARKER, int.MaxValue) == null && IsSameRecord(this.PeekRecord(), _previous);
 
         /// <summary>
         /// Whether the chunks and the record are still as this writer left them. The marker shows other writers and
@@ -103,7 +108,7 @@ namespace LiteDB
         {
             if (!this.OwnsChunks()) return false;
             if (!_marked) return true;
-            if (_unread != null) return IsSameRecord(this.PeekRecord(), _unread);
+            if (_unread != null) return this.IsSameUnread(this.PeekRecord());
             if (_published == null) return _replaces || _exclusive || current == null;
             return IsSameContent(current, _published);
         }
@@ -116,7 +121,11 @@ namespace LiteDB
             this.InTransaction(() =>
             {
                 _replaces = !_exclusive && _records.ExistsCurrent("_id = @0", _fileId);
-                if (_exclusive) this.DeleteChunks(MARKER, int.MaxValue);
+                if (_exclusive)
+                {
+                    this.DeleteChunks(MARKER, int.MaxValue);
+                    _previous = FindStored(_records, _fileId);
+                }
                 else
                 {
                     this.DeleteUnpublished();
@@ -220,7 +229,7 @@ namespace LiteDB
         {
             // Locks the chunks, so no other writer can take the file over before the end of this transaction.
             var unchanged = RunCallerCode(_chunks, () =>
-                this.IsUnchanged(_published == null && (_replaces || _exclusive) ? null : _files.FindCurrent(_fileId)));
+                this.IsUnchanged(_unread != null || _published == null && (_replaces || _exclusive) ? null : _files.FindCurrent(_fileId)));
             if (!unchanged) throw this.NotReplaced();
             if (!_marked) this.Mark();
             foreach (var data in this.TakeBuffer()) this.InsertChunk(this.NewChunkId(_chunkCount), data);
@@ -295,14 +304,12 @@ namespace LiteDB
         /// </summary>
         private bool Replace()
         {
-            // An upload has no marker before its first chunk. Then only the record shows another writer.
-            var previous = _marked ? null : FindStored(_records, _fileId);
             var record = RunCallerCode(_records, this.CreateRecord);
             this.RequireTransaction();
 
             // The code of the caller can have stored, opened or deleted the same file since the first check.
             var stored = record == null ? null : FindStored(_records, _fileId);
-            if (record != null && (!this.OwnsChunks() || (!_marked && !IsSameRecord(stored, previous)))) record = this.Superseded();
+            if (record != null && !this.OwnsChunks()) record = this.Superseded();
 
             if (record == null)
             {
@@ -401,6 +408,19 @@ namespace LiteDB
 
         private static bool IsSameContent(LiteFileInfo<TFileId> current, LiteFileInfo<TFileId> other) =>
             current != null && IsSameDate(current.UploadDate, other.UploadDate) && current.Length == other.Length && current.Chunks == other.Chunks;
+
+        /// <summary>
+        /// Compare the content of the records as their mapper gives it, or as they are if that fails.
+        /// </summary>
+        private bool IsSameUnread(BsonDocument current)
+        {
+            if (current == null) return false;
+            try
+            {
+                return IsSameContent(_db.Mapper.ToObject<LiteFileInfo<TFileId>>(current), _db.Mapper.ToObject<LiteFileInfo<TFileId>>(_unread));
+            }
+            catch (Exception) { return IsSameRecord(current, _unread); }
+        }
 
         // A registered mapper names the fields as it likes, so compare all. A change of the metadata is no other content.
         private static bool IsSameRecord(BsonDocument current, BsonDocument other)
