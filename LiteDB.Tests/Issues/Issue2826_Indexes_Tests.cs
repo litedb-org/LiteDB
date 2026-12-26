@@ -257,15 +257,18 @@ namespace LiteDB.Tests.Issues
         /// <summary>
         /// The same, but the changed bit is in the zeros behind the last document
         /// </summary>
-        [Fact]
-        public void Last_block_between_damage_and_a_changed_bit_is_read()
+        [Theory]
+        [InlineData(14)]
+        [InlineData(500)]
+        [InlineData(4095)]
+        public void Last_block_between_damage_and_a_changed_bit_is_read(int changed)
         {
             var builder = new V7Builder();
             var rows = builder.Add("rows", Docs(2, 5000));
             builder.Build();
             var page = builder[rows[0].Page];
             for (var i = 0; i < 7; i++) page[rows[0].BlockOffset + i] ^= 0x5a;
-            page[rows[1].BlockOffset + 14] = 1;
+            page[Math.Min(rows[1].BlockOffset + changed, page.Length - 1)] = 1;
 
             Issue2826_Fixture.UpgradeAny(builder.ToArray()).Ids("rows").Should().Contain(2);
         }

@@ -385,7 +385,7 @@ namespace LiteDB.Engine
 
                 // a number in a document can look like such a block. A real one is near the damage or has a low index.
                 var single = Enumerable.Range(last + 1, Math.Max(0, end - last - 1))
-                    .Where(x => (x < reached + 40 || BitConverter.ToUInt16(buffer, x) < '0') && IsExtendBlock(buffer, x, isExtendStart))
+                    .Where(x => IsExtendBlock(buffer, x, isExtendStart) && (x < reached + 40 || BitConverter.ToUInt16(buffer, x) < '0'))
                     .Take(2).ToList();
 
                 if (single.Count == 1) return single;
