@@ -13,7 +13,8 @@ namespace LiteDB
         /// <summary>
         /// Describe a member failure as one sentence: the member path from the outermost entity, then the original error.
         /// A failure that already carries a path (it happened in a nested entity) is extended, not wrapped again, so the
-        /// original exception stays the direct InnerException however deep the member sits.
+        /// original exception stays the direct InnerException however deep the member sits. Throw the result after the
+        /// catch block, not in it: the stack that throwing the original exception took is only free again by then.
         /// </summary>
         private static LiteException MemberFailure(string action, Type entity, MemberMapper member, Exception error, BsonValue stored = null)
         {
@@ -30,7 +31,7 @@ namespace LiteDB
         /// Exception filter: below many entities, or where the stack runs low, add the member to the exception itself and
         /// let it pass. Catching it and throwing an extended copy in every entity holds the stack of each throw until the
         /// last one, which ended the process below about 150 nested entities, and takes quadratic time. The filter runs on
-        /// top of the whole failed call, so it builds no text. A refusal for lack of stack passes as it is.
+        /// top of the whole failed call, so it only notes the member. A refusal for lack of stack passes as it is.
         /// </summary>
         private static bool ExtendMemberFailure(string action, Type entity, MemberMapper member, Exception error)
         {
@@ -52,14 +53,17 @@ namespace LiteDB
         /// </summary>
         private void SetMember(Type entity, MemberMapper member, object instance, object value, BsonValue stored)
         {
+            Exception failure;
             try
             {
                 member.Setter(instance, value);
+                return;
             }
             catch (InvalidCastException error)
             {
-                throw MemberFailure(DeserializeAction, entity, member, error, stored);
+                failure = error;
             }
+            throw MemberFailure(DeserializeAction, entity, member, failure, stored);
         }
     }
 }

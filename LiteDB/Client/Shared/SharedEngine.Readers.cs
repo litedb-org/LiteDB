@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 
@@ -123,6 +124,7 @@ namespace LiteDB
             {
                 this.RemoveMutexWaiter();
             }
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 // The holder owns the mutex on behalf of this thread.
@@ -141,13 +143,16 @@ namespace LiteDB
                 }
                 return pin;
             }
-            catch
+            catch (Exception ex)
             {
+                failure = ExceptionDispatchInfo.Capture(ex);
                 pin.Exit(hold: false);
                 pin.RequestRelease(force: false);
                 pin.WaitReleased();
-                throw;
             }
+
+            failure.Throw();
+            return null;
         }
 
         /// <summary>

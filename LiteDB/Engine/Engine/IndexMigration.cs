@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using LiteDB.Vector;
 using LiteDB.Utils;
 using static LiteDB.Constants;
@@ -148,6 +149,7 @@ namespace LiteDB.Engine
         {
             var computedOnly = _header.Pragmas.IndexesOrdered;
             this.BeginTrans();
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 var transaction = _monitor.GetTransaction(true, false, out _);
@@ -187,14 +189,18 @@ namespace LiteDB.Engine
                     header.Pragmas.CompleteIndexMigration();
                 };
                 this.Commit();
+                return;
             }
             catch (Exception ex)
             {
+                failure = ExceptionDispatchInfo.Capture(ex);
+
                 // Never append rollback pages after a failed/torn migration write.
                 // Fatal I/O closes the engine; the next open restores committed WAL.
                 if (_state.Handle(ex) && !_state.Disposed) this.Rollback();
-                throw;
             }
+
+            failure.Throw();
         }
 
         private void RebuildOrdinaryIndex(Snapshot snapshot, IndexService indexer, CollectionIndex index)

@@ -35,17 +35,22 @@ namespace LiteDB
         /// </summary>
         public static object CreateInstance(Type type)
         {
+            // thrown after the catch blocks: members below many entities have no stack for a throw on top of another
+            Exception failure;
             try
             {
                 if (_cacheCtor.TryGetValue(type, out CreateObject c))
                 {
                     return c(null);
                 }
+                failure = null;
             }
             catch (Exception ex)
             {
-                throw LiteException.InvalidCtor(type, ex);
+                failure = ex;
             }
+
+            if (failure != null) throw LiteException.InvalidCtor(type, failure);
 
             lock (_cacheCtor)
             {
@@ -99,9 +104,11 @@ namespace LiteDB
                 }
                 catch (Exception ex)
                 {
-                    throw LiteException.InvalidCtor(type, ex);
+                    failure = ex;
                 }
             }
+
+            throw LiteException.InvalidCtor(type, failure);
         }
 
         #endregion

@@ -3,6 +3,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -48,6 +49,7 @@ namespace LiteDB
             _collection = collection;
             _source = values.GetEnumerator();
             _state = state;
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
 
             try
             {
@@ -58,9 +60,11 @@ namespace LiteDB
                     _hasValues = _isFirst = true;
                     _current = _state.ReadTransform(_collection, _source.Current);
                 }
+                return;
             }
             catch (Exception ex)
             {
+                failure = ExceptionDispatchInfo.Capture(ex);
                 try
                 {
                     this.Dispose();
@@ -69,8 +73,9 @@ namespace LiteDB
                 {
                     _state.Handle(ex);
                 }
-                throw;
             }
+
+            failure.Throw();
         }
 
         internal MemoryCache SharedPageCache => _state?.Disk?.Cache;
@@ -108,6 +113,7 @@ namespace LiteDB
                 {
                     _state.Validate(); // checks if engine still open
 
+                    ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
                     try
                     {
                         var read = _source.MoveNext(); // can throw any error here
@@ -116,14 +122,14 @@ namespace LiteDB
                     }
                     catch (Exception ex)
                     {
+                        failure = ExceptionDispatchInfo.Capture(ex);
                         _state.Handle(ex);
-                        throw;
                     }
+
+                    failure.Throw();
                 }
-                else
-                {
-                    return false;
-                }
+
+                return false;
             }
         }
 

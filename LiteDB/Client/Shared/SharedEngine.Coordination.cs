@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.ExceptionServices;
 using LiteDB.Client.Shared;
 
 namespace LiteDB
@@ -27,6 +28,7 @@ namespace LiteDB
             SharedCoordinationFallback.RevokeIfPresent(_settings.Filename);
 #endif
             LiteDB.Engine.LiteEngine opened = null;
+            ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
             try
             {
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
@@ -43,8 +45,10 @@ namespace LiteDB
 #endif
                 _engine = opened;
             }
-            catch
+            catch (Exception ex)
             {
+                failure = ExceptionDispatchInfo.Capture(ex);
+
                 // Opening is not complete until publication succeeds. Keep failed
                 // engines out of connection state and preserve the original error.
                 try { if (opened != null) this.CloseRetainedCore(opened, checkpoint: false); }
@@ -53,8 +57,9 @@ namespace LiteDB
                 try { if (recovering) _coordination.StructuralEnd(-1); }
                 catch (Exception) { /* A damaged authority remains untrusted. */ }
 #endif
-                throw;
             }
+
+            failure?.Throw();
 #if DEBUG || TESTING
             this.EngineOpens++;
 #endif

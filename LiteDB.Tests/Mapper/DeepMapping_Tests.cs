@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using FluentAssertions;
 using Xunit;
 
@@ -21,6 +20,10 @@ namespace LiteDB.Tests.Mapper
 
         private class Failing { public Failing next { get; set; } public int value => throw new InvalidOperationException("broken getter"); }
 
+        private class ThrowingConstructor { public ThrowingConstructor() => throw new InvalidOperationException("broken constructor"); }
+
+        private interface IUnknown { }
+
         private class CustomNode { public CustomNode Next; }
 
         private class Holder { public CustomNode first { get; set; } }
@@ -39,6 +42,33 @@ namespace LiteDB.Tests.Mapper
                     "Error deserializing 'Node.next (x" + (containers - 2) + ") > Node.leaf' from Document: *").Which;
                 // copying the exception in every entity takes quadratic time
                 error.Mapping.IsExtended.Should().Be(containers > 100);
+            });
+        }
+
+        // Throwing took up to 48 KB on Windows. A second throw from the catch block starts below the first one and ended the process there.
+        [Theory]
+        [InlineData("deserialize")]
+        [InlineData("serialize")]
+        [InlineData("constructor")]
+        [InlineData("abstract type")]
+        [InlineData("entity mapping")]
+        public void Mapping_error_reuses_the_stack_of_the_original_error(string error)
+        {
+            NestedDocuments.RunWithStack(1024, () =>
+            {
+                var mapper = new BsonMapper();
+                var unmapped = new BsonMapper { ResolveMember = (_, _, _) => throw new InvalidOperationException("no member") };
+                Action map = error switch
+                {
+                    "deserialize" => () => mapper.Deserialize<Node>(WithWrongLeaf(3)),
+                    "serialize" => () => mapper.ToDocument(new Failing()),
+                    "constructor" => () => mapper.Deserialize<ThrowingConstructor>(new BsonDocument()),
+                    "abstract type" => () => mapper.Deserialize<IUnknown>(new BsonDocument()),
+                    _ => () => unmapped.Deserialize<Node>(new BsonDocument())
+                };
+                Assert.Throws<LiteException>(map);
+
+                NestedDocuments.StackBelowFirstThrow(() => Assert.Throws<LiteException>(map)).Should().BeLessThan(1024);
             });
         }
 
@@ -152,6 +182,31 @@ namespace LiteDB.Tests.Mapper
                     error.ErrorCode.Should().BeOneOf(LiteException.MAPPING_ERROR, LiteException.DOCUMENT_MAX_DEPTH);
                 }
             });
+        }
+
+        // Like a registered callback, the hook may map the values itself.
+        [Fact]
+        public void Deserialization_hook_that_calls_the_mapper_is_refused_as_well()
+        {
+            var mapper = new BsonMapper();
+            mapper.OnDeserialization = (sender, type, value) =>
+            {
+                if (value.IsDocument && value.AsDocument.TryGetValue("next", out var next)) sender.Deserialize(type, next);
+                return null;
+            };
+
+            NestedDocuments.RunWithStack(1024, () =>
+            {
+                Action map = () => mapper.Deserialize<Node>(NestedDocuments.Create(1, 100_000)["Value"]);
+                map.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+            });
+        }
+
+        [Fact]
+        public void Deserialization_hook_still_sees_a_missing_value()
+        {
+            var mapper = new BsonMapper { OnDeserialization = (_, _, value) => value is null ? new BsonValue(7) : null };
+            mapper.Deserialize(typeof(int), null).Should().Be(7);
         }
 
         // Outer members go into a new exception, so one that a callback keeps does not change behind its back.
