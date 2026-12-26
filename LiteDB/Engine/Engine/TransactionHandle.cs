@@ -22,13 +22,22 @@ namespace LiteDB.Engine
         internal TransactionContext BeginHandleTransaction()
         {
             this.ValidatePublicDispatch();
-            _state.Validate();
-            // Read once: a Rebuild replaces it.
+            var state = System.Threading.Volatile.Read(ref _state);
+            state.Validate();
+#if TESTING
+            AfterStateRead?.Invoke();
+#endif
             var monitor = _monitor;
             var context = new TransactionContext(this, (object)_host ?? _disk, monitor.Owner);
             using var budget = new TransactionWaitBudget(HandleTimeout, WaitBudgetKey);
             try { context.Transaction = monitor.CreateTransaction(context.Lease); }
-            catch (Exception ex) when (_state.ClosedUnderCall(ex)) { throw LiteException.CallCutOff(ex); }
+            catch (Exception ex) when (state.ClosedCallError(ex) != null) { throw state.ClosedCallError(ex) ?? ex; }
+            if (state.Disposed)
+            {
+                // As in EnterTransaction: the monitor can be the one of a reopened engine.
+                monitor.Discard(context.Transaction);
+                throw state.Failure ?? LiteException.EngineDisposed();
+            }
             context.Transaction.ExplicitTransaction = true;
             return context;
         }

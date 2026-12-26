@@ -15,8 +15,12 @@ namespace LiteDB.Engine
         private TransactionService GetTransactionForCompletion(bool commit)
         {
             TransactionService transaction;
+            var state = Volatile.Read(ref _state);
+#if TESTING
+            AfterStateRead?.Invoke();
+#endif
             try { transaction = _monitor.EnterTransaction(false, false, out _); }
-            catch (Exception ex) when (_state.ClosedUnderCall(ex)) { throw LiteException.CallCutOff(ex); }
+            catch (Exception ex) when (state.ClosedCallError(ex) != null) { throw state.ClosedCallError(ex) ?? ex; }
 
             // A failed operation already rolled back this thread's own explicit transaction, so an
             // empty thread slot is expected here and says nothing about the other threads.

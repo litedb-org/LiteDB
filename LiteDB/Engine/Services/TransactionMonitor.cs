@@ -40,7 +40,17 @@ namespace LiteDB.Engine
 
         private HandleOperationRegistry _handleOperations = new HandleOperationRegistry();
         internal void EnterHandleCall(HandleCallLifetime call) => _handleOperations.Enter(call);
+        internal bool HandlesRefused => _handleOperations.Refused;
         internal void ExitHandleCall(HandleCallLifetime call) => _handleOperations.Exit(call);
+
+        /// <summary>
+        /// Admit nothing more: a Dispose began on the monitor this one replaces, and waits for the rebuild.
+        /// </summary>
+        internal void Refuse()
+        {
+            _handleOperations.Refuse();
+            Interlocked.Exchange(ref _ordinaryEnded, 1);
+        }
 
         internal void DrainHandleCalls()
         {
@@ -245,6 +255,9 @@ namespace LiteDB.Engine
                 transaction.StartInCall();
                 _transactions.Add(transaction);
                 ThrowIfDisposed();
+                // A Dispose that waits for a rebuild has refused the handles' calls and ended those it found. This one
+                // could never complete, and the rebuild would wait for it.
+                if (this.HandlesRefused) throw LiteException.EngineDisposed();
             }
             catch
             {

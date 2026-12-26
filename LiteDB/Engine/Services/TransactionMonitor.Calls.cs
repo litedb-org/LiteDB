@@ -32,6 +32,15 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// End a transaction that the calling thread just created and does not use: at once, or when the call
+        /// that it still counts leaves it.
+        /// </summary>
+        internal void Discard(TransactionService transaction)
+        {
+            if (transaction.CutOff()) this.EndCutOff(transaction);
+        }
+
+        /// <summary>
         /// This facade closes, but its handles have running calls to wait for. End its ordinary
         /// transactions before that wait: nobody can complete them any more, and a handle call that waits
         /// for a lock of one would keep Dispose, and every facade that needs that lock, until its timeout.

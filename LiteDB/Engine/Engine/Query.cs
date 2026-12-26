@@ -36,9 +36,13 @@ namespace LiteDB.Engine
                 collection = sys.Name;
             }
 
+            var state = System.Threading.Volatile.Read(ref _state); // before the services: see CopyHostServices
+#if TESTING
+            AfterStateRead?.Invoke();
+#endif
             var exec = new QueryExecutor(
                 this, 
-                _state,
+                state,
                 _monitor, 
                 _sortDisk, 
                 _disk,

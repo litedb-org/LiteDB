@@ -145,15 +145,41 @@ namespace LiteDB.Engine
 
         private TransactionService EnterTransaction(out bool isNew, bool write = false)
         {
+            var state = Volatile.Read(ref _state);
+#if TESTING
+            AfterStateRead?.Invoke();
+#endif
             try
             {
-                if (write) _monitor.EnsureWriteAllowed();
-                return _monitor.EnterTransaction(true, false, out isNew);
+                var monitor = _monitor;
+                if (write) monitor.EnsureWriteAllowed();
+                var transaction = monitor.EnterTransaction(true, false, out isNew);
+                if (!state.Disposed) return transaction;
+
+                // The engine closed since. A rebuild may have opened it again, and the monitor can be the new
+                // engine's: nobody else would end a transaction that this call leaves there.
+                if (isNew) monitor.Discard(transaction);
+                monitor.ExitCall(transaction);
+                throw state.Failure ?? LiteException.EngineDisposed();
             }
-            catch (Exception ex) when (_state.ClosedUnderCall(ex))
+            catch (Exception ex) when (state.ClosedCallError(ex) != null)
             {
-                throw LiteException.CallCutOff(ex);
+                throw state.ClosedCallError(ex) ?? ex;
             }
+        }
+
+        /// <summary>
+        /// Header writes and maintenance: the engine is open, and this thread has no transaction of another facade.
+        /// </summary>
+        private void EnsureWriteAllowed()
+        {
+            var state = Volatile.Read(ref _state);
+            state.Validate();
+#if TESTING
+            AfterStateRead?.Invoke();
+#endif
+            try { _monitor.EnsureWriteAllowed(); }
+            catch (Exception ex) when (state.ClosedCallError(ex) != null) { throw state.ClosedCallError(ex) ?? ex; }
         }
 
         private T ExecuteInTransaction<T>(TransactionService transaction, bool isNew, Func<TransactionService, T> fn)

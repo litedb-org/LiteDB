@@ -381,6 +381,40 @@ namespace LiteDB.Tests.Engine
         }
 
         [MacFatStorageFact]
+        public async Task A_failed_rebuild_keeps_the_folder_and_the_connection()
+        {
+            using (var writer = new LiteDatabase(At("failed.db")))
+            {
+                writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                var rows = 1;
+                foreach (var phases in new[] { new[] { "after-temp-install" }, new[] { "after-temp-install", "before-source-rollback" } })
+                {
+                    RealStorageAdmission_Tests.FailedRebuild(writer, phases);
+                    writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = ++rows });
+                    using (var join = new LiteDatabase(At("failed.db"))) join.GetCollection("docs").Count().Should().Be(rows);
+                    await MvccProcess.Run("direct-host-direct-refused", At("failed.db"), null, environment: Env());
+                }
+            }
+            await MvccProcess.Run("direct-host-direct-open", At("failed.db"), null);
+        }
+
+        [MacFatStorageFact]
+        public void A_rebuild_leaves_a_foreign_file_at_the_path_alone()
+        {
+            using (var other = new LiteDatabase(At("foreign.db"))) other.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 100 });
+            var foreign = File.ReadAllBytes(At("foreign.db"));
+            using (var writer = new LiteDatabase(At("replaced.db")))
+            {
+                writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                File.Move(At("replaced.db"), At("moved.db"));
+                File.WriteAllBytes(At("replaced.db"), foreign);
+                Record.Exception(() => writer.Rebuild()).Should().NotBeNull();
+                File.ReadAllBytes(At("replaced.db")).Should().Equal(foreign);
+            }
+            File.ReadAllBytes(At("replaced.db")).Should().Equal(foreign);
+        }
+
+        [MacFatStorageFact]
         public async Task A_Shared_rebuild_keeps_the_folder_and_admits_peers_after()
         {
             var shared = new ConnectionString { Filename = At("shared.db"), Connection = ConnectionType.Shared, SharedOneFile = false };

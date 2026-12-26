@@ -31,10 +31,10 @@ namespace LiteDB.Engine
         internal bool Stopped => Volatile.Read(ref _exception) != null;
 
         /// <summary>
-        /// A Dispose closes or closed this engine; no failure stopped it. Disposed is read first, because a
-        /// stop records its failure before it marks the engine disposed.
+        /// A Dispose or a rebuild closes or closed this engine; no failure stopped it. Disposed is read first, because
+        /// a stop records its failure before it marks the engine disposed.
         /// </summary>
-        internal bool ClosedByDispose => this.Disposed && !this.Stopped;
+        internal bool ClosedByDispose => this.Disposed && (!this.Stopped || _callsRefused);
 
         /// <summary>
         /// The engine is closed, or a Dispose or a failure has just begun to close it: it refuses every write
@@ -48,7 +48,18 @@ namespace LiteDB.Engine
         /// (137), with this one inside. A failure on an open engine is never one of these.
         /// </summary>
         internal bool ClosedUnderCall(Exception ex) =>
-            this.ClosedByDispose && !(ex is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED });
+            this.ClosedByDispose && !(ex is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED }) && !ReferenceEquals(ex, this.Failure);
+
+        /// <summary>
+        /// What a call that failed with <paramref name="ex"/> before it had a transaction reports, or null for
+        /// <paramref name="ex"/> itself. The caller reads this state once, before the services it uses: a rebuild
+        /// may give the engine a new state meanwhile, which says nothing about the services that were closed.
+        /// </summary>
+        internal Exception ClosedCallError(Exception ex) =>
+            ex is ObjectDisposedException && this.Failure is Exception failure ? failure : this.ClosedUnderCall(ex) ? LiteException.CallCutOff(ex) : null;
+
+        /// <summary>A device sync of the data file or the log that failed when a rebuild closed this engine, or null.</summary>
+        internal Exception FailedCloseSync { get; set; }
 
         /// <summary>The failure that stopped this engine, or null.</summary>
         internal Exception Failure => Volatile.Read(ref _exception);
@@ -173,6 +184,17 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// For a Dispose while another thread's Dispose runs: true in a callback of a caller stream, which must not wait
+        /// for the other close (<see cref="RunClose"/>). That close is then told that this one returned.
+        /// </summary>
+        internal bool LeavesClose()
+        {
+            if (!this.HoldsCallerStream()) return false;
+            using (UninterruptedLock.Enter(_closeGate)) _closeReturnedEarly = true;
+            return true;
+        }
+
         /// <summary>This thread runs inside an operation on a caller data or log stream (it holds the stream's lock).</summary>
         private bool HoldsCallerStream() => Holds(_settings?.DataStream) || Holds(_settings?.LogStream);
 
@@ -281,6 +303,20 @@ namespace LiteDB.Engine
             // A later completion/cleanup race must not replace the causal failure.
             return Interlocked.CompareExchange(ref _exception, ClosedEngineFailure(ex), null) == null;
         }
+
+        /// <summary>
+        /// The engine closed itself for a rebuild and could not open again: every later call throws
+        /// <paramref name="failure"/> instead of reporting a Dispose that nobody called.
+        /// </summary>
+        internal void RefuseCalls(Exception failure)
+        {
+            if (this.Stopped) return;
+            // First: who sees the failure must not take it for the one of a stop.
+            _callsRefused = true;
+            Interlocked.CompareExchange(ref _exception, failure, null);
+        }
+
+        private volatile bool _callsRefused;
 
         /// <summary>
         /// Finish teardown for the caller that first published a fatal failure.

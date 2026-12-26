@@ -103,6 +103,8 @@ namespace LiteDB.Engine
         // The rebuild's temporary copy: it takes the database's admission route, but the database already
         // reported it, so it writes no warning of its own.
         internal bool RebuildCandidate { get; set; }
+        // While a rebuild opens the live file again: a missing or empty file is refused, never initialized.
+        internal bool ExistingFileOnly { get; set; }
 
         /// <summary>
         /// How a file database is admitted on storage that cannot hold native admission: network, virtual or

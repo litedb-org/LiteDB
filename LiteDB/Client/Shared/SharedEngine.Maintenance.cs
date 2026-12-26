@@ -22,11 +22,11 @@ namespace LiteDB
                         throw new LiteException(0, "Close shared readers before rebuilding the database.");
                     }
                     _handles?.CloseIdle();
-                    var rebuilt = false;
+                    var opened = _engine.State;
                     try
                     {
                         long result;
-                        try { result = _engine.Rebuild(options); rebuilt = true; }
+                        try { result = _engine.Rebuild(options); }
                         finally { this.ObserveRebuiltSettings(); }
 #if NET8_0_OR_GREATER
                         if (_readers is LiteDB.Client.Shared.SharedMemoryReaders mapped)
@@ -37,9 +37,10 @@ namespace LiteDB
                     catch
                     {
                         // Rebuild can have closed the core before failing. Drain it
-                        // before this facade can reuse a disposed or replaced state. One
-                        // that was refused before that leaves the core as it was.
-                        if (_settings.SharedOneFile && (rebuilt || _engine?.IsOpen != true)) _pin?.RequestRelease(force: true);
+                        // before this facade can reuse a disposed or replaced state, also one that
+                        // Rebuild opened again. A rebuild refused before that leaves the core, and an
+                        // open transaction in it, alone.
+                        if (opened.Closing || _engine?.IsOpen != true) _pin?.RequestRelease(force: true);
                         throw;
                     }
                 }

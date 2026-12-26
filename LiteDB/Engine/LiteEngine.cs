@@ -379,12 +379,13 @@ namespace LiteDB.Engine
         /// </summary>
         internal List<Exception> Close(Exception ex, EngineState origin = null)
         {
-            if (origin != null && !ReferenceEquals(origin, _state)) return new List<Exception>();
+            var state = _state; // once: a rebuild may open the engine again meanwhile
+            if (origin != null && !ReferenceEquals(origin, state)) return new List<Exception>();
 
             // Never waits for a close in progress: that close's checkpoint may wait for locks the
             // failing caller still holds. The disposing caller waits for this one instead.
             // Without a state the open failed at its first step: the caller must see that error, not one of this close.
-            return _state == null ? this.CloseOwned(ex) : _state.RunClose(() => this.CloseOwned(ex), waitForRunning: false);
+            return state == null ? this.CloseOwned(ex) : state.RunClose(() => this.CloseOwned(ex), waitForRunning: false);
         }
 
         private List<Exception> CloseOwned(Exception ex)
@@ -447,7 +448,7 @@ namespace LiteDB.Engine
             _state.Validate();
             if (_host != null)
             {
-                _monitor.EnsureWriteAllowed();
+                this.EnsureWriteAllowed();
                 return _host.Maintain(() => _host.Engine.Checkpoint(), _lifetime);
             }
             // Fail before a checkpoint journals the header into a caller's log it cannot finish.
@@ -480,14 +481,15 @@ namespace LiteDB.Engine
             this.RefuseHandleMaintenance();
             this.RefuseDisposeInsideHandleCall();
             // One disposer drains this facade: concurrent ones rolled back one idle handle twice.
-            if (!_disposeElection.Run(() => this.Dispose(true))) return;
-            GC.SuppressFinalize(this);
+            if (_disposeElection.Run(() => this.Dispose(true), this.LeavesDispose)) GC.SuppressFinalize(this);
+            else if (!_state.LeavesClose()) _host?.WaitForNestedClose();
         }
 
         private readonly DisposeElection _disposeElection = new DisposeElection();
 
         protected virtual void Dispose(bool disposing)
         {
+            System.Threading.Interlocked.Exchange(ref _disposing, 1); // before the monitor is read: see CopyHostServices
             // First: a handle call can wait for a thread that waits behind the Rebuild.
             if (disposing) _host?.BeginDispose(_lifetime);
             if (disposing) _monitor?.DrainHandleCalls();

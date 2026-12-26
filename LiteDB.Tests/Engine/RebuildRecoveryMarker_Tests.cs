@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using FluentAssertions;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
 using Xunit;
 
@@ -12,7 +13,8 @@ namespace LiteDB.Tests.Engine
     public class RebuildRecoveryMarker_Tests : IDisposable
     {
         private readonly string _directory = Path.Combine(Path.GetTempPath(), "litedb-marker-" + Guid.NewGuid().ToString("N"));
-        private string Filename => Path.Combine(_directory, "data.db");
+        // As the marker names it: on macOS the temporary folder is behind a link.
+        private string Filename => Path.Combine(DatabaseFileIdentity.CanonicalPath(_directory), "data.db");
         private string Marker => RebuildRecovery.GetMarkerFilename(Filename);
 
         public RebuildRecoveryMarker_Tests()
@@ -139,8 +141,12 @@ namespace LiteDB.Tests.Engine
             }
         }
 
-        [Fact]
-        public void Marker_flush_failure_leaves_the_original_pair_untouched_and_access_blocked()
+        /// <summary>No file has moved, so the marker guards nothing. One that cannot be taken away still blocks.</summary>
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public void Marker_flush_failure_leaves_the_original_pair_untouched_and_takes_the_marker_away(bool stays, bool inTheSync)
         {
             using var db = Seed();
             var sourceBytes = TempFile.ReadAllBytesShared(Filename);
@@ -148,13 +154,27 @@ namespace LiteDB.Tests.Engine
             var logBytes = TempFile.ReadAllBytesShared(log);
             RebuildService.SimulateInstallFailure = phase =>
             {
-                if (phase == "before-recovery-marker-flush") throw new IOException("marker flush failure");
+                if (phase == "before-recovery-marker-flush" && !inTheSync) throw new IOException("marker flush failure");
+            };
+            if (inTheSync) NativeFileSync.SimulateErrno = file => Path.GetFileName(file) == Path.GetFileName(Marker) ? 5 : 0;
+            RebuildService.SimulateMoveFailure = (file, target) =>
+            {
+                if (stays && Path.GetFileName(file) == Path.GetFileName(Marker)) throw new IOException("cleanup failure");
             };
             Action rebuild = () => db.Rebuild();
-            rebuild.Should().Throw<IOException>().WithMessage("marker flush failure");
+            var error = rebuild.Should().Throw<IOException>().Which;
+            if (!inTheSync) error.Message.Should().Be("marker flush failure");
             RebuildService.SimulateInstallFailure = null;
+            RebuildService.SimulateMoveFailure = null;
+            NativeFileSync.SimulateErrno = null;
+            File.Exists(Marker).Should().Be(stays);
             TempFile.ReadAllBytesShared(Filename).Should().Equal(sourceBytes);
             TempFile.ReadAllBytesShared(log).Should().Equal(logBytes);
+            if (!stays)
+            {
+                db.GetCollection("rows").Count().Should().Be(1);
+                return;
+            }
             Action read = () => db.GetCollection("rows").Count();
             read.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.REBUILD_INCOMPLETE);
         }
@@ -267,6 +287,8 @@ namespace LiteDB.Tests.Engine
         public void Dispose()
         {
             RebuildService.SimulateInstallFailure = null;
+            RebuildService.SimulateMoveFailure = null;
+            NativeFileSync.SimulateErrno = null;
             Directory.Delete(_directory, true);
         }
     }

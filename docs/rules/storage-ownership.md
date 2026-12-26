@@ -100,7 +100,9 @@ Read [explicit transactions](../explicit-transactions.md),
   is confirmed live. Repeated recovery failures must block direct and shared opens,
   including when the live file is missing. Preserve the original exception and
   rollback errors; synchronize retained engine settings if the replacement remains
-  live. See [rebuild recovery](../rebuild-recovery.md).
+  live. After a failure a Direct host opens its core again only when that marker and its
+  native admission allow it, and copies the new services to its facade; a core that was not
+  closed, or did not open, keeps the old ones. See [rebuild recovery](../rebuild-recovery.md).
 - Changes to transaction-ID allocation, checkpoint, or WAL reuse need tests for
   abandoned/unconfirmed pages, live snapshots, and crashes between publication
   steps. Reusing bytes must not resurrect an older transaction's pages.
