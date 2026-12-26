@@ -101,7 +101,7 @@ namespace LiteDB
 
             if (OnDeserialization is not null)
             {
-                var result = OnDeserialization(this, type, value);
+                var result = this.CallOnDeserialization(type, value);
                 if (result is not null)
                 {
                     value = result;
@@ -181,6 +181,20 @@ namespace LiteDB
             // in last case, return value as-is - can cause "cast error"
             // it's used for "public object MyInt { get; set; }"
             return value.RawValue;
+        }
+
+        // Like a registered callback, but without a closure: this runs for every value.
+        private BsonValue CallOnDeserialization(Type type, BsonValue value)
+        {
+            var lowStack = (value.IsArray || value.IsDocument) && NestingGuard.Enter();
+            try
+            {
+                return OnDeserialization(this, type, value);
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         // A registered callback may call the mapper for the values of its container.

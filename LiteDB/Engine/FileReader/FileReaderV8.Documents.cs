@@ -134,8 +134,9 @@ namespace LiteDB.Engine
                             }
                         }
                     }
-                    // try/catch block per dataBlock extend=false
-                    catch (Exception ex)
+                    // try/catch block per dataBlock extend=false. An _id too deep for this thread is not damaged:
+                    // the rebuild fails instead of leaving the document out.
+                    catch (Exception ex) when (!(ex is LiteException { StackExhausted: true }))
                     {
                         this.HandleError(ex, pageInfo);
                         doc = null;
