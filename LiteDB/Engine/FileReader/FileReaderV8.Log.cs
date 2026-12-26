@@ -13,7 +13,6 @@ namespace LiteDB.Engine
         {
             var buffer = new PageBuffer(new byte[PAGE_SIZE], 0, 0);
             var transactions = new Dictionary<uint, List<PagePosition>>();
-            var confirmedTransactions = new List<uint>();
             var currentPosition = 0L;
             var pageInfo = new PageInfo { Origin = FileOrigin.Log };
 
@@ -31,7 +30,6 @@ namespace LiteDB.Engine
                     {
                         // this should not happen, but if it does, it means there's a zeroed page in the file
                         // just skip it
-                        currentPosition += PAGE_SIZE;
                         continue;
                     }
 
@@ -58,10 +56,11 @@ namespace LiteDB.Engine
                         transactions[transactionID] = new List<PagePosition> { position };
                     }
 
-                    // when page confirm transaction, add to confirmed transaction list
                     if (isConfirmed)
                     {
-                        confirmedTransactions.Add(transactionID);
+                        // 5.x can use the ID of a finished transaction again after a crash, so finish each one here
+                        foreach (var page in transactions[transactionID]) _logIndexMap[page.PageID] = page.Position;
+                        transactions.Remove(transactionID);
                     }
                 }
                 catch (Exception ex)
@@ -71,18 +70,6 @@ namespace LiteDB.Engine
                 finally
                 {
                     currentPosition += PAGE_SIZE;
-                }
-            }
-
-            // now, log index map using only confirmed transactions (override with last transactionID)
-            foreach (var transactionID in confirmedTransactions)
-            {
-                var mapIndexPages = transactions[transactionID];
-
-                // update
-                foreach (var page in mapIndexPages)
-                {
-                    _logIndexMap[page.PageID] = page.Position;
                 }
             }
         }

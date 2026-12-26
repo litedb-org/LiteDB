@@ -81,6 +81,8 @@ namespace LiteDB.Engine
             HeaderJournal.BackupLegacyHeader(log, buffer.Array, SyncLogBarrier);
             BeginHeaderJournal(buffer.Array, conversion: true);
             buffer[HeaderPage.P_FILE_VERSION] = HeaderPage.CHECKSUM_FILE_VERSION;
+            // 5.x does not use this byte, so nobody noticed when it is damaged. From now on it has a meaning.
+            buffer[EnginePragmas.P_INDEX_ORDER_VERSION] = 0;
             _dataChecksums.InitializeMixed(header.LastPageID);
             _checksums.Reset(Guid.NewGuid().ToByteArray());
             StampDataPage(buffer);
