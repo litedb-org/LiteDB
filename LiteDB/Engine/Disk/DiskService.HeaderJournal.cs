@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -68,7 +69,12 @@ namespace LiteDB.Engine
                 if (journal == null) return;
                 // Reuse the opening readers: constructing an encrypted stream
                 // derives its key again, and validation must not write or sync.
-                journal.ValidatePrimary(reader.RawStream, primary, header);
+                try { journal.ValidatePrimary(reader.RawStream, primary, header); }
+                catch (HeaderJournal.PrimaryRefusedException ex)
+                {
+                    Reachability.Sometimes("refusal:foreign-wal");
+                    throw this.KeepLog(ex.Message, unread: ex);
+                }
                 var published = journal.IsPublished(header);
                 // Unsealed conversion records followed by legacy commits: recover
                 // the whole WAL by legacy rules; conversion restarts after checkpoint.
@@ -82,7 +88,7 @@ namespace LiteDB.Engine
                 // intent-only redo and published modern headers keep their own recovery rules.
                 if (journal.Legacy && !published && !journal.IntentOnly)
                 {
-                    this.RejectConvertedWal(null, reader.RawStream.Length - journal.FooterBytes, reader);
+                    this.RejectConvertedWal(reader.RawStream.Length - journal.FooterBytes, reader);
                     if (journal.Prepared)
                         this.RejectPreparedForeignTail(reader.RawStream, journal.Position + PAGE_SIZE);
                 }
@@ -140,9 +146,12 @@ namespace LiteDB.Engine
                 _checksums.JournalBytes = 0;
                 _recoveredHeader = null;
             }
-            finally { // Its buffer can still have what the log held before it was cut.
+            finally
+            {
+                // Its buffer can still have what the log held before it was cut.
                 if (cut) _logPool.Close(reader);
-                else _logPool.Return(reader); }
+                else _logPool.Return(reader);
+            }
         }
 
         private void ReadRecoveredHeader(byte[] bytes, long position, FileOrigin origin)

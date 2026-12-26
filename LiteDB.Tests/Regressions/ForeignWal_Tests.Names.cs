@@ -1,5 +1,6 @@
 using System.IO;
 using System.Linq;
+using System.Threading;
 using FluentAssertions;
 using LiteDB.Engine;
 using Xunit;
@@ -21,6 +22,8 @@ namespace LiteDB.Tests.Regressions
         [InlineData("encrypted", "direct")]
         public void Database_with_the_name_of_the_log_is_kept(string version, string connection)
         {
+            // One-file Shared needs .NET 8.
+            if (connection == "shared-one-file" && !Connections.Contains(connection)) return;
             // "app-log.db" beside "app.db", which 5.0.21 left alone.
             var database = version == "v6" ? Crash(null, 1).Data :
                 version == "5.x" ? ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "closed-plain.db") :
@@ -77,6 +80,8 @@ namespace LiteDB.Tests.Regressions
                     database = Pair.Read(other.Filename);
             }
             if (kind == "5.x") database = ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "closed-plain.db").Take(PAGE_SIZE).ToArray();
+            // The clock of .NET Framework gives the next database the same creation time for some milliseconds.
+            Thread.Sleep(50);
             using var files = new Pair(null);
             foreach (var data in new[] { Crash(null, 2).Data, ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "plain.db"), null })
             {
@@ -103,6 +108,36 @@ namespace LiteDB.Tests.Regressions
                     files.Install(original, log);
                     files.Open("direct").Should().BeNull("{0} of {1} bytes are written", length, size);
                 }
+        }
+
+        [Fact]
+        public void First_conversion_record_of_another_file_is_no_database()
+        {
+            var original = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "plain.db");
+            var record = LegacyRecords(original, new byte[0], null, confirmed: true)[0].Wal.Take(PAGE_SIZE).ToArray();
+            using var files = new Pair(null);
+            files.Install(Crash(null, 2).Data, record);
+            files.RefusesTwice("direct");
+            files.Open("direct").Message.Should().Contain("records of its conversion").And.NotContain("a database of its own");
+            files.Install(null, record);
+            files.Open("direct").Should().BeNull("it commits nothing");
+        }
+
+        [Fact]
+        public void Database_that_lost_page_1_in_its_first_checkpoint_is_kept()
+        {
+            // Encrypted, a page that was not written yet is no blank page.
+            var database = ConvertedWalFiles.Rewrite(Crash("wal-secret", 1).Data, "wal-secret", x =>
+            {
+                for (var i = PAGE_SIZE; i < 2 * PAGE_SIZE; i++) x[i] = (byte)(i * 7);
+            });
+            using var files = new Pair("wal-secret");
+            foreach (var data in new[] { Crash("wal-secret", 2).Data, null })
+            {
+                files.Install(data, database);
+                files.RefusesTwice("direct");
+                files.Open("direct").Message.Should().Contain("its log is a database of its own");
+            }
         }
 
         [Fact]

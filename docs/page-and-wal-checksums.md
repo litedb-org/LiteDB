@@ -31,7 +31,8 @@ not replayed, and the open is refused while it holds commits that the data file 
 not have ([below](#logs-of-another-generation)). Three cases are not detected: a WAL of the
 same generation, as when two copies of one file both went on (with two- or one-sync
 checkpoints also a WAL of the generation before); a data file whose header is damaged,
-which the footer at the end of the WAL repairs before the WAL is replayed; and a plain 5.x log
+which the footer at the end of the WAL repairs before the WAL is replayed (an intact header of
+another file is never replaced, also not that of a 5.x file, which has no checksum); and a plain 5.x log
 beside a 5.x file, which is replayed as 5.0.21 does, unless it commits the header of
 another database or a page out of range. Such a mix comes from changing the files outside
 LiteDB (an operator or an attacker). Binding the data file, WAL and header journal to one
@@ -152,6 +153,8 @@ threat model), so it compares content:
   data file opened without a password: refused, since nothing in it can be compared.
 - It is not a log but a database with that name, such as `app-log.db` beside `app.db`: refused.
   The two names cannot be used together: rename one of the databases.
+- It ends in the footer of a checkpoint, and the data file has the intact header of another
+  database or of an older 5.x copy: refused, also when the footer itself is valid.
 - A log that is not encrypted, or whose first page is damaged, is refused with
   `NOT_ENCRYPTED` when the database is opened with a password; a log with another password
   with `INVALID_PASSWORD`. Both messages name the log.
@@ -180,8 +183,11 @@ is only a copy.
 one exception. After a checkpoint, a power loss can undo the truncation of the log and
 still keep some sectors of the next, unacknowledged commit, which then tear an obsolete
 log. Such a log contains the footer of its checkpoint (also a half damaged one, or one in
-the middle of a longer file), or frames or a footer of the data file's own generation. Each torn or
-overwritten frame can hide the newest version of one page. So as many of the pages that can
+the middle of a longer file), or frames or a footer of the data file's own generation, or it is the
+chain that a two- or one-sync checkpoint copied (the header names its last sequence), torn since. Each torn or
+overwritten frame can hide the newest version of one page. In such a copied chain a blank frame counts as
+torn, too, if no slots were reclaimed: a failed sync can keep the length of a log without its bytes, while a
+later open still copies them from the cache. A commit after the named sequence is in no checkpoint, so nothing excuses it. So as many of the pages that can
 still be read may differ as frames are torn or overwritten, and a page may also match a
 newer intact version whose confirmation was torn. `$database` reports the cut log. More
 differences are refused. If the power loss destroyed both halves of the footer and left no
@@ -191,7 +197,7 @@ bytes again behind the point where a file was cut and grew.
 What this can still delete beside a wrong data file:
 
 - a log with such a footer or frames in which no more of the readable changed pages differ
-  than it has torn or overwritten frames;
+  than it has torn or overwritten (in a copied chain, also blank) frames;
 - any log in which damage hit the only confirmations of the commits that are missing, while
   the pages of all other commits match;
 - a log without one intact confirmation, which is garbage to this check.

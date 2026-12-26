@@ -51,6 +51,17 @@ namespace LiteDB.Tests.Regressions
             log.Beside(footer, 2, 2, 2).Should().Be(reclaimed ? Obsoleted : Missing);
         }
 
+        [Fact]
+        public void Version_of_an_older_confirmed_transaction_is_no_newer_one()
+        {
+            // Pages 1 and 2 have the version of transaction 1, so commit 2 is missing. The torn frame excuses one page.
+            var log = new Frames().Add(SaltA, 1, 1, 1, confirmed: false).Add(SaltA, 1, 2, 1)
+                .Add(SaltA, 2, 1, 2, confirmed: false).Add(SaltA, 2, 2, 2);
+            AddRetirementRecord(log, SaltA);
+            log.Add(SaltA, 3, 3, 3).Tear(5);
+            log.Beside(log.Footer(SaltA), 1, 1, 3).Should().Be(Missing);
+        }
+
         [Theory]
         [InlineData(0)]
         // From frame 128 on, positions counted in frames and in pages are a page apart.

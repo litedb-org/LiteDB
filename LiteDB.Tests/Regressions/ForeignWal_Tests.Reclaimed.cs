@@ -1,7 +1,8 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Threading.Tasks;
+using System.Runtime.ExceptionServices;
+using System.Threading;
 using FluentAssertions;
 using LiteDB.Engine;
 using Xunit;
@@ -16,7 +17,12 @@ namespace LiteDB.Tests.Regressions
         {
             using var reader = db.GetCollection("docs").FindAll().GetEnumerator();
             reader.MoveNext().Should().BeTrue();
-            Task.Run(work).GetAwaiter().GetResult();
+            // A thread of its own: .NET Framework runs a task that is waited for on the thread that waits.
+            Exception failure = null;
+            var thread = new Thread(() => { try { work(); } catch (Exception ex) { failure = ex; } });
+            thread.Start();
+            thread.Join();
+            if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
         }
 
         /// <summary>Value 7 beside a log with reclaimed slots, and data files from before the checkpoints.</summary>

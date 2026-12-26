@@ -268,7 +268,7 @@ namespace LiteDB.Tests.Regressions
             var data = GoOn(common, true, 2, 3, 4).Data;
             var wal = GoOn(common, false, 77).Wal;
             using var files = new Pair(null);
-            foreach (var connection in new[] { "direct", "read-only", "shared", "shared-one-file" })
+            foreach (var connection in Connections)
             {
                 files.Install(data, wal);
                 files.RefusesTwice(connection);

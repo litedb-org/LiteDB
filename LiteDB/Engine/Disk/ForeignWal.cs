@@ -52,6 +52,7 @@ namespace LiteDB.Engine
         {
             missing = 0;
             var bytes = new byte[WalChecksum.FrameSize];
+            var buffer = new byte[PAGE_SIZE];
             var accepted = AcceptedSalts(header);
             // A 2-sync checkpoint copied the previous chain, which is replayed only while it is complete. Without that,
             // its frames are what later commits left of it, or the commits of another copy of this file.
@@ -132,16 +133,18 @@ namespace LiteDB.Engine
                 var committed = generations.Count == 1 && otherFrames == 0 ? ReadCommitted(log, generation.Salt, checkpointed ? footer : null, frames * PAGE_SIZE) : null;
                 var damaged = committed == null && hidden > 0 && (checkpointed || tornCheckpoint);
                 var unconfirmed = damaged ? ReadUnconfirmed(generation) : null;
-                var confirmations = new Dictionary<uint, long>();
+                var confirmations = new Dictionary<uint, Slot>();
+                // Commits that went on in the previous chain after the header copied it are in no checkpoint.
+                var copied = IsPrevious(generation.Salt) ? WalGeneration.RedoSequence(header) : long.MaxValue;
                 foreach (var page in committed ?? ReadDamaged(generation, confirmations))
                 {
-                    if (IsCopied(log, page.Value, data, page.Key, header, bytes)) continue;
+                    if (IsCopied(log, page.Value, data, page.Key, header, bytes, buffer)) continue;
                     // A newer version is intact, but the confirmation of its transaction was hit. Confirmations are
                     // always appended, other frames can be in reclaimed slots.
                     if (damaged && unconfirmed[page.Key].Any(x => (reclaimed || x.Position > page.Value) &&
-                        lastHit > x.Position && lastHit > confirmations[page.Key] &&
-                        IsCopied(log, x.Position, data, page.Key, header, bytes))) continue;
-                    if (damaged && --hidden >= 0) continue;
+                        lastHit > x.Position && lastHit > confirmations[page.Key].Position &&
+                        IsCopied(log, x.Position, data, page.Key, header, bytes, buffer))) continue;
+                    if (damaged && confirmations[page.Key].Sequence <= copied && --hidden >= 0) continue;
                     missing = page.Key;
                     return Content.MissingCommits;
                 }
@@ -150,10 +153,10 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The newest version of every page that a transaction with an intact confirmation left, and the position
-        /// of that confirmation.
+        /// The newest version of every page that a transaction with an intact confirmation left, and that
+        /// confirmation.
         /// </summary>
-        private static Dictionary<uint, long> ReadDamaged(Generation generation, Dictionary<uint, long> confirmations)
+        private static Dictionary<uint, long> ReadDamaged(Generation generation, Dictionary<uint, Slot> confirmations)
         {
             var transactions = generation.Slots.ToLookup(x => x.TransactionID);
             var visited = new HashSet<uint>();
@@ -165,7 +168,7 @@ namespace LiteDB.Engine
                 {
                     if (pages.ContainsKey(slot.PageID)) continue;
                     pages.Add(slot.PageID, slot.Position);
-                    confirmations.Add(slot.PageID, confirmation.Position);
+                    confirmations.Add(slot.PageID, confirmation);
                 }
             }
             return pages;
@@ -226,10 +229,11 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Whether a database has the name of this log, as "app-log.db" beside "app.db". No engine starts a log with
-        /// an unconfirmed header and page 1 behind it: the header comes last in a transaction, and confirms it.
-        /// A header alone can also be what a crash left of the conversion records of <paramref name="own"/>, the header
-        /// of the data file. A database whose commits are all in its own log looks like that, too.
+        /// Whether a database has the name of this log, as "app-log.db" beside "app.db". No engine starts a log with the
+        /// header of a data file: one in a log has the ID of its transaction where that one has a checksum or, from 5.x,
+        /// no transaction. (The footer of a checkpoint with an empty log starts with the header of
+        /// <paramref name="own"/> data file, and can be torn behind it.) Neither does it start one with an unconfirmed header and page 1 behind it: the header comes
+        /// last in a transaction, and confirms it.
         /// </summary>
         internal static bool IsDatabase(Stream log, BufferSlice own = null)
         {
@@ -242,10 +246,10 @@ namespace LiteDB.Engine
             var header = new BufferSlice(bytes, 0, PAGE_SIZE);
             if (header.ReadString(HeaderPage.P_HEADER_INFO, HeaderPage.HEADER_INFO.Length) != HeaderPage.HEADER_INFO ||
                 header.ReadBool(BasePage.P_IS_CONFIRMED)) return false;
-            var next = new BufferSlice(bytes, PAGE_SIZE, PAGE_SIZE);
-            if (next.ReadUInt32(BasePage.P_PAGE_ID) == 1) return true;
-            var created = header.ReadInt64(HeaderPage.P_CREATION_TIME);
-            return next.All(0) && !HeaderJournal.IsGarbage(created) && created != own?.ReadInt64(HeaderPage.P_CREATION_TIME);
+            var transaction = header.ReadUInt32(BasePage.P_TRANSACTION_ID);
+            return transaction == uint.MaxValue || (transaction == PageChecksum.Compute(header) &&
+                    header.ReadInt64(HeaderPage.P_CREATION_TIME) != own?.ReadInt64(HeaderPage.P_CREATION_TIME)) ||
+                new BufferSlice(bytes, PAGE_SIZE, PAGE_SIZE).ReadUInt32(BasePage.P_PAGE_ID) == 1;
         }
 
         private static bool HoldsTrailer(Stream log)
@@ -359,10 +363,9 @@ namespace LiteDB.Engine
             };
         }
 
-        private static bool IsCopied(Stream log, long position, Stream data, uint pageID, BufferSlice header, byte[] bytes)
+        private static bool IsCopied(Stream log, long position, Stream data, uint pageID, BufferSlice header, byte[] bytes, byte[] page)
         {
             if (!ReadFrame(log, position / PAGE_SIZE, bytes)) return false;
-            var page = new byte[PAGE_SIZE];
             if (pageID == 0) Buffer.BlockCopy(header.Array, header.Offset, page, 0, PAGE_SIZE);
             else
             {

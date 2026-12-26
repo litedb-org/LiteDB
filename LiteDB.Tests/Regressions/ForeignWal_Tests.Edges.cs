@@ -36,6 +36,55 @@ namespace LiteDB.Tests.Regressions
             log.Beside(log.Footer(SaltA), 2, 2, 1).Should().Be(Missing);
         }
 
+        [Theory]
+        [InlineData("")]
+        [InlineData("record")]
+        [InlineData("footer")]
+        public void Frame_that_a_failed_sync_left_blank_can_hide_a_copied_page(string more)
+        {
+            // The header copied the chain through sequence 100, but the log ends before. The file system kept the length only.
+            var previous = WalGeneration.Predecessor(OwnSalt);
+            var log = new Frames().Add(previous, 1, 1, 5).Add(previous, 2, 2, 5);
+            Array.Clear(log.Log.GetBuffer(), WalChecksum.FrameSize, WalChecksum.FrameSize);
+            if (more == "record") AddRetirementRecord(log, previous);
+            // A blank frame beside a record is a reclaimed slot, and before a footer it was blank when that was written.
+            log.Beside(more == "footer" ? log.Footer(previous) : null, 100, out _, 0, 0).Should().Be(more == "" ? Obsoleted : Missing);
+        }
+
+        [Fact]
+        public void Blank_frame_hides_nothing_in_a_log_that_the_header_did_not_copy()
+        {
+            var log = new Frames().Add(SaltA, 1, 1, 5, confirmed: false).Add(SaltA, 1, 2, 5).Add(SaltA, 2, 3, 5).Add(OwnSalt, 1, 4, 1);
+            Array.Clear(log.Log.GetBuffer(), 2 * WalChecksum.FrameSize, WalChecksum.FrameSize);
+            log.Beside(null, 0, 0, 0, 1).Should().Be(Missing);
+        }
+
+        [Fact]
+        public void Blank_frame_can_be_the_lost_confirmation_of_newer_versions()
+        {
+            var previous = WalGeneration.Predecessor(OwnSalt);
+            var log = new Frames();
+            for (var page = 1u; page <= 3; page++) log.Add(previous, 1, page, 1, confirmed: page == 3);
+            for (var page = 1u; page <= 3; page++) log.Add(previous, 2, page, 2, confirmed: false);
+            log.Add(previous, 2, 4, 2);
+            Array.Clear(log.Log.GetBuffer(), 6 * WalChecksum.FrameSize, WalChecksum.FrameSize);
+            log.Beside(null, 100, out _, 2, 2, 2, 2).Should().Be(Obsoleted);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Damage_hides_no_commit_after_the_sequence_that_the_header_copied(bool blank)
+        {
+            var previous = WalGeneration.Predecessor(OwnSalt);
+            var log = new Frames().Add(previous, 1, 1, 1).Add(previous, 2, 2, 1).Add(previous, 3, 3, 7);
+            if (blank) Array.Clear(log.Log.GetBuffer(), WalChecksum.FrameSize, WalChecksum.FrameSize);
+            else log.Tear(1);
+            log.Beside(null, 3, out _, 1, 1, 0).Should().Be(Obsoleted, "it can have held a newer version of page 3");
+            log.Beside(null, 2, out var missing, 1, 1, 0).Should().Be(Missing, "commit 3 came after the checkpoint");
+            missing.Should().Be(3);
+        }
+
         [Fact]
         public void Known_newest_version_uses_nothing_of_what_the_torn_frames_allow()
         {

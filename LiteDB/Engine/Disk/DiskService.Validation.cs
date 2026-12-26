@@ -47,7 +47,7 @@ namespace LiteDB.Engine
                 var opening = ReferenceEquals(bytes, _recoveredHeader) ? (byte[])bytes.Clone() : bytes;
                 _openingHeader = new HeaderPage(new PageBuffer(opening, 0, 0) { Position = 0, Origin = FileOrigin.Data, ShareCounter = 0 });
                 // Only a valid legacy header can meet the WAL of its own conversion.
-                if (!ChecksumsEnabled) this.RejectConvertedWal(new BufferSlice(bytes, 0, PAGE_SIZE));
+                if (!ChecksumsEnabled) this.RejectConvertedWal();
                 return _openingHeader;
             }
             finally
@@ -66,7 +66,7 @@ namespace LiteDB.Engine
         /// recovery also preflights every complete legacy slot before its validated journal
         /// records, plus any tail after a confirmed footer.
         /// </summary>
-        private void RejectConvertedWal(BufferSlice header, long? legacyLength = null, ChecksummedWalStream existingReader = null)
+        private void RejectConvertedWal(long? legacyLength = null, ChecksummedWalStream existingReader = null)
         {
             // GetLength is plaintext length: an incomplete encrypted preamble has no content
             // and must stay untouched. A page-format marker needs only the first 32 bytes,
@@ -92,7 +92,7 @@ namespace LiteDB.Engine
             try
             {
                 var log = reader.RawStream;
-                if (!legacyLength.HasValue && ForeignWal.IsDatabase(log, header)) throw this.UnreadableForeignLog(log);
+                if (!legacyLength.HasValue && ForeignWal.IsDatabase(log)) throw this.UnreadableForeignLog(log);
                 var prefix = new byte[BasePage.P_PAGE_FORMAT + 1];
                 // Ordinary replay checks later complete pages in RestoreIndex. Header
                 // repair runs earlier, so it must preflight the whole replayable range.

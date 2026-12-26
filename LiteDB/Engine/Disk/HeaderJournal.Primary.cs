@@ -23,7 +23,7 @@ namespace LiteDB.Engine
             // even when encrypted. A raw v5+ encryption preamble is likewise
             // an identifiable primary, not an erased page from this journal.
             if (FileReaderV7.IsVersion(header) || HasEncryptedPreamble(header) ||
-                (!checksumValid && LegacyPrimaryLayout.IsIdentified(primary, page)) ||
+                (!checksumValid && LegacyPrimaryLayout.IsIdentified(primary, page, Header)) ||
                 (checksumValid && (version < HeaderPage.CHECKSUM_FILE_VERSION ||
                  version > HeaderPage.CURRENT_FILE_VERSION)))
                 RefusePrimary();
@@ -79,12 +79,18 @@ namespace LiteDB.Engine
             return true;
         }
 
+        /// <summary>The engine adds which log this is about, and what to do.</summary>
+        internal sealed class PrimaryRefusedException : LiteException
+        {
+            internal PrimaryRefusedException(long position) : base(INVALID_DATABASE,
+                "its log ends in a checkpoint that does not belong to this data file, or the data file is damaged: the modern header " +
+                "journal at plaintext offset {0} cannot repair the primary header, because its identity or its generation could not " +
+                "be established. Neither file was changed; preserve both files for recovery.", position) { }
+        }
+
         private void RefusePrimary()
         {
-            throw new LiteException(LiteException.INVALID_DATABASE,
-                "A modern header journal at plaintext offset {0} cannot repair this primary header: " +
-                "its primary identity or validated recovery generation could not be established. " +
-                "Neither file was changed; preserve both files for recovery.", Position);
+            throw new PrimaryRefusedException(Position);
         }
     }
 }
