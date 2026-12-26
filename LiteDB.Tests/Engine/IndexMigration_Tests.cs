@@ -56,7 +56,7 @@ namespace LiteDB.Tests.Engine
             }
             using (var db = Open(file.Filename, password, true)) db.GetCollection("rows").Count().Should().Be(299);
             ReadHeader(file.Filename, password)[HeaderPage.P_FILE_VERSION].Should().Be(HeaderPage.INDEX_FILE_VERSION);
-            ReadHeader(file.Filename, password)[EnginePragmas.P_INDEX_ORDER_VERSION].Should().Be(1);
+            ReadHeader(file.Filename, password)[EnginePragmas.P_INDEX_ORDER_VERSION].Should().Be(EnginePragmas.INDEX_ORDER_VERSION);
         }
 
         [Theory]
@@ -102,7 +102,7 @@ namespace LiteDB.Tests.Engine
                 db.Checkpoint();
             }
             ReadHeader(file.Filename, null)[HeaderPage.P_FILE_VERSION].Should().Be(HeaderPage.INDEX_FILE_VERSION);
-            ReadHeader(file.Filename, null)[EnginePragmas.P_INDEX_ORDER_VERSION].Should().Be(1);
+            ReadHeader(file.Filename, null)[EnginePragmas.P_INDEX_ORDER_VERSION].Should().Be(EnginePragmas.INDEX_ORDER_VERSION);
         }
 
         internal static LiteDatabase Open(string file, string password, bool readOnly = false) =>

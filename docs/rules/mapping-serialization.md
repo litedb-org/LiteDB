@@ -52,9 +52,10 @@ the recursion begins. New recursion over documents, arrays or mapped objects nee
 `NestingGuard`, because a stack overflow ends the process. A mapper, engine or Shared mode
 method that an error of such recursion passes must not throw in a `catch` block, not even
 with a plain `throw;`: a throw takes up to 48 KB of stack on Windows, which stays in use
-until the block ends. Keep the exception (`NestingGuard.Capture`, `ExceptionDispatchInfo`)
-and throw after the block. `LowStackRefusal_Tests` measures this. Code that handles any
-exception as damaged data or as "no match" must let `StackExhausted` pass.
+until the block ends. Keep the exception (`NestingGuard.Capture`, `ExceptionDispatchInfo`),
+clean up inside the block, and throw after it: an aborted thread runs the block, but nothing
+that follows it. `LowStackRefusal_Tests` and `ThreadAbortCleanup_Tests` prove both. Code that
+handles any exception as damaged data or as "no match" must let `StackExhausted` pass.
 
 Preserve byte order and buffer ownership in span/pooling changes. Exercise
 contiguous and segmented reads/writes, short buffers, alignment, and supported

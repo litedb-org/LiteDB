@@ -44,7 +44,7 @@ equality and need no document read. Unique checks and the page budget use the
 document keys, so collisions exposed by regeneration reject before promotion.
 
 All index changes and the completed ordering revision (header byte 165, currently
-1) commit in one transaction. Documents, user version, collation, encryption and
+2) commit in one transaction. Documents, user version, collation, encryption and
 other pragmas are retained. Revision zero means migration is still required,
 including after interrupted promotion or an unconfirmed migration transaction.
 Old WAL headers cannot lower the file version. Normal transaction WAL replay
@@ -57,6 +57,79 @@ temporary disk/WAL space and can make the first writable open expensive. It does
 not create a whole-database backup. Subsequent opens use the revision and comparer
 stamp instead of repeating migration. Keep a backup before upgrading production
 files, and rehearse large migrations and unique constraints on representative copies.
+
+### Files of revision 1 (6.0 prereleases)
+
+6.0 prereleases that write v11 or later write revision 1. Older prereleases, like 5.x, write
+revision zero and take the migration above. It still refuses a file, without changing it,
+when unique keys collide or a key is invalid (longer than 1023 bytes, for example). The changes
+below can cause that too: drop the index with the version that wrote the file, or change the
+documents. The indexes of a revision 1 file already follow the
+current comparer, but an index expression can compute another key now. `FIRST`, `LAST` and
+`MATCH`, for example, returned a CLR null when they had no value, and `DISTINCT`, `UNION`
+and `EXCEPT` told it apart from a BSON null. An index such as
+`COUNT(DISTINCT(MAP($.L[*] => FIRST(@.T[*]))))` can therefore hold outdated keys, and
+`DeleteMany` could reach a document through one. An index over the whole document, such as
+`KEYS($)`, lacks the keys of every document that existed before the index was created
+([#3191](https://github.com/litedb-org/LiteDB/issues/3191)).
+
+The first writable open regenerates every computed and multikey index, and every computed
+vector index, from the documents. It uses the preflight, the single transaction and the
+recovery described above. The file version does not change. Without such an index only the
+header revision is written.
+
+Until that has happened, queries do not use these indexes. They use indexes on plain
+member paths or scan documents, so results are correct but can be slower. This applies to:
+
+- a read-only open, which needs no writable open first and no `legacy index scan`;
+- a rebuild that cannot succeed because unique keys collide, a key is invalid, `LIMIT_SIZE`
+  or the disk leaves no room, the log may not be created, a page is damaged or cannot be
+  read, or a vector index of the same collection has damaged metadata;
+- a Shared connection that only reads and may not write the file or its volume;
+- a database opened from a stream whose log is in memory only: no log stream was passed, or a
+  `MemoryStream` or `TempStream`. LiteDB does not recognise other streams that keep the log
+  in memory; do not pass one. An interrupted rebuild could not be repeated then. If the data stream itself
+  is a `MemoryStream` (not a derived class) that can grow, it is rebuilt. It reserves the
+  memory first, which can be several times what the rebuild needs.
+
+Nothing of the rebuild is committed and the file opens anyway. What was damaged before stays
+unusable: operations that need a damaged page fail, and a collection with damaged vector
+metadata refuses writes and vector queries.
+
+`SELECT indexRebuildPending FROM $database` is then true, and a writable open also writes a
+trace warning with the reason. The next writable open tries again. A Shared connection tries
+once in its lifetime, because every operation can open the file again. The remedy depends on
+the reason:
+
+- Colliding or invalid keys: change the documents or drop the index. `Rebuild()` fails for
+  the same reason. That closes a Direct connection, but the file is unchanged.
+- No room: raise `LIMIT_SIZE`, use `index migration limit size`, or free disk space.
+- Opened from a stream: open the file once by its name, or pass a log stream that is stored
+  like the data. Keep that log and pass both again until closing the database has emptied
+  the log (an encrypted log keeps one page of 8192 bytes). With the `CHECKPOINT` pragma at 0,
+  call `Checkpoint()` before closing. Copy a `MemoryStream` over an array, which cannot grow, into a new `MemoryStream`.
+  `Rebuild()` does nothing for a stream; save the database to a file first.
+- Writing is not permitted: open the file once where the file, its folder and its volume can
+  be written. A Direct connection to a file or volume without write access needs
+  `readonly=true`, as before.
+- Damaged page or vector metadata: run `Rebuild()`. Make it the first call on a new
+  connection, because the first damaged page that is read stops a Direct one. It salvages
+  what is readable, so documents or indexes on a damaged page can be missing afterwards. The
+  original file stays as the backup, and the `_rebuild_errors` collection lists what was skipped.
+
+A failed write (other than a full disk or a missing permission) or a failed sync still fails
+the open. So does a caller's data or log stream with a buffer of its own on a full disk, because
+it keeps trying to write what was refused. Until the rebuild has happened, a
+unique computed index checks new keys against its outdated ones: it can reject a key that is
+free or accept a duplicate, which then makes the rebuild collide.
+
+An `index migration limit size` that does not exceed the stored limit, or is smaller than
+the file, is ignored here. Prereleases that only know revision 1 refuse the file once it
+carries revision 2; they report that its index ordering or collation differs. Open such a
+file with the newer version.
+
+Raise the revision again when a change alters stored keys of files a published
+version wrote. Changes that ship in the same prerelease share one raise.
 
 ### Databases with a finite size limit
 

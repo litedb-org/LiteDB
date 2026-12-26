@@ -124,6 +124,126 @@ namespace LiteDB.Tests.Engine
             Rows(db).Should().Be(10);
         }
 
+        // A write opens the engine under the lock of Shared mode.
+        [Fact]
+        public void Refused_automatic_rebuild_in_a_shared_write_keeps_every_document()
+        {
+            using var file = new TempFile();
+            using (var db = Open(file, "direct")) Fill(db);
+            IndexMigrationFixtures.Rewrite(file.Filename, null, header => header[LiteDB.Engine.HeaderPage.P_INVALID_DATAFILE_STATE] = 1);
+
+            NestedDocuments.RunWithoutStackToNest(() => Refuse(() =>
+            {
+                using var db = Open(file, "shared", ";auto-rebuild=true");
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 5 });
+            }));
+
+            using (var db = Open(file, "shared", ";auto-rebuild=true")) Rows(db).Should().Be(10);
+        }
+
+        // The reader reports the error of a later row itself.
+        [Theory]
+        [InlineData("direct")]
+        [InlineData("shared")]
+        public void Refusal_at_a_later_row_unwinds_the_stack(string connection)
+        {
+            using var file = new TempFile();
+            using var db = Open(file, connection);
+            var rows = db.GetCollection("rows");
+            rows.Insert(Enumerable.Range(1, 599).Select(i => new BsonDocument { ["_id"] = i, ["value"] = i < 599 ? new BsonValue(1) : Key(1), ["pad"] = new string('x', 900) }));
+            var read = 0;
+            Action loop = () => { foreach (var _ in rows.Find("$.value = 1 OR $.value = " + Nested)) read++; };
+            loop();
+            read = 0;
+
+            NestedDocuments.RunWithoutStackToNest(() => Refuse(loop));
+
+            read.Should().BeGreaterThan(0);
+            Rows(db).Should().Be(599);
+        }
+
+        // Shared mode keeps a snapshot for the next reads.
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(3)]
+        public void Refused_find_on_a_kept_snapshot_unwinds_the_stack(int readsBefore)
+        {
+            using var file = new TempFile();
+            using var db = Open(file, "shared");
+            Fill(db);
+            for (var i = 0; i < 3; i++) Operations["find"](db);
+            db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1000 });
+            for (var i = 0; i < readsBefore; i++) Operations["find"](db);
+
+            NestedDocuments.RunWithoutStackToNest(() => Refuse(() => Operations["find"](db)));
+
+            Rows(db).Should().Be(11);
+        }
+
+        [Fact]
+        public void Refused_find_in_a_shared_transaction_unwinds_the_stack()
+        {
+            using var file = new TempFile();
+            using var db = Open(file, "shared");
+            Fill(db);
+            Operations["find"](db);
+
+            // a transaction belongs to its thread
+            NestedDocuments.RunWithLowStack(() =>
+            {
+                db.BeginTrans();
+                NestedDocuments.RefuseContainers(() => Refuse(() => Operations["find"](db)));
+                db.Rollback();
+            });
+
+            Rows(db).Should().Be(10);
+        }
+
+        // The value of a LINQ query is mapped while the query is translated, the second time by the cached translation.
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void Refused_value_of_a_linq_query_keeps_its_error(int queriesBefore)
+        {
+            using var db = new LiteDatabase(new MemoryStream());
+            var rows = db.GetCollection<Row>("rows");
+            rows.Insert(new Row { Id = 1, Value = new Inner { Number = 1 } });
+            var value = new Inner { Number = 1 };
+            for (var i = 0; i < queriesBefore; i++) rows.Find(x => x.Value == value).ToList().Should().HaveCount(1);
+
+            NestedDocuments.RunWithoutStackToNest(() =>
+                Assert.Throws<LiteException>(() => rows.Find(x => x.Value == value).ToList()).ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH));
+        }
+
+        public class Row { public int Id { get; set; } public Inner Value { get; set; } }
+
+        public class Inner { public int Number { get; set; } }
+
+        // The compact format is tried before BSON and recurses up to 64 levels.
+        [Theory]
+        [InlineData(0)]
+        [InlineData(8)]
+        [InlineData(16)]
+        [InlineData(24)]
+        [InlineData(32)]
+        public void Document_is_stored_where_the_compact_format_runs_out_of_stack(int kilobytes)
+        {
+            using var db = new LiteDatabase(new MemoryStream());
+            var rows = db.GetCollection("rows");
+            // a repeated shape makes the compact format worth trying
+            for (var i = 0; i < 20; i++) rows.Insert(NestedDocuments.Create(i, 60));
+
+            NestedDocuments.RunAboveLowStack(kilobytes, () =>
+            {
+                rows.Insert(NestedDocuments.Create(100, 60));
+                rows.Insert(NestedDocuments.Create(101, 100));
+            });
+
+            NestedDocuments.Depth(rows.FindById(100)).Should().Be(60);
+            NestedDocuments.Depth(rows.FindById(101)).Should().Be(100);
+        }
+
         // a sort of the runtime wraps the error of its comparer once
         private static void Refuse(Action operation, int wrapped = 0) =>
             NestedDocuments.StackBelowFirstThrow(() => Assert.Throws<LiteException>(operation).ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH), wrapped)

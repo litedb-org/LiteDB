@@ -35,6 +35,7 @@ namespace LiteDB
                 this.CoordinationStage?.Invoke("opening");
 #endif
                 opened = this.CreateEngine(recoveredAbandonedOwner);
+                _settings.ComputedIndexRebuildPostponed |= opened.ComputedIndexesOutdated;
                 SharedOwnershipEvents.Core(this, opened, SharedOwnershipEvents.Opened);
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
                 this.CoordinationStage?.Invoke("opened");

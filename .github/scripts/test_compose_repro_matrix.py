@@ -58,6 +58,7 @@ class ReproMatrixTests(unittest.TestCase):
                           "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore",
                           "Issue_3124_LinqLiftedNulls", "Issue_3124_LinqSignedZero",
                           "Issue_3124_ModernWalLegacyReplay", "Issue_3124_ModernJournalLegacyPrimary",
+                          "Issue_3191_FirstLastIndexEmptyList",
                           "Issue_3194_MovedRowsUpdatedAgain", "Issue_3197_MultikeyChangeStopsScan",
                           "Issue_3141_HnswConnectivity", "Issue_3142_DeferredAnn", "Issue_3142_AsymmetricDelete",
                           "Issue_3141_IncomingOnlyDelete", "Issue_3141_DisconnectedDrop", "Issue_3142_ForeignPageCensus",

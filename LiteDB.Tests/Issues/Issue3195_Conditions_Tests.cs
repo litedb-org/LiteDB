@@ -67,8 +67,8 @@ namespace LiteDB.Tests.Issues
                 }
             };
 
-            // the text has too many characters for .NET; the process has memory left
-            loop.Should().Throw<OutOfMemoryException>();
+            // the text has too many characters for .NET; the process has memory left. .NET on arm64 reports it as an overflow
+            loop.Should().Throw<Exception>().Which.Should().Match(x => x is OutOfMemoryException || x is OverflowException);
             seen.Should().Equal(1, 2, 3, 4, 6, 7, 8);
             db.Commit().Should().BeTrue();
         }
