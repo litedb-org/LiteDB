@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using FluentAssertions;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
 using Xunit;
 
@@ -98,6 +99,7 @@ namespace LiteDB.Tests.Engine
         [MemberData(nameof(Calls))]
         public void The_next_call_after_a_failure_that_stopped_the_core_ends_at_once(bool oneFile, bool pinned, string call)
         {
+            if (oneFile && !SharedMemoryAuthority.IsPlatformQualified) return; // 32-bit Windows
             using var file = new TempFile();
             var clock = new Stopwatch();
             Exception first = null;
@@ -125,6 +127,7 @@ namespace LiteDB.Tests.Engine
         [InlineData(false, false)]
         public void The_transaction_around_the_result_can_be_completed_after_such_a_failure(bool oneFile, bool commit)
         {
+            if (oneFile && !SharedMemoryAuthority.IsPlatformQualified) return; // 32-bit Windows
             using var file = new TempFile();
             Exception completion = null;
             var reached = false;
@@ -188,6 +191,7 @@ namespace LiteDB.Tests.Engine
         [InlineData(false)]
         public void A_write_after_a_dispose_says_that_the_connection_is_closed(bool oneFile)
         {
+            if (oneFile && !SharedMemoryAuthority.IsPlatformQualified) return; // 32-bit Windows
             using var file = new TempFile();
             Exception next = null;
             InCallback(file, oneFile, pinned: false, engine =>
@@ -204,6 +208,7 @@ namespace LiteDB.Tests.Engine
         [InlineData(false, false)]
         public void A_transaction_handle_is_refused_at_once(bool oneFile, bool pinned)
         {
+            if (oneFile && !SharedMemoryAuthority.IsPlatformQualified) return; // 32-bit Windows
             using var file = new TempFile();
             Exception next = null;
             var clock = new Stopwatch();
@@ -223,6 +228,7 @@ namespace LiteDB.Tests.Engine
         [InlineData(false)]
         public void A_refused_rebuild_leaves_the_result_and_the_next_write_alone(bool oneFile)
         {
+            if (oneFile && !SharedMemoryAuthority.IsPlatformQualified) return; // 32-bit Windows
             using var file = new TempFile();
             Exception rebuild = null, next = null;
             InCallback(file, oneFile, pinned: false, engine =>
@@ -240,6 +246,7 @@ namespace LiteDB.Tests.Engine
         [InlineData(false)]
         public void A_refused_rebuild_leaves_the_explicit_transaction_open(bool oneFile)
         {
+            if (oneFile && !SharedMemoryAuthority.IsPlatformQualified) return; // 32-bit Windows
             using var file = new TempFile();
             using (var engine = new SharedEngine(new EngineSettings { Filename = file.Filename, SharedOneFile = oneFile }))
             {

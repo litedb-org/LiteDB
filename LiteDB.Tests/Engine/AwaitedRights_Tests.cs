@@ -152,8 +152,8 @@ namespace LiteDB.Tests.Engine
             Directory.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
             File.SetUnixFileMode(path, 0);
             Action open = () => new LiteDatabase("connection=shared;filename=" + Filename).Dispose();
-            open.Should().Throw<Exception>().Which.ToString().Should().Contain("chmod");
-            File.SetUnixFileMode(path, Owner | (directory ? UnixFileMode.UserExecute : 0));
+            try { open.Should().Throw<Exception>().Which.ToString().Should().Contain("chmod"); }
+            finally { File.SetUnixFileMode(path, Owner | (directory ? UnixFileMode.UserExecute : 0)); } // or it cannot be deleted
             open.Should().NotThrow();
         }
 
