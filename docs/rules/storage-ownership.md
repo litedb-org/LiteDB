@@ -47,7 +47,7 @@ stop unsafe continuation, and make detected corruption visible.
   progress and refuses later ones. It also waits for the batch or checkpoint that owns the WAL writer, and for
   the running device sync of a grouped commit (`WalCommitGroup.WaitForSync`), without a time limit. It does not
   wait for the calls themselves: one that is reading a page keeps that read-only handle until the page is read.
-- A checkpoint waits for the device call of a grouped commit while it owns the WAL writer (`DiskService.LogSynced`):
+- A checkpoint waits for the device call of a grouped commit while it owns the WAL writer (`DiskService.RequireNoFailureBesideSync`):
   only that call says whether the checkpoint builds on frames the device has lost. So the call takes no lock.
 - `Thread.Interrupt` may end a call, or come back to its thread after the call. It must never leave a lock, lease,
   pin, page in state `Loading`, host in `Opening` or mutex behind, make another thread wait, or stop the engine (D-39).

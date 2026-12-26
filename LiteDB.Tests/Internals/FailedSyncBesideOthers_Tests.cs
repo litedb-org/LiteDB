@@ -68,7 +68,7 @@ namespace LiteDB.Tests.Internals
                 DiskService.WrittenAgain = (path, start, count) => (path == LogPath ? Log : path == Path ? Data : null)?.WrittenAgain(start, count);
             }
 
-            internal string GroupSync => Field(Field(Engine, "_disk"), "_groupSync").ToString();
+            internal bool LogSyncFailed => ((DiskService)Field(Engine, "_disk")).LogSyncFailed;
 
             internal Task<Exception> Commit() => Start(() => Db.GetCollection("rows").Insert(Row(4, 0)));
 
@@ -167,7 +167,7 @@ namespace LiteDB.Tests.Internals
                     database.Log.Writeback(fail: true);
                     return database.Log.Report();
                 }
-                if (written.IsSet) SpinWait.SpinUntil(() => database.GroupSync == "Failed", Bound);
+                if (written.IsSet) SpinWait.SpinUntil(() => database.LogSyncFailed, Bound);
                 return database.Log.Sync();
             };
             var commit = database.Commit();
@@ -177,6 +177,7 @@ namespace LiteDB.Tests.Internals
             _out.WriteLine($"commit: {commit.Result?.Message}; checkpoint: {checkpoint?.Message}");
             Assert.True(written.IsSet);
             Assert.NotNull(checkpoint);
+            Assert.IsAssignableFrom<IOException>(checkpoint);
             Assert.StartsWith("1:6,2:6,3:6", database.AfterPowerLoss());
         }
 

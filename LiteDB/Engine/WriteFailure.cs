@@ -4,7 +4,8 @@ namespace LiteDB.Engine
 {
     /// <summary>
     /// A write or sync that failed. The device is taken as bad: the engine stops, performs no further
-    /// write or sync on its handles, and every later operation throws the original failure. A cold
+    /// write or sync on its handles (after a failed sync it writes once more what that one should have saved, see
+    /// DiskService.UnsyncedFiles.cs), and every later operation throws the original failure. A cold
     /// reopen recovers the previously acknowledged state.
     /// </summary>
     internal sealed class WriteFailure

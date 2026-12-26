@@ -52,7 +52,7 @@ namespace LiteDB.Engine
 
         public long StreamPosition => _stream.Position;
 
-        public AesStream(string password, Stream stream, bool allowRecovery = true)
+        public AesStream(string password, Stream stream, bool allowRecovery = true, Action syncFailed = null)
         {
             _stream = stream ?? throw new ArgumentNullException(nameof(stream));
             _name = _stream is FileStream fileStream ? Path.GetFileName(fileStream.Name) : null;
@@ -164,7 +164,13 @@ namespace LiteDB.Engine
                 _stream.Position = PAGE_SIZE;
                 // Only what this constructor wrote. A reader that syncs the writes of another engine takes the error of
                 // a failing device, and nobody writes them again (see DiskService.UnsyncedFiles.cs).
-                if (written) _stream.FlushToDisk();
+                try { if (written) _stream.FlushToDisk(); }
+                catch (IOException)
+                {
+                    // Now, because the cleanup below closes the stream.
+                    syncFailed?.Invoke();
+                    throw;
+                }
                 // Rented buffers are not zero-initialized. Derive the blank-page
                 // sentinel from exactly one zero ciphertext block.
                 Array.Clear(msBuffer, 0, 16);
