@@ -146,40 +146,35 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The collection that this page names has the same documents on another page: then the page number can be the damaged
-        /// part, not the collection number. This happens only in the log. Collections often have the same _ids in the same slots.
-        /// When the claiming collection has no older version of the page, nothing but this page can be meant by its keys.
+        /// Two damaged fields can make a page in the log look like one of the claiming collection: its collection number, or
+        /// the page number of a page that another collection has with the same _ids. Only the first one may move it. The proof
+        /// is a document that the version before does not have, because the claiming collection has it nowhere else, or that
+        /// did not change since then. Without a proof the claiming collection keeps the version before.
         /// </summary>
         private bool IsFromOtherPage(uint pageID, BasePage page, uint colID, uint claimedColID)
         {
-            if (_checksums.Enabled || !_logIndexMap.TryGetValue(pageID, out var position) || !_collectionsIndexPages.TryGetValue(colID, out var indexPages)) return false;
+            if (_checksums.Enabled || !_logIndexMap.ContainsKey(pageID)) return false;
 
-            var versions = this.GetReplacedVersions(pageID, claimedColID).Select(x => x.Buffer).ToArray();
+            var before = this.GetReplacedVersions(pageID, claimedColID).Select(x => x.Buffer).FirstOrDefault();
 
-            if (versions.Length == 0) return false;
+            if (before == null) return false;
 
-            if (!_addresses.TryGetValue(colID, out var addresses))
-            {
-                _addresses[colID] = addresses = new SortedDictionary<BsonValue, PageAddress>(this.SourceCollation);
-
-                foreach (var entry in indexPages.SelectMany(x => this.ReadPrimaryKeys(x))) addresses[entry.Key] = entry.Value;
-            }
-
-            var others = new HashSet<uint>();
-            var sameSlots = true;
-            var missing = new List<(PageAddress Address, BsonValue ID)>();
+            var known = GetDocumentStarts(pageID, new BasePage(before)).ToDictionary(x => x.Address.Index, x => x.ID);
+            var addresses = this.GetAddresses(colID);
+            var strays = new List<PageAddress>();
             var unchanged = 0;
-            var elsewhere = 0;
 
             foreach (var start in GetDocumentStarts(pageID, page).Where(x => !x.ID.IsNull))
             {
                 var index = start.Address.Index;
 
-                if (versions.Any(x => IsSameBlock(page.Buffer, index, x, index))) unchanged++;
+                if (!known.TryGetValue(index, out var id) || !this.WereEqual(id, start.ID)) return false;
 
-                if (!addresses.TryGetValue(start.ID, out var address) || address.PageID == pageID)
+                if (IsSameBlock(page.Buffer, index, before, index)) unchanged++;
+
+                if (!addresses.TryGetValue(start.ID, out var address))
                 {
-                    missing.Add(start);
+                    strays.Add(start.Address);
                     continue;
                 }
 
@@ -187,33 +182,32 @@ namespace LiteDB.Engine
 
                 this.EnsureAnswer(other, pageInfo);
 
-                if (other.Ok && other.Value.PageType == PageType.Data && IsSameBlock(page.Buffer, index, other.Value.Buffer, address.Index)) elsewhere++;
-
-                sameSlots &= address.Index == index;
-                others.Add(address.PageID);
+                // Both collections can have the same document
+                if (address.PageID != pageID && other.Ok && other.Value.PageType == PageType.Data &&
+                    IsSameBlock(page.Buffer, index, other.Value.Buffer, address.Index)) unchanged--;
             }
 
-            var isOther = unchanged != elsewhere ? elsewhere > unchanged :
-                elsewhere > 0 || (sameSlots && others.Count == 1 && this.WereDeleted(missing, others.First(), colID, position));
+            if (unchanged > 0) return false;
 
-            // Deleted, or a document of the claiming collection: not one of this collection either way
-            if (isOther) _strayDocuments.UnionWith(missing.Select(x => x.Address));
+            // Deleted, or a document of the claiming collection: not one of this collection either way. When this
+            // collection has no index at all, it does not exist, and nothing tells which documents it had.
+            if (_collectionsIndexPages.ContainsKey(colID)) _strayDocuments.UnionWith(strays);
 
-            return isOther;
+            return true;
         }
 
-        /// <summary>
-        /// Only a later commit on their page can have deleted these documents. An older version of the page has them then.
-        /// </summary>
-        private bool WereDeleted(List<(PageAddress Address, BsonValue ID)> documents, uint pageID, uint colID, long position)
+        private SortedDictionary<BsonValue, PageAddress> GetAddresses(uint colID)
         {
-            if (documents.Count == 0) return true;
+            if (_addresses.TryGetValue(colID, out var addresses)) return addresses;
 
-            if (!_logIndexMap.TryGetValue(pageID, out var later) || later < position) return false;
+            _addresses[colID] = addresses = new SortedDictionary<BsonValue, PageAddress>(this.SourceCollation);
 
-            var starts = this.GetReplacedVersions(pageID, colID).SelectMany(x => GetDocumentStarts(pageID, new BasePage(x.Buffer))).ToArray();
+            if (_collectionsIndexPages.TryGetValue(colID, out var indexPages))
+            {
+                foreach (var entry in indexPages.SelectMany(x => this.ReadPrimaryKeys(x))) addresses[entry.Key] = entry.Value;
+            }
 
-            return documents.All(x => starts.Any(y => y.Address.Index == x.Address.Index && this.WereEqual(x.ID, y.ID)));
+            return addresses;
         }
 
         private static bool IsSameBlock(BufferSlice page, byte index, BufferSlice other, byte otherIndex)

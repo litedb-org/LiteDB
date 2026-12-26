@@ -61,20 +61,31 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void A_page_in_the_place_of_another_does_not_move_when_a_later_commit_changed_its_documents(bool all)
+        [InlineData("some")]
+        [InlineData("all")]
+        [InlineData("deleted")]
+        [InlineData("inserted again")]
+        [InlineData("dropped")]
+        public void A_page_in_the_place_of_another_does_not_move_when_a_later_commit_changed_its_documents(string change)
         {
             var before = Issue2953_Reports_Tests.DataPages(Twins());
-            // Two documents of the first page of "b", or all of them but one
             var after = Twins(db =>
             {
-                db.GetCollection("b").Delete(3);
-                foreach (var id in Enumerable.Range(1, all ? 40 : 1).Where(x => x != 3)) db.GetCollection("b").Update(Issue2953_Versions_Tests.Document(id, 'c', 700));
+                if (change == "dropped") db.DropCollection("b");
+                else if (change == "some" || change == "all")
+                {
+                    db.GetCollection("b").Delete(3);
+                    foreach (var id in Enumerable.Range(1, change == "all" ? 40 : 1).Where(x => x != 3)) db.GetCollection("b").Update(Issue2953_Versions_Tests.Document(id, 'c', 700));
+                }
+                else
+                {
+                    db.GetCollection("b").DeleteAll();
+                    if (change == "inserted again") db.GetCollection("b").Insert(Enumerable.Range(1, 40).Reverse().Select(x => Issue2953_Versions_Tests.Document(x, 'c', 700)));
+                }
             });
             var half = before.Length / 2;
             var log = Issue2953_Versions_Tests.Commit(before[half].ToArray(), before[0].ReadUInt32(BasePage.P_PAGE_ID))
-                .Concat(Issue2953_Versions_Tests.Commit(Issue2953_Reports_Tests.DataPages(after)[half].ToArray())).ToArray();
+                .Concat(Issue2953_Versions_Tests.Commit(after.Skip(before[half].Offset).Take(PAGE_SIZE).ToArray())).ToArray();
             using var file = new TempFile();
             using var backup = new Issue2953_Tests.BackupFile(file.Filename);
             after[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
@@ -85,8 +96,38 @@ namespace LiteDB.Tests.Issues
             using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
 
             db.GetCollection("a").FindAll().Select(x => x["v"].AsString[0]).Should().Equal(Enumerable.Repeat('a', 40));
-            db.GetCollection("b").FindAll().Select(x => x["_id"].AsInt32).OrderBy(x => x).Should().Equal(Enumerable.Range(1, 40).Where(x => x != 3));
+            var expected = change == "inserted again" ? Enumerable.Range(1, 40) : change == "some" || change == "all" ? Enumerable.Range(1, 40).Where(x => x != 3) : null;
+            if (expected != null) db.GetCollection("b").FindAll().Select(x => x["_id"].AsInt32).OrderBy(x => x).Should().Equal(expected);
             db.GetCollection("_rebuild_errors").Count().Should().BeGreaterThan(0);
+        }
+
+        [Fact]
+        public void The_documents_of_a_page_never_move_to_an_empty_collection()
+        {
+            byte[] Create(char letter) => Issue2953_Reports_Tests.Legacy(db =>
+            {
+                db.GetCollection("a").Insert(Enumerable.Range(1, 5).Select(x => Issue2953_Versions_Tests.Document(x, letter, 600)));
+                db.GetCollection("b").Insert(Issue2953_Versions_Tests.Document(1, 'b', 600));
+                db.GetCollection("b").DeleteAll();
+            }, Collation.Default);
+            // The last commit changed every document of the page
+            var bytes = Create('z');
+            var page = Issue2953_Reports_Tests.DataPages(bytes).Single();
+            var log = Issue2953_Versions_Tests.Commit(page.ToArray());
+            new BufferSlice(log, 0, PAGE_SIZE).Write(new HeaderPage(new PageBuffer(bytes.Take(PAGE_SIZE).ToArray(), 0, 0)).GetCollectionPageID("b"), BasePage.P_COL_ID);
+            var old = Issue2953_Reports_Tests.DataPages(Create('a')).Single();
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            Buffer.BlockCopy(old.Array, old.Offset, bytes, page.Offset, PAGE_SIZE);
+            bytes[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+            File.WriteAllBytes(file.Filename, bytes);
+            File.WriteAllBytes(FileHelper.GetLogFile(file.Filename), log);
+
+            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+
+            db.GetCollection("a").Count().Should().Be(5);
+            db.GetCollection("b").Count().Should().Be(0);
+            db.GetCollection("_rebuild_errors").FindAll().Count(x => x["message"].AsString.Contains(" is not kept")).Should().Be(5);
         }
 
         [Theory]
