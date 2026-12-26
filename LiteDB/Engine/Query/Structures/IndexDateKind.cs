@@ -45,14 +45,24 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// The keys of this index hold parts of local dates. With UtcDate a query computes them from UTC dates, so it
-        /// must not use the index. Dates as text are always UTC. `$.t + 1` can differ by an hour around a change of summer
-        /// time, but indexes such as `$.first + $.last` are far too common to give them all up for that.
+        /// must not use the index. Dates as text are always UTC.
         /// </summary>
         internal static bool ReadsDateParts(BsonExpression expression)
         {
             var visitor = new DatePartVisitor();
             visitor.Visit(expression.Expression);
             return visitor.Found;
+        }
+
+        /// <summary>
+        /// The keys of this index can be dates such as `$.t + 1`. From a UTC date the sum can differ by the change of summer
+        /// time. Indexes such as `$.first + $.last` look the same, so only a query that compares with a date must not use it.
+        /// </summary>
+        internal static bool CanAddToDates(BsonExpression expression)
+        {
+            var visitor = new DatePartVisitor();
+            visitor.Visit(expression.Expression);
+            return visitor.Adds;
         }
 
         private sealed class DatePartVisitor : ExpressionVisitor
@@ -64,10 +74,14 @@ namespace LiteDB.Engine
 
             public bool Found { get; private set; }
 
+            public bool Adds { get; private set; }
+
             protected override Expression VisitMethodCall(MethodCallExpression node)
             {
                 if (node.Method.DeclaringType == typeof(BsonExpressionMethods) && _names.Contains(node.Method.Name) &&
                     !node.Arguments.All(HasFixedKind)) this.Found = true;
+                if (node.Method.DeclaringType == typeof(BsonExpressionOperators) && !node.Arguments.All(HasFixedKind) &&
+                    (node.Method.Name == nameof(BsonExpressionOperators.ADD) || node.Method.Name == nameof(BsonExpressionOperators.MINUS))) this.Adds = true;
                 return this.Found ? node : base.VisitMethodCall(node);
             }
 

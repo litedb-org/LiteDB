@@ -169,7 +169,13 @@ namespace LiteDB.Client.Coordinated
             message.Remove(DateKinds);
             var kinds = value.IsBinary ? value.AsBinary : null;
             var next = 0;
-            VisitDates(message, date => kinds == null || kinds[next++] == 1);
+            VisitDates(message, date =>
+            {
+                if (kinds == null) return true;
+                // a session ends on an IOException; any other exception would end the coordinator's process
+                if (next == kinds.Length) throw new IOException("Invalid coordinator message: it has more dates than date kinds.");
+                return kinds[next++] == 1;
+            });
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, CancellationToken token)

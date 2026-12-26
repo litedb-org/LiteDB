@@ -130,6 +130,22 @@ namespace LiteDB.Tests.Engine
             else NestedDocuments.RunWithStack(1024, Test);
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void A_message_with_fewer_kinds_than_dates_ends_the_session_only(int count)
+        {
+            var date = new DateTime(2020, 7, 1, 0, 0, 0, DateTimeKind.Utc);
+            var body = BsonSerializer.Serialize(new BsonDocument { ["op"] = "hello", ["t"] = new BsonArray { date, date }, ["utc"] = new byte[count] });
+            using var stream = new MemoryStream();
+            stream.Write(BitConverter.GetBytes(body.Length), 0, 4);
+            stream.Write(body, 0, body.Length);
+            stream.Position = 0;
+
+            // the host closes the session on this type; any other would end its process
+            Assert.Throws<IOException>(() => CoordinatorProtocol.Read(stream));
+        }
+
         [Fact]
         public void A_message_that_only_the_kinds_make_too_large_is_refused_before_it_is_sent()
         {

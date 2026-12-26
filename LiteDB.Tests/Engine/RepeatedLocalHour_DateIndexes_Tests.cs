@@ -269,5 +269,34 @@ namespace LiteDB.Tests.Engine
                 found.Should().BeEquivalentTo(new[] { 1, 2, 3, 4, 5 }, "{0} {1}", condition, kind);
             }
         }
+
+        /// <summary>The kind of a date decides whether a sum crosses a change of summer time</summary>
+        [Theory]
+        [InlineData("$.t + 72000000000 = @0")]
+        [InlineData("$.t + 72000000000 BETWEEN @0 AND @0")]
+        [InlineData("$.t + 72000000000 IN @1")]
+        [InlineData("$.t + 72000000000 = @0 OR $.t + 72000000000 = @2")]
+        [InlineData("@0 = $.t + 72000000000")]
+        [InlineData("$.t - -72000000000 = @0")]
+        public void Sums_with_dates_find_the_same_rows_with_and_without_an_index(string condition)
+        {
+            using var local = new LocalZone("Europe/Vienna");
+            using var db = new LiteDatabase(":memory:") { UtcDate = true };
+            var rows = db.GetCollection("rows");
+            rows.EnsureIndex("x", condition.Contains("- -") ? "$.t - -72000000000" : "$.t + 72000000000");
+            rows.Insert(new BsonDocument { ["_id"] = 1, ["t"] = new DateTime(2020, 3, 29, 0, 30, 0, DateTimeKind.Utc) });
+            rows.Insert(new BsonDocument { ["_id"] = 2, ["t"] = 5 });
+            var sum = new DateTime(2020, 3, 29, 2, 30, 0, DateTimeKind.Utc);
+
+            rows.Find(BsonExpression.Create(condition, sum, new BsonArray { sum }, sum.AddYears(1))).Select(x => x["_id"].AsInt32).Should().Equal(1);
+
+            // a number cannot match a date, so the index is still good for it
+            var number = rows.Query().Where(BsonExpression.Create(condition, 72000000005L, new BsonArray { 72000000005L }, 1));
+            number.GetPlan()["index"]["name"].AsString.Should().Be("x");
+            number.ToList().Select(x => x["_id"].AsInt32).Should().Equal(2);
+
+            // a date in another condition does not matter
+            number.Where(BsonExpression.Create("$.created = null OR $.created > @0", sum)).GetPlan()["index"]["name"].AsString.Should().Be("x");
+        }
     }
 }

@@ -87,7 +87,33 @@ namespace LiteDB.Engine
         /// local time is UTC, both are the same.
         /// </summary>
         private bool HoldsOtherDateParts(CollectionIndex index) =>
-            _utcDate && index.Name != "_id" && !IsLocalTimeUtc() && IndexDateKind.ReadsDateParts(index.BsonExpr);
+            _utcDate && index.Name != "_id" && !IsLocalTimeUtc() && (IndexDateKind.ReadsDateParts(index.BsonExpr) ||
+                (IndexDateKind.CanAddToDates(index.BsonExpr) && _terms.Any(this.ComparesSumWithDate)));
+
+        /// <summary>
+        /// Only a comparison with a date depends on which date a key is. Numbers and texts are on one side of all dates.
+        /// </summary>
+        private bool ComparesSumWithDate(BsonExpression condition)
+        {
+            if (condition.Type == BsonExpressionType.And || condition.Type == BsonExpressionType.Or)
+                return this.ComparesSumWithDate(condition.Left) || this.ComparesSumWithDate(condition.Right);
+
+            if (!condition.IsPredicate || condition.Left == null || condition.Right == null) return false;
+
+            return (IsSum(condition.Left) && HoldsDate(condition.Right)) || (IsSum(condition.Right) && HoldsDate(condition.Left));
+
+            bool IsSum(BsonExpression side) => !side.IsValue && IndexDateKind.CanAddToDates(side);
+
+            bool HoldsDate(BsonExpression side)
+            {
+                if (!side.IsValue) return false;
+
+                // the content of a container inside is not searched: it can have any depth
+                return side.Execute(_collation).Any(x => IsDateOrContainer(x) && (!x.IsArray || x.AsArray.Any(IsDateOrContainer)));
+            }
+
+            bool IsDateOrContainer(BsonValue value) => value.IsDateTime || value.IsDocument || value.IsArray;
+        }
 
         private static bool IsLocalTimeUtc()
         {
