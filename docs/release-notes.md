@@ -78,8 +78,9 @@ the limit of a key, could store an empty file with `OpenWrite` before and is now
 flush. Before, it counted the chunks that were written.
 
 Inside a transaction of the caller, a replacement that the database refuses rolls that
-transaction back, as every other refused write does. So does one whose own read transform
-or mapper fails after the first write.
+transaction back, as every other refused write does. A `Commit` that the mapper or the
+read transform calls while a file is stored is refused, and a `Rollback` there makes the
+replacement fail.
 
 A file with the id `0`, an empty `Guid` or an empty `ObjectId` is stored under that id.
 Before, its record got a generated one and the file could not be found again. To repair such

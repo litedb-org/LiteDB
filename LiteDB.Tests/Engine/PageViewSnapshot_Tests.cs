@@ -197,15 +197,20 @@ namespace LiteDB.Tests.Engine
                 db.Checkpoint();
                 first = Read(db, "$page_list").First(x => x["pageType"] == "Empty")["pageID"].AsInt32;
             }
-            using (var stream = File.OpenWrite(file.Filename))
+            using (var stream = File.Open(file.Filename, FileMode.Open))
             {
-                stream.Position = first * 8192L + BasePage.P_NEXT_PAGE_ID;
-                stream.Write(BitConverter.GetBytes(1_000_000u), 0, 4);
+                var page = new byte[8192];
+                stream.Position = first * 8192L;
+                stream.Read(page, 0, page.Length).Should().Be(page.Length);
+                BitConverter.GetBytes(1_000_000u).CopyTo(page, BasePage.P_NEXT_PAGE_ID);
+                PageChecksum.Write(new BufferSlice(page, 0, page.Length));
+                stream.Position = first * 8192L;
+                stream.Write(page, 0, page.Length);
             }
 
             using var damaged = new LiteDatabase(file.Filename);
             Action read = () => Read(damaged, "$page_list");
-            read.Should().Throw<LiteException>();
+            read.Should().Throw<LiteException>().WithMessage("*page list links to a page behind the end*");
         }
 
         [Fact]

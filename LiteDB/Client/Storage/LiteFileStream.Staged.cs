@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 
 namespace LiteDB
 {
@@ -150,17 +152,25 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// The mapper and the ReadTransform run code of the caller, which can end the transaction. Each write after
-        /// that would be stored by itself, so this is checked between the last of that code and the first write.
+        /// The mapper and the ReadTransform run code of the caller, which could end the transaction: each write after
+        /// that would be stored by itself. So they run inside a write operation. It refuses a Commit, and it
+        /// fails when its transaction was rolled back. An error of the caller's code alone leaves the transaction usable.
         /// </summary>
-        private void RequireTransaction()
+        private static T RunCallerCode<T>(ILiteCollection<BsonDocument> collection, Func<T> code)
         {
-            bool ended;
-            try { ended = _db.BeginTrans(); }
-            catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE) { return; }
-            if (!ended) return;
-            _db.Rollback();
-            throw new LiteException(0, "File '{0}' was not stored: its transaction was ended while its record was read or serialized.", _fileId);
+            var result = default(T);
+            ExceptionDispatchInfo error = null;
+            // An update would not read its documents while the collection does not exist.
+            collection.Upsert(Source());
+            error?.Throw();
+            return result;
+
+            IEnumerable<BsonDocument> Source()
+            {
+                try { result = code(); }
+                catch (Exception ex) { error = ExceptionDispatchInfo.Capture(ex); }
+                yield break;
+            }
         }
 
         /// <summary>
@@ -169,8 +179,9 @@ namespace LiteDB
         private void Append() => this.InTransaction(() =>
         {
             // Locks the chunks, so no other writer can take the file over before the end of this transaction.
-            if (!this.IsUnchanged(_published == null && _replaces ? null : _files.FindCurrent(_fileId))) throw this.NotReplaced();
-            this.RequireTransaction();
+            var unchanged = RunCallerCode(_chunks, () =>
+                this.IsUnchanged(_published == null && (_replaces || _exclusive) ? null : _files.FindCurrent(_fileId)));
+            if (!unchanged) throw this.NotReplaced();
             if (!_marked) this.Mark();
             foreach (var data in this.TakeBuffer()) this.InsertChunk(this.NewChunkId(_chunkCount), data);
         }, chunksOnly: true);
@@ -244,13 +255,36 @@ namespace LiteDB
         /// </summary>
         private bool Replace()
         {
+            var record = RunCallerCode(_records, this.CreateRecord);
+
+            if (record == null)
+            {
+                if (_disposed && this.OwnsMarker()) this.DeleteUnpublished();
+                return false;
+            }
+
+            try { this.Store(record); }
+            catch
+            {
+                // Something is written already, which the caller must not commit.
+                try { _db.Rollback(); }
+                catch (Exception) { }
+                throw;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// The record of the new content, or null when another writer has replaced what this stream stored.
+        /// </summary>
+        private BsonDocument CreateRecord()
+        {
             var current = _files.FindCurrent(_fileId);
 
             if (!this.IsUnchanged(current))
             {
                 if (_published == null || _chunkCount > _publishedChunks || _buffer.Length > 0) throw this.NotReplaced();
-                if (_disposed && this.OwnsMarker()) this.DeleteUnpublished();
-                return false;
+                return null;
             }
 
             // A rollback of the caller can have removed some.
@@ -267,17 +301,7 @@ namespace LiteDB
             var record = _db.Mapper.ToDocument(_file);
             // A stored file keeps its ID, which can differ from this one where the collation finds no difference.
             record["_id"] = current == null ? _fileId : _records.FindCurrent(_fileId)?["_id"] ?? _fileId;
-
-            this.RequireTransaction();
-            try { this.Store(record); }
-            catch
-            {
-                // Something is written already. The caller must not commit it, also if only code of its own failed.
-                try { _db.Rollback(); }
-                catch (Exception) { }
-                throw;
-            }
-            return true;
+            return record;
         }
 
         private void Store(BsonDocument record)
@@ -302,7 +326,16 @@ namespace LiteDB
             _records.Upsert(record["_id"], record);
 
             // As a reader gets them. The name must not replace the given one, which the next flush stores again.
-            _published = _files.FindCurrent(_fileId);
+            _published = RunCallerCode(_records, () =>
+            {
+                try { return _files.FindCurrent(_fileId); }
+                // The file is stored. An error of the caller's code is one of its next read, and a failure of the
+                // database ends this operation.
+                catch (Exception)
+                {
+                    return new LiteFileInfo<TFileId> { UploadDate = _file.UploadDate, Length = _file.Length, Chunks = _file.Chunks, Filename = _file.Filename };
+                }
+            });
             if (_published != null) (_file.StoredFilename, _file.UploadDate) = ((true, _published.Filename), _published.UploadDate);
 
             if (_disposed && _marked) _chunks.Delete(this.ChunkId(MARKER));

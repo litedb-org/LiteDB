@@ -63,7 +63,7 @@ namespace LiteDB.Tests.Database
                     end = true;
                     writer.Dispose();
                 };
-                store.Should().Throw<LiteException>().WithMessage("*was not stored*");
+                store.Should().Throw<LiteException>().Which.Message.Should().Contain("not stored");
                 end = false;
                 Verify(db);
 
@@ -80,10 +80,130 @@ namespace LiteDB.Tests.Database
             }
         }
 
+        /// <summary>
+        /// Every call of the serializer, the deserializer and the ReadTransform, one at a time, does something to
+        /// the transaction. The file must then be the old one with an error, or the new one without.
+        /// </summary>
+        [Theory]
+        [InlineData("direct", false)]
+        [InlineData("direct", true)]
+        [InlineData("shared", false)]
+        [InlineData("shared", true)]
+#if !NETFRAMEWORK
+        [InlineData("coordinated", false)]
+        [InlineData("coordinated", true)]
+#endif
+        public void A_replacement_is_whole_whatever_the_code_of_the_caller_does(string mode, bool inSource)
+        {
+            foreach (var hook in new[] { "serializer", "deserializer", "transform" })
+            foreach (var action in new[] { "commit", "rollback", "throw" })
+            foreach (var upload in new[] { true, false })
+            foreach (var length in new[] { 10, Chunk + 5 })
+            {
+                var call = 1;
+                while (Replace(mode, inSource, hook, action, upload, length, call)) call++;
+                if (hook != "transform") call.Should().BeGreaterThan(1, "the {0} runs", hook);
+            }
+        }
+
+        private static ILiteEngine Open(string mode, EngineSettings settings, out ILiteEngine host)
+        {
+            host = null;
+            if (mode == "direct") return new LiteEngine(settings);
+            if (mode == "shared") return new SharedEngine(settings);
+#if !NETFRAMEWORK
+#pragma warning disable LITEDB_EXPERIMENTAL_COORDINATOR
+            host = new CoordinatedEngine(settings.Filename);
+            return new CoordinatedEngine(settings);
+#pragma warning restore LITEDB_EXPERIMENTAL_COORDINATOR
+#else
+            throw new NotSupportedException();
+#endif
+        }
+
+        private static bool Replace(string mode, bool inSource, string hook, string action, bool upload, int length, int call)
+        {
+            ILiteDatabase db = null;
+            var calls = 0;
+            var armed = false;
+            void Run(string running)
+            {
+                if (!armed || running != hook || ++calls != call) return;
+                armed = false;
+                if (action == "throw") throw new IOException("of the caller");
+                try
+                {
+                    if (action == "commit") db.Commit();
+                    else db.Rollback();
+                }
+                catch (LiteException) { }
+            }
+
+            var ordinary = new BsonMapper();
+            var mapper = new BsonMapper();
+            mapper.RegisterType<LiteFileInfo<string>>(
+                info => { Run("serializer"); return ordinary.ToDocument(info); },
+                value => { Run("deserializer"); return ordinary.ToObject<LiteFileInfo<string>>(value.AsDocument); });
+            using var file = new TempFile();
+            var settings = new EngineSettings
+            {
+                Filename = file.Filename,
+                ReadTransform = (collection, value) =>
+                {
+                    if (collection == "_files" || collection == "_chunks") Run("transform");
+                    return value;
+                }
+            };
+            var old = Bytes(2 * Chunk + 7, 1);
+            var content = Bytes(length, 2);
+            Exception error = null;
+            bool isNew;
+            using (var engine = Open(mode, settings, out var host))
+            using (host)
+            using (db = new LiteDatabase(engine, mapper, disposeOnClose: false))
+            {
+                db.FileStorage.Upload("file", "old", new MemoryStream(old));
+                void Store()
+                {
+                    armed = true;
+                    error = Record.Exception(() =>
+                    {
+                        if (upload) db.FileStorage.Upload("file", "new", new MemoryStream(content));
+                        else
+                        {
+                            var writer = db.FileStorage.OpenWrite("file", "new");
+                            writer.Write(content, 0, length);
+                            writer.Dispose();
+                        }
+                    });
+                    armed = false;
+                }
+                System.Collections.Generic.IEnumerable<BsonDocument> Source()
+                {
+                    yield return new BsonDocument { ["_id"] = 1 };
+                    Store();
+                }
+                Exception outer = null;
+                if (!inSource) Store();
+                else outer = Record.Exception(() => db.GetCollection("rows").Insert(Source()));
+
+                var stored = Read(db);
+                isNew = stored.Length == length;
+                // After a rollback inside the insert, a replacement is stored without it: then only the insert fails.
+                if (error != null || outer == null) isNew.Should().Be(error == null);
+                stored.Should().Equal(isNew ? content : old, "{0} {1} {2} upload={3} {4} call {5} ended with {6}", mode, hook, action, upload, length, call, error);
+                db.BeginTrans().Should().BeTrue("no transaction is left behind");
+                db.Rollback();
+            }
+            using var reopened = new LiteDatabase(file.Filename);
+            Read(reopened).Should().Equal(isNew ? content : old);
+            return calls >= call;
+        }
+
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
-        public void A_replacement_that_failed_after_its_writes_cannot_be_committed(bool existing)
+        public void A_read_that_fails_after_the_replacement_does_not_undo_it(bool existing)
         {
             var fail = false;
             using var file = new TempFile();
@@ -102,17 +222,15 @@ namespace LiteDB.Tests.Database
                 var writer = db.FileStorage.OpenWrite("file", "new");
                 writer.Write(new byte[10], 0, 10);
                 fail = true;
-                Action dispose = () => writer.Dispose();
-                dispose.Should().Throw<IOException>();
+                writer.Flush();
                 fail = false;
-                db.Commit().Should().BeFalse("the transaction holds a file that was reported as not stored");
-                db.FileStorage.Exists("file").Should().Be(existing);
-                if (existing) Read(db).Should().Equal(old);
+                writer.Write(new byte[5], 0, 5);
+                writer.Dispose();
+                db.Commit().Should().BeTrue();
             }
 
             using var reopened = new LiteDatabase(file.Filename);
-            reopened.FileStorage.Exists("file").Should().Be(existing);
-            if (existing) Read(reopened).Should().Equal(old);
+            Read(reopened).Should().Equal(new byte[15]);
         }
     }
 }
