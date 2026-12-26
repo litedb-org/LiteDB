@@ -151,9 +151,15 @@ namespace LiteDB.Tests.Mapper
                 failure = source.Failure = error;
                 foreach (var query in new LambdaExpression[] { converted, getter, method })
                 {
-                    var actual = Failure(() => mapper.GetGeneratedExpression(query, false));
-                    var expected = Failure(() => Direct(mapper, query));
+                    // A value read from a captured object fails only when a document needs it, a converter fails at once.
+                    var deferred = !ReferenceEquals(query, converted);
+                    (Failure(() => mapper.GetGeneratedExpression(query, false)) == null).Should().Be(deferred);
+                    (Failure(() => Direct(mapper, query)) == null).Should().Be(deferred);
+                    var row = new BsonDocument { ["Score"] = 5 };
+                    var actual = Failure(() => mapper.GetGeneratedExpression(query, false).ExecuteScalar(row));
+                    var expected = Failure(() => Direct(mapper, query).ExecuteScalar(row));
                     actual.Should().NotBeNull();
+                    actual.Message.Should().Contain(error.Message);
                     actual.GetType().Should().Be(expected.GetType());
                     actual.Message.Should().Be(expected.Message);
                 }
