@@ -176,6 +176,7 @@ namespace LiteDB
                 var v = (BsonValue)value;
                 this.Type = v.Type;
                 this.RawValue = v.RawValue;
+                _instant = v._instant;
             }
             else
             {
@@ -588,11 +589,7 @@ namespace LiteDB
                         return left.Length < right.Length ? -1 : 1;
                     }
                 case BsonType.DateTime:
-                    var d0 = this.AsDateTime;
-                    var d1 = other.AsDateTime;
-                    if (d0.Kind != DateTimeKind.Utc) d0 = d0.ToUniversalTime();
-                    if (d1.Kind != DateTimeKind.Utc) d1 = d1.ToUniversalTime();
-                    return d0.CompareTo(d1);
+                    return this.UtcInstant.CompareTo(other.UtcInstant);
 
                 default: throw new NotImplementedException();
             }

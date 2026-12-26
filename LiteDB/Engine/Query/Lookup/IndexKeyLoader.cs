@@ -96,31 +96,7 @@ namespace LiteDB.Engine
         {
             var document = _documentLookup.Load(dataBlock);
 
-            return _utcDate ? document : ConvertDates(document).AsDocument;
-        }
-
-        private static BsonValue ConvertDates(BsonValue value)
-        {
-            if (value.IsDateTime)
-            {
-                var date = value.AsDateTime;
-                if (date == DateTime.MinValue || date == DateTime.MaxValue) return value;
-                return BsonValue.FromDecodedDateTime(date.ToLocalTime());
-            }
-            if (value.IsDocument)
-            {
-                var source = value.AsDocument;
-                var document = new BsonDocument { RawId = source.RawId };
-                foreach (var item in source) document[item.Key] = ConvertDates(item.Value);
-                return document;
-            }
-            if (value.IsArray)
-            {
-                var array = new BsonArray();
-                foreach (var item in value.AsArray) array.Add(ConvertDates(item));
-                return array;
-            }
-            return value;
+            return _utcDate ? document : document.WithStoredDates().AsDocument;
         }
     }
 }

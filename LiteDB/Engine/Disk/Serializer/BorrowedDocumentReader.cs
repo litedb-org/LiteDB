@@ -177,7 +177,7 @@ namespace LiteDB.Engine
                     value = BorrowedBsonValue.FromBoolean(reader.ReadBoolean());
                     break;
                 case 0x09:
-                    value = BorrowedBsonValue.FromDateTime(this.ReadDateTime(reader.ReadInt64()));
+                    value = this.ReadDateTime(reader.ReadInt64());
                     break;
                 case 0x0A:
                     value = BorrowedBsonValue.Null;
@@ -221,13 +221,13 @@ namespace LiteDB.Engine
             return BorrowedBsonValue.FromType(BsonType.Binary);
         }
 
-        private DateTime ReadDateTime(long timestamp)
+        private BorrowedBsonValue ReadDateTime(long timestamp)
         {
-            if (timestamp == 253402300800000) return DateTime.MaxValue;
-            if (timestamp == -62135596800000) return DateTime.MinValue;
+            if (timestamp == 253402300800000) return BorrowedBsonValue.FromDateTime(DateTime.MaxValue);
+            if (timestamp == -62135596800000) return BorrowedBsonValue.FromDateTime(DateTime.MinValue);
 
             var date = BsonValue.UnixEpoch.AddMilliseconds(timestamp);
-            return _utcDate ? date : date.ToLocalTime();
+            return _utcDate ? BorrowedBsonValue.FromDateTime(date) : BorrowedBsonValue.FromStoredDate(date);
         }
 
         private void SetTerminalTypes(ulong terminal, BsonType type,

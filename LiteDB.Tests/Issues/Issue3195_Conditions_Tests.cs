@@ -90,13 +90,14 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
-        [InlineData(DateTimeKind.Utc, "Z")]
-        [InlineData(DateTimeKind.Unspecified, "")]
-        public void Row_that_keeps_its_computed_index_key_is_returned_after_another_field_changed(DateTimeKind kind, string key)
+        [InlineData(DateTimeKind.Utc)]
+        [InlineData(DateTimeKind.Unspecified)]
+        public void Row_that_keeps_its_computed_index_key_is_returned_after_another_field_changed(DateTimeKind kind)
         {
             using var db = new LiteDatabase(":memory:");
             var col = db.GetCollection("rows");
-            // the index has the kind of the caller's date, but the database returns local dates
+            // the index has the kind of the dates that the database returns, not the one of the caller's date
+            var key = new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Local).ToString("%K");
             col.EnsureIndex("kind", "FORMAT($.d, '%K')");
             BsonDocument Row(int id, int x) => new BsonDocument { ["_id"] = id, ["d"] = new DateTime(2024, 1, 2, 3, 4, 5, kind), ["x"] = x };
             var seen = new List<int>();

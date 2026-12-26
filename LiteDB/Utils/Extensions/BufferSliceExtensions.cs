@@ -212,7 +212,7 @@ namespace LiteDB
                 case BsonType.Guid: return buffer.ReadGuid(offset);
 
                 case BsonType.Boolean: return buffer[offset] != 0;
-                case BsonType.DateTime: return buffer.ReadDateTime(offset);
+                case BsonType.DateTime: return BsonValue.FromDecodedDateTime(buffer.ReadDateTime(offset));
 
                 case BsonType.MinValue: return BsonValue.MinValue;
                 case BsonType.MaxValue: return BsonValue.MaxValue;
@@ -419,7 +419,7 @@ namespace LiteDB
                     case BsonType.Guid: buffer.Write(value.AsGuid, offset); break;
 
                     case BsonType.Boolean: buffer[offset] = (value.AsBoolean) ? (byte)1 : (byte)0; break;
-                    case BsonType.DateTime: buffer.Write(value.AsDateTime, offset); break;
+                    case BsonType.DateTime: buffer.Write(value.UtcInstant, offset); break;
                     case BsonType.Vector: buffer.Write(value.AsVector, offset); break;
 
                     default: throw new NotImplementedException();

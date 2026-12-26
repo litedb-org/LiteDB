@@ -89,5 +89,6 @@ namespace LiteDB.Engine
         [FieldOffset(0)] internal Guid Guid;
         [FieldOffset(16)] internal BsonType Type;
         [FieldOffset(17)] internal byte IsDecoded;
+        [FieldOffset(18)] internal byte IsStoredDate;
     }
 }

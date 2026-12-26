@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -43,6 +44,25 @@ namespace LiteDB.Engine
         }
 
         private BsonExpression _bsonExpr;
+        private int _localDates; // 0 = not checked yet, 1 = no, 2 = yes
+
+        /// <summary>
+        /// Get the keys of a document that a caller is about to write
+        /// </summary>
+        public IEnumerable<BsonValue> GetKeys(BsonDocument doc, Collation collation) =>
+            this.BsonExpr.GetIndexKeys(this.AsStored(doc), collation);
+
+        /// <summary>
+        /// A document that a caller is about to write, as this index has to read it. The result must be what the stored
+        /// document gives when the index is built again, so an expression that computes with dates gets local ones, as if
+        /// they had been read from the file. The caller's own can be UTC, or a local time that summer time skips.
+        /// </summary>
+        public BsonDocument AsStored(BsonDocument doc)
+        {
+            if (_localDates == 0) _localDates = IndexDateKind.IsIrrelevant(this.BsonExpr) ? 1 : 2;
+
+            return _localDates == 1 ? doc : doc.WithStoredDates().AsDocument;
+        }
 
         /// <summary>
         /// Indicate if this index has distinct values only

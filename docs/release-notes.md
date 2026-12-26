@@ -21,20 +21,65 @@ from a stream: close it, save the stream as a file (and a log stream that is not
 `-log` file next to it), run `Rebuild()` on that file, and use its content from then on. After
 the rebuild, do not open the file in an older prerelease.
 
-**Use `UtcDate = true` if you need every instant exactly.** Without it, documents are read with local
-dates, and local time cannot name every instant. Reading a document and writing it back now keeps the
-repeated hour in most zones, such as Vienna, London, New York and Sydney. It still loses
+Without `UtcDate`, documents are read with local dates, and local time cannot name every instant. So
+`DeleteMany` could delete, and `Update` could overwrite, the document of the other pass if the `_id` was
+such a date. `UpdateMany`, SQL `UPDATE` and `SELECT ... INTO` could move dates that they should only copy,
+and filters, `ORDER BY` and `GROUP BY` without an index could mix two instants up. A `BsonValue` that was
+read from a database now keeps its exact instant beside the local `DateTime`, and is compared, indexed and
+written by it. This also works for a `BsonDocument` that you read, change and write back, for `DateTimeOffset`
+members of mapped classes, and for a date in a query text that names its instant, as `Query.EQ` writes it.
+Text with `Z` or an offset close to the ends of the range, such as `DateTime.MaxValue` or `default(DateTimeOffset)`
+in JSON, could be refused or read a day late, and is now read exactly if the instant exists. `$date` with
+`9999-12-31T23:59:59`, without fractions, is now stored as that second and not as `DateTime.MaxValue`.
+
+**Use `UtcDate = true` if you map documents to classes and need every instant exactly.** A `DateTime`
+property, or a date in an `object` property, holds only the local time. Writing it back keeps the repeated hour in most zones, such as Vienna,
+London, New York and Sydney. It still loses
 
 - the repeated hour in zones where .NET cannot tell its two passes apart. Which ones depends on the
   time zone data of the machine: with the data of 2026, Vancouver, Edmonton and Winnipeg up to 2025;
 - the hour that repeats because a zone changed its UTC offset (Moscow, 2014-10-26);
 - dates close to the ends of the range.
 
-This also applies to SQL `UPDATE`, `UpdateMany` and `SELECT ... INTO`, and to filters, `ORDER BY` and
-`GROUP BY` that do not use an index on the date. If the `_id` is such a date, `Update` and `DeleteMany`
-can change or delete the document of the other pass. Index expressions that compute with a date, make
-text, or use `+` or `-`, such as `HOUR($.t)`, `DATEADD(...)` or `STRING(...)`, read local dates when
-the index is built, whatever `UtcDate` says.
+If the `_id` is such a date, `Update(entity)` can then still change the document of the other pass. Dates that
+an expression computes, such as `$.t + 1` or `DATEADD(...)`, also hold only the local time, and so does the
+upload date of a file in `FileStorage`, which `SetMetadata` writes back.
+
+## Indexes on dates agree with queries without an index
+
+- An index did not find `DateTime.MaxValue` east of UTC, and a unique index accepted it twice. Both work now,
+  also in existing files, with the exceptions in the next point. A 5.x file with a unique index that
+  already holds `MaxValue` twice is still refused at its first writable open, with a duplicate key error. If a 6.0
+  prerelease already stored it twice, the file opens, but `Rebuild()` needs one of the documents deleted first.
+- **Files of a 6.0 prerelease can hold index keys that no longer fit.** Computed indexes over dates, such as
+  `STRING($.t)`, `TO_UTC($.t)`, `TO_LOCAL($.t)` or `HOUR($.t)`, are rebuilt once at the first writable open. If a unique
+  index would then hold a key twice, for example `FORMAT($.t, 'yyyy-MM-dd HH:mm')` in a repeated hour, the file opens
+  without using such indexes until you drop that index. **Run `Rebuild()` once** if you stored `DateTimeOffset.MinValue` or
+  `MaxValue` in an indexed field together with dates within a day of them: until then the index can miss documents.
+  Files of 5.x are corrected at their first open. A 5.x file with a unique index as above is refused at its first
+  writable open and stays unchanged: drop the index with 5.x.
+- `DateTimeOffset.MaxValue`, `DateTimeOffset.MinValue` and `default` in a query did not match the same value in a
+  document, east or west of UTC. East of UTC, `DeleteMany(x => x.Expires < DateTimeOffset.MaxValue)` also deleted the documents
+  that never expire. Such values are now equal, whatever their `Kind`, and sort as local times: dates within one UTC
+  offset of the end of the range can still lie beyond them.
+- `TO_UTC` and `TO_LOCAL` (`ToUniversalTime()` and `ToLocalTime()` in LINQ) no longer move `DateTime.MinValue` and
+  `DateTime.MaxValue`. They became ordinary dates, so a filter such as `TO_UTC($.t) < @0` with `MaxValue` also found
+  the documents that hold it.
+- Indexes on parts of dates, such as `HOUR($.t)`, hold local time. The key of an inserted or updated document
+  came from the date as the caller passed it, so a UTC date was stored under its UTC hour, and `Find` and
+  `DeleteMany` could return or delete other documents than without the index. New keys are now always local.
+- With `UtcDate = true`, `HOUR($.t)` means the UTC hour. Queries therefore no longer use an index on `YEAR`,
+  `MONTH`, `DAY`, `HOUR`, `MINUTE`, `SECOND`, `DATEADD`, `DATEDIFF` or `FORMAT` unless the machine runs in UTC.
+  They return the right rows, but read every document, and `ORDER BY` an expression with several values per
+  document, which only an index can answer, is refused. For a fast search, compare the date itself, for example
+  `$.t BETWEEN @0 AND @1`, or name the time you mean: `HOUR(TO_UTC($.t))` and `HOUR(TO_LOCAL($.t))` still use
+  their indexes. The same applies to vector indexes on such an expression. An index on a sum such as `$.t + 1` is
+  only left out if the query compares it with a date or groups by it. Around a change of summer time, sorting by
+  such an index can still place a date one hour off, and an index on something made from the sum, such as
+  `STRING($.t + 1)`, can miss a document. `TO_UTC($.t) + 1` has no such limits.
+- Keys of `DateTime.MinValue`, `DateTime.MaxValue` and date parts still belong to the time zone that wrote them.
+  After moving a file to a machine in another zone, run `Rebuild()`. In exported JSON, `DateTime.MinValue` and
+  `MaxValue` are recognized only by a machine in UTC or in the zone that wrote them, unless they were UTC dates.
 
 ## Shared mode excludes processes with different named mutexes on Unix
 

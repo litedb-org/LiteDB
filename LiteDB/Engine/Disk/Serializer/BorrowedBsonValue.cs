@@ -67,6 +67,13 @@ namespace LiteDB.Engine
         public static BorrowedBsonValue FromDateTime(DateTime value) =>
             new BorrowedBsonValue(BsonType.DateTime, dateTime: value.Truncate());
 
+        /// <summary>
+        /// A stored date that turns into a local one when it is materialized. Until then it stays in UTC, because local
+        /// time cannot name every instant. See <see cref="BsonValue.FromStoredDate"/>
+        /// </summary>
+        public static BorrowedBsonValue FromStoredDate(DateTime utc) =>
+            new BorrowedBsonValue(BsonType.DateTime, integer: 1, dateTime: utc);
+
         public static BorrowedBsonValue FromGuid(Guid value) =>
             new BorrowedBsonValue(BsonType.Guid, guid: value);
 
@@ -87,7 +94,7 @@ namespace LiteDB.Engine
                 case BsonType.Boolean: slot.Integer = _integer; break;
                 case BsonType.Double: slot.Double = _double; break;
                 case BsonType.Decimal: slot.Decimal = _decimal; break;
-                case BsonType.DateTime: slot.DateTime = _dateTime; break;
+                case BsonType.DateTime: slot.DateTime = _dateTime; slot.IsStoredDate = (byte)_integer; break;
                 case BsonType.Guid: slot.Guid = _guid; break;
             }
         }
@@ -103,7 +110,7 @@ namespace LiteDB.Engine
                 case BsonType.String: return FromString(text);
                 case BsonType.Boolean: return FromBoolean(slot.Integer != 0);
                 case BsonType.DateTime: return new BorrowedBsonValue(BsonType.DateTime,
-                    dateTime: slot.DateTime);
+                    integer: slot.IsStoredDate, dateTime: slot.DateTime);
                 case BsonType.Guid: return FromGuid(slot.Guid);
                 default: return new BorrowedBsonValue(slot.Type, decoded: slot.IsDecoded != 0);
             }
@@ -140,7 +147,8 @@ namespace LiteDB.Engine
                     result = FromBoolean(value.AsBoolean);
                     return true;
                 case BsonType.DateTime:
-                    result = FromDateTime(value.AsDateTime);
+                    result = value.IsStoredLocalDate ? FromStoredDate(value.UtcInstant) :
+                        new BorrowedBsonValue(BsonType.DateTime, dateTime: value.AsDateTime); // not truncated, or it could differ from the owned value
                     return true;
                 default:
                     result = FromType(value.Type);
@@ -197,9 +205,7 @@ namespace LiteDB.Engine
                     result = (_integer != 0).CompareTo(other._integer != 0);
                     return true;
                 case BsonType.DateTime:
-                    var left = _dateTime.Kind == DateTimeKind.Utc ? _dateTime : _dateTime.ToUniversalTime();
-                    var right = other._dateTime.Kind == DateTimeKind.Utc ? other._dateTime : other._dateTime.ToUniversalTime();
-                    result = left.CompareTo(right);
+                    result = BsonValue.ToInstant(_dateTime).CompareTo(BsonValue.ToInstant(other._dateTime));
                     return true;
                 default:
                     result = 0;
@@ -227,7 +233,7 @@ namespace LiteDB.Engine
                 case BsonType.String: value = new BsonValue(_string); return true;
                 case BsonType.Guid: value = new BsonValue(_guid); return true;
                 case BsonType.Boolean: value = new BsonValue(_integer != 0); return true;
-                case BsonType.DateTime: value = new BsonValue(_dateTime); return true;
+                case BsonType.DateTime: value = _integer != 0 ? BsonValue.FromStoredDate(_dateTime) : new BsonValue(_dateTime); return true;
                 default:
                     value = null;
                     return false;

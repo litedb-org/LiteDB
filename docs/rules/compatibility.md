@@ -24,6 +24,13 @@ dates near both ends of the range do not fit. Only index expressions whose resul
 depends on the kind of a date, such as `HOUR($.t)`, read local dates; `IndexDateKind`
 decides. Test such changes with `LocalZone`; CI machines run in UTC and hide the fault.
 
+A date that is read as local time keeps its instant in the `BsonValue` (`FromStoredDate`;
+`DateText` for dates in text).
+Compare, hash, index and write dates by `UtcInstant` or `StoredUtc`, never by
+`AsDateTime.ToUniversalTime()`, and pass the `BsonValue` on instead of its `AsDateTime`.
+Generate keys of a caller's document with `CollectionIndex.GetKeys`: they must equal the
+keys that the stored document gives when the index is built again.
+
 Use the current branch's format constants and merged design as authoritative.
 Version numbers proposed by concurrent PRs can collide. Do not copy an unmerged
 feature's format number or migration policy into general repository guidance.

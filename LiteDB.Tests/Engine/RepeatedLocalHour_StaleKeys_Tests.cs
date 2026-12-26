@@ -228,6 +228,28 @@ namespace LiteDB.Tests.Engine
             rows.Count().Should().Be(21);
         }
 
+        /// <summary>A 6.0 prerelease took the hour from the date as the caller passed it, so a UTC date had the key of its UTC hour.</summary>
+        [Fact]
+        public void Opening_a_prerelease_file_repairs_the_hours_of_UTC_dates()
+        {
+            var date = new DateTime(2020, 7, 1, 12, 0, 0, DateTimeKind.Utc);
+            using var file = new TempFile();
+            using (new LocalZone("UTC"))
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename }))
+            {
+                engine.EnsureIndex("rows", "hour", BsonExpression.Create("HOUR($.t)"), false);
+                engine.Insert("rows", new[] { new BsonDocument { ["_id"] = 1, ["t"] = date } }, BsonAutoId.Int32);
+                engine.Checkpoint();
+            }
+            OrderedIndexFixtures.SetRevision(file.Filename, null, EnginePragmas.INDEX_ORDERED_VERSION);
+
+            using var local = new LocalZone("Europe/Vienna");
+            using var db = new LiteDatabase(file.Filename);
+            var rows = db.GetCollection("rows");
+            CountByIndex(rows, "hour", "HOUR($.t) = @0", 14).Should().Be(1);
+            CountByIndex(rows, "hour", "HOUR($.t) = @0", 12).Should().Be(0);
+        }
+
         private static int CountByIndex(ILiteCollection<BsonDocument> rows, string index, string condition, BsonValue value)
         {
             var query = rows.Query().Where(BsonExpression.Create(condition, value));

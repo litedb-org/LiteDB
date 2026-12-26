@@ -645,6 +645,41 @@
       ]
     },
     {
+      "repro": "Issue_1776_DeleteManyRepeatedHour",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Writes_Tests.cs#Delete_many_removes_only_the_matching_documents",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Writes_Tests.cs#Update_many_changes_nothing_but_the_field",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Writes_Tests.cs#A_document_that_was_read_can_be_written_back",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Writes_Tests.cs#Select_into_copies_every_date",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Writes_Tests.cs#Queries_without_an_index_tell_every_instant_apart"
+      ]
+    },
+    {
+      "repro": "MaxDateIndexLookup",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/RepeatedLocalHour_DateIndexes_Tests.cs#Min_and_max_dates_are_found_by_an_index"
+      ]
+    },
+    {
+      "repro": "DatePartIndexKeys",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/RepeatedLocalHour_DateIndexes_Tests.cs#Date_parts_give_the_same_rows_with_and_without_an_index",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_DateIndexes_Tests.cs#Delete_many_by_the_hour_removes_the_same_rows_with_and_without_an_index"
+      ]
+    },
+    {
       "repro": "Issue_3192_SharedExpressionText",
       "knownBad": {
         "kind": "package",

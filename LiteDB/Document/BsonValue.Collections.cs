@@ -91,9 +91,7 @@ namespace LiteDB
                 case BsonType.Binary: return GetSequenceHashCode(value.Type, value.AsBinary);
                 case BsonType.Vector: return GetSequenceHashCode(value.Type, value.AsVector);
                 case BsonType.DateTime:
-                    var date = value.AsDateTime;
-                    if (date.Kind != DateTimeKind.Utc) date = date.ToUniversalTime();
-                    return CombineHashCodes(value.Type.GetHashCode(), date.Ticks.GetHashCode());
+                    return CombineHashCodes(value.Type.GetHashCode(), value.UtcInstant.Ticks.GetHashCode());
                 default:
                     return CombineHashCodes(value.Type.GetHashCode(), value.RawValue?.GetHashCode() ?? 0);
             }
