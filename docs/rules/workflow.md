@@ -20,12 +20,17 @@ Unresolved safety failures or missing safety tests remain blockers even when CI 
   remain independently revertible. When splitting a PR, inspect the resulting
   base-to-head diffs so the fix is not still duplicated in both histories.
 - Prefer squash when a merge is authorized. Creating or updating a PR does not
-  itself authorize merging it. Keep requested drafts as drafts.
+  itself authorize merging it.
+- Open every PR as a draft, and mark it ready for review only when its work and
+  reviews are really done: drafts run no CI. Keep requested drafts as drafts. A
+  PR tests Linux only; Windows and macOS run after the merge or with a label. See
+  [CI tiers](safety-evidence.md#ci-tiers) for the labels and for testing a draft.
 
 ## CI without unnecessary waiting
 
 Continue implementation, review fixes, documentation, and benchmarks while CI
 runs. Do not stop after each push to watch checks when useful work remains.
+A push replaces the PR's earlier run, so collect finished work into one push.
 For several PRs, work through the code changes in the requested order, then
 monitor the outstanding runs together. This does not imply parallel branch edits.
 
@@ -55,6 +60,9 @@ call a pending run green or present a local run as hosted-CI evidence.
   it. A bug-fix PR (labelled `bug` or `bugfix-fix`) also adds a regression
   proof: a repro that fails on a real known-bad LiteDB and passes at the PR
   head. See [safety evidence](safety-evidence.md#regression-proofs).
+- Add a release note as a file of its own in
+  [`docs/release-notes/`](../release-notes/README.md), not to `release-notes.md`:
+  PRs that change the same lines conflict after every merge.
 - For bug sweeps, track each issue's reproduction, fix, tests, and remaining
   scope separately. A related new case need not mean the original fix regressed.
   Search existing issues before treating a finding as new; keep manifests and

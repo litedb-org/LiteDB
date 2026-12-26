@@ -19,7 +19,7 @@ namespace LiteDB
                     ? member.Serialize(value, this)
                     : this.Serialize(member.DataType, value, depth);
             }
-            catch (Exception error)
+            catch (Exception error) when (!ExtendMemberFailure(SerializeAction, instance.GetType(), member, error))
             {
                 throw MemberFailure(SerializeAction, instance.GetType(), member, error);
             }

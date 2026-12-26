@@ -95,6 +95,13 @@ namespace LiteDB.Engine
                 _settings.LegacyIndexScan = true;
                 this.Open();
             }
+            catch (Exception ex) when (this.CanOpenWithoutRebuild(ex))
+            {
+                _computedRebuildPostponed = true;
+                this.Open();
+                // Only its checkpoint may have failed; then the log had the rebuild.
+                if (this.ComputedIndexesOutdated) this.PostponeComputedRebuild(ex);
+            }
         }
 
         #endregion

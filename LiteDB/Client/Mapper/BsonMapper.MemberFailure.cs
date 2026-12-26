@@ -1,15 +1,14 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 
 namespace LiteDB
 {
     public partial class BsonMapper
     {
-        private const string SerializeAction = "serializing";
+        private const string SerializeAction = MappingFailure.Serializing;
         private const string DeserializeAction = "deserializing";
-        private const string UnsupportedMemberHint = " Use BsonIgnore or RegisterType for unsupported members.";
-        private const string PathSeparator = " > ";
+
+        // Up to this depth a user callback that keeps the exception never sees it change.
+        private const int CopiedMembers = 32;
 
         /// <summary>
         /// Describe a member failure as one sentence: the member path from the outermost entity, then the original error.
@@ -18,25 +17,33 @@ namespace LiteDB
         /// </summary>
         private static LiteException MemberFailure(string action, Type entity, MemberMapper member, Exception error, BsonValue stored = null)
         {
-            var segment = entity.Name + "." + member.MemberName;
-            var nested = error as LiteException;
-            var extends = nested?.MappingPath != null && nested.MappingAction == action;
+            var nested = (error as LiteException)?.Mapping;
+            var extends = nested != null && nested.Action == action;
+            var cause = extends ? error.InnerException : error;
+            var mapping = extends ? new MappingFailure(nested) : new MappingFailure(action, stored?.Type.ToString());
+            mapping.AddOuter(entity.Name + "." + member.MemberName);
 
-            var path = extends ? new[] { segment }.Concat(nested.MappingPath).ToArray() : new[] { segment };
-            var cause = extends ? nested.InnerException : error;
-            var source = extends ? nested.MappingSource : stored?.Type.ToString();
+            return new LiteException((cause as LiteException)?.ErrorCode ?? LiteException.MAPPING_ERROR, cause, mapping);
+        }
 
-            // a LiteException explains itself (depth limit, type not assignable); anything else is an unmappable member
-            var hint = action == SerializeAction && !(cause is LiteException) ? UnsupportedMemberHint : "";
-            var message = "Error " + action + " '" + FormatPath(path) + "'" + (source == null ? "" : " from " + source) + ": " +
-                AsSentence(cause.Message) + hint;
+        /// <summary>
+        /// Exception filter: below many entities, or where the stack runs low, add the member to the exception itself and
+        /// let it pass. Catching it and throwing an extended copy in every entity holds the stack of each throw until the
+        /// last one, which ended the process below about 150 nested entities, and takes quadratic time. The filter runs on
+        /// top of the whole failed call, so it builds no text. A refusal for lack of stack passes as it is.
+        /// </summary>
+        private static bool ExtendMemberFailure(string action, Type entity, MemberMapper member, Exception error)
+        {
+            if (!(error is LiteException lite)) return false;
+            if (lite.StackExhausted) return true;
+            if (lite.Mapping == null) return false;
 
-            return new LiteException((cause as LiteException)?.ErrorCode ?? LiteException.MAPPING_ERROR, cause, message)
-            {
-                MappingAction = action,
-                MappingPath = path,
-                MappingSource = source
-            };
+            var extends = lite.Mapping.Action == action;
+            if ((!extends || lite.Mapping.Depth < CopiedMembers) && NestingGuard.HasStack()) return false;
+
+            // a callback switched between reading and writing, which starts a new path while there is stack for it
+            if (extends) lite.Mapping.AddOuter(entity.Name + "." + member.MemberName);
+            return true;
         }
 
         /// <summary>
@@ -53,33 +60,6 @@ namespace LiteDB
             {
                 throw MemberFailure(DeserializeAction, entity, member, error, stored);
             }
-        }
-
-        /// <summary>
-        /// "Node.Next > Node.Next > Node.Next" says nothing three times: repeated steps are counted instead.
-        /// </summary>
-        private static string FormatPath(IReadOnlyList<string> path)
-        {
-            var steps = new List<string>();
-
-            for (var i = 0; i < path.Count;)
-            {
-                var run = 1;
-
-                while (i + run < path.Count && path[i + run] == path[i]) run++;
-
-                steps.Add(run == 1 ? path[i] : path[i] + " (x" + run + ")");
-                i += run;
-            }
-
-            return string.Join(PathSeparator, steps);
-        }
-
-        private static string AsSentence(string text)
-        {
-            text = (text ?? "").Trim();
-
-            return text.Length == 0 || ".!?".IndexOf(text[text.Length - 1]) >= 0 ? text : text + ".";
         }
     }
 }

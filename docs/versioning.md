@@ -15,7 +15,7 @@ The first prerelease that precedes the 6.0.0 release (commit `a0298891ddcaf7ba48
 
 ## GitHub workflows
 
-- `publish-prerelease.yml` runs on every push to `dev`. It resolves the semantic version with GitVersion, runs the full test suite, packs the library, and pushes the resulting prerelease package to NuGet. GitHub releases are intentionally skipped for now.
+- `publish-prerelease.yml` runs on pushes to `dev`. While one run is in progress, only the newest later push waits for the next run, so several merges in a row produce one more package, not one each. It runs every test on Linux, Windows, .NET Framework and macOS ([CI tiers](rules/safety-evidence.md#ci-tiers)), and only if they pass resolves the semantic version with GitVersion, packs the library, and pushes the resulting prerelease package to NuGet. GitHub releases are intentionally skipped for now.
 - `publish-release.yml` is manual (`workflow_dispatch`). It computes the release version and can optionally push to NuGet and/or create a GitHub release via boolean inputs. GitHub releases use a zero-padded prerelease counter for predictable sorting in the UI, while NuGet publishing keeps the standard GitVersion output. By default it performs a dry run (build + pack only) so we keep the publishing path disabled until explicitly requested.
 - `tag-version.yml` lets you start a manual major/minor/patch bump. It tags the specified ref (defaults to `master`) with the next `v*` version so future builds pick up the new baseline. Use this after validating a release candidate.
 

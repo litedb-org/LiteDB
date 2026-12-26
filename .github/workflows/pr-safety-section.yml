@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   safety-section:
+    if: github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'ci-platforms')
     name: Safety section
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -44,6 +44,8 @@ namespace LiteDB
 
         /// <summary>
         /// Open/Create new file storage and returns linked Stream to write operations.
+        /// This deletes the old content; the file record follows when the stream is disposed. Do not change the metadata
+        /// in between: if it can no longer be stored then, the file has lost its content. Upload replaces a file as a whole.
         /// </summary>
         LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata = null);
 

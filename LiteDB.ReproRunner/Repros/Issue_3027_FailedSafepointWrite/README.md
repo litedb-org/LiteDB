@@ -26,7 +26,7 @@ reads row 1 and calls `Commit`. A second run tries an insert and then calls `Com
   and the 100 documents. It takes a new commit and keeps it when reopened.
 - Any other outcome exits `2` and fails the proof.
 
-The permanent guard is `FailedSafepointWrite_Tests`; see `.github/safety/regression-proofs.json` and
+The permanent guard is `FailedSafepointWrite_Tests`; see `.github/safety/regression-proofs/` and
 `docs/rules/safety-evidence.md#regression-proofs`.
 
 ```bash

@@ -196,7 +196,7 @@ namespace LiteDB.Tests.QueryTest
                         var page = snapshot.GetFreeVectorPage(length, ref free);
                         addresses.Add(page.InsertNode(blocks[i], BoundedVector(i + 1), length, 1, PageAddress.Empty).Position);
                         metadata.Reserved = uint.MaxValue;
-                        snapshot.AddOrRemoveFreeVectorList(page, ref free);
+                        snapshot.AddOrRemoveFreeVectorList(page, length, ref free);
                         metadata.Reserved = free;
                     }
                     metadata.Root = addresses[0];

@@ -18,8 +18,11 @@ namespace LiteDB.Client.Coordinated
     /// </summary>
     internal static class CoordinatorProtocol
     {
-        /// <summary>Largest message a peer accepts. Settable only by tests.</summary>
-        internal static int MaxMessageBytes { get; set; } = 64 * 1024 * 1024;
+        /// <summary>
+        /// Largest message a peer sends or accepts: a message is one BSON document, and a larger one cannot be decoded.
+        /// Settable only by tests.
+        /// </summary>
+        internal static int MaxMessageBytes { get; set; } = Constants.MAX_DOCUMENT_SIZE;
 
         /// <summary>
         /// Longest Unix domain socket path, excluding the terminating NUL: sun_path is
@@ -62,14 +65,35 @@ namespace LiteDB.Client.Coordinated
         internal static string MutexName(string filename) =>
             "coord-" + SharedMutexNameFactory.CreateUsingSha1(filename);
 
-        internal static void Write(Stream stream, BsonDocument message)
+        internal static void Write(Stream stream, BsonDocument message) => Write(stream, Frame(message));
+
+        internal static void Write(Stream stream, byte[] frame)
         {
-            var body = BsonSerializer.Serialize(message);
-            var frame = new byte[4 + body.Length];
-            BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length);
-            Buffer.BlockCopy(body, 0, frame, 4, body.Length);
             stream.Write(frame, 0, frame.Length);
             stream.Flush();
+        }
+
+        /// <summary>
+        /// Encode one message. One that cannot be encoded, or that is larger than the peer accepts, fails here
+        /// before a byte is sent, so both sides stay in step.
+        /// </summary>
+        internal static byte[] Frame(BsonDocument message)
+        {
+            if (message.GetBytesCount(true) > MaxMessageBytes) throw LiteException.DocumentSizeExceeded(MaxMessageBytes);
+            var body = BsonSerializer.Serialize(message);
+            var kinds = DateKindsElement(message);
+            if (body.Length + kinds.Length > MaxMessageBytes) throw LiteException.DocumentSizeExceeded(MaxMessageBytes);
+            var frame = new byte[4 + body.Length + kinds.Length];
+            BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length + kinds.Length);
+            Buffer.BlockCopy(body, 0, frame, 4, body.Length);
+            if (kinds.Length > 0)
+            {
+                // append the element to the document, which starts with its length and ends with a zero
+                BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(4), body.Length + kinds.Length);
+                kinds.CopyTo(frame, 4 + body.Length - 1);
+                frame[frame.Length - 1] = 0;
+            }
+            return frame;
         }
 
         /// <summary>Read one message. A closed pipe surfaces as <see cref="EndOfStreamException"/>.</summary>
@@ -84,7 +108,74 @@ namespace LiteDB.Client.Coordinated
                 throw new IOException($"Invalid coordinator message length {length}.");
             var body = new byte[length];
             ReadExactly(stream, body, token);
-            return BsonSerializer.Deserialize(body);
+            // The message wraps documents, which adds levels; the engine checks what it is asked to write.
+            var message = BsonSerializer.DeserializeStored(body);
+            ReadDateKinds(message);
+            return message;
+        }
+
+        /// <summary>
+        /// BSON stores only the instant of a date, but HOUR(@0), an index on HOUR($.t) and the caller of a query with
+        /// UtcDate also need to know whether it is UTC. "utc" says it: true for every date, or one byte per date
+        /// in the order of the message. Without it, all dates are local.
+        /// </summary>
+        private const string DateKinds = "utc";
+
+        /// <summary>The element with the kinds as BSON, or nothing if all dates are local.</summary>
+        private static byte[] DateKindsElement(BsonDocument message)
+        {
+            var kinds = new List<byte>();
+            VisitDates(message, date => { kinds.Add(date.AsDateTime.Kind == DateTimeKind.Utc ? (byte)1 : (byte)0); return false; });
+            if (!kinds.Contains(1)) return Array.Empty<byte>();
+            var element = BsonSerializer.Serialize(new BsonDocument
+            {
+                [DateKinds] = kinds.Contains(0) ? new BsonValue(kinds.ToArray()) : new BsonValue(true)
+            });
+            return element.AsSpan(4, element.Length - 5).ToArray();
+        }
+
+        /// <summary>Min/max values have no kind in a document. All others count, in the order in which they are written.</summary>
+        private static bool HasKind(BsonValue value) =>
+            value.IsDateTime && value.StoredUtc != DateTime.MinValue && value.StoredUtc != DateTime.MaxValue;
+
+        /// <summary>
+        /// Visits every date that has a kind in the order of the message, which can hold documents of any depth. A date
+        /// for which <paramref name="toUtc"/> returns true becomes a UTC date.
+        /// </summary>
+        private static void VisitDates(BsonDocument message, Func<BsonValue, bool> toUtc)
+        {
+            var changes = new List<(BsonValue Container, string Key, int Index, BsonValue Date)>();
+            var walk = new ContainerWalk(message);
+            do
+            {
+                while (walk.Next(out var key, out var value))
+                {
+                    if (value.IsDocument || value.IsArray) walk.Enter(value);
+                    else if (HasKind(value) && toUtc(value)) changes.Add((walk.Container, key, walk.ArrayIndex, value.UtcInstant));
+                }
+            }
+            while (walk.Leave());
+
+            foreach (var change in changes)
+            {
+                if (change.Key == null) change.Container.AsArray[change.Index] = change.Date;
+                else change.Container.AsDocument[change.Key] = change.Date;
+            }
+        }
+
+        private static void ReadDateKinds(BsonDocument message)
+        {
+            if (!message.TryGetValue(DateKinds, out var value)) return;
+            message.Remove(DateKinds);
+            var kinds = value.IsBinary ? value.AsBinary : null;
+            var next = 0;
+            VisitDates(message, date =>
+            {
+                if (kinds == null) return true;
+                // a session ends on an IOException; any other exception would end the coordinator's process
+                if (next == kinds.Length) throw new IOException("Invalid coordinator message: it has more dates than date kinds.");
+                return kinds[next++] == 1;
+            });
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, CancellationToken token)
@@ -194,15 +285,18 @@ namespace LiteDB.Client.Coordinated
         /// </summary>
         internal static int MaxRowChunkBytes { get; set; } = 8 * 1024 * 1024;
 
+        /// <summary>What an array adds to each row at most: the type, an index of up to ten digits and its terminator.</summary>
+        private const int RowOverhead = 12;
+
         /// <summary>Split rows into consecutive chunks of at most <see cref="MaxRowChunkBytes"/> (one oversized row per chunk).</summary>
         internal static List<BsonArray> Chunk(BsonArray rows)
         {
             var chunks = new List<BsonArray>();
             var current = new BsonArray();
-            var bytes = 0;
+            var bytes = 0L;
             foreach (var row in rows)
             {
-                var size = row.GetBytesCount(true);
+                var size = (long)row.GetBytesCount(true) + RowOverhead;
                 if (current.Count > 0 && bytes + size > MaxRowChunkBytes)
                 {
                     chunks.Add(current);

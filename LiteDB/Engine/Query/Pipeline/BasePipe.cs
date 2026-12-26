@@ -49,9 +49,7 @@ namespace LiteDB.Engine
         {
             // cached services
             string last = null;
-            Snapshot snapshot = null;
             IndexService indexer = null;
-            DataService data = null;
             CollectionIndex index = null;
             IDocumentLookup lookup = null;
 
@@ -96,12 +94,9 @@ namespace LiteDB.Engine
                 {
                     last = refCol.AsString;
 
-                    // initialize services
-                    snapshot = _transaction.CreateSnapshot(LockMode.Read, last, false);
+                    var snapshot = this.OpenIncluded(last);
                     indexer = new IndexService(snapshot, _pragmas.Collation, _maxItemsCount);
-                    data = new DataService(snapshot, _maxItemsCount);
-
-                    lookup = new DatafileLookup(data, _pragmas.UtcDate, null);
+                    lookup = new DatafileLookup(new DataService(snapshot, _maxItemsCount), _pragmas.UtcDate, null);
 
                     index = snapshot.CollectionPage?.PK;
                 }
@@ -109,9 +104,15 @@ namespace LiteDB.Engine
                 // fill only if index and ref node exists
                 if (index != null)
                 {
-                    var refDoc = _pragmas.IndexesOrdered
-                        ? LoadNode(lookup, indexer.Find(index, refId, false, Query.Ascending))
-                        : this.ScanPrimaryKey(indexer, index, lookup, refId);
+                    BsonDocument refDoc;
+
+                    try
+                    {
+                        refDoc = _pragmas.IndexesOrdered
+                            ? LoadNode(lookup, indexer.Find(index, refId, false, Query.Ascending))
+                            : this.ScanPrimaryKey(indexer, index, lookup, refId);
+                    }
+                    catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
 
                     if (refDoc != null)
                     {
@@ -253,13 +254,7 @@ namespace LiteDB.Engine
 
                     var result = sorter.Sort().Skip(offset).Take(limit);
 
-                    foreach (var keyValue in result)
-                    {
-                        var doc = _lookup.Load(keyValue.Value);
-
-                        yield return doc;
-                        _transaction.Safepoint();
-                    }
+                    foreach (var doc in this.LoadSorted(result.Select(x => x.Value))) yield return doc;
                 }
             }
             else
@@ -287,13 +282,7 @@ namespace LiteDB.Engine
 
                     var result = sorter.Sort().Skip(offset).Take(limit);
 
-                    foreach (var keyValue in result)
-                    {
-                        var doc = _lookup.Load(keyValue.Value);
-
-                        yield return doc;
-                        _transaction.Safepoint();
-                    }
+                    foreach (var doc in this.LoadSorted(result.Select(x => x.Value))) yield return doc;
                 }
             }
         }
@@ -315,11 +304,9 @@ namespace LiteDB.Engine
 
                 LOG($"sort {sorter.Count} borrowed keys in {sorter.Containers.Count} containers", "SORT");
 
-                foreach (var keyValue in sorter.Sort().Skip(offset).Take(limit))
-                {
-                    yield return lookup.Load(keyValue.Value);
-                    _transaction.Safepoint();
-                }
+                var result = sorter.Sort().Skip(offset).Take(limit).Select(x => x.Value);
+
+                foreach (var doc in this.LoadSorted(result)) yield return doc;
             }
         }
 
@@ -334,7 +321,7 @@ namespace LiteDB.Engine
             {
                 foreach (var node in source)
                 {
-                    var supported = lookup.ReadBorrowed(node, reader, borrowed, scalar.SlotCount);
+                    var supported = lookup.ReadBorrowed(node.DataBlock, reader, borrowed, scalar.SlotCount);
                     BsonValue key;
 
                     if (scalar.ValueCount == 1)
@@ -377,7 +364,7 @@ namespace LiteDB.Engine
         /// Build a direct-field result document from borrowed values without an
         /// intermediate owning source document.
         /// </summary>
-        protected IEnumerable<BsonDocument> ProjectBorrowed(IEnumerable<IndexNode> source,
+        protected IEnumerable<BsonDocument> ProjectBorrowed(IEnumerable<PageAddress> source,
             DatafileLookup lookup, BorrowedProjectionEvaluator projection,
             BsonExpression select)
         {
@@ -387,9 +374,9 @@ namespace LiteDB.Engine
 
             try
             {
-                foreach (var node in source)
+                foreach (var address in source)
                 {
-                    var supported = lookup.ReadBorrowed(node, reader, borrowed, projection.SlotCount);
+                    var supported = lookup.ReadBorrowed(address, reader, borrowed, projection.SlotCount);
 
                     if (supported && projection.TryProject(borrowed, out var result))
                     {
@@ -397,7 +384,7 @@ namespace LiteDB.Engine
                     }
                     else
                     {
-                        var value = select.ExecuteScalar(lookup.Load(node), _pragmas.Collation);
+                        var value = select.ExecuteScalar(lookup.Load(address), _pragmas.Collation);
                         yield return value.IsDocument
                             ? value.AsDocument
                             : new BsonDocument { [defaultName] = value, IsProjectionValue = true };

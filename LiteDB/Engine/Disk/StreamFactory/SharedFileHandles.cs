@@ -79,6 +79,9 @@ namespace LiteDB.Engine
         internal int Invalidated;
 #endif
 
+        /// <summary>The stream comes from a cache like this one, not from a caller.</summary>
+        internal static bool IsLease(Stream stream) => stream is LeasedFileStream;
+
         /// <summary>
         /// Lease a stream on <paramref name="path"/>. Disposing it returns the handle.
         /// </summary>

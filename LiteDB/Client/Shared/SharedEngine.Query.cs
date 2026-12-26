@@ -64,14 +64,24 @@ namespace LiteDB
                 {
                     var readOnly = this.TryOpenSnapshot(recoveredAbandonedOwner);
                     if (readOnly != null) return this.QuerySnapshot(collection, query, readOnly);
+                    var admitted = false;
                     // The file needs a writable open first (creation, upgrade, index
                     // migration, format promotion, auto-rebuild): proceed as before.
                     lock (_useLock)
                     {
-                        try { this.OpenEngine(recoveredAbandonedOwner); }
+                        try { this.OpenEngine(recoveredAbandonedOwner); admitted = true; }
+                        catch (Exception ex) when (WriteFailure.IsNotPermitted(ex) && !WriteFailure.IsSync(ex) && !_settings.ReadOnly && !_settings.ComputedIndexRebuildPostponed)
+                        {
+                            // Without write access the computed indexes cannot be rebuilt, but reading works.
+                            _settings.ComputedIndexRebuildPostponed = true;
+                            readOnly = this.TryOpenSnapshot(recoveredAbandonedOwner);
+                            if (readOnly == null) { _settings.ComputedIndexRebuildPostponed = false; _owner.Exit(); throw; }
+                            LiteDB.Engine.LiteEngine.WarnComputedRebuildPostponed(ex);
+                        }
                         catch { _owner.Exit(); throw; }
-                        _databaseUsers++;
+                        if (admitted) _databaseUsers++;
                     }
+                    if (!admitted) return this.QuerySnapshot(collection, query, readOnly);
                 }
                 use = null;
             }
@@ -356,6 +366,12 @@ namespace LiteDB
                 snapshot.Dispose();
                 return null;
             }
+            if (snapshot.ComputedIndexesOutdated && !_settings.ReadOnly && !_settings.ComputedIndexRebuildPostponed)
+            {
+                // Reading works, but let the writable engine rebuild the computed indexes first.
+                snapshot.Dispose();
+                return null;
+            }
 #if DEBUG || TESTING
             this.SnapshotOpens++;
 #endif
@@ -413,7 +429,7 @@ namespace LiteDB
         private static IBsonDataReader TryBuffer(IBsonDataReader reader, out List<BsonValue> prefix)
         {
             var values = new List<BsonValue>();
-            var bytes = 0;
+            var bytes = 0L;
             prefix = null;
             try
             {
@@ -442,7 +458,7 @@ namespace LiteDB
         private IBsonDataReader TryBufferResult(string collection, Query query)
         {
             var values = new List<BsonValue>();
-            var bytes = 0;
+            var bytes = 0L;
             using (var reader = _engine.Query(collection, query))
             {
                 try

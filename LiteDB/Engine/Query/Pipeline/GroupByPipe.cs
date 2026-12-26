@@ -164,6 +164,7 @@ namespace LiteDB.Engine
 
                 BsonDocument document = null;
                 BsonValue[] orderValues = null;
+                var failed = true;
 
                 try
                 {
@@ -173,6 +174,7 @@ namespace LiteDB.Engine
 
                         if (!filter.IsBoolean || !filter.AsBoolean)
                         {
+                            failed = false;
                             continue;
                         }
                     }
@@ -225,9 +227,13 @@ namespace LiteDB.Engine
                             orderValues[i] = expression.ExecuteScalar(cache, document, null, _pragmas.Collation);
                         }
                     }
+
+                    failed = false;
                 }
                 finally
                 {
+                    // reading on after a failure could replace it by another one, and there is no next group to reach
+                    if (failed) cache.DrainOnDispose = false;
                     cache.Dispose();
                 }
 

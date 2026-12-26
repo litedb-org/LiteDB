@@ -1,0 +1,11 @@
+{
+  "repro": "DatePartIndexKeys",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Engine/RepeatedLocalHour_DateIndexes_Tests.cs#Date_parts_give_the_same_rows_with_and_without_an_index",
+    "LiteDB.Tests/Engine/RepeatedLocalHour_DateIndexes_Tests.cs#Delete_many_by_the_hour_removes_the_same_rows_with_and_without_an_index"
+  ]
+}

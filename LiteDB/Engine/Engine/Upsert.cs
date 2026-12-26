@@ -33,6 +33,7 @@ namespace LiteDB.Engine
 
                     transaction.Safepoint();
 
+                    DocumentWriteCheck.Validate(doc);
                     this.RejectInvalidLocalTime(doc);
 
                     // first try update document (if exists _id), if not found, do insert

@@ -70,7 +70,7 @@ namespace LiteDB
             // check if is a custom type
             else if (_customSerializer.TryGetValue(type, out var custom) || _customSerializer.TryGetValue(obj.GetType(), out custom))
             {
-                return custom(obj);
+                return CallGuarded(custom, obj);
             }
             // Preserve the virtual object-mapping hook as well as registered
             // serializers; the base implementation declines runtime metadata.
@@ -144,8 +144,25 @@ namespace LiteDB
                     return new BsonValue(obj.ToString());
                 }
             }
+            // everything else holds values that come back to this method
+            else
+            {
+                var lowStack = NestingGuard.Enter();
+                try
+                {
+                    return this.SerializeContainer(type, obj, depth);
+                }
+                finally
+                {
+                    if (lowStack) NestingGuard.Exit();
+                }
+            }
+        }
+
+        private BsonValue SerializeContainer(Type type, object obj, int depth)
+        {
             // for dictionary
-            else if (obj is IDictionary dict)
+            if (obj is IDictionary dict)
             {
                 var dictionaryType = type == typeof(object) ? obj.GetType() : type;
                 // Non-generic declarations historically used object/object BSON shapes.

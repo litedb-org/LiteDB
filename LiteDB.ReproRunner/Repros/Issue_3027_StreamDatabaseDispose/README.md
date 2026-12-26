@@ -22,7 +22,7 @@ filename open checks what was kept.
   `Dispose` does not throw, and `Dispose` rolls the open transaction back (only `_id` 1 remains).
 - Any other outcome exits `2` and fails the proof.
 
-The permanent guard is `StreamDatabaseDispose_Tests`; see `.github/safety/regression-proofs.json` and
+The permanent guard is `StreamDatabaseDispose_Tests`; see `.github/safety/regression-proofs/` and
 `docs/rules/safety-evidence.md#regression-proofs`.
 
 ```bash

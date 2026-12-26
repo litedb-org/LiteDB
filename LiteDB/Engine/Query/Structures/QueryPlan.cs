@@ -85,6 +85,16 @@ namespace LiteDB.Engine
         internal bool UseIndexAggregate { get; set; }
 
         /// <summary>
+        /// Conditions of a query on a write snapshot that its index answers, so that <see cref="Filters"/> does not have them
+        /// </summary>
+        internal IReadOnlyList<BsonExpression> IndexConditions { get; set; } = Array.Empty<BsonExpression>();
+
+        /// <summary>
+        /// True if the result combines documents. The source alone, as in Query().Select("*"), returns them one by one.
+        /// </summary>
+        internal bool IsComputed => this.GroupBy != null || (this.Select.All && this.Select.Expression.Type != BsonExpressionType.Source);
+
+        /// <summary>
         /// Get fields name that will be deserialize from disk
         /// </summary>
         public HashSet<string> Fields { get; set; }

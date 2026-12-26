@@ -34,7 +34,9 @@ using var db = new LiteDatabase(new CoordinatedEngine("data.db"));
 
 **Every process opening the file must use `CoordinatedEngine`.** A concurrent direct-mode or
 shared-mode writer is not coordinated. On Unix, file sharing is advisory, so such a writer could
-corrupt the database.
+corrupt the database. All of them should use the same LiteDB build: the messages carry no version, and
+an older client cannot decode every reply of a newer coordinator, such as a document nested deeper
+than its own limit.
 
 ## Writes
 
@@ -91,7 +93,19 @@ A client decides as follows, in order:
 A client still reads **over IPC** when a grant cannot close the gate within 250 ms, the lease
 cannot be registered, the read is inside an explicit transaction, or the query writes (`FOR
 UPDATE`, `INTO`). IPC results are materialized on the coordinator and sent in chunks of at most 8 MiB of rows,
-so no reply frame exceeds the 64 MiB message limit.
+so a result of many rows does not exceed the message limit.
+
+Every message is one BSON document and has the size limit of a stored document (16,683,050 bytes),
+including the fields around its content. A client therefore cannot insert a document that is only
+a few bytes below that limit, and can read one only from a direct snapshot, so not over IPC as in
+the cases above. The parameters of a statement are sent once with each of its expressions, and all
+of them together must fit; a value that cannot be stored, such as a vector of more than 65,535
+values, cannot be sent either. The client reports an error ("Document size exceed" for the size)
+and stays connected. A statement that could not be sent has changed nothing, and an open
+transaction goes on. A refused document of an insert, update or upsert, or an error of the
+document source, rolls the transaction back, as on the coordinator. A client refuses such a
+document while encoding it, so also when an update would not find its `_id`, and a very long
+vector may be reported by its size.
 
 Leases registered by the fast paths skip the registry scan and are deleted when their handle
 closes, so closed leases do not pile up. The coordinator's scan still fails closed if the
@@ -152,6 +166,8 @@ The earlier negative control remains: removing the lease file makes
 - Mixed participants are unsupported (see above), and so are cross-user and cross-machine access.
 - `Rebuild` is not supported. Vector index creation must run in the coordinator process. Vector
   queries inside a client transaction are not supported.
+- A client does not apply `RejectInvalidLocalTime`: it sends dates as UTC, so a local time that summer
+  time skips is stored as the hour after it. Only the coordinator process refuses its own.
 - Only the IPC grant fallback stalls writers (for one read-only engine open). A cached snapshot
   or a long reader holds back WAL reclamation like any leased reader.
 - The status page carries a heartbeat that the coordinator renews every 100 ms with the
@@ -196,7 +212,8 @@ The earlier negative control remains: removing the lease file makes
 - **Not exercised:**
   - killing at every protocol boundary with several simultaneous takeover contenders;
   - an independent exhaustive Unix socket cleanup fault campaign.
-- **The IPC protocol is not versioned.** It changed within #3003 (the grant acknowledgement).
+- **The IPC protocol is not versioned.** It changed within #3003 (the grant acknowledgement), and messages
+  can now name the dates that are UTC.
   Processes running different LiteDB versions must not be mixed; nothing detects or refuses it
   yet.
 

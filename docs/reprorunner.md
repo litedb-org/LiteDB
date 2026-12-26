@@ -89,11 +89,11 @@ ReproRunner) picks up the change automatically.
   - `tier` - `pr` selects one eligible image per platform; `full` selects all eligible images.
   - `include-regressions` - manual dispatch only; run historical repros retired in favor of normal tests.
 
-The main CI workflow on ordinary PRs runs the complete test suite on Linux .NET 8/.NET 10, Windows .NET 10,
-and Windows .NET Framework 4.8.1: six jobs including the two builds. They do not
-start ReproRunner's inventory or execution jobs. Separate migration compatibility
-and path-triggered fuzz/performance workflows retain their own jobs. The `full-ci` label opts into
-full coverage; pushes to `dev` and nightly CI also run the full tier. Full tests
+The main CI workflow on ordinary PRs runs the complete test suite on Linux .NET 8/.NET 10. Windows .NET 10,
+.NET Framework 4.8.1 and macOS .NET 10 run after a merge to `dev` or with the label `ci-platforms`
+([CI tiers](rules/safety-evidence.md#ci-tiers)). None of these runs
+start ReproRunner's inventory or execution jobs. Path-triggered fuzz/performance workflows retain
+their own jobs. The nightly CI runs the full tier with the repros, and the `full-ci` label does so on a PR. Full tests
 retain verified .NET 9 runtimes, x86, ARM64, macOS, and the second Windows image.
 Shared-process tests run in the normal suite; x86 diagnostics and repeated insert
 checks share the Windows test job instead of duplicating the matrix.
@@ -132,13 +132,13 @@ in CI. No storage implementation changes are needed for this consolidation.
 
 A fixed (`green`) repro can prove its fix against a real known-bad state: a
 published package, a `dev` commit or an originating-PR commit, never a mutant.
-`.github/safety/regression-proofs.json` pins the state and names the permanent
+Its file in `.github/safety/regression-proofs/` pins the state and names the permanent
 regression guard. The **Regression proof** workflow requires the known-bad package
 variant to reproduce and the candidate source to pass, on the PR and once more on
 the merged `dev` revision; after that it runs only when the proof, its repro or
 the proving harness changes. A bug-fix PR (labelled `bug` or `bugfix-fix`) must
 add at least one proof; `python .github/scripts/regression_proof.py new ...`
-scaffolds the repro and its entry. See
+scaffolds the repro and its proof file. See
 [safety evidence](rules/safety-evidence.md#regression-proofs).
 
 ### Job layout

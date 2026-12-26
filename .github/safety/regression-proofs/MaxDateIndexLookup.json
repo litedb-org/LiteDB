@@ -1,0 +1,10 @@
+{
+  "repro": "MaxDateIndexLookup",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Engine/RepeatedLocalHour_DateIndexes_Tests.cs#Min_and_max_dates_are_found_by_an_index"
+  ]
+}

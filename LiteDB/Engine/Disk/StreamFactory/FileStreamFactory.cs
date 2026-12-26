@@ -19,6 +19,7 @@ namespace LiteDB.Engine
         private readonly bool _hidden;
         private readonly bool _useAesStream;
         private readonly bool _isLog;
+        private readonly string _database;
         private readonly Action<string> _setHiddenAttribute;
         private readonly SharedFileHandles _handles;
 #if DEBUG || TESTING
@@ -34,7 +35,8 @@ namespace LiteDB.Engine
             bool useAesStream = true,
             Action<string> setHiddenAttribute = null,
             bool isLog = false,
-            SharedFileHandles handles = null)
+            SharedFileHandles handles = null,
+            string database = null)
         {
             _filename = filename;
             _password = password;
@@ -42,6 +44,7 @@ namespace LiteDB.Engine
             _hidden = hidden;
             _useAesStream = useAesStream;
             _isLog = isLog;
+            _database = database;
             _setHiddenAttribute = setHiddenAttribute ?? (value => File.SetAttributes(value, FileAttributes.Hidden));
             _handles = handles;
         }
@@ -71,6 +74,9 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
             if (validationOnly) BeforeValidationOpen?.Invoke();
 #endif
+
+            // Unix: a log or sort file is created with the rights of its data file. A reader can come first.
+            if (_database != null && fileMode == System.IO.FileMode.OpenOrCreate) DatabaseFileRights.Create(_filename, _database);
 
             FileStream stream;
             try

@@ -19,7 +19,9 @@ on:
         description: 'Optional baseline ref; empty measures candidate only'
         default: ''
         type: string
+  # Linux only, unless the pull request has the label "ci-platforms" or "full-ci".
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'LiteDB/Engine/Services/VectorIndexService*.cs'
       - 'tools/Ab5021Benchmarks/VectorMutations/**'
@@ -30,6 +32,7 @@ permissions:
 
 jobs:
   cells:
+    if: github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'ci-platforms')
     name: Cells
     runs-on: ubuntu-latest
     outputs:
@@ -54,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !contains(github.event.pull_request.labels.*.name, 'ci-platforms') && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
         framework: [net8.0, net10.0]
         cell: ${{ fromJSON(needs.cells.outputs.cells) }}
     steps:

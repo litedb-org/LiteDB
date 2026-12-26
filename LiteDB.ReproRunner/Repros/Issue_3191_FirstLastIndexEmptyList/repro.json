@@ -1,0 +1,28 @@
+{
+  "id": "Issue_3191_FirstLastIndexEmptyList",
+  "title": "An index on FIRST, LAST or MATCH rejects documents without a value",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3191"
+  ],
+  "failingSince": "5.0.21",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: documents without a value were rejected"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED: documents without a value were indexed as null"
+    }
+  }
+}

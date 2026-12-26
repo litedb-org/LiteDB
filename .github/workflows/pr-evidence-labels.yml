@@ -21,7 +21,7 @@ permissions:
 jobs:
   label:
     name: Apply evidence labels
-    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'cancelled'
+    if: github.event.workflow_run.event == 'pull_request' && !contains(fromJSON('["cancelled", "skipped"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

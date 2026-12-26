@@ -38,7 +38,7 @@ namespace LiteDB
 
             if (file == null) return null;
 
-            file.SetReference(fileId, _files, _chunks);
+            file.SetReference(fileId, _files, _chunks, _db.Mapper);
 
             return file;
         }
@@ -59,7 +59,7 @@ namespace LiteDB
             {
                 var fileId = _db.Mapper.Serialize(typeof(TFileId), file.Id);
 
-                file.SetReference(fileId, _files, _chunks);
+                file.SetReference(fileId, _files, _chunks, _db.Mapper);
 
                 yield return file;
             }
@@ -103,6 +103,8 @@ namespace LiteDB
 
         /// <summary>
         /// Open/Create new file storage and returns linked Stream to write operations.
+        /// This deletes the old content; the file record follows when the stream is disposed. Do not change the metadata
+        /// in between: if it can no longer be stored then, the file has lost its content. Upload replaces a file as a whole.
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata = null)
         {
@@ -138,7 +140,7 @@ namespace LiteDB
                 };
 
                 // set files/chunks instances
-                file.SetReference(fileId, _files, _chunks);
+                file.SetReference(fileId, _files, _chunks, _db.Mapper);
             }
             else
             {
@@ -157,7 +159,9 @@ namespace LiteDB
         /// Without a caller transaction Upload runs in its own and rolls it back on failure. Inside a caller
         /// transaction a failing source stream only removes what this upload wrote, so the caller still decides
         /// between Commit and Rollback; replacing an existing file there writes each chunk twice. A failing
-        /// engine operation rolls the whole transaction back, as for every other write.
+        /// engine operation rolls the whole transaction back, as for every other write. Metadata that is too
+        /// large, too deeply nested or holds a too long vector is refused before anything is written, and leaves
+        /// the caller's transaction open.
         /// The source is read while the file and chunk collections are write-locked, which is what keeps the
         /// upload atomic. A slow source (a network stream) therefore delays every other file write, up to the
         /// lock timeout, for as long as it takes to arrive: buffer such a source before uploading it.

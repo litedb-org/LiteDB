@@ -118,9 +118,10 @@ impossible, for example for a database shipped on read-only media, add
   `Exists`, `Count`, `Min`/`Max`, ordering, grouping and `Include`, scans the
   collection and applies the current comparer to the documents. Results match
   a migrated file; cost becomes linear in the collection size.
-- Vector indexes do not depend on key order and remain usable.
+- Vector indexes on a plain field do not depend on key order and remain usable; one on a
+  computed expression is answered by a scan.
 - Writable opens ignore the option and migrate as usual; files that need no
-  migration are unaffected.
+  migration, or only a rebuild of computed indexes (6.0 prereleases), are unaffected.
 
 ## Integration with pending parser and serializer changes
 

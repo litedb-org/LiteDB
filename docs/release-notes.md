@@ -1,5 +1,52 @@
 # Release notes
 
+Notes that are not in this file yet: [release-notes/](release-notes/README.md).
+
+## Dates keep their value in upgrades and rebuilds
+
+Most time zones repeat a local hour, usually at the end of summer time. The v4 upgrade,
+`Rebuild()` and `AutoRebuild` could store a date of that hour one hour off, without an error.
+Dates closer to either end of the date range than the UTC offset of the zone changed too. All
+of them now keep their exact value. Dates that an earlier upgrade or rebuild already moved
+cannot be recognized or restored; compare with the `-backup` file if they matter.
+
+`EnsureIndex` and the automatic index migration of 5.x files had the same fault. They could
+write index keys that did not match the documents, or refuse a unique index with a false
+duplicate. Migration now also repairs such keys that 5.0.21 left in a 5.x file. If an array index
+such as `$.items[*]` lacks keys because of this, a file close to its `LIMIT_SIZE` can be refused. It
+stays unchanged, and the message names the `index migration limit size` that lets it open.
+
+**If you used a 6.0 prerelease** on a machine that is not in UTC, and dates are indexed or are part
+of a document `_id`, run `Rebuild()` once. Those files are not migrated again, and their
+indexes can contain wrong keys or a wrong order. `Rebuild()` does nothing for a database opened
+from a stream: close it, save the stream as a file (and a log stream that is not empty as the
+`-log` file next to it), run `Rebuild()` on that file, and use its content from then on. After
+the rebuild, do not open the file in an older prerelease.
+
+Without `UtcDate`, documents are read with local dates, and local time cannot name every instant. So
+`DeleteMany` could delete, and `Update` could overwrite, the document of the other pass if the `_id` was
+such a date. `UpdateMany`, SQL `UPDATE` and `SELECT ... INTO` could move dates that they should only copy,
+and filters, `ORDER BY` and `GROUP BY` without an index could mix two instants up. A `BsonValue` that was
+read from a database now keeps its exact instant beside the local `DateTime`, and is compared, indexed and
+written by it. This also works for a `BsonDocument` that you read, change and write back, for `DateTimeOffset`
+members of mapped classes, and for a date in a query text that names its instant, as `Query.EQ` writes it.
+Text with `Z` or an offset close to the ends of the range, such as `DateTime.MaxValue` or `default(DateTimeOffset)`
+in JSON, could be refused or read a day late, and is now read exactly if the instant exists. `$date` with
+`9999-12-31T23:59:59`, without fractions, is now stored as that second and not as `DateTime.MaxValue`.
+
+**Use `UtcDate = true` if you map documents to classes and need every instant exactly.** A `DateTime`
+property, or a date in an `object` property, holds only the local time. Writing it back keeps the repeated hour in most zones, such as Vienna,
+London, New York and Sydney. It still loses
+
+- the repeated hour in zones where .NET cannot tell its two passes apart. Which ones depends on the
+  time zone data of the machine: with the data of 2026, Vancouver, Edmonton and Winnipeg up to 2025;
+- the hour that repeats because a zone changed its UTC offset (Moscow, 2014-10-26);
+- dates close to the ends of the range.
+
+If the `_id` is such a date, `Update(entity)` can then still change the document of the other pass. Dates that
+an expression computes, such as `$.t + 1` or `DATEADD(...)`, also hold only the local time, and so does the
+upload date of a file in `FileStorage`, which `SetMetadata` writes back.
+
 ## Shared mode excludes processes with different named mutexes on Unix
 
 .NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and
@@ -11,6 +58,20 @@ participating account read access to it, and delete it together with the databas
 only after every participant has closed. A read-only account in a directory it
 cannot write needs the file to exist already: pre-create it (empty, readable by every
 participating account) or grant create rights; the refusal says so. See [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
+
+## Unix: the log has the rights of the data file
+
+The log, the sort file and the replacement that a rebuild writes were created with
+what the umask leaves, usually `0644`. Beside a data file of mode `0600` every
+account that may enter the directory could read the documents in them, and a rebuild
+made the data file itself `0644`. On Linux (x64, arm64, arm) and macOS new files now
+get the read and write bits, the group and, on Linux, the access list of the data
+file; root also hands them to the owner of the data file. 5.0.21 has the same
+defect. File formats are unchanged.
+
+Only new files are touched. Correct a log that is already there, and backups of
+earlier rebuilds, once: `chmod 600 test-log.db test-backup*.db`. After you change the
+rights of a data file, change those of its log too.
 
 ## Shared mapped reads
 
@@ -110,6 +171,21 @@ Finite `LIMIT_SIZE` is checked before promotion for migrations that must grow th
 file; insufficient budgets leave legacy files unchanged. Computed-index pages are reused during regeneration. An explicit
 `index migration limit size` connection option raises the budget atomically with
 a successful migration and allows retrying previously interrupted v11 migrations.
+
+Files from 6.0 prereleases that already use v11 or later rebuild their computed, multikey
+and computed vector indexes once, on the first writable open. `FIRST`, `LAST` and `MATCH`
+now give null when they have no value, so an index over `DISTINCT`, `UNION` or `EXCEPT` of
+their results can hold outdated keys (#3191). An index over the whole document, such as
+`KEYS($)`, held the keys of empty documents for everything inserted before the index was
+created; files from 5.x and older prereleases get it repaired by the migration above. That
+migration still refuses a file, unchanged, when unique keys collide or a key is invalid, and
+these changes can cause that: drop the index with the version that wrote the file, or change the documents. Files without such an index only get a new
+revision in the header. Until the rebuild has happened, or when it cannot succeed, the file
+opens as usual and queries do not use these indexes; `$database.indexRebuildPending` tells.
+That includes a database opened from a stream other than a `MemoryStream` without a stored log
+stream. [Reasons and remedies](collation-runtime-compatibility.md#files-of-revision-1-60-prereleases).
+Earlier prereleases refuse the file afterwards with "Database index ordering/collation
+differs from this comparer or runtime"; open it with the newer version.
 
 ## Legacy WAL conversion (5.x files)
 
@@ -350,6 +426,35 @@ writable open reports it as damage (`INVALID_DATAFILE_STATE`), and the rebuild d
 index, listing it in `_rebuild_errors` instead of rebuilding it as an ordinary index. Vector
 indexes written by 6.0.0 prereleases keep their metadata through migration and rebuild.
 
+Up to 6.0.0-prerelease.355, inserts into a vector index failed with error 999 ("this page shout be
+space enouth for this new vector node") and stopped the engine for vectors of 365 to 378, 467 to 519,
+637 to 801 or 977 to 1646 dimensions, such as 512, 768, 1024 and 1536. This version inserts them, also
+into files written by those prereleases. The indexes need no rebuild.
+
+`Rebuild()` no longer reads vectors as documents. A vector of 1,997 values or more is stored outside its
+index node, in the data pages of the collection, and up to 6.0.0-prerelease.355 a rebuild tried to read each of
+them as a document. Usually that only added false entries to `_rebuild_errors`; bytes that happened to form a
+document were added to the collection or took the place of a stored document. In a collection with a vector index,
+documents that an index refers to now come first, and documents without a clear owner are counted in `_rebuild_errors`.
+
+A `BsonVector` can now be an `_id` or a key of an ordinary index (up to 255 values, as keys are limited to 1,023 bytes),
+a mapped `BsonVector` member can be read back, and `new BsonVector(null)` is a BSON null. Such a member reads only a
+BSON vector; for another stored form, or for a class derived from `BsonVector`, use `BsonMapper.RegisterType`.
+In a LINQ expression, `Values` of such a member is now refused instead of matching nothing; compare the member itself
+with a `BsonVector`. This includes members with a serializer of their own, and lambdas over a captured list of vectors
+(`vectors.Select(v => v.Values)`): compute such a value before the query. `Values` of a captured vector works.
+
+`Query.EQ`, `Query.Not`, `Query.In` and the other `Query` and `Query.Any()` helpers now compare with a vector that is
+passed to them, as a parameter; before, they compared with an array of its rounded values and selected wrong documents.
+A `float[]` that is passed to them becomes a vector. A mapped `float[]` member is stored as an array, so
+pass a `BsonArray` for it, or use LINQ. `EnsureIndex` refuses such an expression with a `float[]` or a vector,
+also if the index exists, because an index expression cannot have parameters: pass a `BsonArray` there as well.
+
+**Do not turn such an expression into a string.** The text holds only the name of the parameter, and a parameter without
+a value is read as null: `string s = Query.EQ("A", new[] { 1f, 2f }); rows.DeleteMany(s);` deletes the documents whose `A`
+is null. Pass the `BsonExpression` itself. The same has always applied to LINQ expressions and to
+`BsonExpression.Create("A = @0", value)`.
+
 ## Shared mode on Unix: long and non-ASCII database paths
 
 On Linux and macOS, `Connection=shared` now opens databases whose URI-escaped
@@ -398,19 +503,3 @@ result of both for the rest of the process. Now each keeps its own meaning. `Sou
   the keys of the other form; run `Rebuild` with this version afterwards (a unique index with colliding keys has to
   be dropped first). If it rebuilds the file, it
   turns such indexes into those of the second form; drop them and create them again.
-
-## `Query.And` combines whole conditions
-
-`Query.And("a = 1 OR a = 2", "b = 1")` meant `a = 1 OR (a = 2 AND b = 1)`, so queries returned and
-`DeleteMany` deleted documents that do not match the second condition. The same happened with the `OR` on
-the right side and with three or more conditions. 5.0.21 has this fault too. Now an `OR` condition gets
-parentheses inside an `AND`. Conditions that were already in parentheses, built with `Query.Or`, or passed
-to separate `Where` calls were right before and do not change. `ToSQL` shows the same parentheses when a
-query has several conditions.
-
-- An index created on such a `Query.And` expression has the keys of the wrong condition. `EnsureIndex` now
-  reports that the index exists with a different expression: drop the index and create it again.
-- A bare field is no filter of its own, also inside an `AND`. `Query.And("a = 1 OR a = 2", "active")`, which
-  returned wrong documents, is now refused like `Query.And("active", "b = 1")`. Write `active = true`.
-- The `field` argument of helpers such as `Query.EQ` is still inserted as it was written. Put parentheses
-  around an `OR` there.

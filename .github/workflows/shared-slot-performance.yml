@@ -39,7 +39,9 @@ on:
         description: 'DIAGNOSTIC ONLY: instrument mutex wait, engine open and cache retirement'
         default: false
         type: boolean
+  # Linux only, unless the pull request has the label "ci-platforms" or "full-ci".
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'LiteDB/Client/Shared/SharedReaderSlots.cs'
       - 'tools/SharedReadBenchmarks/**'
@@ -56,14 +58,14 @@ permissions:
 
 jobs:
   compare:
-    if: inputs.suite != 'readers' && inputs.suite != 'contention'
+    if: inputs.suite != 'readers' && inputs.suite != 'contention' && (github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'ci-platforms'))
     name: Compare (${{ matrix.os }}, ${{ matrix.framework }}, ${{ matrix.workload }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !contains(github.event.pull_request.labels.*.name, 'ci-platforms') && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
         framework: [net8.0, net10.0]
         workload: ${{ fromJSON(inputs.suite == 'core' && '["core"]' || '["core", "traffic"]') }}
     steps:
