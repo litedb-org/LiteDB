@@ -252,6 +252,16 @@
       ]
     },
     {
+      "id": "net481-job-limit-60",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The .NET Framework leg runs the complete test assembly and reports every result; a job cut off by its limit is never accepted as evidence.",
+      "reason": "The suite outgrew the 35-minute job limit: runs 51986452792 and 51989636564 were cancelled with no failed test and part of the suite not run. 60 minutes let it complete again. No test, assertion, CI leg or per-test timeout changes; docs/ci-partition-capacity.md has the measurements."
+    },
+    {
       "id": "3058-retain-pinned-legacy-wal-and-vector-fixtures",
       "kind": "fixture-changed",
       "subjects": [
