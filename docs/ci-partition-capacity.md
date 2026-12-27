@@ -41,8 +41,10 @@ Two runs on `dev` were then cancelled at 35 minutes with no failed test:
 [51986452792](https://github.com/litedb-org/LiteDB/actions/runs/51986452792) after 7,313 results and
 [51989636564](https://github.com/litedb-org/LiteDB/actions/runs/51989636564) after 7,188. The last complete run,
 [51983341438](https://github.com/litedb-org/LiteDB/actions/runs/51983341438), had 7,460 results in 34:49. The two
-commits after it (#3250, #3253) add tests, and `RepeatedLocalHour_Tests` went from 123 to 255 seconds. The cancelled
-suite needs an estimated 37 minutes, so the limit is **60 minutes**, about 38% headroom. This unblocks the prerelease,
+commits after it (#3250, #3253) add tests, and `RepeatedLocalHour_Tests` went from 123 to 255 seconds. With them the
+suite also finished in 32:32 (attempt 2 of 51989636564) and 34:26
+([52143312123](https://github.com/litedb-org/LiteDB/actions/runs/52143312123)), so 35 minutes is enough on some runners
+only. The limit is now **60 minutes**, 42% headroom over the slowest complete run. A cut-off leg blocks the prerelease,
 which needs a complete `net481` leg; partitioning the session is still the real fix.
 
 The new filters regroup each TRX result using its TestDefinitions class/method
