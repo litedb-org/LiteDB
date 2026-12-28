@@ -22,6 +22,7 @@ namespace LiteDB.Engine
         private readonly string _database;
         private readonly Action<string> _setHiddenAttribute;
         private readonly SharedFileHandles _handles;
+        private readonly bool _sharedConnection;
 #if DEBUG || TESTING
         internal Action BeforeReadLength;
         internal Action BeforeValidationOpen;
@@ -36,7 +37,8 @@ namespace LiteDB.Engine
             Action<string> setHiddenAttribute = null,
             bool isLog = false,
             SharedFileHandles handles = null,
-            string database = null)
+            string database = null,
+            bool sharedConnection = false)
         {
             _filename = filename;
             _password = password;
@@ -47,7 +49,15 @@ namespace LiteDB.Engine
             _database = database;
             _setHiddenAttribute = setHiddenAttribute ?? (value => File.SetAttributes(value, FileAttributes.Hidden));
             _handles = handles;
+            _sharedConnection = sharedConnection;
         }
+
+#if DEBUG || TESTING
+        internal FileShare WriterFileShare => this.SelectWriterShare();
+#endif
+
+        private FileShare SelectWriterShare() =>
+            _sharedConnection && _handles == null ? SharedFileHandles.Share : FileShare.Read;
 
         /// <summary>
         /// Get data filename
@@ -67,7 +77,7 @@ namespace LiteDB.Engine
             // Cached shared handles let every shared process open, write and delete the
             // files; exclusive openers are still refused while a writable handle is open.
             var cached = _handles != null && (!write || SharedFileHandles.CacheWriters);
-            var fileShare = write ? FileShare.Read : FileShare.ReadWrite;
+            var fileShare = write ? this.SelectWriterShare() : FileShare.ReadWrite;
             var fileOptions = sequencial ? FileOptions.SequentialScan : FileOptions.RandomAccess;
 
             var isNewFile = write && this.Exists() == false;
