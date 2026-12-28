@@ -18,6 +18,12 @@ unindexed reads, uniqueness, updates/deletes, and reopen. Either preserve the ol
 contract or design an explicit version/migration boundary; do not silently stamp
 old indexes as compatible.
 
+Culture-dependent mapper field spellings have no database-level culture marker.
+Keep Turkish-culture files on `UseLegacyTurkishCamelCase()` or
+`UseLegacyTurkishLowerCaseDelimiter()` until their typed collections are migrated.
+See [field-name migration](../field-name-migration.md) for the transactional
+document-and-index conversion.
+
 Use the current branch's format constants and merged design as authoritative.
 Version numbers proposed by concurrent PRs can collide. Do not copy an unmerged
 feature's format number or migration policy into general repository guidance.

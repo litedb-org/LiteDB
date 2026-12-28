@@ -343,6 +343,13 @@ namespace LiteDB
 
             foreach (var legacyFieldName in this.GetLegacyFieldNames(fieldName))
             {
+                var otherFieldName = fieldName == "Value" ? "IsFromEnd" : "Value";
+                if (StringComparer.OrdinalIgnoreCase.Equals(
+                    legacyFieldName, this.ResolveFieldName(otherFieldName)))
+                {
+                    continue;
+                }
+
                 if (value.TryGetValue(legacyFieldName, out var legacyValue))
                 {
                     return legacyValue;
@@ -413,8 +420,7 @@ namespace LiteDB
             {
                 foreach (var legacyFieldName in this.GetLegacyFieldNames(member.MemberName))
                 {
-                    if (entity.Members.Any(other =>
-                        other != member && StringComparer.OrdinalIgnoreCase.Equals(other.FieldName, legacyFieldName)))
+                    if (IsLegacyFieldNameOwned(entity, member, legacyFieldName))
                     {
                         continue;
                     }

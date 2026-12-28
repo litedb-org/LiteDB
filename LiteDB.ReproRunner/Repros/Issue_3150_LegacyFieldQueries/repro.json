@@ -1,0 +1,30 @@
+{
+  "id": "Issue_3150_LegacyFieldQueries",
+  "title": "Legacy Turkish field names remain queryable and indexed after migration",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3150"
+  ],
+  "failingSince": "0.0.0-knownbad.81338c803ad3",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "mapping",
+    "compatibility"
+  ],
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 2,
+      "logContains": "FIXED_VERIFIED"
+    }
+  },
+  "state": "green"
+}

@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -46,6 +45,9 @@ namespace LiteDB
         private Func<string, string> _configuredFieldNameResolver;
 
         private Func<string, IEnumerable<string>> _configuredLegacyFieldNames;
+        private Func<string, IEnumerable<string>> _resolveLegacyFieldNames;
+        private readonly ConcurrentDictionary<string, string[]> _legacyFieldNamesCache =
+            new ConcurrentDictionary<string, string[]>();
 
         /// <summary>
         /// Global mapper whose configuration is cloned when no mapper is supplied to LiteDatabase.
@@ -61,7 +63,15 @@ namespace LiteDB
         /// Provides alternate field names to try when deserializing legacy documents.
         /// Set this when using a custom field-name resolver.
         /// </summary>
-        public Func<string, IEnumerable<string>> ResolveLegacyFieldNames { get; set; }
+        public Func<string, IEnumerable<string>> ResolveLegacyFieldNames
+        {
+            get => _resolveLegacyFieldNames;
+            set
+            {
+                _resolveLegacyFieldNames = value;
+                _legacyFieldNamesCache.Clear();
+            }
+        }
 
         /// <summary>
         /// Indicate that mapper do not serialize null values (default false)
@@ -238,45 +248,93 @@ namespace LiteDB
             return this;
         }
 
+        /// <summary>
+        /// Uses the Turkish-culture field names written by older LiteDB versions with lower camel case.
+        /// Use this to keep an existing database's field names until it has been migrated.
+        /// </summary>
+        public BsonMapper UseLegacyTurkishCamelCase()
+        {
+            var resolver = new Func<string, string>(s => ToLegacyTurkishLower(s[0]) + s.Substring(1));
+
+            this.ResolveFieldName = resolver;
+            _configuredFieldNameResolver = resolver;
+            this.ResolveLegacyFieldNames = null;
+            _configuredLegacyFieldNames = null;
+
+            return this;
+        }
+
+        /// <summary>
+        /// Uses the Turkish-culture field names written by older LiteDB versions with lower-case delimiters.
+        /// Use this to keep an existing database's field names until it has been migrated.
+        /// </summary>
+        public BsonMapper UseLegacyTurkishLowerCaseDelimiter(char delimiter = '_')
+        {
+            var resolver = new Func<string, string>(s =>
+                ToLegacyTurkishLower(_lowerCaseDelimiter.Replace(s, delimiter + "$2")));
+
+            this.ResolveFieldName = resolver;
+            _configuredFieldNameResolver = resolver;
+            this.ResolveLegacyFieldNames = null;
+            _configuredLegacyFieldNames = null;
+
+            return this;
+        }
+
         private static Func<string, IEnumerable<string>> CreateLegacyCamelCaseFieldNames()
         {
-            var culture = GetLegacyCultureInfo();
-            if (culture == null) return null;
-
-            return name => new[] { char.ToLower(name[0], culture) + name.Substring(1) };
+            return name => new[] { ToLegacyTurkishLower(name[0]) + name.Substring(1) };
         }
 
         private Func<string, IEnumerable<string>> CreateLegacyDelimitedFieldNames(char delimiter)
         {
-            var culture = GetLegacyCultureInfo();
-            if (culture == null) return null;
-
             var lowerCaseDelimiter = _lowerCaseDelimiter;
-            return name => new[] { lowerCaseDelimiter.Replace(name, delimiter + "$2").ToLower(culture) };
+            return name => new[] { ToLegacyTurkishLower(lowerCaseDelimiter.Replace(name, delimiter + "$2")) };
         }
 
-        private static CultureInfo GetLegacyCultureInfo()
+        private static string ToLegacyTurkishLower(string value)
         {
-            try
+            var chars = value.ToCharArray();
+
+            for (var i = 0; i < chars.Length; i++)
             {
-                return CultureInfo.GetCultureInfo("tr-TR");
+                chars[i] = ToLegacyTurkishLower(chars[i]);
             }
-            catch (CultureNotFoundException)
-            {
-                return null;
-            }
+
+            return new string(chars);
         }
 
-        private IEnumerable<string> GetLegacyFieldNames(string memberName)
+        private static char ToLegacyTurkishLower(char value)
         {
-            if (this.ResolveLegacyFieldNames == null ||
-                (this.ResolveFieldName != _configuredFieldNameResolver &&
-                    this.ResolveLegacyFieldNames == _configuredLegacyFieldNames))
+            if (value == 'I') return '\u0131';
+            if (value == '\u0130') return 'i';
+            return char.ToLowerInvariant(value);
+        }
+
+        internal IEnumerable<string> GetLegacyFieldNames(string memberName)
+        {
+            if (!HasLegacyFieldNameResolver) return Array.Empty<string>();
+
+            return _legacyFieldNamesCache.GetOrAdd(memberName, name =>
+                this.ResolveLegacyFieldNames(name)?.ToArray() ?? Array.Empty<string>());
+        }
+
+        internal bool HasLegacyFieldNameResolver =>
+            this.ResolveLegacyFieldNames != null &&
+            (this.ResolveFieldName == _configuredFieldNameResolver ||
+                this.ResolveLegacyFieldNames != _configuredLegacyFieldNames);
+
+        internal static bool IsLegacyFieldNameOwned(EntityMapper entity, MemberMapper member, string fieldName)
+        {
+            foreach (var other in entity.Members)
             {
-                return Array.Empty<string>();
+                if (other != member && StringComparer.OrdinalIgnoreCase.Equals(other.FieldName, fieldName))
+                {
+                    return true;
+                }
             }
 
-            return this.ResolveLegacyFieldNames(memberName) ?? Array.Empty<string>();
+            return false;
         }
 
         #endregion

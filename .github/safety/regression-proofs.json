@@ -225,6 +225,21 @@
         "scripts/test-5021-regression-compatibility.py",
         "LiteDB.Tests/Regressions/LegacyWalCallerStream_Tests.cs#Foreign_legacy_wal_is_refused_without_mutation_even_when_streams_cannot_be_written"
       ]
+    },
+    {
+      "repro": "Issue_3150_LegacyFieldQueries",
+      "knownBad": {
+        "kind": "pr-commit",
+        "commit": "81338c803ad305c6051d89146236081f2d0afdcf",
+        "pr": 3151,
+        "repository": "Nit8/LiteDB",
+        "reason": "This compatibility regression was introduced in the fork PR and is not in a published package."
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3150_Tests.cs#LegacyFieldNameMigration_ShouldRewriteDocumentsAndRebuildIndexesAtomically",
+        "LiteDB.Tests/Issues/Issue3150_Tests.cs#LegacyFieldNameMigration_ShouldRollbackWhenRecreatedUniqueIndexCannotBeBuilt",
+        "LiteDB.Tests/Issues/Issue3150_Tests.cs#SystemIndex_LegacyAliasOwnedByOtherField_ShouldBeIgnored"
+      ]
     }
   ]
 }
