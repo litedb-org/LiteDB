@@ -58,6 +58,8 @@ namespace LiteDB.Engine
         /// <summary>Maximum chain traversal count for this snapshot's engine.</summary>
         internal uint MaxItemsCount => _disk.MAX_ITEMS_COUNT;
 
+        internal bool ComputedKeysCurrent => _header.Pragmas.ComputedKeysCurrent;
+
         public Snapshot(
             LockMode mode, 
             string collectionName, 

@@ -37,10 +37,10 @@ namespace LiteDB.Tests.Engine
             using (var db = new LiteDatabase(settings))
             {
                 var rows = db.GetCollection("rows");
+                rows.DropIndex("distinct").Should().BeTrue();
                 rows.Insert(Row(7, new BsonArray { 1 }, new BsonArray { 2 }, new BsonArray { 3 }));
                 rows.DeleteMany(Distinct + " = 3").Should().Be(1);
                 rows.Update(Row(3, new BsonArray { 6 })).Should().BeTrue();
-                rows.DropIndex("distinct").Should().BeTrue();
             }
             using (var db = new LiteDatabase(settings))
             {

@@ -34,6 +34,9 @@ namespace LiteDB.Engine
         /// </summary>
         internal bool StepOverDocument { get; set; }
 
+        /// <summary>True while index migration regenerates computed index keys.</summary>
+        internal bool PermitsOutdatedComputedKeys { get; set; }
+
         /// <summary>
         /// Address where a scan continues after it returned this node. Must be read before the node is returned: with
         /// <see cref="StepOverDocument"/> it never belongs to the returned document, so changing that document keeps it valid.
@@ -126,6 +129,10 @@ namespace LiteDB.Engine
             byte insertLevels,
             IndexNode last)
         {
+            if (!this.PermitsOutdatedComputedKeys)
+                _snapshot.CollectionPage.RefuseOutdatedUniqueComputedIndex(index.Name, _snapshot.CollectionName,
+                    _snapshot.ComputedKeysCurrent);
+
             // get a free index page for head note
             var bytesLength = IndexNode.GetNodeLength(insertLevels, key, out var keyLength);
 
