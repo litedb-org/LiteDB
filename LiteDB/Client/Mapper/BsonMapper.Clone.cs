@@ -33,6 +33,9 @@ namespace LiteDB
             clone.IncludeNonPublic = this.IncludeNonPublic;
             clone.MaxDepth = this.MaxDepth;
             clone.ResolveFieldName = this.ResolveFieldName;
+            clone._configuredFieldNameResolver = this._configuredFieldNameResolver;
+            clone._configuredLegacyFieldNames = this._configuredLegacyFieldNames;
+            clone.ResolveLegacyFieldNames = this.ResolveLegacyFieldNames;
             clone.ResolveMember = this.ResolveMember;
             clone.ResolveCollectionName = this.ResolveCollectionName;
             clone.OnDeserialization = this.OnDeserialization;
