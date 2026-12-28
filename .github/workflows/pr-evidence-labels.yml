@@ -26,10 +26,12 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check out dev (trusted code only)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Download the run's evidence
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v4.3.0
         with:
           name: pr-evidence
           path: evidence

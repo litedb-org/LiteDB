@@ -40,7 +40,7 @@ runs:
         echo "folder=$folder" >> "$GITHUB_OUTPUT"
 
     - name: Check out the pinned files
-      uses: actions/checkout@v4
+      uses: actions/checkout@v4.4.0
       env:
         # The hashes are those of the committed bytes: no line-ending conversion on Windows.
         GIT_CONFIG_COUNT: '1'

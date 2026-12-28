@@ -7,12 +7,14 @@ on:
     - cron: '17 3 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   ci-checks:
     uses: ./.github/workflows/_reusable-ci.yml
     with:
       tier: full
-    secrets: inherit
 
   index-migration:
     uses: ./.github/workflows/index-migration-compatibility.yml
@@ -21,7 +23,6 @@ jobs:
     uses: ./.github/workflows/reprorunner.yml
     with:
       tier: full
-    secrets: inherit
 
   notify-ci-failure:
     name: Report the failure in an issue
@@ -38,7 +39,9 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Create or update the failure issue
         env:

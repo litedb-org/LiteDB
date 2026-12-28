@@ -28,12 +28,13 @@ jobs:
     timeout-minutes: 240
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             10.0.x
@@ -54,7 +55,7 @@ jobs:
 
       - name: Upload results and logs
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: net-proofs
           path: ${{ runner.temp }}/net-proofs
