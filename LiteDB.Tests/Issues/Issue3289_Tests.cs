@@ -155,7 +155,6 @@ namespace LiteDB.Tests.Issues
         [Fact]
         public void A_call_that_waited_for_a_failed_checkpoint_reports_no_damage()
         {
-            var file = Path.Combine(_folder, "test.db");
             using var engine = this.Open(null, true);
             Seed(engine);
             Task<Exception> waiting = null;
@@ -163,7 +162,7 @@ namespace LiteDB.Tests.Issues
             State(engine).CheckpointOutcome = _ => waiting?.Wait(Window);
             NativeFileSync.SimulateErrno = path =>
             {
-                if (path != file || ++syncs != 2) return 0; // 1: the copied pages, 2: the header with the next salt
+                if (Path.GetFileName(path) != "test.db" || ++syncs != 2) return 0; // 1: the copied pages, 2: the header with the next salt
                 waiting = OnAnotherThread(() => engine.Insert("rows", new[] { Row(500) }, BsonAutoId.Int32));
                 Thread.Sleep(100); // it reaches the checkpoint's lock
                 return 5;
@@ -198,7 +197,8 @@ namespace LiteDB.Tests.Issues
 
         private LiteEngine Open(string password, bool durable) => new LiteEngine(new EngineSettings
         {
-            Filename = Path.Combine(_folder, "test.db"), Password = password, DurableCommits = durable
+            Filename = Path.Combine(_folder, "test.db"), Password = password, DurableCommits = durable,
+            CheckpointSyncs = 4 // other modes have no second data sync
         });
 
         private static void Seed(LiteEngine engine)
