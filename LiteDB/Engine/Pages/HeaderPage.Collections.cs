@@ -1,5 +1,7 @@
 using System;
+using System.Linq;
 using System.Text;
+using System.Threading;
 
 namespace LiteDB.Engine
 {
@@ -44,30 +46,32 @@ namespace LiteDB.Engine
         {
             var bytes = Encoding.UTF8.GetByteCount(newName) + COLLECTION_ENTRY_OVERHEAD;
 
-            // A shorter name frees space only with the commit.
-            if (oldName != null) bytes = Math.Max(0, bytes - Encoding.UTF8.GetByteCount(oldName) - COLLECTION_ENTRY_OVERHEAD);
-
             lock (this.PublicationLock)
             {
-                if (_collections.GetBytesCount(true) + _reservedCollectionBytes + bytes > COLLECTIONS_SIZE) return false;
+                // The name as stored: in another case it can have another length. A shorter new name frees space only
+                // with the commit.
+                var stored = oldName == null ? null : _collections.Keys.FirstOrDefault(x => x.Equals(oldName, StringComparison.OrdinalIgnoreCase));
+                if (stored != null) bytes = Math.Max(0, bytes - Encoding.UTF8.GetByteCount(stored) - COLLECTION_ENTRY_OVERHEAD);
 
-                _reservedCollectionBytes += bytes;
-                transaction.ReservedCollectionBytes += bytes;
+                if (_collections.GetBytesCount(true) + Volatile.Read(ref _reservedCollectionBytes) + bytes > COLLECTIONS_SIZE) return false;
+
+                Interlocked.Add(ref _reservedCollectionBytes, bytes);
+                Interlocked.Add(ref transaction.ReservedCollectionBytes, bytes);
             }
 
             return true;
         }
 
         /// <summary>
-        /// The transaction ended: its names are in the collection map, or were rolled back.
+        /// The transaction ended: its names are in the collection map, or were rolled back. Takes no lock, because every
+        /// transaction ends here, also those that a close ends: a commit holds <see cref="PublicationLock"/> while it
+        /// writes the log.
         /// </summary>
         internal void ReleaseReservedCollections(TransactionPages transaction)
         {
-            lock (this.PublicationLock)
-            {
-                _reservedCollectionBytes -= transaction.ReservedCollectionBytes;
-                transaction.ReservedCollectionBytes = 0;
-            }
+            var bytes = Interlocked.Exchange(ref transaction.ReservedCollectionBytes, 0);
+
+            if (bytes != 0) Interlocked.Add(ref _reservedCollectionBytes, -bytes);
         }
     }
 }

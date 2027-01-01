@@ -138,6 +138,53 @@ namespace LiteDB.Tests.Database
             });
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void A_record_read_outside_the_transaction_does_not_come_with_chunks_of_two_versions(bool opened)
+        {
+            Run("direct", (db, other) =>
+            {
+                Upload(db, 1);
+                db.BeginTrans();
+                db.GetCollection("_chunks").Count().Should().Be(3);
+                LiteFileInfo<string> info = null;
+                LiteFileStream<string> stream = null;
+                OtherThread.Run(() =>
+                {
+                    Upload(other, 2);
+                    info = other.FileStorage.FindById("f");
+                    if (opened) stream = info.OpenRead();
+                });
+
+                var content = new MemoryStream();
+                if (opened) stream.CopyTo(content);
+                else info.CopyTo(content);
+                content.ToArray().Should().HaveCount(LENGTH).And.OnlyContain(x => x == 2);
+                db.Commit();
+            });
+        }
+
+        [Fact]
+        public void A_transaction_over_its_page_limit_reads_one_version()
+        {
+            using var file = new TempFile();
+            using var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, TransactionPageLimit = 20 });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            Upload(db, 1);
+            db.BeginTrans();
+            db.FileStorage.FindById("f").Filename.Should().Be("v1");
+            OtherThread.Run(() => Upload(db, 2));
+            db.GetCollection("_chunks").Insert(new BsonDocument { ["_id"] = "own", ["data"] = new byte[LENGTH] });
+            Read(db).Should().Be(1);
+            db.GetCollection("other").Insert(Enumerable.Range(0, 500).Select(i => new BsonDocument { ["_id"] = i, ["x"] = new string('x', 1000) }));
+            OtherThread.Run(() => { db.GetCollection("third").Insert(new BsonDocument()); db.Checkpoint(); });
+            Read(db).Should().Be(1);
+            db.Commit();
+            Read(db).Should().Be(2);
+            db.GetCollection("other").Count().Should().Be(500);
+        }
+
         [Fact]
         public void A_transaction_reads_the_file_that_it_replaced_itself()
         {

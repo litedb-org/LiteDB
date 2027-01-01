@@ -73,7 +73,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Space kept in the header page for the names that this transaction's commit adds. Changed only by <see cref="HeaderPage"/>.
         /// </summary>
-        internal int ReservedCollectionBytes { get; set; }
+        internal int ReservedCollectionBytes;
 
         /// <summary>
         /// Callback function to modify header page on commit

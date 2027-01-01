@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using FluentAssertions;
 using LiteDB.Engine;
 using LiteDB.Tests.Utils;
@@ -117,6 +118,59 @@ namespace LiteDB.Tests.Engine
             if (!commit) for (var i = 0; i < FITTING - 5; i++) Create(db, Name(i, 'z'));
             engine.Checkpoint();
             db.GetCollection("new").Count().Should().Be(1);
+        }
+
+        private static HeaderPage NewHeader() => new HeaderPage(new PageBuffer(new byte[Constants.PAGE_SIZE], 0, 0), 0);
+
+        [Fact]
+        public void A_rename_counts_the_old_name_as_it_is_stored()
+        {
+            // Two bytes in upper case, three in lower case
+            var header = NewHeader();
+            header.InsertCollection(new string('\u023A', 10), 1);
+            var transaction = new TransactionPages();
+            header.TryReserveCollection(transaction, new string('x', 50), new string('\u2C65', 10)).Should().BeTrue();
+            transaction.ReservedCollectionBytes.Should().Be(30);
+        }
+
+        [Fact]
+        public void A_transaction_ends_while_a_commit_publishes_new_collections()
+        {
+            using var file = new TempFile();
+            using var engine = new LiteEngine(file.Filename);
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.GetCollection("rows").Insert(Enumerable.Range(0, 10).Select(i => new BsonDocument { ["_id"] = i }));
+            var header = (HeaderPage)typeof(LiteEngine).GetField("_header", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+            var transaction = new TransactionPages();
+            header.TryReserveCollection(transaction, "name").Should().BeTrue();
+
+            using var opened = new ManualResetEventSlim();
+            using var locked = new ManualResetEventSlim();
+            var ended = new Thread(() =>
+            {
+                using (var rows = db.GetCollection("rows").FindAll().GetEnumerator())
+                {
+                    rows.MoveNext();
+                    opened.Set();
+                    locked.Wait();
+                }
+                header.ReleaseReservedCollections(transaction);
+            }) { IsBackground = true };
+            ended.Start();
+            opened.Wait();
+
+            // A commit that changes the collections holds this lock while it writes and syncs the log.
+            bool inTime;
+            lock (header.PublicationLock)
+            {
+                locked.Set();
+                inTime = ended.Join(TimeSpan.FromSeconds(30));
+            }
+
+            ended.Join();
+            inTime.Should().BeTrue();
+
+            Reserved(engine).Should().Be(0);
         }
     }
 }

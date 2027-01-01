@@ -8,11 +8,14 @@ namespace LiteDB.Engine
         /// <summary>
         /// Get a snapshot to read <paramref name="collection"/> in the state in which this transaction reads
         /// <paramref name="other"/>. Snapshots are per collection, each from its first use, so a commit that changed both
-        /// collections can lie between two of them. Without a snapshot of the other collection: the normal one.
+        /// collections can lie between two of them. The snapshot of the other collection is created here if there is none
+        /// yet: one created later could be newer.
+        /// When this transaction itself wrote to <paramref name="collection"/> only, and other commits came between, the
+        /// state of the other collection is older than those writes, and they are not seen.
         /// </summary>
         public Snapshot CreateSnapshotInStateOf(string collection, string other)
         {
-            if (!_snapshots.TryGetValue(other, out var state)) return this.CreateSnapshot(LockMode.Read, collection, false);
+            if (!_snapshots.TryGetValue(other, out var state)) state = this.CreateSnapshot(LockMode.Read, other, false);
 
             if (_snapshots.TryGetValue(collection, out var current))
             {

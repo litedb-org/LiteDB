@@ -88,7 +88,8 @@ namespace LiteDB.Engine
 
             IEnumerable<BsonDocument> RunQuery()
             {
-                var snapshot = _query.InStateOf != null && !_query.ForUpdate
+                // A transaction of its own has only this one collection to read.
+                var snapshot = _query.InStateOf != null && !isNew && !_query.ForUpdate
                     ? transaction.CreateSnapshotInStateOf(_collection, _query.InStateOf)
                     : transaction.CreateSnapshot(_query.ForUpdate ? LockMode.Write : LockMode.Read, _collection, false);
 
