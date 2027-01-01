@@ -623,6 +623,18 @@
         "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Shared_dispose_reports_the_failed_final_checkpoint_once",
         "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Normal_close_reports_nothing"
       ]
+    },
+    {
+      "repro": "Issue_3242_StreamFullDisk",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#Upgrade_of_a_5_0_21_file_can_be_repeated_after_a_full_disk",
+        "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_commit_refused_by_a_full_disk_leaves_every_earlier_commit",
+        "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_close_refused_by_a_full_disk_leaves_the_last_checkpoint"
+      ]
     }
   ],
   "inheritedParentEntries": [

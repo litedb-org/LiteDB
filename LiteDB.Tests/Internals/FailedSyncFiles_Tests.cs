@@ -57,17 +57,66 @@ namespace LiteDB.Tests.Internals
 
         /// <summary>
         /// A database on a stream of the application has its log in memory, so after a failed checkpoint nothing but the
-        /// data file has its pages. A reopen that still sees them, a commit, and a power loss.
+        /// data file has its pages. A reopen that still sees them, a commit, and a power loss. The checkpoint syncs the
+        /// space that it reserves first, and a commit that fails there has written nothing.
         /// </summary>
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Pages_of_a_failed_checkpoint_are_written_again_when_the_log_is_in_memory(bool fail)
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void Pages_of_a_failed_checkpoint_are_written_again_when_the_log_is_in_memory(int failedSync)
         {
             using var file = new TempFile();
             BsonDocument Row() => new BsonDocument { ["_id"] = 1, ["x"] = new string('x', 3000) };
             FileStream Open() => new FileStream(file.Filename, FileMode.OpenOrCreate, FileAccess.ReadWrite);
             var cache = new LinuxFileCache(file.Filename);
+            var left = 0;
+            DiskService.WrittenAgain = (path, start, count) => { if (path == file.Filename) cache.WrittenAgain(start, count); };
+            NativeFileSync.SimulateErrno = path =>
+            {
+                if (path != file.Filename) return 0;
+                cache.Writeback(left > 0 && --left == 0);
+                return cache.Report();
+            };
+            try
+            {
+                using (var stream = Open())
+                {
+                    var db = new LiteDatabase(stream);
+                    for (var i = 0; i < 8; i++) db.GetCollection("c" + i).Insert(Row());
+                    left = failedSync;
+                    var error = Record.Exception(() => db.GetCollection("c8").Insert(Row())); // a commit checkpoints here
+                    Assert.Equal(failedSync != 0, error != null);
+                    Assert.Equal(0, left);
+                    Record.Exception(() => db.Dispose());
+                }
+                using (var stream = Open())
+                using (var db = new LiteDatabase(stream)) db.GetCollection("later").Insert(Row());
+                NativeFileSync.SimulateErrno = null;
+                using var after = new LiteDatabase(new MemoryStream(cache.AfterPowerLoss()));
+                for (var i = 0; i < (failedSync == 1 ? 8 : 9); i++) Assert.Equal(3000, after.GetCollection("c" + i).FindById(1)["x"].AsString.Length);
+                Assert.Equal(failedSync != 1, after.CollectionExists("c8"));
+                Assert.NotNull(after.GetCollection("later").FindById(1));
+            }
+            finally { NativeFileSync.SimulateErrno = null; DiskService.WrittenAgain = null; }
+        }
+
+        /// <summary>
+        /// The application copied its database and never synced the copy. The sync of the space that the first checkpoint
+        /// reserves loses it and says so once; the next one succeeds.
+        /// </summary>
+        [Theory]
+        [InlineData(null)]
+        [InlineData("secret")]
+        public void The_file_is_written_again_after_the_sync_of_the_reserved_space_failed(string password)
+        {
+            using var file = new TempFile();
+            LiteDatabase Open(Stream stream) => new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, Password = password }));
+            using var copy = new MemoryStream();
+            using (var db = Open(copy)) db.GetCollection("c").Insert(new BsonDocument { ["_id"] = 1, ["x"] = new string('x', 30000) });
+            File.WriteAllBytes(file.Filename, Array.Empty<byte>());
+            var cache = new LinuxFileCache(file.Filename);
+            File.WriteAllBytes(file.Filename, copy.ToArray());
             var lose = false;
             DiskService.WrittenAgain = (path, start, count) => { if (path == file.Filename) cache.WrittenAgain(start, count); };
             NativeFileSync.SimulateErrno = path =>
@@ -79,21 +128,22 @@ namespace LiteDB.Tests.Internals
             };
             try
             {
-                using (var stream = Open())
+                using (var stream = new FileStream(file.Filename, FileMode.Open, FileAccess.ReadWrite))
                 {
-                    var db = new LiteDatabase(stream);
-                    for (var i = 0; i < 8; i++) db.GetCollection("c" + i).Insert(Row());
-                    lose = fail;
-                    var error = Record.Exception(() => db.GetCollection("c8").Insert(Row())); // a commit checkpoints here
-                    Assert.Equal(fail, error != null);
+                    lose = true;
+                    var db = Open(stream);
+                    Assert.True(lose); // the open synced nothing
+                    db.GetCollection("new").Insert(new BsonDocument { ["_id"] = 1 });
+                    Assert.ThrowsAny<IOException>(() => db.Checkpoint());
                     Assert.False(lose);
                     Record.Exception(() => db.Dispose());
                 }
-                using (var stream = Open())
-                using (var db = new LiteDatabase(stream)) db.GetCollection("later").Insert(Row());
+                using (var stream = new FileStream(file.Filename, FileMode.Open, FileAccess.ReadWrite))
+                using (var db = Open(stream)) db.GetCollection("later").Insert(new BsonDocument { ["_id"] = 1 });
                 NativeFileSync.SimulateErrno = null;
-                using var after = new LiteDatabase(new MemoryStream(cache.AfterPowerLoss()));
-                for (var i = 0; i < 9; i++) Assert.Equal(3000, after.GetCollection("c" + i).FindById(1)["x"].AsString.Length);
+                using var after = Open(new MemoryStream(cache.AfterPowerLoss()));
+                Assert.Equal(30000, after.GetCollection("c").FindById(1)["x"].AsString.Length);
+                Assert.False(after.CollectionExists("new"));
                 Assert.NotNull(after.GetCollection("later").FindById(1));
             }
             finally { NativeFileSync.SimulateErrno = null; DiskService.WrittenAgain = null; }
