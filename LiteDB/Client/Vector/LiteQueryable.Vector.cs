@@ -22,7 +22,7 @@ namespace LiteDB
         {
             if (!BsonExpression.ReadsParameters(fieldExpr)) return;
 
-            throw new ArgumentException($"The vector expression '{fieldExpr.ExactSource}' of WhereNear and TopKNear cannot use parameters or captured variables.", nameof(fieldExpr));
+            throw new ArgumentException($"The vector expression '{fieldExpr.ExactSource}' of WhereNear and TopKNear cannot use parameters, captured variables or constants in a condition.", nameof(fieldExpr));
         }
 
         private static BsonExpression CreateVectorSimilarityFilter(BsonExpression fieldExpr, float[] target, double maxDistance)

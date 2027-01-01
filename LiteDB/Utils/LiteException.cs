@@ -216,7 +216,8 @@ namespace LiteDB
 
             if (expr?.IsGroupKey(name) == true)
             {
-                return new LiteException(INVALID_EXPRESSION_TYPE, "The key of a group '@{0}' has no value{1}. Only the SELECT, HAVING and ORDER BY of a grouped query have one.", name, source);
+                return new LiteException(INVALID_EXPRESSION_TYPE, "Parameter '@key' has no value{0}. Pass a value for it. " +
+                    "Without one it is the key of a group, which only the SELECT, HAVING and ORDER BY of a grouped query have.", source);
             }
 
             return new LiteException(INVALID_EXPRESSION_TYPE, "Parameter '@{0}' has no value{1}. Pass a value for it (BsonValue.Null if null is meant). " +

@@ -224,6 +224,7 @@ namespace LiteDB.Tests.QueryTest
                 .Should().Throw<LiteException>().WithMessage("*'@q0_mni'*");
             var nested = LiteDB.Query.And("N > @mni", "N > 0", "N > 1", "N > 2");
             rows.Invoking(x => x.DeleteMany(nested)).Should().Throw<LiteException>().WithMessage("*'@q0_mni'*");
+            rows.Invoking(x => x.DeleteMany(LiteDB.Query.And("N > @q_mni", "N > 0"))).Should().Throw<LiteException>().WithMessage("*'@q0_q_mni'*");
             rows.Count().Should().Be(3);
         }
 
@@ -250,6 +251,10 @@ namespace LiteDB.Tests.QueryTest
             using (var missing = db.GetCollection("missing").Query().GroupBy("N").Select(select).ExecuteReader()) missing.ToList().Should().ContainSingle();
             values.Keys.Should().Equal("v");
 
+            var having = LiteDB.Query.And(LiteDB.Query.And("@key > 1", "COUNT(*) = 1"), "@key < 9");
+            using (var nested = db.GetCollection("rows").Query().GroupBy("N").Having(having).Select("{ k: @key }").ExecuteReader())
+                nested.ToList().Select(x => x["k"].AsInt32).Should().Equal(5);
+
             // a clause that was created without a parameter document gets one
             using (var unbound = db.GetCollection("rows").Query().GroupBy("N").Having(BsonExpression.Create("@key > 1", (BsonDocument)null)).Select("{ k: @key }").ExecuteReader())
                 unbound.ToList().Select(x => x["k"].AsInt32).Should().Equal(5, 9);
@@ -265,7 +270,9 @@ namespace LiteDB.Tests.QueryTest
             using var db = Open();
 
             db.Invoking(x => x.GetCollection<Row>("rows").Query().GroupBy(r => r.N).Where(g => g.Key > 1).Select(g => g.Key).ToList())
-                .Should().Throw<LiteException>().WithMessage("The key of a group '@key' has no value*");
+                .Should().Throw<LiteException>().WithMessage("*'@key' has no value*key of a group*");
+            db.Invoking(x => x.GetCollection("rows").DeleteMany(LiteDB.Query.And("N = @key", "N > 0")))
+                .Should().Throw<LiteException>().WithMessage("*'@key' has no value*Pass a value*");
         }
 
         [Theory]
@@ -291,6 +298,18 @@ namespace LiteDB.Tests.QueryTest
         }
 
         [Fact]
+        public void An_index_that_only_names_the_current_item_is_still_used()
+        {
+            using var db = Open();
+            var rows = db.GetCollection("rows");
+            rows.EnsureIndex("plus", "MAP($.L[*] => @ + 1)").Should().BeTrue();
+
+            var query = rows.Query().Where("MAP($.L[*] => @ + 1) ANY = 4");
+            query.GetPlan()["index"]["name"].AsString.Should().Be("plus");
+            query.ToList().Select(x => x["_id"].AsInt32).Should().Equal(2);
+        }
+
+        [Fact]
         public void A_vector_search_refuses_parameters_in_its_field()
         {
             using var db = Open();
@@ -300,6 +319,7 @@ namespace LiteDB.Tests.QueryTest
             query.Invoking(x => x.WhereNear(field, new[] { 1f, 2f }, 1)).Should().Throw<ArgumentException>().WithMessage("*cannot use parameters*");
             query.Invoking(x => x.TopKNear(field, new[] { 1f, 2f }, 1)).Should().Throw<ArgumentException>().WithMessage("*cannot use parameters*");
             query.Count().Should().Be(3);
+            Refuses(db, "p", () => db.GetCollection("rows").Find(new Query { VectorField = field, VectorTarget = new[] { 1f, 2f }, Limit = 1 }).ToList());
         }
 
         [Fact]

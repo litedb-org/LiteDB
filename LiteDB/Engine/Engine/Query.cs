@@ -61,6 +61,22 @@ namespace LiteDB.Engine
             BsonExpression.RequireParameters(query.GroupBy);
             BsonExpression.RequireParameters(query.Having, grouped);
             BsonExpression.RequireParameters(query.Select, grouped);
+
+            // a hand-built query can only name the vector, without values
+            if (query.HasVectorFilter && query.VectorField.IndexOf('@') >= 0) BsonExpression.RequireParameters(ParseVectorField(query.VectorField));
+        }
+
+        private static BsonExpression ParseVectorField(string field)
+        {
+            try
+            {
+                return BsonExpression.Create(field);
+            }
+            catch (LiteException)
+            {
+                // no index can match this text, so the search ignores it
+                return null;
+            }
         }
     }
 }

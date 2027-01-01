@@ -476,8 +476,8 @@ still needs no value. An index whose `MAP`, `FILTER` or `SORT` uses a parameter,
 keeps its keys, so files need no change. Queries no longer use such an index: they used it for any value of the parameter,
 although its keys belong to null, so that `Find` and `DeleteMany` selected wrong documents. You can drop it.
 
-`WhereNear` and `TopKNear` ignored the values of parameters and captured variables in the vector expression. They now
-refuse such an expression.
+`WhereNear` and `TopKNear` ignored the values of parameters, captured variables and constants in a condition, such as
+`x => x.Kind == 1 ? x.V : x.W`, in the vector expression. They now refuse such an expression.
 
 ## Shared mode on Unix: long and non-ASCII database paths
 
