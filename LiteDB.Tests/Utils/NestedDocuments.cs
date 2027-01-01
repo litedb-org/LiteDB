@@ -83,22 +83,24 @@ namespace LiteDB.Tests
         /// <summary>
         /// Run an action that fails. Returns how far below the first exception the lowest later one was thrown, in bytes.
         /// A throw in a catch block starts below the exception it handles, since that still uses its stack. The runtime
-        /// itself does that <paramref name="wrapped"/> times.
+        /// itself does that <paramref name="wrapped"/> times. Fewer throws than expected mean that the path did not run.
         /// </summary>
-        public static long StackBelowFirstThrow(Action failing, int wrapped = 0)
+        public static long StackBelowFirstThrow(Action failing, int wrapped = 0, int atLeast = 2)
         {
             var thread = Environment.CurrentManagedThreadId;
             var positions = new List<long>();
             EventHandler<FirstChanceExceptionEventArgs> thrown = (_, args) =>
             {
+                if (Environment.CurrentManagedThreadId != thread) return;
                 // files that are not there, and on .NET Framework the check for a low stack, are handled on the way
-                if (Environment.CurrentManagedThreadId == thread && !(args.Exception is IOException || args.Exception is InsufficientExecutionStackException)) positions.Add(StackPosition());
+                if (positions.Count == 0 && args.Exception is IOException || args.Exception is InsufficientExecutionStackException) return;
+                positions.Add(StackPosition());
             };
             AppDomain.CurrentDomain.FirstChanceException += thrown;
             try { failing(); }
             finally { AppDomain.CurrentDomain.FirstChanceException -= thrown; }
 
-            if (positions.Count < 2) throw new InvalidOperationException("Only " + positions.Count + " exceptions were thrown.");
+            if (positions.Count < atLeast) throw new InvalidOperationException("Only " + positions.Count + " exceptions were thrown.");
             var first = positions.Take(wrapped + 1).Min();
             return positions.Max(x => first - x);
         }

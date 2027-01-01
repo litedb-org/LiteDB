@@ -51,15 +51,7 @@ namespace LiteDB
                 BsonExpression.Compile(result, _context);
                 return result;
             }
-            catch (InvalidOperationException)
-            {
-                throw;
-            }
-            catch (NotSupportedException exception) when (exception.Message.StartsWith("Empty row dictionary keys", StringComparison.Ordinal))
-            {
-                throw;
-            }
-            catch (Exception exception) when (!(exception is LiteException { StackExhausted: true }))
+            catch (Exception exception) when (!KeepsItsType(exception))
             {
                 failure = exception;
             }
@@ -67,6 +59,10 @@ namespace LiteDB
             // not in the catch block, see NestingGuard
             throw new NotSupportedException($"Invalid BsonExpression when converted from Linq expression: {_expression} - {failure.Message}", failure);
         }
+
+        private static bool KeepsItsType(Exception exception) =>
+            exception is InvalidOperationException || exception is LiteException { StackExhausted: true } ||
+            exception is NotSupportedException && exception.Message.StartsWith("Empty row dictionary keys", StringComparison.Ordinal);
 
         internal BsonExpression Translate(Expression expression)
         {

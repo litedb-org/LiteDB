@@ -202,6 +202,24 @@ namespace LiteDB.Tests.Mapper
             });
         }
 
+        // A guard left behind would refuse the next documents where the stack is low.
+        [Fact]
+        public void Deserialization_hook_leaves_the_guard_as_it_was()
+        {
+            var calls = 0;
+            var mapper = new BsonMapper { OnDeserialization = (_, _, _) => { calls++; return null; } };
+            mapper.Deserialize<Node>(NestedDocuments.Create(1, 3));
+
+            NestedDocuments.RunWithLowStack(() =>
+            {
+                calls = 0;
+                mapper.Deserialize<Node>(NestedDocuments.Create(1, 3));
+                calls.Should().BeGreaterThan(0);
+                NestingGuard.Enter().Should().BeTrue();
+                NestingGuard.Exit();
+            });
+        }
+
         [Fact]
         public void Deserialization_hook_still_sees_a_missing_value()
         {

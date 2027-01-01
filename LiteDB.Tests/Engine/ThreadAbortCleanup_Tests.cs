@@ -62,12 +62,19 @@ namespace LiteDB.Tests.Engine
                     engine.Insert("rows", new[] { new BsonDocument { ["_id"] = 1000 } }, BsonAutoId.Int32);
                 });
                 engine.SimulateOpenEngine = null;
+
+                engine.MutexOwner.IsHeld.Should().BeFalse();
+                // while this thread lives: its end would release the mutex as well
+                RunOnThread(() =>
+                {
+                    using var peer = new LiteDatabase("filename=" + file.Filename + ";connection=shared");
+                    peer.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2000 });
+                });
             });
 
-            engine.MutexOwner.IsHeld.Should().BeFalse();
-            RunOnThread(() => engine.Insert("rows", new[] { new BsonDocument { ["_id"] = 2000 } }, BsonAutoId.Int32));
-            using var peer = new LiteDatabase("filename=" + file.Filename + ";connection=shared");
-            peer.GetCollection("rows").Count().Should().Be(301);
+            engine.Insert("rows", new[] { new BsonDocument { ["_id"] = 3000 } }, BsonAutoId.Int32);
+            using (var db = new LiteDatabase("filename=" + file.Filename + ";connection=shared"))
+                db.GetCollection("rows").Count().Should().Be(302);
         }
 
         private static IEnumerable<BsonDocument> RowsUntilAborted(ManualResetEventSlim reached)
@@ -89,7 +96,7 @@ namespace LiteDB.Tests.Engine
             using var reached = new ManualResetEventSlim();
 #if NETFRAMEWORK
             var target = Thread.CurrentThread;
-            var aborter = new Thread(() => { reached.Wait(); target.Abort(); });
+            var aborter = new Thread(() => { reached.Wait(); target.Abort(); }) { IsBackground = true };
             aborter.Start();
             Action aborted = () =>
             {
@@ -101,7 +108,7 @@ namespace LiteDB.Tests.Engine
             aborter.Join();
 #else
             using var cancel = new CancellationTokenSource();
-            var canceller = new Thread(() => { reached.Wait(); cancel.Cancel(); });
+            var canceller = new Thread(() => { reached.Wait(); cancel.Cancel(); }) { IsBackground = true };
             canceller.Start();
 #pragma warning disable SYSLIB0046 // the only way to abort code on this runtime
             Assert.Throws<OperationCanceledException>(() => System.Runtime.ControlledExecution.Run(() => operation(reached), cancel.Token));
@@ -119,7 +126,7 @@ namespace LiteDB.Tests.Engine
                 catch (Exception ex) { error = ex; }
             }) { IsBackground = true };
             thread.Start();
-            thread.Join(TimeSpan.FromSeconds(60)).Should().BeTrue("the locks were released");
+            thread.Join(TimeSpan.FromSeconds(40)).Should().BeTrue("the locks were released");
             if (error != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
         }
     }

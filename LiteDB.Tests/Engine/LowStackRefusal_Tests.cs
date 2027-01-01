@@ -97,6 +97,33 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+        // The first writable open of a file with the old order rebuilds its indexes.
+        [Theory]
+        [InlineData("direct")]
+        [InlineData("shared")]
+        public void Refused_index_migration_keeps_every_document(string connection)
+        {
+            using var file = new TempFile();
+            using (var db = Open(file, "direct"))
+            {
+                Fill(db);
+                db.GetCollection("rows").EnsureIndex("value");
+            }
+            IndexMigrationFixtures.Rewrite(file.Filename, null, header => header[LiteDB.Engine.EnginePragmas.P_INDEX_ORDER_VERSION] = 0);
+
+            NestedDocuments.RunWithoutStackToNest(() => Refuse(() =>
+            {
+                using var db = Open(file, connection);
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 5 });
+            }));
+
+            using (var db = Open(file, connection))
+            {
+                Rows(db).Should().Be(10);
+                db.GetCollection("rows").Count(Query.EQ("value", Key(1))).Should().Be(4);
+            }
+        }
+
         // The conditions of the index are tested with the changed row. A refusal was taken for a row that left the index.
         [Fact]
         public void Refused_change_inside_a_loop_leaves_no_row_out()
@@ -105,6 +132,8 @@ namespace LiteDB.Tests.Engine
             var rows = db.GetCollection("rows");
             rows.Insert(Enumerable.Range(1, 10).Select(x => new BsonDocument { ["_id"] = x, ["value"] = Key(1) }));
             rows.EnsureIndex("value");
+            // rows with equal keys come in an order that differs from run to run
+            var last = rows.Find(Query.EQ("value", Key(1))).Last()["_id"];
 
             // a transaction belongs to its thread
             NestedDocuments.RunWithLowStack(() =>
@@ -115,7 +144,7 @@ namespace LiteDB.Tests.Engine
                 foreach (var _ in rows.Find(Query.EQ("value", Key(1))))
                 {
                     rows.DropIndex("value");
-                    var later = new BsonDocument { ["_id"] = 5, ["value"] = Key(1), ["changed"] = true };
+                    var later = new BsonDocument { ["_id"] = last, ["value"] = Key(1), ["changed"] = true };
                     NestedDocuments.RefuseContainers(() => Refuse(() => rows.Update(later)));
                     break;
                 }
@@ -154,12 +183,14 @@ namespace LiteDB.Tests.Engine
             var read = 0;
             Action loop = () => { foreach (var _ in rows.Find("$.value = 1 OR $.value = " + Nested)) read++; };
             loop();
+            // with content in the log, the last reader looks for a checkpoint when it is disposed
+            rows.Insert(new BsonDocument { ["_id"] = 600 });
             read = 0;
 
             NestedDocuments.RunWithoutStackToNest(() => Refuse(loop));
 
             read.Should().BeGreaterThan(0);
-            Rows(db).Should().Be(599);
+            Rows(db).Should().Be(600);
         }
 
         // Shared mode keeps a snapshot for the next reads.
@@ -214,6 +245,62 @@ namespace LiteDB.Tests.Engine
 
             NestedDocuments.RunWithoutStackToNest(() =>
                 Assert.Throws<LiteException>(() => rows.Find(x => x.Value == value).ToList()).ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH));
+        }
+
+        // The error of a registered serializer, and how the translation reports it.
+        [Theory]
+        [InlineData(typeof(InvalidOperationException), typeof(InvalidOperationException))]
+        [InlineData(typeof(FormatException), typeof(NotSupportedException))]
+        public void Error_in_a_linq_value_reuses_the_stack_of_the_original_error(Type error, Type reported)
+        {
+            var mapper = new BsonMapper();
+            mapper.RegisterType<Inner>(x => x.Number == 2 ? throw (Exception)Activator.CreateInstance(error) : new BsonValue(x.Number), _ => new Inner());
+            using var db = new LiteDatabase(new MemoryStream(), mapper);
+            var rows = db.GetCollection<Row>("rows");
+            Action<int> find = number => { var value = new Inner { Number = number }; rows.Find(x => x.Value == value).ToList(); };
+
+            NestedDocuments.RunWithStack(1024, () =>
+            {
+                Assert.Throws(reported, () => find(2));
+                NestedDocuments.StackBelowFirstThrow(() => Assert.Throws(reported, () => find(2)), atLeast: 1).Should().BeLessThan(1024);
+                find(1); // now the translation is cached, and always reports the same type
+                NestedDocuments.StackBelowFirstThrow(() => Assert.Throws<NotSupportedException>(() => find(2))).Should().BeLessThan(1024);
+            });
+        }
+
+        [Fact]
+        public void Refused_upload_unwinds_the_stack()
+        {
+            using var db = new LiteDatabase(new MemoryStream());
+            var storage = db.GetStorage<BsonDocument>("files", "chunks");
+            storage.Upload(Key(1), "a", new MemoryStream(new byte[10]));
+
+            NestedDocuments.RunWithoutStackToNest(() => Refuse(() => storage.Upload(Key(2), "b", new MemoryStream(new byte[10]))));
+
+            storage.FindAll().Should().HaveCount(1);
+            storage.Upload(Key(2), "b", new MemoryStream(new byte[10]));
+            storage.FindAll().Should().HaveCount(2);
+        }
+
+        // While a reader is open, a write keeps the mutex on a thread of its own and opens the engine there.
+        [Fact]
+        public void Refused_shared_open_beside_a_reader_unwinds_the_stack()
+        {
+            using var file = new TempFile();
+            using (var db = Open(file, "direct")) db.GetCollection("rows").Insert(Enumerable.Range(1, 3000).Select(x => new BsonDocument { ["_id"] = x, ["pad"] = new string('x', 900) }));
+            using var engine = new SharedEngine(new LiteDB.Engine.EngineSettings { Filename = file.Filename });
+            var rows = new[] { new BsonDocument { ["_id"] = 5000 } };
+
+            NestedDocuments.RunWithLowStack(() =>
+            {
+                using var reader = engine.Query("rows", new Query());
+                reader.Read();
+                engine.SimulateOpenEngine = () => { Key(1).GetHashCode(); return null; };
+                NestedDocuments.RefuseContainers(() => Refuse(() => engine.Insert("rows", rows, BsonAutoId.Int32)));
+                engine.SimulateOpenEngine = null;
+            });
+
+            engine.Insert("rows", rows, BsonAutoId.Int32).Should().Be(1);
         }
 
         public class Row { public int Id { get; set; } public Inner Value { get; set; } }

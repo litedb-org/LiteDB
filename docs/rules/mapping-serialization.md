@@ -54,7 +54,8 @@ method that an error of such recursion passes must not throw in a `catch` block,
 with a plain `throw;`: a throw takes up to 48 KB of stack on Windows, which stays in use
 until the block ends. Keep the exception (`NestingGuard.Capture`, `ExceptionDispatchInfo`),
 clean up inside the block, and throw after it: an aborted thread runs the block, but nothing
-that follows it. `LowStackRefusal_Tests` and `ThreadAbortCleanup_Tests` prove both. Code that
+that follows it. `LowStackRefusal_Tests` and `ThreadAbortCleanup_Tests` check this on the main
+paths, so look for it in review too. Code that
 handles any exception as damaged data or as "no match" must let `StackExhausted` pass.
 
 Preserve byte order and buffer ownership in span/pooling changes. Exercise
