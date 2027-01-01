@@ -20,7 +20,7 @@ namespace LiteDB.Tests.Issues
         /// The tenure's own thread closes the engine, and is done before Dispose begins to wait for it. The report is still
         /// raised by the thread of the Dispose, before that or the call around it returns.
         /// </summary>
-        [Theory]
+        [OneFileTheory]
         [InlineData(false)]
         [InlineData(true)]
         public void Report_never_comes_after_Dispose_returned(bool insideCall)
@@ -87,6 +87,7 @@ namespace LiteDB.Tests.Issues
         [UnixFact]
         public void Shared_dispose_after_the_files_were_moved_reports_nothing()
         {
+            if (NeedsOneFile("shared")) return;
             using var file = new Database(null);
             using var events = new CloseEvents(file.Filename);
             var db = file.Open("shared");
@@ -105,7 +106,7 @@ namespace LiteDB.Tests.Issues
         /// A failed tenure was reported. When the next opens fail too, that is still the one failure: what they met is
         /// what the first one left.
         /// </summary>
-        [Fact]
+        [OneFileFact]
         public void Opens_that_fail_after_a_reported_failure_add_no_report()
         {
             using var file = new Database(null);
@@ -125,7 +126,7 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>Dispose waits 10 seconds for an idle tenure that hangs while it ends. What failed is then reported when the holder goes on.</summary>
-        [Fact]
+        [OneFileFact]
         public void Dispose_that_stopped_waiting_leaves_the_report_to_the_holder()
         {
             using var file = new Database(null);
@@ -160,7 +161,7 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>The report names what stopped the engine, not the error that later calls get because of it.</summary>
-        [Theory]
+        [OneFileTheory]
         [InlineData(false)]
         [InlineData(true)]
         public void Dispose_names_what_stopped_the_shared_engine(bool damaged)
