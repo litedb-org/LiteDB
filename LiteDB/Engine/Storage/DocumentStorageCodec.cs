@@ -27,7 +27,7 @@ namespace LiteDB.Engine
         {
             var length = document.GetBytesCount(true);
             if (length > MAX_DOCUMENT_SIZE) throw LiteException.DocumentSizeExceeded(MAX_DOCUMENT_SIZE);
-            // the compact encoder recurses for up to 64 levels, BSON does not need to
+            // where the stack is low, the compact encoder gives up and BSON does not need to recurse
             if (NestingGuard.HasStack() && snapshot.ShouldPrepareCompact(document, length))
             {
                 using (var encoder = new CompactDocumentWriter(snapshot.Schemas, snapshot.ObserveShape))

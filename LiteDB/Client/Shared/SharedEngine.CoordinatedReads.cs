@@ -2,6 +2,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -196,34 +197,41 @@ namespace LiteDB
             var installed = false;
             try
             {
-                lock (_snapshotGate)
-                {
-                    if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(SharedEngine));
-                    var previous = _cachedSnapshot;
-                    _cachedSnapshot = null;
-                    RetireSnapshot(previous);
-                    _cachedSnapshot = snapshot;
-                    if (_snapshotIdle == null)
-                    {
-                        var weak = new WeakReference<SharedEngine>(this);
-                        _snapshotIdle = new Timer(state =>
-                        {
-                            if (((WeakReference<SharedEngine>)state).TryGetTarget(out var owner)) owner.ExpireSnapshot();
-                        }, weak, this.CoordinatedIdleLimit, Timeout.InfiniteTimeSpan);
-                    }
-                    installed = true;
-                }
-                return this.ReadCached(collection, query, snapshot);
-            }
-            catch
-            {
-                if (!installed)
+                ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
+                try
                 {
                     lock (_snapshotGate)
-                        if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
-                    snapshot.Close();
+                    {
+                        if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(SharedEngine));
+                        var previous = _cachedSnapshot;
+                        _cachedSnapshot = null;
+                        RetireSnapshot(previous);
+                        _cachedSnapshot = snapshot;
+                        if (_snapshotIdle == null)
+                        {
+                            var weak = new WeakReference<SharedEngine>(this);
+                            _snapshotIdle = new Timer(state =>
+                            {
+                                if (((WeakReference<SharedEngine>)state).TryGetTarget(out var owner)) owner.ExpireSnapshot();
+                            }, weak, this.CoordinatedIdleLimit, Timeout.InfiniteTimeSpan);
+                        }
+                        installed = true;
+                    }
+                    return this.ReadCached(collection, query, snapshot);
                 }
-                throw;
+                catch (Exception ex)
+                {
+                    failure = ExceptionDispatchInfo.Capture(ex);
+                    if (!installed)
+                    {
+                        lock (_snapshotGate)
+                            if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
+                        snapshot.Close();
+                    }
+                }
+
+                failure.Throw();
+                return null;
             }
             finally { _owner.Exit(); }
         }
@@ -240,49 +248,56 @@ namespace LiteDB
             var released = false;
             try
             {
+                ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
+                try
+                {
 #if DEBUG || TESTING
-                CoordinationStage?.Invoke("admitted");
+                    CoordinationStage?.Invoke("admitted");
 #endif
-                reader = snapshot.Engine.Query(collection, query);
-                var buffered = TryBuffer(reader, out var prefix);
-                if (buffered != null)
-                {
-                    reader.Dispose();
-                    reader = null;
-                    released = true;
-                    this.ReleaseCached(snapshot, null);
-                    return buffered;
-                }
-                local = this.AddLocalReader();
-                lock (_snapshotGate) snapshot.HadStreamingReader = true;
-                IBsonDataReader continued = new PrefixedDataReader(prefix, reader);
-                if (workStarted != 0)
-                {
-                    continued = new MeasuredSharedReader(continued, this.RecordCachedWork);
-#if DEBUG || TESTING
-                    Interlocked.Increment(ref MeasuredStreamingReaders);
-#endif
-                }
-                var result = new SharedDataReader(continued, () => this.ReleaseCached(snapshot, local),
-                    ownsResources: true, leaseFiles: _readers.LeaseFiles);
-                // The escaping result now owns disposal; a lease finalizer must
-                // not unregister it before the cursor releases its pages.
-                GC.SuppressFinalize(snapshot.Lease);
-                return result;
-            }
-            catch
-            {
-                try { reader?.Dispose(); }
-                finally
-                {
-                    lock (_snapshotGate)
+                    reader = snapshot.Engine.Query(collection, query);
+                    var buffered = TryBuffer(reader, out var prefix);
+                    if (buffered != null)
                     {
-                        snapshot.Retired = true;
-                        if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
+                        reader.Dispose();
+                        reader = null;
+                        released = true;
+                        this.ReleaseCached(snapshot, null);
+                        return buffered;
                     }
-                    if (!released) this.ReleaseCached(snapshot, local);
+                    local = this.AddLocalReader();
+                    lock (_snapshotGate) snapshot.HadStreamingReader = true;
+                    IBsonDataReader continued = new PrefixedDataReader(prefix, reader);
+                    if (workStarted != 0)
+                    {
+                        continued = new MeasuredSharedReader(continued, this.RecordCachedWork);
+#if DEBUG || TESTING
+                        Interlocked.Increment(ref MeasuredStreamingReaders);
+#endif
+                    }
+                    var result = new SharedDataReader(continued, () => this.ReleaseCached(snapshot, local),
+                        ownsResources: true, leaseFiles: _readers.LeaseFiles);
+                    // The escaping result now owns disposal; a lease finalizer must
+                    // not unregister it before the cursor releases its pages.
+                    GC.SuppressFinalize(snapshot.Lease);
+                    return result;
                 }
-                throw;
+                catch (Exception ex)
+                {
+                    failure = ExceptionDispatchInfo.Capture(ex);
+                    try { reader?.Dispose(); }
+                    finally
+                    {
+                        lock (_snapshotGate)
+                        {
+                            snapshot.Retired = true;
+                            if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
+                        }
+                        if (!released) this.ReleaseCached(snapshot, local);
+                    }
+                }
+
+                failure.Throw();
+                return null;
             }
             finally { if (workStarted != 0) this.RecordCachedWork(Stopwatch.GetTimestamp() - workStarted); }
         }

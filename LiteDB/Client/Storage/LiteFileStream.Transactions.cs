@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 
 namespace LiteDB
 {
@@ -26,6 +27,7 @@ namespace LiteDB
                 // The caller's transaction has an open query. Every operation joins that transaction.
             }
 
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 if (owned && _exclusive)
@@ -38,12 +40,16 @@ namespace LiteDB
 
                 if (owned && !_db.Commit())
                     throw new LiteException(0, "File '{0}' was not stored: its transaction was ended while it was written.", _fileId);
+
+                return;
             }
-            catch
+            catch (Exception ex)
             {
+                failure = ExceptionDispatchInfo.Capture(ex);
                 if (owned) _guard.Rollback();
-                throw;
             }
+
+            failure.Throw();
         }
 
         /// <summary>

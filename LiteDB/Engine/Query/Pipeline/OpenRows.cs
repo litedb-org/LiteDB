@@ -95,7 +95,7 @@ namespace LiteDB.Engine
 
                 return true;
             }
-            catch (Exception)
+            catch (Exception ex) when (!(ex is LiteException { StackExhausted: true }))
             {
                 // it has no key: with the index the change itself fails, and after it was dropped it must not
                 return false;

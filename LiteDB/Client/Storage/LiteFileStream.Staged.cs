@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 
 namespace LiteDB
 {
@@ -226,14 +227,15 @@ namespace LiteDB
             var uploadDate = _file.UploadDate;
             var filename = _file.StoredFilename;
             var stored = false;
+            ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
             try
             {
                 this.InTransaction(() => stored = this.Replace());
             }
-            catch
+            catch (Exception ex)
             {
                 stored = false;
-                throw;
+                failure = ExceptionDispatchInfo.Capture(ex);
             }
             finally
             {
@@ -246,6 +248,7 @@ namespace LiteDB
                 }
             }
 
+            failure?.Throw();
             if (!stored) return;
             if (!_disposed) _publications++;
             _replaces = false;
@@ -278,14 +281,21 @@ namespace LiteDB
             // A stored file keeps its ID, which can differ from this one where the collation finds no difference.
             record["_id"] = stored?["_id"] ?? _fileId;
 
-            try { this.Store(record); }
-            catch
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
+            try
             {
+                this.Store(record);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                failure = ExceptionDispatchInfo.Capture(ex);
                 // Something is written already, which the caller must not commit.
                 _guard.Rollback();
-                throw;
             }
-            return true;
+
+            failure.Throw();
+            return false;
         }
 
         /// <summary>
@@ -354,8 +364,8 @@ namespace LiteDB
             {
                 try { return _files.FindCurrent(_fileId); }
                 // The file is stored. An error of the caller's code is one of its next read, and a failure of the
-                // database ends this operation.
-                catch (Exception)
+                // database ends this operation. So does a refusal for a low stack, which leaves none for a query here.
+                catch (Exception ex) when (ex is not LiteException { StackExhausted: true })
                 {
                     _unread = FindStored(_records, _fileId);
                     return new LiteFileInfo<TFileId> { UploadDate = _file.UploadDate, Length = _file.Length, Chunks = _file.Chunks, Filename = _file.Filename };
