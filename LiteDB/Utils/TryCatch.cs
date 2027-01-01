@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
@@ -35,6 +36,22 @@ namespace LiteDB.Utils
             catch (Exception ex)
             {
                 this.Exceptions.Add(ex);
+            }
+        }
+
+        /// <summary>
+        /// Rethrows the failures caught so far: one as itself (original stack
+        /// preserved), several wrapped in an AggregateException, none as no-op.
+        /// </summary>
+        public void RethrowIfAny()
+        {
+            if (this.Exceptions.Count == 1)
+            {
+                ExceptionDispatchInfo.Capture(this.Exceptions[0]).Throw();
+            }
+            if (this.Exceptions.Count > 1)
+            {
+                throw new AggregateException(this.Exceptions);
             }
         }
     }
