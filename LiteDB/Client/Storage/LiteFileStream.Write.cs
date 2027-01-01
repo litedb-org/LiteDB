@@ -59,6 +59,7 @@ namespace LiteDB
             catch (Exception ex)
             {
                 failure = ExceptionDispatchInfo.Capture(ex);
+                _failed = true; // here, so that an aborted thread cannot publish the content on its way out
                 if (ex is not LiteException { StackExhausted: true }) this.Fail(ex);
             }
 
