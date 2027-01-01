@@ -59,6 +59,9 @@ internal static class Program
         {
             using var db = new LiteDatabase(Path.Combine(directory, name + ".db"));
             var rows = db.GetCollection("rows");
+            // Through a unique index the query is done after one row. A scan goes on, and the known-bad engine also fails
+            // (#3195) if the row that it deleted by mistake is the next one.
+            rows.EnsureIndex("name", true);
             rows.Insert(new BsonDocument { ["_id"] = First, ["name"] = "first" });
             rows.Insert(new BsonDocument { ["_id"] = Second, ["name"] = "second" });
 
