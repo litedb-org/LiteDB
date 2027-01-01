@@ -26,7 +26,7 @@ GitVersion's `prerelease` label enables `LiteDBPreDev=true` during compilation, 
 Both publish workflows log in to nuget.org with [trusted publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing): GitHub proves which workflow is running, and nuget.org returns a key that is valid for one hour. No long-lived API key is stored. This needs:
 
 - one trusted publishing policy on nuget.org for each workflow file, `publish-prerelease.yml` and `publish-release.yml`, with repository owner `litedb-org`, repository `LiteDB` and no environment. The policy owner must own the `LiteDB` package;
-- the Actions variable `NUGET_USER` in this repository: the nuget.org profile name (not the email address) of the person who created the policies.
+- the nuget.org profile name of the person who created the policies as `user` of the login step, currently `Weirdo`. It is public and no secret.
 
 Renaming or moving a publish workflow breaks the login until its policy is changed too.
 
