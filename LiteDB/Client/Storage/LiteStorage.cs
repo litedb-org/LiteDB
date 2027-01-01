@@ -14,12 +14,14 @@ namespace LiteDB
     {
         private readonly ILiteDatabase _db;
         private readonly ILiteCollection<LiteFileInfo<TFileId>> _files;
+        private readonly ILiteCollection<BsonDocument> _fileRecords;
         private readonly ILiteCollection<BsonDocument> _chunks;
 
         public LiteStorage(ILiteDatabase db, string filesCollection, string chunksCollection)
         {
             _db = db;
             _files = db.GetCollection<LiteFileInfo<TFileId>>(filesCollection);
+            _fileRecords = db.GetCollection(filesCollection);
             _chunks = db.GetCollection(chunksCollection);
         }
 
@@ -38,7 +40,7 @@ namespace LiteDB
 
             if (file == null) return null;
 
-            file.SetReference(fileId, _files, _chunks, _db.Mapper);
+            file.SetReference(fileId, _files, _fileRecords, _chunks, _db.Mapper);
 
             return file;
         }
@@ -59,7 +61,7 @@ namespace LiteDB
             {
                 var fileId = _db.Mapper.Serialize(typeof(TFileId), file.Id);
 
-                file.SetReference(fileId, _files, _chunks, _db.Mapper);
+                file.SetReference(fileId, _files, _fileRecords, _chunks, _db.Mapper);
 
                 yield return file;
             }
@@ -140,7 +142,7 @@ namespace LiteDB
                 };
 
                 // set files/chunks instances
-                file.SetReference(fileId, _files, _chunks, _db.Mapper);
+                file.SetReference(fileId, _files, _fileRecords, _chunks, _db.Mapper);
             }
             else
             {
