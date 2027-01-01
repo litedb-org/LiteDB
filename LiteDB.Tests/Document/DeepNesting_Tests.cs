@@ -173,6 +173,11 @@ namespace LiteDB.Tests.Document
                 NestedDocuments.Depth(BsonSerializer.Deserialize(deepest)).Should().Be(256);
                 NestedDocuments.Depth(BsonSerializer.Deserialize(mixed)).Should().Be(256);
                 Assert.Throws<LiteException>(() => BsonSerializer.Deserialize(tooDeep)).Message.Should().Contain("nesting depth");
+
+                // the rest is skipped
+                var id = new HashSet<string> { "_id" };
+                BsonSerializer.Deserialize(deepest, fields: id).Keys.Should().Equal("_id");
+                Assert.Throws<LiteException>(() => BsonSerializer.Deserialize(tooDeep, fields: id)).Message.Should().Contain("nesting depth");
             }));
         }
 
