@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -22,8 +23,25 @@ namespace LiteDB.Engine
             // An explicit upgrade runs before the requested read-only connection is opened.
             if (!RequiresUpgrade(_settings)) return;
 
+            RefuseLogOfUpgrade(_settings);
             using var structural = new StructuralScope(_settings.CoordinationSignals);
             this.Recovery(_settings.Collation);
+        }
+
+        /// <summary>
+        /// A LiteDB 4.x database has no log, and the upgrade moves the one beside it away. Its commits are those of
+        /// another database, so they get the refusal of every other open (D-44, #2785).
+        /// </summary>
+        private static void RefuseLogOfUpgrade(EngineSettings settings)
+        {
+            var name = FileHelper.GetLogFile(settings.Filename);
+            if (!FileHelper.ExistsOrThrow(name)) return;
+            using (var log = new FileStream(name, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                if (!ForeignWal.HoldsCommits(log)) return;
+            Reachability.Sometimes("refusal:orphaned-wal");
+            throw new LiteException(LiteException.INVALID_DATABASE, "Cannot upgrade this database: the log file '{0}' beside it holds " +
+                "committed transactions, or is a database of its own. A LiteDB 4.x database has no log file, so they are those of another " +
+                "database. Neither file was changed. Keep both, move that file to a safe place, and upgrade again.", Path.GetFileName(name));
         }
 
         internal static bool RequiresUpgrade(EngineSettings settings)

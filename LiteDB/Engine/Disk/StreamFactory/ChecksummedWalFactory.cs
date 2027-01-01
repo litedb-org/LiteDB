@@ -13,6 +13,7 @@ namespace LiteDB.Engine
             _inner = inner;
             _checksum = checksum;
         }
+        internal IStreamFactory Inner => _inner;
         public string Name => _inner.Name;
         public bool CloseOnDispose => _inner.CloseOnDispose;
         public Stream GetStream(bool canWrite, bool sequential, bool validationOnly = false) =>

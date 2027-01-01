@@ -238,7 +238,23 @@ namespace LiteDB.Engine
             var bytes = new byte[PAGE_SIZE];
             log.Position = 0;
             log.ReadRequired(bytes, 0, bytes.Length);
-            return HeaderJournal.HasEncryptedPreamble(bytes);
+            return HeaderJournal.HasEncryptedPreamble(bytes) || IsDamagedPreamble(bytes);
+        }
+
+        /// <summary>
+        /// Nothing reads the unused part of an encryption preamble, so a log with damage there opens with its password.
+        /// The salt and the password check are random, and a page of a plain log has no such bytes in their place.
+        /// </summary>
+        private static bool IsDamagedPreamble(byte[] page)
+        {
+            const int sector = 512;
+            const int saltEnd = 1 + ENCRYPTION_SALT_SIZE;
+            const int checkEnd = AesPreamble.CHECK_START + AesPreamble.CHECK_SIZE;
+            if (page[0] != 1 || DiskService.IsWalPagePrefix(new BufferSlice(page, 0, PAGE_SIZE))) return false;
+            int Zeros(int from, int to) => page.Skip(from).Take(to - from).Count(x => x == 0);
+            var unused = sector - saltEnd - AesPreamble.CHECK_SIZE;
+            return Zeros(1, saltEnd) <= 3 && Zeros(AesPreamble.CHECK_START, checkEnd) <= 4 &&
+                Zeros(saltEnd, AesPreamble.CHECK_START) + Zeros(checkEnd, sector) >= unused - 16;
         }
 
         /// <summary>
@@ -335,7 +351,7 @@ namespace LiteDB.Engine
             return recovery.InvalidTail ? null : committed;
         }
 
-        private static List<byte[]> AcceptedSalts(BufferSlice header)
+        internal static List<byte[]> AcceptedSalts(BufferSlice header)
         {
             var salt = WalGeneration.HeaderSalt(header);
             var salts = new List<byte[]> { salt };

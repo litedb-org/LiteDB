@@ -26,10 +26,17 @@ namespace LiteDB.Engine
             _checksums.Reset(salt);
             this.SelectWalGeneration(header, salt);
             this.RefuseForeignWal(header, data);
+            _openedSalts = ForeignWal.AcceptedSalts(header);
+            _openedRoot = ForeignWal.RetirementRoot(header);
             if (FileVersion >= HeaderPage.MVCC_FILE_VERSION && header.ReadInt64(WalRetirement.RootPosition) != 0)
             {
                 var reader = this.RentLogToCheck();
                 try { _checksums.Retirement = WalRetirement.Load(header, reader.RawStream, _checksums); }
+                catch (PageChecksumException)
+                {
+                    this.RefuseContinuedWal(reader.RawStream, _openedSalts, _openedRoot);
+                    throw;
+                }
                 finally { _logPool.Return(reader); }
             }
             else _checksums.Retirement = WalRetirement.Load(header, null, _checksums);
@@ -224,11 +231,17 @@ namespace LiteDB.Engine
 
         internal void FinishWalRecovery(WalRecovery recovery)
         {
+            // Neither file is changed yet.
+            if (recovery.Sequence < _checksums.Retirement.Sequence || this.EndsInTail(recovery)) this.RefuseContinuedWal();
+            _openedSalts = null;
             recovery.RequireRetirement(_checksums.Retirement);
-            if (recovery.InvalidTail || recovery.ConfirmedEnd < GetFileLength(FileOrigin.Log) || _logTrailingLength != 0)
+            if (this.EndsInTail(recovery))
                 DiscardWalTail(recovery.ConfirmedEnd, recovery.InvalidTail || _logTrailingLength != 0);
             _checksums.Recovered(recovery.Sequence, recovery.ConfirmedEnd);
         }
+
+        private bool EndsInTail(WalRecovery recovery) =>
+            recovery.InvalidTail || recovery.ConfirmedEnd < GetFileLength(FileOrigin.Log) || _logTrailingLength != 0;
 
         internal void ForgetWalTransaction(uint transactionID)
         {

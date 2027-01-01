@@ -69,6 +69,29 @@ namespace LiteDB.Tests.Regressions
 
         [Theory]
         [MemberData(nameof(Passwords))]
+        public void Auto_rebuild_of_an_older_copy_beside_a_log_with_reclaimed_slots_is_refused(string password)
+        {
+            var (empty, older, _, wal) = Reclaimed(password);
+            using var files = new Pair(password);
+            foreach (var copy in new[] { empty, older })
+            {
+                files.Install(ConvertedWalFiles.Rewrite(copy, password, bytes =>
+                {
+                    bytes[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+                    PageChecksum.Write(new BufferSlice(bytes, 0, PAGE_SIZE));
+                }), wal);
+                for (var i = 0; i < 2; i++)
+                {
+                    FluentActions.Invoking(() => new LiteDatabase(new ConnectionString { Filename = files.Filename, Password = password, AutoRebuild = true })
+                        .Dispose()).Should().Throw<LiteException>().Which.Message.Should().Contain("its data file is an older copy than its log");
+                    files.AssertUnchanged();
+                    Directory.GetFiles(Path.GetDirectoryName(files.Filename)).Should().HaveCount(2);
+                }
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Passwords))]
         public void Log_of_another_generation_beside_a_header_that_needs_its_own_log_is_named(string password)
         {
             // The data file has all commits of the older log, but it also needs commits of its own one.

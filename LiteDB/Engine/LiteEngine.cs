@@ -207,6 +207,7 @@ namespace LiteDB.Engine
                     if (_settings.AutoRebuildAllowed?.Invoke() ?? true)
                     {
                         WalIndexService.RefuseForeignLegacyLog(_disk, _header);
+                        _disk.RefuseContinuedWal();
 
                         // dispose disk access to rebuild process
                         _disk.Dispose();

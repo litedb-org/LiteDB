@@ -184,6 +184,9 @@ namespace LiteDB.Tests.Regressions
             internal void AssertNoExtraFiles(bool logAllowed = false) =>
                 Directory.GetFiles(Path.GetDirectoryName(Filename)).Where(x => !logAllowed || x != LogName).Should().Equal(Filename);
 
+            internal void AssertNoExtraFilesBut(params string[] others) =>
+                Directory.GetFiles(Path.GetDirectoryName(Filename)).Should().BeSubsetOf(others.Append(Filename));
+
             internal static byte[] Read(string path)
             {
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);

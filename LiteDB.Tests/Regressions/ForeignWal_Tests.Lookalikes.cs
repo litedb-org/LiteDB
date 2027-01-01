@@ -265,5 +265,49 @@ namespace LiteDB.Tests.Regressions
             }
         }
 #endif
+
+        [Theory]
+        [InlineData(20, 1)]
+        [InlineData(100, 16)]
+        [InlineData(500, 1)]
+        [InlineData(5000, 1)]
+        [InlineData(512, PAGE_SIZE - 512)]
+        public void Encrypted_log_with_damage_in_the_unused_part_of_its_first_page_is_kept(int start, int count)
+        {
+            var (data, wal) = Crash("wal-secret", 1);
+            for (var i = start; i < start + count; i++) wal[i] ^= 0x5a;
+            using var files = new Pair(null);
+            foreach (var beside in new[] { null, Crash(null, 2, checkpoint: true).Data })
+            {
+                files.Install(beside, wal);
+                files.RefusesTwice("direct");
+            }
+            using var own = new Pair("wal-secret");
+            own.Install(data, wal);
+            own.Values("direct").Should().Equal(Enumerable.Repeat(1, Documents), "nothing that is needed is damaged");
+        }
+
+        [Fact]
+        public void Torn_plain_page_with_the_first_byte_of_an_encrypted_log_is_not_one()
+        {
+            // Each sector of a page that a power loss tore holds the new bytes, zeros, or what was there before.
+            var wal = Crash(null, 1).Wal;
+            var random = new Random(2785);
+            var log = new byte[2 * PAGE_SIZE];
+            var frames = wal.Length / WalChecksum.FrameSize;
+            for (var run = 0; run < 5000; run++)
+            {
+                for (var sector = 0; sector < PAGE_SIZE; sector += 512)
+                {
+                    var source = random.Next(4);
+                    if (source == 0) Array.Clear(log, sector, 512);
+                    // The first sector starts a page, also an older one. The others can be from anywhere.
+                    else Buffer.BlockCopy(wal, sector == 0 ? random.Next(frames) * WalChecksum.FrameSize : random.Next(wal.Length - 512), log, sector, 512);
+                }
+                log[0] = 1;
+                ForeignWal.IsEncrypted(new MemoryStream(log)).Should().Be(log.Skip(1).Take(511).All(x => x == 0) &&
+                    HeaderJournal.HasEncryptedPreamble(log), "run {0}", run);
+            }
+        }
     }
 }

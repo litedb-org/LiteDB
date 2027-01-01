@@ -47,7 +47,13 @@ namespace LiteDB.Engine
             // admitted between that wait and Close(). Close disposes the old lock,
             // so this exclusive lease intentionally is not released here.
             if (_locker.IsInTransaction) throw LiteException.AlreadyExistsTransaction();
-            _locker.EnterExclusive();
+            var entered = _locker.EnterExclusive();
+            try { _disk.RefuseForeignLogFile(); }
+            catch
+            {
+                if (entered) _locker.ExitExclusive();
+                throw;
+            }
 
             var closeErrors = this.Close();
             if (_settings.SharedOneFile && (this.StorageUncertain || closeErrors.Count != 0))
