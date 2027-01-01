@@ -10,6 +10,17 @@ namespace LiteDB
             collection.QueryCurrent().Where(BsonExpression.Create("_id = @0", id)).FirstOrDefault();
 
         /// <summary>
+        /// A document that belongs to one of another collection, such as a chunk of a file. In a transaction of the caller
+        /// both come from the same commits, also when they were replaced between the first reads of the two collections.
+        /// </summary>
+        internal static T FindCurrent<T>(this ILiteCollection<T> collection, BsonValue id, string inStateOf)
+        {
+            var query = collection.QueryCurrent().Where(BsonExpression.Create("_id = @0", id));
+            (query as LiteQueryable<T>)?.InStateOf(inStateOf);
+            return query.FirstOrDefault();
+        }
+
+        /// <summary>
         /// Without the ReadTransform: the result is no document of the collection.
         /// </summary>
         internal static bool ExistsCurrent<T>(this ILiteCollection<T> collection, string predicate, params BsonValue[] args)

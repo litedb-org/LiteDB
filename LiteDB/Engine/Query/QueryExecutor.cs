@@ -88,7 +88,9 @@ namespace LiteDB.Engine
 
             IEnumerable<BsonDocument> RunQuery()
             {
-                var snapshot = transaction.CreateSnapshot(_query.ForUpdate ? LockMode.Write : LockMode.Read, _collection, false);
+                var snapshot = _query.InStateOf != null && !_query.ForUpdate
+                    ? transaction.CreateSnapshotInStateOf(_collection, _query.InStateOf)
+                    : transaction.CreateSnapshot(_query.ForUpdate ? LockMode.Write : LockMode.Read, _collection, false);
 
                 // no collection, no documents
                 if (snapshot.CollectionPage == null && _source == null)

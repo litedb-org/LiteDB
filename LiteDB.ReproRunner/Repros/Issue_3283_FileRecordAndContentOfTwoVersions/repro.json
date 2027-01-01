@@ -1,0 +1,30 @@
+{
+  "id": "Issue_3283_FileRecordAndContentOfTwoVersions",
+  "title": "FileStorage in a transaction returns new content under the old record",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3283"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "filestorage",
+    "transactions"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: the old record comes with the new content"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED: record and content are of the same version"
+    }
+  }
+}

@@ -151,7 +151,7 @@ namespace LiteDB.Engine
             // (no safepoint) could return another page's document. Only Rollback may use it now.
             if (this.WriteFailure != null) throw WriteFailed(this.WriteFailure);
 
-            Snapshot create() => new Snapshot(mode, collection, _header, _transPages, _locker, _walIndex, _reader, _disk, addIfNotExists, this.Safepoint);
+            Snapshot create() => this.NewSnapshot(mode, collection, addIfNotExists);
 
             if (_snapshots.TryGetValue(collection, out var snapshot))
             {
@@ -182,6 +182,9 @@ namespace LiteDB.Engine
 
             return snapshot;
         }
+
+        private Snapshot NewSnapshot(LockMode mode, string collection, bool addIfNotExists, Snapshot sameStateAs = null) =>
+            new Snapshot(mode, collection, _header, _transPages, _locker, _walIndex, _reader, _disk, addIfNotExists, this.Safepoint, sameStateAs);
 
         /// <summary>
         /// If current transaction contains too much pages, now is safe to remove clean pages from memory and flush to wal disk dirty pages
@@ -378,7 +381,11 @@ namespace LiteDB.Engine
                     // readers wait for the durable log flush.
                     if (_transPages.HasCommitCallbacks)
                     {
-                        lock (_header.PublicationLock) this.PersistAndConfirm();
+                        lock (_header.PublicationLock)
+                        {
+                            this.PersistAndConfirm();
+                            _header.ReleaseReservedCollections(_transPages);
+                        }
                     }
                     else this.PersistAndConfirm();
                 }
@@ -433,6 +440,8 @@ namespace LiteDB.Engine
             {
                 return;
             }
+
+            _header.ReleaseReservedCollections(_transPages);
 
             List<Exception> errors = null;
             // One damaged lease must not stop the remaining pages and reader

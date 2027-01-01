@@ -37,6 +37,12 @@ stop unsafe continuation, and make detected corruption visible.
   snapshot always reads the version it pinned. The one exception is the "$" page
   view behind `$dump` and `$page_list`: it is not a collection snapshot and shows the
   transaction's own pages.
+- A transaction's snapshots are per collection, each from its first use, so a commit that
+  changed two collections can lie between two of them. Code that reads documents which
+  belong together in two collections sets `Query.InStateOf`, as the FileStorage reader does.
+- Whatever a transaction adds to the header page at its commit needs its space reserved
+  before (`HeaderPage.TryReserveCollection`), counting other open transactions: a commit
+  that fails there stops the engine.
 - `$transactions` and `$snapshots` read transactions of other threads while those run
   and end. Such code must not use a member that checks owner state: its `ENSURE` stops
   the engine and marks the file. Copy collections with `UnsynchronizedCopy`, read only
