@@ -66,6 +66,23 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+        /// <summary>While the correction is pending, all ids are read before the first document is deleted.</summary>
+        [Fact]
+        public void A_failing_source_of_ids_does_not_stop_the_database()
+        {
+            using var local = new LocalZone("UTC");
+            using var file = new TempFile();
+            CreatePending(file.Filename, x => { }, (Row(1, 1, 1), Row(1, 1, 1)), (Row(2, 2, 2), Row(2, 2, 2)));
+            IEnumerable<BsonValue> Ids() { yield return 1; throw new IOException("the caller's file"); }
+
+            using var engine = new LiteEngine(file.Filename);
+            engine.Invoking(x => x.Delete("rows", Ids())).Should().Throw<IOException>().WithMessage("the caller's file");
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            OrderedIndexFixtures.Pending(db).Should().BeTrue();
+            db.GetCollection("rows").Count().Should().Be(2);
+            db.GetCollection("rows").Delete(1).Should().BeTrue();
+        }
+
         /// <summary>The primary key of a new collection can begin where a dropped index began.</summary>
         [Fact]
         public void A_new_collection_can_use_the_pages_of_an_index_in_a_wrong_order()
