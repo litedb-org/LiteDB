@@ -1,0 +1,31 @@
+# Temporary: finds out why a new test fails on Windows. Never merge.
+name: Temporary stack probe
+on:
+  push:
+    branches: [claude/project-thread-khootj]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: unstable test
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+      - shell: bash
+        run: |
+          set +e
+          for f in net8.0 net10.0; do
+            dotnet build LiteDB.Tests -c Release -f $f -p:TestingEnabled=true -v q -clp:ErrorsOnly
+            for i in $(seq 12); do
+              echo "=== $f $i"
+              dotnet test LiteDB.Tests -c Release -f $f --no-build -p:TestingEnabled=true --settings tests.runsettings --filter "FullyQualifiedName~LowStackRefusal" > out.txt 2>&1
+              grep -E "Passed!|Failed!" out.txt; grep -A45 "Error Message" out.txt | cut -c1-260
+            done
+          done
+          exit 0
