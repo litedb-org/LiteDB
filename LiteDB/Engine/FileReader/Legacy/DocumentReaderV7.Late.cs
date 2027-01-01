@@ -74,6 +74,33 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// The link of an entry or of its data block is wrong. Search the document among those that no data block leads to.
+        /// </summary>
+        private BsonDocument ReadLostStart(CollectionStateV7 state, IndexNodeV7 node, BsonValue key)
+        {
+            // it would be refused
+            if (key is null || IsRefused(state, key)) return null;
+
+            var blocks = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(node.DataBlock.Index);
+            var isFree = blocks?.Count == 1 && state.Recovery.CountEntries(key) == 1;
+            var found = isFree ? _contents.FindLostStart(blocks[0], key) : null;
+
+            // the block itself leads to another document, which its own entry can still ask for
+            if (found != null && (state.Returned.Contains(blocks[0].Place) || _contents.ReadOnce(blocks[0]).Id is object)) found.Place = new AddressV7(found.ExtendPageID, ushort.MaxValue);
+
+            if (found != null && _account.SharedChains.Contains(found.ExtendPageID) == false && _account.AddStart(found, blocks[0]))
+            {
+                _report.Add(state.Collection, node.DataBlock.PageID, PageType.Data, $"The document of {LossV7.Describe(node, true)} was read from extend page {found.ExtendPageID}, because its link to data block {node.DataBlock} or the link of that block to page {blocks[0].ExtendPageID} is wrong. If more links are damaged, it can be a document of another collection");
+
+                state.HasStarts = true;
+
+                return this.Return(state, node, true, found, _account.ReadContent(state, found, key));
+            }
+
+            return null;
+        }
+
         private BsonDocument AddLate(CollectionStateV7 state, LateDocumentV7 late)
         {
             // an entry of another collection must not take it for one that nobody asked for

@@ -1,9 +1,16 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace LiteDB.Engine
 {
     internal sealed partial class IndexMapV7
     {
+        /// <summary>
+        /// First entry of the _id index of a collection. It is empty if the collection page has lost this index.
+        /// </summary>
+        public AddressV7 GetPrimaryHead(string collection) =>
+            _primary.FirstOrDefault(x => x.Name == collection)?.Info.Head ?? new AddressV7(uint.MaxValue, ushort.MaxValue);
+
         private sealed class Index
         {
             public int Collection;
