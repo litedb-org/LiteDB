@@ -80,8 +80,12 @@ namespace LiteDB.Tests.Issues
         {
             var unbound = BsonExpression.Create("@q0=null");
             var bound = BsonExpression.Create("@q0=1", new BsonDocument { ["q0"] = 1 });
-            Query.And(unbound, bound).ExecuteScalar().AsBoolean.Should().BeTrue();
-            Query.And(bound, unbound).ExecuteScalar().AsBoolean.Should().BeTrue();
+            // the value of the other operand must not reach it
+            foreach (var query in new[] { Query.And(unbound, bound), Query.And(bound, unbound) })
+                query.Invoking(x => x.ExecuteScalar()).Should().Throw<LiteException>().WithMessage("*_q0' has no value*");
+            var explicitNull = BsonExpression.Create("@q0=null", new BsonDocument { ["q0"] = BsonValue.Null });
+            Query.And(explicitNull, bound).ExecuteScalar().AsBoolean.Should().BeTrue();
+            Query.And(bound, explicitNull).ExecuteScalar().AsBoolean.Should().BeTrue();
             var left = BsonExpression.Create("@key=1", new BsonDocument { ["key"] = 1 });
             var right = BsonExpression.Create("@KEY=2", new BsonDocument { ["KEY"] = 2 });
             Query.And(left, right).ExecuteScalar().AsBoolean.Should().BeTrue();
