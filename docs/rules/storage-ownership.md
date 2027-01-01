@@ -40,6 +40,7 @@ stop unsafe continuation, and make detected corruption visible.
 - A transaction's snapshots are per collection, each from its first use, so a commit that
   changed two collections can lie between two of them. Code that reads documents which
   belong together in two collections sets `Query.InStateOf`, as the FileStorage reader does.
+  A `ForUpdate` query ignores it: a write snapshot always has the newest state.
 - Whatever a transaction adds to the header page at its commit needs its space reserved
   before (`HeaderPage.TryReserveCollection`), counting other open transactions: a commit
   that fails there stops the engine.
