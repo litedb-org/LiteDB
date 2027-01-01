@@ -41,13 +41,16 @@ stop unsafe continuation, and make detected corruption visible.
   entered; never look for "a transaction of this thread". Return a lease only through
   `TransactionMonitor.ReturnLease`: ordinary leases are counted per thread across facades,
   so a second return takes another reader's lease (#3208).
+- Do not let a cleanup that fails after a failure replace it: attach it with `SecondaryFailure.Attach` and throw the
+  first error, or throw one that names both (#2803). Do not write `Exception.Data` directly for this: an exception
+  type of the caller can refuse it, and .NET Framework rejects a `LiteException` there.
 - When `Dispose` returns, no call may open the data file or the log, and the log is not held for writing.
   Otherwise the first commit of the engine that opens the file next fails with a sharing violation on Windows
   and stops it (#3208). So open these files only through their `StreamPool`: the close waits for an open in
   progress and refuses later ones. It also waits for the batch or checkpoint that owns the WAL writer, and for
   the running device sync of a grouped commit (`WalCommitGroup.WaitForSync`), without a time limit. It does not
   wait for the calls themselves: one that is reading a page keeps that read-only handle until the page is read.
-- A checkpoint waits for the device call of a grouped commit while it owns the WAL writer (`DiskService.LogSynced`):
+- A checkpoint waits for the device call of a grouped commit while it owns the WAL writer (`DiskService.RequireNoFailureBesideSync`):
   only that call says whether the checkpoint builds on frames the device has lost. So the call takes no lock.
 - `Thread.Interrupt` may end a call, or come back to its thread after the call. It must never leave a lock, lease,
   pin, page in state `Loading`, host in `Opening` or mutex behind, make another thread wait, or stop the engine (D-39).

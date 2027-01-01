@@ -1,0 +1,32 @@
+{
+  "id": "Issue_2821_FailedCheckpointAfterCommit",
+  "title": "On a full disk an insert whose commit is saved throws, because the automatic checkpoint after it fails",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/2821"
+  ],
+  "failingSince": "5.0.21",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "transaction",
+    "wal",
+    "checkpoint"
+  ],
+  "supports": ["linux", "windows"],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: the insert threw because the checkpoint after its commit found no space, but a reopen found its document"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 1,
+      "logContains": "FIXED: every insert that returned is there after a reopen, the one that threw is not, and the call after the failed checkpoint reported the full disk"
+    }
+  }
+}

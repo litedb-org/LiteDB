@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -50,6 +52,20 @@ namespace LiteDB.Engine
         /// Get output data source factory (must implement in inherit class)
         /// </summary>
         public virtual int Output(IEnumerable<BsonDocument> source, BsonValue options) => throw new LiteException(0, $"{_name} do not support as output collection");
+
+        /// <summary>
+        /// Close the file of an output. This writes what is still buffered, which fails again on a full disk: after
+        /// <paramref name="failure"/> such an error is attached to it (#2803).
+        /// </summary>
+        protected static void CloseOutput(StreamWriter writer, FileStream file, Exception failure)
+        {
+            try
+            {
+                try { writer?.Dispose(); }
+                finally { file?.Dispose(); }
+            }
+            catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.OutputFile, cleanup); }
+        }
 
         /// <summary>
         /// Static helper to read options arg as plain value or as document fields

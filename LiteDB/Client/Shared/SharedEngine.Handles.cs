@@ -69,9 +69,9 @@ namespace LiteDB
                     held = true;
                     return _handleLease = new SharedHandleLease(this, pin, identity, local, context);
                 }
-                catch
+                catch (Exception error)
                 {
-                    if (pin != null) this.CloseDatabase(pin, hold: held);
+                    if (pin != null) this.CloseAfter(error, pin, held);
                     local?.Dispose();
                     throw;
                 }
@@ -147,6 +147,8 @@ namespace LiteDB
             private readonly long _tenure;
 #endif
             internal readonly TransactionContext Context;
+            /// <summary>What the last call of the connection failed with.</summary>
+            internal SharedCallFailure CallFailure => _shared._callFailure;
 
             internal SharedHandleLease(SharedEngine shared, SharedMutexPin pin, TransactionLease identity,
                 SharedLocalTransactionOwner.Lease local, TransactionContext context)
@@ -191,7 +193,7 @@ namespace LiteDB
                     _pin.RequestRelease(force: true);
                     _pin.Exit(false);
                     try { if (!_shared.InRetainedRead()) _pin.WaitReleased(); }
-                    catch (Exception cleanup) { error.Data["LiteDB.SharedHandleCleanup"] = cleanup; }
+                    catch (Exception cleanup) { error.Attach("LiteDB.SharedHandleCleanup", cleanup); }
                     throw;
                 }
             }

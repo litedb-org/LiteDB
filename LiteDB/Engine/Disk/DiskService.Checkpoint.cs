@@ -18,6 +18,7 @@ namespace LiteDB.Engine
 
 #if DEBUG || TESTING
         internal int? DrainOverride => _state.CheckpointDrainMilliseconds;
+        internal int? ReaderWaitOverride => _state.CheckpointReaderWait;
 #endif
 
         [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]

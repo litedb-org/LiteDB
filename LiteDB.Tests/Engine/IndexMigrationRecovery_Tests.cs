@@ -10,13 +10,14 @@ namespace LiteDB.Tests.Engine
     public class IndexMigrationRecovery_Tests
     {
         [Theory]
-        [InlineData(false, false)]
-        [InlineData(false, true)]
-        [InlineData(true, false)]
-        public void Failed_migration_wal_write_reopens_with_all_documents_and_indexes(bool confirmed, bool afterAllocation)
+        [InlineData(false, false, false)]
+        [InlineData(false, true, false)]
+        [InlineData(true, false, false)]
+        [InlineData(false, true, true)]
+        public void Failed_migration_wal_write_reopens_with_all_documents_and_indexes(bool confirmed, bool afterAllocation, bool rollbackFails)
         {
             using var data = new MemoryStream();
-            using var log = new FailingMigrationLog(confirmed);
+            using var log = new FailingMigrationLog(confirmed, rollbackFails);
             using (var db = new LiteDatabase(data, logStream: log))
             {
                 var rows = db.GetCollection("rows");
@@ -60,7 +61,15 @@ namespace LiteDB.Tests.Engine
                 IndexMigrationLimitSize = 64 * 1024 * 1024
             };
             Action open = () => { using var engine = new LiteEngine(settings); };
-            open.Should().Throw<IOException>().WithMessage("Injected migration WAL failure");
+            if (rollbackFails)
+            {
+                // A refused write rolls the migration back. When that fails too, the open still names the first error (#2803).
+                open.Should().Throw<UnauthorizedAccessException>().WithMessage("Injected migration WAL refusal")
+                    .Which.Data["LiteDB.StatementRollback"].Should().BeOfType<IOException>()
+                    .Which.Message.Should().Be("Injected migration WAL failure");
+                log.Armed.Should().BeFalse("the rollback reached its failing write");
+            }
+            else open.Should().Throw<IOException>().WithMessage("Injected migration WAL failure");
             log.Triggered.Should().BeTrue();
             data.ToArray()[HeaderPage.P_FILE_VERSION].Should().Be(HeaderPage.INDEX_FILE_VERSION);
             BitConverter.ToInt64(data.ToArray(), EnginePragmas.P_LIMIT_SIZE)
@@ -84,22 +93,33 @@ namespace LiteDB.Tests.Engine
         private sealed class FailingMigrationLog : MemoryStream
         {
             private readonly bool _confirmed;
+            private readonly bool _refuseFirst;
             private int _pages;
             internal uint MinimumPage;
             internal bool Armed;
             internal bool Triggered;
 
-            internal FailingMigrationLog(bool confirmed) { _confirmed = confirmed; }
+            internal FailingMigrationLog(bool confirmed, bool refuseFirst)
+            {
+                _confirmed = confirmed;
+                _refuseFirst = refuseFirst;
+            }
 
             public override void Write(byte[] buffer, int offset, int count)
             {
                 if (Armed && count == WalChecksum.FrameSize)
                 {
+                    if (_refuseFirst && Triggered)
+                    {
+                        Armed = false;
+                        throw new IOException("Injected migration WAL failure");
+                    }
                     var confirmed = buffer[offset + BasePage.P_IS_CONFIRMED] != 0;
                     if ((_confirmed && confirmed) || (!_confirmed && ++_pages >= 3 && BitConverter.ToUInt32(buffer, offset + BasePage.P_PAGE_ID) >= MinimumPage))
                     {
-                        Armed = false;
                         Triggered = true;
+                        if (_refuseFirst) throw new UnauthorizedAccessException("Injected migration WAL refusal");
+                        Armed = false;
                         // An unconfirmed partial page must be discarded. A complete
                         // confirmation written before an I/O error must replay atomically.
                         base.Write(buffer, offset, _confirmed ? count : 100);

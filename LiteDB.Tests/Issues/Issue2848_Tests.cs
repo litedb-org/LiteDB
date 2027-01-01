@@ -50,10 +50,17 @@ namespace LiteDB.Tests.Issues
                     failure = Record.Exception(() => { if (phase == "commit") db.Commit(); else db.Rollback(); });
                 }
                 log.FailWrites = false;
-                failure.Should().BeOfType<IOException>().Which.Message.Should().Be("injected transaction completion failure");
+                var completion = failure;
+                if (phase == "automatic rollback")
+                {
+                    // The caller learns why its statement failed; that error carries the rollback's (#2803).
+                    failure.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+                    completion = failure.Data["LiteDB.StatementRollback"] as Exception;
+                }
+                completion.Should().BeOfType<IOException>().Which.Message.Should().Be("injected transaction completion failure");
                 log.FailureCount.Should().BeGreaterThan(0);
                 var nextFailure = Record.Exception(() => col.Insert(new BsonDocument { ["_id"] = 50000, ["payload"] = "acknowledged after failure" }));
-                nextFailure.Should().BeOfType<IOException>().Which.InnerException.Should().BeSameAs(failure,
+                nextFailure.Should().BeOfType<IOException>().Which.InnerException.Should().BeSameAs(completion,
                     "the contextual closed-engine failure must preserve the original completion cause");
             }
             using (var reopened = new LiteDatabase(new LiteEngine(settings)))

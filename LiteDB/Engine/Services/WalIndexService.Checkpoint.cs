@@ -149,6 +149,9 @@ namespace LiteDB.Engine
             // Acquire transaction exclusion before the index lock. Snapshot disposal
             // needs the index lock, so waiting for transactions while holding it deadlocks.
             var readerWait = rationed ? _backoff.ClaimWaitingAttempt() : READER_WAIT_MILLISECONDS;
+#if DEBUG || TESTING
+            if (readerWait != 0) readerWait = _disk.ReaderWaitOverride ?? readerWait;
+#endif
             var wait = readerWait != 0;
             if (_signals is IOptOutRepairSignals repairable)
             {
@@ -180,6 +183,7 @@ namespace LiteDB.Engine
             }
             // A rationed waiting attempt that leaves the WAL in place pays for itself (see Completed).
             var costed = peers && rationed && wait;
+            Exception failure = null;
             var started = costed ? _backoff.Now() : 0;
             var outcome = "refused:local-transaction";
             var exclusive = this.TryEnterExclusive(readerWait, out var mustExit, ref refused);
@@ -232,7 +236,7 @@ namespace LiteDB.Engine
                 // Not after a Dispose, or beside it: it closes the log, which a failed sync here could not write again.
                 if (!closing && _disk.EngineClosing)
                 {
-                    // The commit that asked for this one is saved.
+                    // The commit that asked for this one looks what became of it (LiteEngine.CheckpointAfterCommit).
                     if (rationed) { outcome = "refused:closing"; return 0; }
                     refused = true;
                     throw LiteException.EngineDisposed();
@@ -240,6 +244,7 @@ namespace LiteDB.Engine
                 if (last && _disk.GetFileLength(FileOrigin.Log) == 0) { outcome = "nothing:empty"; return 0; }
                 var live = last ? Array.Empty<int>() : this.LiveVersions(shared);
                 var target = live.Length == 0 ? _currentReadVersion : live[0];
+                var whole = target == _currentReadVersion;
                 var reclaim = exclusive && live.Length == 0;
                 var why = !exclusive ? "local-transaction" : shared.Length != 0 ? "lease" : live.Length != 0 ? "local-snapshot" : "gate";
                 if (reclaim && mapped != null && !peers)
@@ -334,12 +339,15 @@ namespace LiteDB.Engine
                     _backfillVersion = 0;
                     outcome = "truncated";
                 }
+                // For a log file, its syncs decide. Not before the header is synced too: such a database has no
+                // journal that would repair a torn one.
+                if (whole && _disk.LogIsVolatile) _disk.CommitsSaved();
                 return pages.Count;
             }
-            catch (Exception error) when (writer.Taken)
+            catch (Exception error) when ((failure = error) != null && writer.Taken)
             {
                 // Stop before the WAL writer is released (see DiskService.BeginCheckpointStop).
-                stopBegun = _disk.BeginCheckpointStop(error, out stopOwned);
+                stopBegun = _disk.BeginCheckpointStop(error, closing, out stopOwned);
                 throw;
             }
             finally
@@ -348,15 +356,23 @@ namespace LiteDB.Engine
                 index.Dispose();
                 commit.Dispose();
                 if (mustExit) _locker.ExitExclusive();
-                try { if (structural) _signals.StructuralEnd(_currentReadVersion); }
-                finally
+                try
                 {
-                    try { truncate?.Dispose(); }
+                    try { if (structural) _signals.StructuralEnd(_currentReadVersion); }
                     finally
                     {
-                        if (costed && outcome != "truncated") _backoff.Completed(started);
-                        _disk.ReportCheckpoint(outcome);
+                        try { truncate?.Dispose(); }
+                        finally
+                        {
+                            if (costed && outcome != "truncated") _backoff.Completed(started);
+                            _disk.ReportCheckpoint(outcome);
+                        }
                     }
+                }
+                // The failure stopped the engine, so these refuse too, usually with an error that wraps it (#2803).
+                catch (Exception cleanup) when (failure != null)
+                {
+                    if (!ReferenceEquals(cleanup.InnerException, failure)) failure.Attach(SecondaryFailure.CheckpointRelease, cleanup);
                 }
             }
         }

@@ -195,8 +195,8 @@ namespace LiteDB.Client.Shared
                     if (PrimaryFailure != null)
                     {
                         var previous = PrimaryFailure.Data[RebuildService.RollbackErrorsDataKey] as AggregateException;
-                        PrimaryFailure.Data[RebuildService.RollbackErrorsDataKey] = previous == null
-                            ? new AggregateException(error) : new AggregateException(previous, error);
+                        PrimaryFailure.Replace(RebuildService.RollbackErrorsDataKey, previous == null
+                            ? new AggregateException(error) : new AggregateException(previous, error));
                         return;
                     }
                     if (Published) error.Data[RebuildService.LiveStateDataKey] = RebuildService.LiveStateReplacement;

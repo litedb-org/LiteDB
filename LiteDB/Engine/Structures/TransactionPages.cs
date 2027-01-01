@@ -24,6 +24,9 @@ namespace LiteDB.Engine
         // Zero is valid only before any grouped append has been observed.
         internal long CommitTicket { get; set; }
 
+        /// <summary>The commit ended without a proven sync: its number among those (<see cref="DiskService.MayBeLost"/>).</summary>
+        internal long UnsavedCommit { get; set; }
+
         /// <summary>
         /// Get how many pages are involved in this transaction across all snapshots - Will be clear when get MAX_TRANSACTION_SIZE
         /// </summary>

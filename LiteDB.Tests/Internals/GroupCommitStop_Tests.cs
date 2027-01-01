@@ -35,6 +35,8 @@ namespace LiteDB.Tests.Internals
             using var release = new ManualResetEventSlim();
             using var noop = new ManualResetEventSlim();
             var syncs = 0;
+            var rewrites = 0;
+            Issues.Issue2821SavedCommit_Tests.Disk(engine).LogRewritten = (position, all) => rewrites++;
             var directorySyncs = 0;
             NativeFileSync.SimulateDirectoryErrno = path => { Interlocked.Increment(ref directorySyncs); return 0; };
             var writes = 0;
@@ -104,6 +106,7 @@ namespace LiteDB.Tests.Internals
                 hookFailure.Should().BeNull();
                 beforeStop.Should().BeGreaterThan(0, "the uncertain batch and teardown-window hook must execute");
                 acknowledgements.Should().Be(0);
+                rewrites.Should().Be(0, "only a failed sync writes the log again");
                 syncs.Should().Be(syncStarted ? 1 : 0, "a captured leader cannot start a sync after another writer stopped the engine");
                 directorySyncs.Should().Be(0, "an in-flight device sync cannot start a directory barrier after terminal stop");
             }

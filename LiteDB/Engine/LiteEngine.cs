@@ -265,6 +265,8 @@ namespace LiteDB.Engine
 
                 if (_settings.SharedMode) _sortDisk.Progress = this.ShowProgress;
                 this.MigrateIndexOrdering();
+                // The migration is saved, but a failed checkpoint after it stopped the engine: the open says so.
+                _state.ThrowIfStopped();
                 _sortDisk.Progress = null;
                 _disk.TrimTrailingPages();
 
