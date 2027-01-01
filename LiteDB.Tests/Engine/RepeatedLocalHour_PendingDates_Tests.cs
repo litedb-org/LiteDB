@@ -66,6 +66,41 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+        /// <summary>The primary key of a new collection can begin where a dropped index began.</summary>
+        [Fact]
+        public void A_new_collection_can_use_the_pages_of_an_index_in_a_wrong_order()
+        {
+            using var local = new LocalZone("UTC");
+            using var file = new TempFile();
+            BsonValue Time(int i) => new DateTime(9999, 12, 31, i, 0, 0, DateTimeKind.Utc);
+            CreatePending(file.Filename, x =>
+            {
+                x.EnsureIndex("rows", RowsByT, "$.t", false);
+                x.Insert("rows", Enumerable.Range(1, 10).Select(i => Row(i, Time(i), i)), BsonAutoId.Int32);
+                InTransaction(x, transaction =>
+                {
+                    var snapshot = transaction.CreateSnapshot(LockMode.Write, "rows", false);
+                    LinkInOrder(new IndexService(snapshot, Collation.Binary, uint.MaxValue), snapshot.CollectionPage.GetCollectionIndex(RowsByT), key => -key.UtcInstant.Ticks);
+                    return true;
+                });
+            });
+
+            using var db = new LiteDatabase(file.Filename);
+            OrderedIndexFixtures.Pending(db).Should().BeTrue();
+            db.GetCollection("rows").Count("$.t = @0", Time(3)).Should().Be(1);
+            db.DropCollection("rows").Should().BeTrue();
+            foreach (var name in new[] { "a", "b", "c", "d" })
+            {
+                var rows = db.GetCollection(name);
+                for (var i = 1; i < 10; i++) rows.Insert(Row(Time(i), 0, i));
+                rows.Update(Row(Time(3), 1, 3)).Should().BeTrue();
+                rows.FindById(Time(3))["t"].AsInt32.Should().Be(1);
+                rows.Delete(Time(4)).Should().BeTrue();
+                rows.Invoking(x => x.Insert(Row(Time(3), 1, 3))).Should().Throw<LiteException>().Where(x => x.ErrorCode == LiteException.INDEX_DUPLICATE_KEY);
+                rows.Count().Should().Be(8);
+            }
+        }
+
         /// <summary>The planner passes an index with wrong keys over, but still finds the others and impossible filters.</summary>
         [Fact]
         public void Another_index_is_used_instead_of_one_with_wrong_keys()

@@ -18,7 +18,7 @@
   corrected at their first writable open.** If two machines stored such a value twice in a unique index, or as `_id`, a
   file of a 6.0 prerelease opens uncorrected: delete one of the two documents (`DeleteMany` with a condition that only
   one of them meets chooses between two with the same `_id`) and open it again. Until the correction, queries do not use
-  an index with wrong keys, but another unique index than `_id` can accept such a value again. Exported JSON and CSV now name these values the
+  an index with wrong keys, nor always one that was created again since the file was opened, but another unique index than `_id` can accept such a value again. Exported JSON and CSV now name these values the
   same way in every zone (`9999-12-31T23:59:59.9999999Z`).
 - `TO_UTC` and `TO_LOCAL` (`ToUniversalTime()` and `ToLocalTime()` in LINQ) no longer move `DateTime.MinValue` and
   `DateTime.MaxValue`. They became ordinary dates, so a filter such as `TO_UTC($.t) < @0` with `MaxValue` also found
@@ -38,4 +38,5 @@
 - Keys of date parts, such as `HOUR($.t)`, still belong to the time zone that wrote them. After moving a file with such an
   index to a machine in another zone, run `Rebuild()`. JSON that an older version exported in another zone can hold
   `DateTime.MinValue` and `MaxValue` as local times of that zone; they are then read as ordinary dates.
+  West of UTC, JSON cannot hold the one date whose local time is exactly 0001-01-01 00:00: it is read as `DateTime.MinValue`.
   JSON of the same zone is read right, also in `INSERT ... VALUES`. In a query or an `UPDATE`, `$date` always names the exact instant.

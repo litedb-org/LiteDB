@@ -20,21 +20,29 @@ namespace LiteDB.Engine
 
         private sealed class State
         {
+            public State(Collation collation)
+            {
+                this.WrongKeys = new SortedDictionary<BsonValue, List<BsonValue>>(collation);
+                this.Repeated = new SortedSet<BsonValue>(collation);
+            }
+
             /// <summary>All keys belong to their documents and are in order</summary>
             public bool IsCurrent;
 
             public bool InOrder;
 
-            /// <summary>For the primary key: the wrong keys of an _id. Null if the index is damaged</summary>
-            public SortedDictionary<BsonValue, List<BsonValue>> WrongKeys;
+            /// <summary>For the primary key: the wrong keys of an _id</summary>
+            public readonly SortedDictionary<BsonValue, List<BsonValue>> WrongKeys;
 
             /// <summary>For a primary key in a wrong order: every _id that several documents have</summary>
-            public SortedSet<BsonValue> Repeated;
+            public readonly SortedSet<BsonValue> Repeated;
         }
 
         // By the head node, which an index keeps when its collection gets another name. An answer counts for every snapshot:
-        // this engine writes only right keys, and Examine runs before it removes the first wrong one.
-        private readonly ConcurrentDictionary<PageAddress, State> _states = new ConcurrentDictionary<PageAddress, State>();
+        // this engine writes only right keys, and Examine runs before it removes the first wrong one. A new index can take over
+        // the head of a dropped one and its answer: that costs time, but no documents. Only a primary key has the complete
+        // answer that FindPrimary needs, so it never takes over the one of another index.
+        private readonly ConcurrentDictionary<(PageAddress Head, bool Primary), State> _states = new ConcurrentDictionary<(PageAddress Head, bool Primary), State>();
         private readonly EnginePragmas _pragmas;
 
         public IndexDateKeys(EnginePragmas pragmas)
@@ -114,13 +122,16 @@ namespace LiteDB.Engine
             }
         }
 
-        private State GetState(Snapshot snapshot, CollectionIndex index) =>
-            _states.TryGetValue(index.Head, out var state) ? state : _states.GetOrAdd(index.Head, this.Check(snapshot, index));
+        private State GetState(Snapshot snapshot, CollectionIndex index)
+        {
+            var key = (index.Head, index.Name == "_id");
+            return _states.TryGetValue(key, out var state) ? state : _states.GetOrAdd(key, this.Check(snapshot, index));
+        }
 
         private State Check(Snapshot snapshot, CollectionIndex index)
         {
             var primary = index.Name == "_id";
-            var state = new State { IsCurrent = true, InOrder = true, WrongKeys = new SortedDictionary<BsonValue, List<BsonValue>>(_pragmas.Collation) };
+            var state = new State(_pragmas.Collation) { IsCurrent = true, InOrder = true };
             var indexer = new IndexService(snapshot, _pragmas.Collation, snapshot.MaxItemsCount);
             try
             {
@@ -130,7 +141,6 @@ namespace LiteDB.Engine
                 if (!state.IsCurrent && !primary) return state;
 
                 var seen = state.InOrder ? null : new SortedSet<BsonValue>(_pragmas.Collation);
-                state.Repeated = new SortedSet<BsonValue>(_pragmas.Collation);
 
                 var data = new DataService(snapshot, snapshot.MaxItemsCount);
                 foreach (var node in indexer.FindAll(index, Query.Ascending, HasDate))
@@ -155,7 +165,7 @@ namespace LiteDB.Engine
             {
                 // Damaged: queries that can do without this index must not fail because of it. None can do without the
                 // primary key, which then serves as it is.
-                return new State { IsCurrent = primary };
+                return new State(_pragmas.Collation) { IsCurrent = primary };
             }
         }
 
