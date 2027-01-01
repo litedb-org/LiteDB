@@ -199,33 +199,38 @@ namespace LiteDB.Engine
 
         private void RebuildOrdinaryIndex(Snapshot snapshot, IndexService indexer, CollectionIndex index)
         {
-            snapshot.RetainEmptyIndexPages = true;
-            // Keep the sentinels and metadata. Empty indexes need no replacement
-            // pages, and node deletion returns unused pages to the database on commit.
-            foreach (var primary in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
+            indexer.PermitsOutdatedComputedKeys = true;
+            try
             {
-                var remove = new HashSet<PageAddress>(indexer.GetNodeList(primary.Position)
-                    .Where(x => x.Slot == index.Slot).Select(x => x.Position));
-                if (remove.Count != 0) indexer.DeleteList(primary.Position, remove);
-                snapshot.Safepoint();
-            }
-            var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
-            var utcDate = IndexDateKind.IsIrrelevant(index.BsonExpr);
-            foreach (var primary in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
-            {
-                var position = primary.Position;
-                var dataBlock = primary.DataBlock;
-                using (var reader = new BufferReader(data.Read(dataBlock), utcDate) { AllowDeeperNesting = true })
+                snapshot.RetainEmptyIndexPages = true;
+                // Keep the sentinels and metadata. Empty indexes need no replacement
+                // pages, and node deletion returns unused pages to the database on commit.
+                foreach (var primary in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
                 {
-                    var document = data.ReadDocument(reader, null, utcDate, dataBlock).GetValue();
-                    var last = indexer.GetNodeList(position).Last();
-                    foreach (var key in index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation))
-                        last = indexer.AddNode(index, key, dataBlock, last);
+                    var remove = new HashSet<PageAddress>(indexer.GetNodeList(primary.Position)
+                        .Where(x => x.Slot == index.Slot).Select(x => x.Position));
+                    if (remove.Count != 0) indexer.DeleteList(primary.Position, remove);
+                    snapshot.Safepoint();
                 }
-                snapshot.Safepoint();
+                var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
+                var utcDate = IndexDateKind.IsIrrelevant(index.BsonExpr);
+                foreach (var primary in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
+                {
+                    var position = primary.Position;
+                    var dataBlock = primary.DataBlock;
+                    using (var reader = new BufferReader(data.Read(dataBlock), utcDate) { AllowDeeperNesting = true })
+                    {
+                        var document = data.ReadDocument(reader, null, utcDate, dataBlock).GetValue();
+                        var last = indexer.GetNodeList(position).Last();
+                        foreach (var key in index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation))
+                            last = indexer.AddNode(index, key, dataBlock, last);
+                    }
+                    snapshot.Safepoint();
+                }
+                snapshot.ReleaseEmptyIndexPages(index);
+                snapshot.CollectionPage.IsDirty = true;
             }
-            snapshot.ReleaseEmptyIndexPages(index);
-            snapshot.CollectionPage.IsDirty = true;
+            finally { indexer.PermitsOutdatedComputedKeys = false; }
         }
 
         private static LiteException ConversionBlocked() => new LiteException(LiteException.LOCK_TIMEOUT,

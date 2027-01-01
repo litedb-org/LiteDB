@@ -90,54 +90,59 @@ namespace LiteDB.Engine
                 var count = 0u;
                 var utcDate = IndexDateKind.IsIrrelevant(expression);
 
-                // read all objects (read from PK index)
-                foreach (var pkNode in new IndexAll("_id", LiteDB.Query.Ascending).Run(collectionPage, indexer))
+                indexer.PermitsOutdatedComputedKeys = true;
+                try
                 {
-                    using (var reader = new BufferReader(data.Read(pkNode.DataBlock), utcDate))
+                    // read all objects (read from PK index)
+                    foreach (var pkNode in new IndexAll("_id", LiteDB.Query.Ascending).Run(collectionPage, indexer))
                     {
-                        var doc = data.ReadDocument(reader, expression.FieldsToRead, utcDate, pkNode.DataBlock).GetValue();
-
-                        // first/last node in this document that will be added
-                        IndexNode last = null;
-                        IndexNode first = null;
-
-                        // get values from expression in document
-                        var keys = stored.GetIndexKeys(doc, _header.Pragmas.Collation);
-
-                        // adding index node for each value
-                        foreach (var key in keys)
+                        using (var reader = new BufferReader(data.Read(pkNode.DataBlock), utcDate))
                         {
-                            _state.Validate();
+                            var doc = data.ReadDocument(reader, expression.FieldsToRead, utcDate, pkNode.DataBlock).GetValue();
 
-                            // insert new index node
-                            IndexNode node;
-                            try
+                            // first/last node in this document that will be added
+                            IndexNode last = null;
+                            IndexNode first = null;
+
+                            // get values from expression in document
+                            var keys = stored.GetIndexKeys(doc, _header.Pragmas.Collation);
+
+                            // adding index node for each value
+                            foreach (var key in keys)
                             {
-                                node = indexer.AddNode(index, key, pkNode.DataBlock, last);
+                                _state.Validate();
+
+                                // insert new index node
+                                IndexNode node;
+                                try
+                                {
+                                    node = indexer.AddNode(index, key, pkNode.DataBlock, last);
+                                }
+                                catch (LiteException ex) when (ex.ErrorCode == LiteException.INDEX_DUPLICATE_KEY && utcDate && key.IsDateTime)
+                                {
+                                    // the documents may have been written with local times: let the error explain what daylight saving does to them #2357
+                                    throw LiteException.IndexDuplicateKey(name, key, local: key.AsDateTime.ToLocalTime());
+                                }
+
+                                if (first == null) first = node;
+
+                                last = node;
+
+                                count++;
                             }
-                            catch (LiteException ex) when (ex.ErrorCode == LiteException.INDEX_DUPLICATE_KEY && utcDate && key.IsDateTime)
+
+                            // fix single linked-list in pkNode
+                            if (first != null)
                             {
-                                // the documents may have been written with local times: let the error explain what daylight saving does to them #2357
-                                throw LiteException.IndexDuplicateKey(name, key, local: key.AsDateTime.ToLocalTime());
+                                last.SetNextNode(pkNode.NextNode);
+                                pkNode.SetNextNode(first.Position);
                             }
-
-                            if (first == null) first = node;
-
-                            last = node;
-
-                            count++;
                         }
 
-                        // fix single linked-list in pkNode
-                        if (first != null)
-                        {
-                            last.SetNextNode(pkNode.NextNode);
-                            pkNode.SetNextNode(first.Position);
-                        }
+                        transaction.Safepoint();
                     }
-
-                    transaction.Safepoint();
                 }
+                finally { indexer.PermitsOutdatedComputedKeys = false; }
 
                 return true;
             });
