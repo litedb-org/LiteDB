@@ -21,6 +21,15 @@ The first prerelease that precedes the 6.0.0 release (commit `a0298891ddcaf7ba48
 
 GitVersion's `prerelease` label enables `LiteDBPreDev=true` during compilation, and the prerelease workflow also sets the property explicitly. That compilation property adds the development-build safety guard and its explicit acknowledgement API to the package. Stable builds have no prerelease label and do not set the property, so neither the guard nor `LiteDBPragmas` is present in their binaries.
 
+## NuGet trusted publishing
+
+Both publish workflows log in to nuget.org with [trusted publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing): GitHub proves which workflow is running, and nuget.org returns a key that is valid for one hour. No long-lived API key is stored. This needs:
+
+- one trusted publishing policy on nuget.org for each workflow file, `publish-prerelease.yml` and `publish-release.yml`, with repository owner `litedb-org`, repository `LiteDB` and no environment. The policy owner must own the `LiteDB` package;
+- the Actions variable `NUGET_USER` in this repository: the nuget.org profile name (not the email address) of the person who created the policies.
+
+Renaming or moving a publish workflow breaks the login until its policy is changed too.
+
 ## Dry-running versions
 
 GitVersion is registered as a local dotnet tool. Restore the tool once (`dotnet tool restore`) and use one of the helpers:
