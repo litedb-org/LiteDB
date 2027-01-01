@@ -98,6 +98,10 @@ namespace LiteDB
             var closeDatabase = true;
             try
             {
+                // No snapshot shows what the running write operation of this thread has stored. The whole result
+                // is read at once: an open reader would keep the ownership beyond that operation.
+                if (query.ReadOwnWrites && _engine.HasThreadTransaction) return this.TryBufferResult(collection, query, whole: true);
+
                 // A direct owner must establish protection before executing the query: a
                 // reader cannot escape its thread if registration subsequently fails.
                 if (_owner.OwnsDirectly)
@@ -455,7 +459,7 @@ namespace LiteDB
         /// Returns null when it exceeds the budget; the caller then streams it
         /// from a leased snapshot of the same committed state.
         /// </summary>
-        private IBsonDataReader TryBufferResult(string collection, Query query)
+        private IBsonDataReader TryBufferResult(string collection, Query query, bool whole = false)
         {
             var values = new List<BsonValue>();
             var bytes = 0L;
@@ -465,9 +469,12 @@ namespace LiteDB
                 {
                     while (reader.Read())
                     {
-                        if (values.Count == BUFFERED_RESULT_VALUES) return null;
-                        bytes += reader.Current.GetBytesCount(true);
-                        if (bytes > BUFFERED_RESULT_BYTES) return null;
+                        if (!whole)
+                        {
+                            if (values.Count == BUFFERED_RESULT_VALUES) return null;
+                            bytes += reader.Current.GetBytesCount(true);
+                            if (bytes > BUFFERED_RESULT_BYTES) return null;
+                        }
                         values.Add(reader.Current);
                     }
                 }

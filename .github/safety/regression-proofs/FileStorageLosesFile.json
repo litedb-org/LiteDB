@@ -1,0 +1,12 @@
+{
+  "repro": "FileStorageLosesFile",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Database/StorageReplacement_Tests.cs#A_refused_record_keeps_the_old_file",
+    "LiteDB.Tests/Database/StorageReplacement_Tests.cs#A_storage_failure_at_any_write_leaves_the_old_or_the_new_file",
+    "LiteDB.Tests/Database/StorageReplacement_Tests.cs#A_file_keeps_an_id_that_a_collection_would_generate"
+  ]
+}

@@ -25,7 +25,7 @@ namespace LiteDB.Engine
 
             var transacion = _monitor.GetTransaction(true, false, out var isNew);
 
-            if (transacion.OpenCursorCount > 0) throw new LiteException(0, "This thread contains an open cursors/query. Close cursors before Begin()");
+            if (transacion.OpenCursorCount > 0) throw new LiteException(LiteException.TRANSACTION_IN_USE, "This thread contains an open cursors/query. Close cursors before Begin()");
 
             if (isNew) transacion.ExplicitTransaction = true;
 
@@ -47,8 +47,10 @@ namespace LiteDB.Engine
 
             if (transaction != null)
             {
+                if (transaction.RunningOperations > 0)
+                    throw new LiteException(LiteException.TRANSACTION_IN_USE, "Cannot commit from code that a write operation of this transaction runs, such as its document source: the operation is not complete.");
                 // do not accept explicit commit transaction when contains open cursors running
-                if (transaction.OpenCursorCount > 0) throw new LiteException(0, "Current transaction contains open cursors. Close cursors before run Commit()");
+                if (transaction.OpenCursorCount > 0) throw new LiteException(LiteException.TRANSACTION_IN_USE, "Current transaction contains open cursors. Close cursors before run Commit()");
 
                 if (transaction.State == TransactionState.Active)
                 {
@@ -107,9 +109,26 @@ namespace LiteDB.Engine
 
             var transaction = _monitor.GetTransaction(true, false, out var isNew);
 
+            // A rebuild inside the operation, possible after a rollback, replaces the state. This one knows its failures.
+            var state = _state;
+
             try
             {
-                var result = fn(transaction);
+                T result;
+                transaction.RunningOperations++;
+                try { result = fn(transaction); }
+                finally { transaction.RunningOperations--; }
+
+                // Caller code that runs inside the operation (a document source) can use this engine too, and
+                // swallow a failure that rolled this transaction back, or roll it back itself: nothing is left to commit.
+                if (transaction.State != TransactionState.Active)
+                {
+                    _state.Validate();
+                    throw new LiteException(0, "The operation was not stored: its transaction was rolled back by an operation of the document source.");
+                }
+
+                // A failed safepoint discarded pages this transaction changed: never publish the rest.
+                if (transaction.WriteFailure != null) throw TransactionService.WriteFailed(transaction.WriteFailure);
 
                 // if this transaction was auto-created for this operation, commit & dispose now
                 if (isNew)
@@ -119,7 +138,7 @@ namespace LiteDB.Engine
             }
             catch(Exception ex)
             {
-                if (_state.Handle(ex) && transaction.State == TransactionState.Active)
+                if (state.Handle(ex) && transaction.State == TransactionState.Active)
                 {
                     this.RollbackAndReleaseTransaction(transaction);
 
@@ -164,7 +183,7 @@ namespace LiteDB.Engine
 
             // try checkpoint when finish transaction and log file are bigger than checkpoint pragma value (in pages)
             if (checkpointPages > 0 &&
-                _disk.GetFileLength(FileOrigin.Log) >= (checkpointPages * PAGE_SIZE))
+                _disk.GetFileLength(FileOrigin.Log) >= ((long)checkpointPages * PAGE_SIZE))
             {
                 _walIndex.TryAutoCheckpoint();
             }

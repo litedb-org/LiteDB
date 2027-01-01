@@ -35,6 +35,22 @@ namespace LiteDB.Engine
         internal const byte INDEX_ORDER_VERSION = 2;
         internal const byte INDEX_ORDERED_VERSION = 1;
 
+        // Longest wait that the locks accept, in seconds: they count milliseconds in an int.
+        private const int MAX_TIMEOUT = int.MaxValue / 1000;
+
+        // Earlier versions stored values that Validate refuses. They are read as the nearest valid one, also
+        // by a rebuild, which sets them again.
+        internal static int StoredTimeout(BufferSlice buffer) => Math.Max(1, Math.Min(buffer.ReadInt32(P_TIMEOUT), MAX_TIMEOUT));
+
+        internal static int StoredCheckpoint(BufferSlice buffer) => Math.Max(0, buffer.ReadInt32(P_CHECKPOINT));
+
+        internal static long StoredLimitSize(BufferSlice buffer)
+        {
+            // Zero: the file never stored a limit here (releases 5.0.0 to 5.0.5).
+            var limit = buffer.ReadInt64(P_LIMIT_SIZE);
+            return limit == 0 ? long.MaxValue : Math.Max(limit, 4 * PAGE_SIZE);
+        }
+
         /// <summary>
         /// Internal user version control to detect database changes
         /// </summary>
@@ -109,7 +125,7 @@ namespace LiteDB.Engine
                     Get = () => this.UserVersion,
                     Set = (v) => this.UserVersion = v.AsInt32,
                     Read = (b) => this.UserVersion = b.ReadInt32(P_USER_VERSION),
-                    Validate = (v, h) => { },
+                    Validate = (v, h) => { _ = v.AsInt32; },
                     Write = (b) => b.Write(this.UserVersion, P_USER_VERSION)
                 },
                 [Engine.Pragmas.COLLATION] = new Pragma
@@ -137,8 +153,12 @@ namespace LiteDB.Engine
                     Name = Engine.Pragmas.TIMEOUT,
                     Get = () => (int)this.Timeout.TotalSeconds,
                     Set = (v) => this.Timeout = TimeSpan.FromSeconds(v.AsInt32),
-                    Read = (b) => this.Timeout = TimeSpan.FromSeconds(b.ReadInt32(P_TIMEOUT)),
-                    Validate = (v, h) => { if (v <= 0) throw new LiteException(0, "Pragma TIMEOUT must be greater than zero"); },
+                    Read = (b) => this.Timeout = TimeSpan.FromSeconds(StoredTimeout(b)),
+                    Validate = (v, h) =>
+                    {
+                        if (v <= 0 || v.AsInt32 <= 0) throw new LiteException(0, "Pragma TIMEOUT must be greater than zero");
+                        if (v.AsInt32 > MAX_TIMEOUT) throw new LiteException(0, $"Pragma TIMEOUT must be at most {MAX_TIMEOUT} seconds");
+                    },
                     Write = (b) => b.Write((int)this.Timeout.TotalSeconds, P_TIMEOUT)
                 },
                 [Engine.Pragmas.LIMIT_SIZE] = new Pragma
@@ -146,10 +166,10 @@ namespace LiteDB.Engine
                     Name = Engine.Pragmas.LIMIT_SIZE,
                     Get = () => this.LimitSize,
                     Set = (v) => this.LimitSize = v.AsInt64,
-                    Read = (b) => this.LimitSize = ReadLimitSize(b),
+                    Read = (b) => this.LimitSize = StoredLimitSize(b),
                     Validate = (v, h) =>
                     {
-                        if (v < 4 * PAGE_SIZE) throw new LiteException(0, "Pragma LIMIT_SIZE must be at least 4 pages (32768 bytes)");
+                        if (v < 4 * PAGE_SIZE || v.AsInt64 < 4 * PAGE_SIZE) throw new LiteException(0, "Pragma LIMIT_SIZE must be at least 4 pages (32768 bytes)");
                         if (h != null && v.AsInt64 < (h.LastPageID + 1) * Constants.PAGE_SIZE) throw new LiteException(0, "Pragma LIMIT_SIZE must be greater or equal to the current file size");
                     },
                     Write = (b) => b.Write(this.LimitSize, P_LIMIT_SIZE)
@@ -160,7 +180,7 @@ namespace LiteDB.Engine
                     Get = () => this.UtcDate,
                     Set = (v) => this.UtcDate = v.AsBoolean,
                     Read = (b) => this.UtcDate = b.ReadBool(P_UTC_DATE),
-                    Validate = (v, h) => { },
+                    Validate = (v, h) => { _ = v.AsBoolean; },
                     Write = (b) => b.Write(this.UtcDate, P_UTC_DATE)
                 },
                 [Engine.Pragmas.CHECKPOINT] = new Pragma
@@ -168,8 +188,8 @@ namespace LiteDB.Engine
                     Name = Engine.Pragmas.CHECKPOINT,
                     Get = () => this.Checkpoint,
                     Set = (v) => this.Checkpoint = v.AsInt32,
-                    Read = (b) => this.Checkpoint = b.ReadInt32(P_CHECKPOINT),
-                    Validate = (v, h) => { if (v < 0) throw new LiteException(0, "Pragma CHECKPOINT must be greater or equal to zero"); },
+                    Read = (b) => this.Checkpoint = StoredCheckpoint(b),
+                    Validate = (v, h) => { if (v < 0 || v.AsInt32 < 0) throw new LiteException(0, "Pragma CHECKPOINT must be greater or equal to zero"); },
                     Write = (b) => b.Write(this.Checkpoint, P_CHECKPOINT)
                 }
             };
@@ -191,15 +211,6 @@ namespace LiteDB.Engine
             this.CollationStamp = this.IndexOrderVersion == 0 ? 0 : buffer.ReadUInt32(P_COLLATION_STAMP);
             _newFile = false;
             _isDirty = false;
-        }
-
-        /// <summary>
-        /// Zero means that the file never stored a limit here (releases 5.0.0 to 5.0.5).
-        /// </summary>
-        internal static long ReadLimitSize(BufferSlice buffer)
-        {
-            var limit = buffer.ReadInt64(P_LIMIT_SIZE);
-            return limit == 0 ? long.MaxValue : limit;
         }
 
         public void UpdateBuffer(BufferSlice buffer)
@@ -244,6 +255,10 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// Refuse a value that <see cref="Set"/> could not store, by the conversion it uses: Set runs while the
+        /// transaction commits, where an error stops the engine.
+        /// </summary>
         public void Validate(string name, BsonValue value)
         {
             if (_pragmas.TryGetValue(name, out var pragma))

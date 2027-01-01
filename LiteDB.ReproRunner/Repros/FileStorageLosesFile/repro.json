@@ -1,0 +1,28 @@
+{
+  "id": "FileStorageLosesFile",
+  "title": "FileStorage loses the old content or the id of a stored file",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/pull/3235"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED:"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED:"
+    }
+  }
+}
