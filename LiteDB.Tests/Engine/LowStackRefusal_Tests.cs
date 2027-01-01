@@ -282,6 +282,32 @@ namespace LiteDB.Tests.Engine
             storage.FindAll().Should().HaveCount(2);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Refused_file_record_unwinds_the_stack_and_keeps_the_stored_file(bool transaction)
+        {
+            using var db = new LiteDatabase(new MemoryStream());
+            var storage = db.GetStorage<string>();
+            storage.Upload("a", "a", new MemoryStream(new byte[10]));
+
+            var metadata = new BsonDocument { ["tag"] = Key(1) };
+            NestedDocuments.RunWithLowStack(() =>
+            {
+                if (transaction) db.BeginTrans();
+                var stream = storage.OpenWrite("a", "a", metadata);
+                stream.Write(new byte[20], 0, 20);
+                // the cleanup runs a query, which is refused a little deeper
+                NestedDocuments.RefuseContainers(() => Refuse(stream.Flush, within: 4096));
+                stream.Dispose();
+                if (transaction) db.Rollback();
+            });
+
+            storage.FindById("a").Length.Should().Be(10);
+            storage.Upload("a", "a", new MemoryStream(new byte[30]));
+            storage.FindById("a").Length.Should().Be(30);
+        }
+
         // While a reader is open, a write keeps the mutex on a thread of its own and opens the engine there.
         [Fact]
         public void Refused_shared_open_beside_a_reader_unwinds_the_stack()
@@ -332,9 +358,9 @@ namespace LiteDB.Tests.Engine
         }
 
         // a sort of the runtime wraps the error of its comparer once
-        private static void Refuse(Action operation, int wrapped = 0) =>
+        private static void Refuse(Action operation, int wrapped = 0, int within = 1024) =>
             NestedDocuments.StackBelowFirstThrow(() => Assert.Throws<LiteException>(operation).ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH), wrapped)
-                .Should().BeLessThan(1024);
+                .Should().BeLessThan(within);
 
         private static LiteDatabase Open(TempFile file, string connection, string options = "") =>
             new LiteDatabase("filename=" + file.Filename + ";connection=" + connection + options);

@@ -16,12 +16,14 @@ namespace LiteDB
         private readonly ILiteDatabase _db;
         private readonly ILiteCollection<LiteFileInfo<TFileId>> _files;
         private readonly ILiteCollection<BsonDocument> _chunks;
+        private readonly ILiteCollection<BsonDocument> _records; // _files as stored
 
         public LiteStorage(ILiteDatabase db, string filesCollection, string chunksCollection)
         {
             _db = db;
             _files = db.GetCollection<LiteFileInfo<TFileId>>(filesCollection);
             _chunks = db.GetCollection(chunksCollection);
+            _records = db.GetCollection(filesCollection);
         }
 
         #region Find Files
@@ -35,11 +37,12 @@ namespace LiteDB
 
             var fileId = _db.Mapper.Serialize(typeof(TFileId), id);
 
-            var file = _files.FindById(fileId);
+            var file = _files.FindCurrent(fileId);
 
             if (file == null) return null;
 
-            file.SetReference(fileId, _files, _chunks, _db.Mapper);
+            file.SetReference(fileId, _db, _files, _chunks, _records);
+            file.StoredFilename = (true, file.Filename);
 
             return file;
         }
@@ -49,7 +52,7 @@ namespace LiteDB
         /// </summary>
         public IEnumerable<LiteFileInfo<TFileId>> Find(BsonExpression predicate)
         {
-            var query = _files.Query();
+            var query = _files.QueryCurrent();
 
             if (predicate != null)
             {
@@ -60,7 +63,8 @@ namespace LiteDB
             {
                 var fileId = _db.Mapper.Serialize(typeof(TFileId), file.Id);
 
-                file.SetReference(fileId, _files, _chunks, _db.Mapper);
+                file.SetReference(fileId, _db, _files, _chunks, _records);
+                file.StoredFilename = (true, file.Filename);
 
                 yield return file;
             }
@@ -95,7 +99,7 @@ namespace LiteDB
 
             var fileId = _db.Mapper.Serialize(typeof(TFileId), id);
 
-            return _files.Exists("_id = @0", fileId);
+            return _files.ExistsCurrent("_id = @0", fileId);
         }
 
         #endregion
@@ -104,22 +108,19 @@ namespace LiteDB
 
         /// <summary>
         /// Open/Create new file storage and returns linked Stream to write operations.
-        /// This deletes the old content; the file record follows when the stream is disposed. Do not change the metadata
-        /// in between: if it can no longer be stored then, the file has lost its content. Upload replaces a file as a whole.
+        /// An existing file keeps its content and metadata until the stream is flushed or disposed, which replaces both
+        /// together. If that fails, the file stays as it was, except when only the checkpoint after the commit failed. The last writer that opens a file wins, an earlier one gets an error.
+        /// Replacing a large file this way copies the new content once more at the end: it needs up to about four times that
+        /// size and the size of the old file for a while, and locks the files meanwhile. Upload outside a transaction needs less.
+        /// Disposing the stream stores what was written so far, also after an error of the caller: use Upload for a source that can fail.
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata = null)
         {
-            return this.OpenWrite(id, filename, metadata, false);
+            return this.OpenWrite(id, this.SerializeId(id), filename, metadata, null);
         }
 
-        private LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata, bool preserveExisting)
+        private LiteFileStream<TFileId> OpenWrite(TFileId id, BsonValue fileId, string filename, BsonDocument metadata, StorageGuard upload)
         {
-            if (id == null) throw new ArgumentNullException(nameof(id));
-
-            // get _id as BsonValue
-            var fileId = _db.Mapper.Serialize(typeof(TFileId), id);
-            if (fileId == null || fileId.IsNull) throw new ArgumentNullException(nameof(id));
-
             var name = Path.GetFileName(filename);
             var mimeType = MimeTypeConverter.GetMimeType(filename);
 
@@ -128,7 +129,7 @@ namespace LiteDB
             _files.Update(Enumerable.Empty<LiteFileInfo<TFileId>>());
 
             // checks if file exists
-            var file = this.FindById(id);
+            var file = upload == null ? this.FindById(id) : upload.RunCallerCode(_records, () => this.FindById(id));
 
             if (file == null)
             {
@@ -141,7 +142,7 @@ namespace LiteDB
                 };
 
                 // set files/chunks instances
-                file.SetReference(fileId, _files, _chunks, _db.Mapper);
+                file.SetReference(fileId, _db, _files, _chunks, _records);
             }
             else
             {
@@ -151,7 +152,16 @@ namespace LiteDB
                 file.Metadata = metadata ?? file.Metadata;
             }
 
-            return file.OpenWrite(preserveExisting);
+            return file.OpenWrite(upload);
+        }
+
+        private BsonValue SerializeId(TFileId id)
+        {
+            if (id == null) throw new ArgumentNullException(nameof(id));
+
+            var fileId = _db.Mapper.Serialize(typeof(TFileId), id);
+            if (fileId == null || fileId.IsNull) throw new ArgumentNullException(nameof(id));
+            return fileId;
         }
 
         /// <summary>
@@ -171,12 +181,17 @@ namespace LiteDB
         {
             if (stream == null) throw new ArgumentNullException(nameof(stream));
 
+            // Runs code of the caller, so before the transaction of the upload begins.
+            var fileId = this.SerializeId(id);
+
+            // Refused while the caller's transaction has an open query.
             var ownsTransaction = _db.BeginTrans();
+            var guard = new StorageGuard(_db);
             LiteFileStream<TFileId> writer = null;
             ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
-                writer = this.OpenWrite(id, filename, metadata, !ownsTransaction);
+                writer = this.OpenWrite(id, fileId, filename, metadata, ownsTransaction ? guard : null);
                 // Whole chunks per write keep the stored chunk layout independent of how the source delivers.
                 var buffer = new byte[LiteFileStream<TFileId>.MAX_CHUNK_SIZE];
                 int buffered;
@@ -185,13 +200,14 @@ namespace LiteDB
                     writer.Write(buffer, 0, buffered);
                 }
                 writer.Dispose();
-                if (ownsTransaction) _db.Commit();
+                if (ownsTransaction && !_db.Commit())
+                    throw new LiteException(0, "File '{0}' was not stored: the transaction of its upload was ended by another operation.", id);
                 return writer.FileInfo;
             }
             catch (Exception uploadError)
             {
                 writer?.Abort();
-                if (ownsTransaction) this.RollbackUpload(uploadError);
+                if (ownsTransaction && !guard.IsReplaced()) this.RollbackUpload(uploadError);
                 failure = ExceptionDispatchInfo.Capture(uploadError);
             }
 
@@ -264,20 +280,28 @@ namespace LiteDB
 
             var fileId = _db.Mapper.Serialize(typeof(TFileId), id);
             if (fileId == null || fileId.IsNull) throw new ArgumentNullException(nameof(id));
-            if (!_files.Exists("_id = @0", fileId)) return false;
+            if (!_files.ExistsCurrent("_id = @0", fileId)) return false;
 
             // Update enumerates after acquiring the file collection write lock.
             // Read and map the current record inside that same transaction so
             // serializer hooks remain intact and cannot overwrite a newer upload.
-            IEnumerable<LiteFileInfo<TFileId>> update()
+            IEnumerable<BsonDocument> update()
             {
+                var stored = _records.PeekStored(fileId);
                 var file = this.FindById(id);
                 if (file == null) yield break;
                 file.Metadata = metadata ?? new BsonDocument();
-                yield return file;
+                var record = _db.Mapper.ToDocument(file);
+
+                // The mapper can have stored the same file: the record it was given belongs to the content before.
+                var current = _records.PeekStored(fileId);
+                if (current == null) yield break;
+                if (!current.Equals(stored))
+                    throw new LiteException(LiteException.INVALID_FORMAT, "The metadata of file '{0}' was not changed: the file was replaced while its record was serialized.", fileId);
+                yield return record;
             }
 
-            return _files.Update(update()) > 0;
+            return (_records is LiteCollection<BsonDocument> records ? records.UpdateStored(update()) : _records.Update(update())) > 0;
         }
 
         #endregion
@@ -337,14 +361,15 @@ namespace LiteDB
 
             // An absent record can belong to an unfinished incremental OpenWrite.
             // Returning here preserves its chunks and does not create a collection.
-            if (!_files.Exists("_id = @0", fileId)) return false;
+            if (!_files.ExistsCurrent("_id = @0", fileId)) return false;
 
             return this.WriteWithFileLock(() =>
             {
                 var deleted = _files.Delete(fileId);
                 if (deleted)
                 {
-                    _chunks.DeleteMany("_id BETWEEN { f: @0, n: 0} AND {f: @0, n: @1 }", fileId, int.MaxValue);
+                    // negative indexes: content that an interrupted replacement left behind
+                    _chunks.DeleteMany("_id BETWEEN { f: @0, n: @1 } AND { f: @0, n: @2 }", fileId, int.MinValue, int.MaxValue);
                 }
                 return deleted;
             });
