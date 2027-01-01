@@ -1,0 +1,11 @@
+{
+  "repro": "CoordinatorSourceErrors",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Engine/CoordinatorNestedCalls_Tests.cs#A_client_that_disconnects_during_a_write_does_not_stop_the_coordinator",
+    "LiteDB.Tests/Engine/CoordinatorNestedCalls_Tests.cs#File_storage_works_on_a_client"
+  ]
+}
