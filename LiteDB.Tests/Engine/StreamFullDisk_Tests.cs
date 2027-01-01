@@ -111,7 +111,7 @@ namespace LiteDB.Tests.Engine
                 using var storage = new LimitedStream(original) { Space = space };
                 InsertAndClose(storage);
                 var rows = Reopened(storage, storage, password);
-                if (space < control.Length - Spread || !rows.SequenceEqual(Expected(20)))
+                if (space < control.Length - Spread || !Enumerable.SequenceEqual(rows, Expected(20)))
                     rows.Should().Equal(Expected(0), "{0} of {1} bytes were available", space, control.Length);
             }
 

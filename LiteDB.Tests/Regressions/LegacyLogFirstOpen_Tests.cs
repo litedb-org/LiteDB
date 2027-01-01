@@ -114,7 +114,7 @@ namespace LiteDB.Tests.Regressions
                 for (var open = 0; open < 2; open++)
                 {
                     using var db = Open(data, log, file.Password);
-                    LegacyLogContent.Read(db).SequenceEqual(expected).Should().BeTrue("open #{0} after a crash at {1} must have the whole log", open, image.Event);
+                    Enumerable.SequenceEqual(LegacyLogContent.Read(db), expected).Should().BeTrue("open #{0} after a crash at {1} must have the whole log", open, image.Event);
                 }
             }
         }
