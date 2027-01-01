@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.ExceptionServices;
-using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
 
@@ -360,7 +359,7 @@ namespace LiteDB
         private LiteEngine TryOpenSnapshot(bool recoveredAbandonedOwner)
         {
             // The writable engine repeats a read that failed on damage before it does anything else
-            if (Volatile.Read(ref _damagedReads) != null) return null;
+            if (this.HasDamagedReads) return null;
 
             LiteEngine snapshot;
             try

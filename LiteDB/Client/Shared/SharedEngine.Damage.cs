@@ -12,6 +12,8 @@ namespace LiteDB
         // Reads that can have failed on damage. They ran on a read-only snapshot, which cannot mark the file.
         private DamagedRead[] _damagedReads;
 
+        private bool HasDamagedReads => Volatile.Read(ref _damagedReads) != null;
+
         private sealed class DamagedRead
         {
             internal DamagedRead(string collection, Query query)
@@ -103,7 +105,7 @@ namespace LiteDB
 
         private void ConfirmDamageOnDispose(Stopwatch waited)
         {
-            if (Volatile.Read(ref _damagedReads) == null) return;
+            if (!this.HasDamagedReads) return;
 
             bool abandoned;
 
