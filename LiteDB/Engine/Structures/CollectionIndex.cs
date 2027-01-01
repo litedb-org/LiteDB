@@ -38,13 +38,29 @@ namespace LiteDB.Engine
             {
                 var expression = Volatile.Read(ref _bsonExpr);
                 if (expression != null) return expression;
-                expression = BsonExpression.Create(this.Expression);
+                expression = BsonExpression.Create(this.Expression, BsonExpression.IndexParameters);
                 return Interlocked.CompareExchange(ref _bsonExpr, expression, null) ?? expression;
             }
         }
 
         private BsonExpression _bsonExpr;
         private int _localDates; // 0 = not checked yet, 1 = no, 2 = yes
+
+        private int _readsParameters; // 0 = not checked yet, 1 = no, 2 = yes
+
+        /// <summary>
+        /// The expression uses a parameter, which was null for every key. A query passes a value for it, so the keys do
+        /// not belong to its expression, although both have the same text.
+        /// </summary>
+        public bool ReadsParameters
+        {
+            get
+            {
+                if (_readsParameters == 0) _readsParameters = this.Expression.IndexOf('@') >= 0 && BsonExpression.ReadsParameters(this.BsonExpr) ? 2 : 1;
+
+                return _readsParameters == 2;
+            }
+        }
 
         /// <summary>
         /// Get the keys of a document that a caller is about to write
@@ -115,7 +131,7 @@ namespace LiteDB.Engine
             this.Unique = unique;
             this.FreeIndexPageList = uint.MaxValue;
 
-            _bsonExpr = BsonExpression.Create(expr);
+            _bsonExpr = BsonExpression.Create(expr, BsonExpression.IndexParameters);
         }
 
         public CollectionIndex(BufferReader reader)

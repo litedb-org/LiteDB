@@ -96,7 +96,12 @@ namespace LiteDB.Engine
                     // if query use Source (*) need runs with empty data source
                     if (_query.Select.UseSource)
                     {
-                        yield return _query.Select.ExecuteScalar(_pragmas.Collation).AsDocument;
+                        // there is no group, so its key is null
+                        var select = _query.GroupBy == null ? _query.Select : _query.Select.Bind(new BsonDocument(_query.Select.Parameters ?? new BsonDocument()));
+
+                        if (_query.GroupBy != null) GroupByPipe.SetKeyParameter(select, BsonValue.Null);
+
+                        yield return select.ExecuteScalar(_pragmas.Collation).AsDocument;
                     }
 
                     yield break;

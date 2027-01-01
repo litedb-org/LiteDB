@@ -140,7 +140,7 @@ namespace LiteDB.Engine
             public BsonValue[] OrderValues { get; }
         }
 
-        private static void SetKeyParameter(BsonExpression expression, BsonValue key)
+        internal static void SetKeyParameter(BsonExpression expression, BsonValue key)
         {
             if (expression?.Parameters != null)
             {
