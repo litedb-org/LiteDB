@@ -171,7 +171,7 @@ a successful migration and allows retrying previously interrupted v11 migrations
 
 Files from 6.0 prereleases that already use v11 or later rebuild their computed, multikey
 and computed vector indexes once, on the first writable open. The same open corrects wrong date keys and their order in
-all other indexes, which needs no room in the data file: see [dates](#indexes-on-dates-agree-with-queries-without-an-index). `FIRST`, `LAST` and `MATCH`
+all other indexes, which needs no room in the data file: see [dates](release-notes/3250-date-indexes.md). `FIRST`, `LAST` and `MATCH`
 now give null when they have no value, so an index over `DISTINCT`, `UNION` or `EXCEPT` of
 their results can hold outdated keys (#3191). An index over the whole document, such as
 `KEYS($)`, held the keys of empty documents for everything inserted before the index was
