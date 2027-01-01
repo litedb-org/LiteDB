@@ -57,6 +57,11 @@ namespace LiteDB.Engine
         public bool IsIntact { get; private set; }
 
         /// <summary>
+        /// No collection is lost, so a data page that only one entry names cannot be that of an unknown one
+        /// </summary>
+        public bool HasAllCollections => _allCollectionsReadable;
+
+        /// <summary>
         /// Pages of the _id index of a collection
         /// </summary>
         public IEnumerable<uint> GetPrimaryPages(string collection) => GetPages(_primary, collection);

@@ -18,7 +18,7 @@ namespace LiteDB.Engine
 
         // texts can have an escaped quote, and numbers can end with a dot
         private static readonly Regex _values = new Regex(@"'(?:\\.|[^'\\])*'|""(?:\\.|[^""\\])*""|(?<![\w.$])\d+\.?\d*", RegexOptions.CultureInvariant);
-        private static readonly Regex _lostStep = new Regex(@"(?<=[\w$@\])])\.(?:[^\w\s*\[]|\d|\z)", RegexOptions.CultureInvariant);
+        private static readonly Regex _lostStep = new Regex(@"(?<=[\w$@\])])\.(?:[^\w\s*$\[]|\$(?![\w$])|\d|\z)", RegexOptions.CultureInvariant);
 
         private readonly HashSet<string> _expressions = new HashSet<string>();
         private readonly Dictionary<string, string> _refused = new Dictionary<string, string>();
@@ -97,7 +97,7 @@ namespace LiteDB.Engine
         /// This version takes a path such as `$.8` for the whole document, which is too large for an index key, also as a part of an
         /// expression. The name can be damaged, or one that only v4 allows.
         /// </summary>
-        private static bool HasLostName(string expression, string source) => source.Contains("[\"\"]") || (source == "$" && expression.Trim() != "$") ||
+        private static bool HasLostName(string expression, string source) => source.Contains(".[\"\"]") || (source == "$" && expression.Trim() != "$") ||
             _lostStep.IsMatch(_values.Replace(expression, "0"));
     }
 }

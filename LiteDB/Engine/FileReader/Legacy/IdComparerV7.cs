@@ -34,7 +34,7 @@ namespace LiteDB.Engine
                 case BsonType.Binary: return value.AsBinary.Aggregate(_seed, (hash, x) => this.Mix(hash, x));
                 case BsonType.Guid: return value.AsGuid.ToByteArray().Aggregate(_seed, (hash, x) => this.Mix(hash, x));
                 case BsonType.ObjectId: return value.AsObjectId.ToByteArray().Aggregate(_seed, (hash, x) => this.Mix(hash, x));
-                case BsonType.DateTime: return this.Mix(_seed, unchecked((ulong)value.AsDateTime.ToUniversalTime().Ticks));
+                case BsonType.DateTime: return this.Mix(_seed, unchecked((ulong)value.UtcInstant.Ticks));
                 case BsonType.Array: return value.AsArray.Aggregate(_seed, (hash, x) => this.Mix(hash, this.Hash(x)));
 
                 // the order of the fields does not matter here

@@ -159,7 +159,7 @@ Some losses cannot be avoided:
   stays, or whose name then starts with a digit or is that of another index of the collection, is
   not created, and a row names it. So is an index whose entry in the collection page cannot
   be read completely.
-- An index on a field whose name is a number or starts with a digit, `-` or `$`, such as `$.2020`, is
+- An index on a field whose name is a number or starts with a digit or `-`, or that is only `$`, such as `$.2020`, is
   not created, and a row names it, because this version reads such a path in another way. One changed bit
   in a name can have the same result. Create the index again as `$.["2020"]`.
 - A document with more than 100,000 nested documents and arrays is reported, not copied. v4
@@ -180,7 +180,7 @@ Some losses cannot be avoided:
 These cases still fail the upgrade. The source is then unchanged, the temporary
 file is removed, and the upgrade can be repeated. Only an I/O error while the finished file
 is put in the place of the source can leave more behind: then keep all files with this name,
-above all the backup.
+above all the backup. If the temporary file cannot be deleted after a failed upgrade, it stays as well, and can be deleted.
 
 - an unreadable header, a wrong password, or an I/O error;
 - an encrypted file without any page that the password can decrypt, because the salt in its header is damaged;

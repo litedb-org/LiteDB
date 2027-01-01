@@ -83,7 +83,7 @@ namespace LiteDB.Tests.Issues
             var bytes = image.ToArray().ToList();
             bytes.InsertRange(2 * V7Image.PageSize, new byte[V7Image.PageSize]);
 
-            Issue2826_Fixture.UpgradeAny(bytes.ToArray(), image.Password).Values.Sum(x => x.Count).Should().BeGreaterThan(3 * Corpus.Count);
+            Issue2826_Fixture.Upgrade(image, bytes: bytes.ToArray()).Lost.Should().BeEmpty();
         }
 
         [Theory]
@@ -92,6 +92,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("$.name + '\\'.('", true)]
         [InlineData("$.name + '.'", true)]
         [InlineData("$.[\"2020\"]", true)]
+        [InlineData("JOIN([\"\"],\"\")+$.name", true)]
         [InlineData("$.2020", false)]
         [InlineData("$.$", false)]
         [InlineData("$.-", false)]
@@ -107,6 +108,9 @@ namespace LiteDB.Tests.Issues
         [InlineData("$.own * 1.5 + 2.", true)]
         [InlineData("$.items[*].name", true)]
         [InlineData("$.a1.b", true)]
+        [InlineData("$.$x", true)]
+        [InlineData("UPPER($.$x)", true)]
+        [InlineData("UPPER($.$)", false)]
         [InlineData("$.[\"a.\"] + '.8'", true)]
         public void Index_is_refused_only_if_a_name_is_lost(string expression, bool isValid)
         {
@@ -131,6 +135,22 @@ namespace LiteDB.Tests.Issues
 
             result.Ids("rows").Should().Equal(1, 2, 3, 4, 5);
             result.Messages().Should().Contain(x => x.StartsWith($"Page {rows[1].Page} was repaired"));
+        }
+
+        /// <summary>
+        /// A date of the document and one of the index can be equal and have different kinds
+        /// </summary>
+        [Fact]
+        public void Equal_dates_have_the_same_hash()
+        {
+            foreach (var date in new[] { DateTime.MinValue, DateTime.MaxValue })
+            {
+                var left = new BsonValue(DateTime.SpecifyKind(date, DateTimeKind.Utc));
+                var right = new BsonValue(DateTime.SpecifyKind(date, DateTimeKind.Unspecified));
+
+                IdComparerV7.Instance.Equals(left, right).Should().BeTrue();
+                IdComparerV7.Instance.GetHashCode(left).Should().Be(IdComparerV7.Instance.GetHashCode(right));
+            }
         }
 
         private static byte[] SimilarNames(int id)

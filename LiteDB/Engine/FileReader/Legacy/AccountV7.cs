@@ -75,8 +75,8 @@ namespace LiteDB.Engine
         public void ReportUnreachable()
         {
             // v4 leaves pages of an undone write behind the end of the database. They matter only if something is missing or
-            // leads to them.
-            var isTailUsed = _reader.IsEndExceeded || this.HasGaps;
+            // leads to them. The pages in front of them can still show a gap.
+            var isEndExceeded = _reader.IsEndExceeded;
 
             // the end of the database is a number in the header, and can be damaged as well
             var end = _reader.IsInterrupted ? _reader.UsedPages : _reader.FilePages;
@@ -105,7 +105,7 @@ namespace LiteDB.Engine
                         _report.Add(page.CollectionName, pageID, PageType.Collection, $"Page {pageID} behind the last page of the header is that of a collection {(page.CollectionName == null ? "whose name is lost" : $"`{ReportV7.Shorten(page.CollectionName)}`")}. It was not read. Either it is the rest of an interrupted write, or the header is an old copy and collections are missing");
                     }
 
-                    if (isTailUsed == false) continue;
+                    if (isEndExceeded == false && this.HasGaps == false) continue;
                 }
 
                 // tells about a wrong page id
@@ -142,7 +142,7 @@ namespace LiteDB.Engine
                 foreach (var add in _unproven) add();
             }
 
-            if (last > 0 && (isTailUsed || this.HasGaps))
+            if (last > 0 && (isEndExceeded || this.HasGaps))
             {
                 _report.Add(null, 0, PageType.Header, $"The header names {_reader.Header.LastPageID} as the last page, but the pages up to {last} are in use. This can also be the rest of an interrupted write");
             }
