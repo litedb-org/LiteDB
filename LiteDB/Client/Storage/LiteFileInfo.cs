@@ -33,23 +33,32 @@ namespace LiteDB
         public BsonDocument Metadata { get; set; } = new BsonDocument();
 
         /// <summary>
+        /// The name as the database returns it, once this object was read or stored. It can differ from the given name:
+        /// a writer renames the file with its next flush, and the mapper or a read transform can change it, also to null.
+        /// </summary>
+        [BsonIgnore]
+        internal (bool Known, string Name) StoredFilename { get; set; }
+
+        /// <summary>
         /// Largest file record. The reserve is for the message around the record in the experimental
-        /// coordinated mode, which would otherwise be refused after the old content is deleted.
+        /// coordinated mode, which would otherwise be refused after the content was written.
         /// </summary>
         private const int MAX_RECORD_SIZE = MAX_DOCUMENT_SIZE - 64;
 
         // database instances references
         private BsonValue _fileId;
+        private ILiteDatabase _db;
         private ILiteCollection<LiteFileInfo<TFileId>> _files;
         private ILiteCollection<BsonDocument> _chunks;
-        private BsonMapper _mapper;
+        private ILiteCollection<BsonDocument> _records;
 
-        internal void SetReference(BsonValue fileId, ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, BsonMapper mapper)
+        internal void SetReference(BsonValue fileId, ILiteDatabase db, ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, ILiteCollection<BsonDocument> records)
         {
             _fileId = fileId;
             _files = files;
             _chunks = chunks;
-            _mapper = mapper;
+            _records = records;
+            _db = db;
         }
 
         /// <summary>
@@ -57,32 +66,32 @@ namespace LiteDB
         /// </summary>
         public LiteFileStream<TFileId> OpenRead()
         {
-            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, FileAccess.Read);
+            return new LiteFileStream<TFileId>(_db, _files, _chunks, _records, this, _fileId, FileAccess.Read);
         }
 
         /// <summary>
-        /// Open file stream to write to database
+        /// Open file stream to write to database. The stored file keeps its old content until the stream is flushed or disposed.
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite()
         {
-            return this.OpenWrite(false);
+            return this.OpenWrite(null);
         }
 
-        internal LiteFileStream<TFileId> OpenWrite(bool preserveExisting)
+        internal LiteFileStream<TFileId> OpenWrite(StorageGuard upload)
         {
-            // The file record is written last. Refuse one that cannot be stored before the old content is deleted.
+            // The file record is written last. Refuse one that cannot be stored before the caller writes the content.
             // A registered serializer or a custom mapping decides what the record holds. It expects one call for each
             // write, so make a second one only where the metadata is unusually deep, or large enough for an oversized
             // vector. A record that such code alone makes too large or too deep is found when it is written.
             if (DocumentWriteCheck.IsDeeperThan(this.Metadata, 32) ||
                 (this.Metadata?.GetBytesCount(true) ?? 0) + (long)(this.Filename?.Length ?? 0) > ushort.MaxValue * 4)
             {
-                var record = _mapper.ToDocument(this);
+                var record = upload == null ? _db.Mapper.ToDocument(this) : upload.RunCallerCode(_records, () => _db.Mapper.ToDocument(this));
                 DocumentWriteCheck.Validate(record);
                 if (record.GetBytesCount(true) > MAX_RECORD_SIZE) throw LiteException.DocumentSizeExceeded(MAX_RECORD_SIZE);
             }
 
-            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, FileAccess.Write, preserveExisting);
+            return new LiteFileStream<TFileId>(_db, _files, _chunks, _records, this, _fileId, FileAccess.Write, upload);
         }
 
         /// <summary>

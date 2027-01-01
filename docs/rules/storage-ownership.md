@@ -68,6 +68,18 @@ Read [explicit transactions](../explicit-transactions.md),
   append, metadata updates, throwing streams, rollback, and explicit transactions.
   Include incremental `OpenWrite` and active cursors. Lock-order analysis must
   include locks already held by the caller, not only the helper's local order.
+  A replacement stages its chunks under negative indexes and publishes them with
+  the file record in one transaction: whatever fails before that keeps the old file.
+  An open writer has a marker in the chunks collection. Every write checks the marker
+  in its own transaction, and every other writer and a deletion remove it: several
+  can have the same file open.
+- Code of the caller that runs inside an engine operation (document sources, read
+  transforms, external `$file` data) goes through `EngineState.CallerFailures`. Its
+  errors roll the operation back and must not stop the engine, not even an
+  `IOException`. A storage failure still stops it, also inside such code. The record
+  of an error ends with the operation that reports it: storage can throw the same
+  exception object later. Such code can also end the transaction it runs in, so
+  check the transaction before reporting success.
 - Do not hide transactional side effects inside an enumerable that assumes a
   decorator will consume it once, lazily, and only after acquiring a lock.
 - For file-ownership changes, test aliases and sidecar identity, read-only sharing,

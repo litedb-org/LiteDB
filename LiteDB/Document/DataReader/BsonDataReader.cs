@@ -14,6 +14,7 @@ namespace LiteDB
     {
         private readonly IEnumerator<BsonValue> _source = null;
         private readonly EngineState _state = null;
+        private readonly bool _skipReadTransform;
         private readonly string _collection = null;
         private readonly bool _hasValues;
 
@@ -43,8 +44,9 @@ namespace LiteDB
         /// <summary>
         /// Initialize with an IEnumerable data source
         /// </summary>
-        internal BsonDataReader(IEnumerable<BsonValue> values, string collection, EngineState state)
+        internal BsonDataReader(IEnumerable<BsonValue> values, string collection, EngineState state, bool skipReadTransform = false)
         {
+            _skipReadTransform = skipReadTransform;
             _collection = collection;
             _source = values.GetEnumerator();
             _state = state;
@@ -56,7 +58,7 @@ namespace LiteDB
                 if (_source.MoveNext())
                 {
                     _hasValues = _isFirst = true;
-                    _current = _state.ReadTransform(_collection, _source.Current);
+                    _current = this.Transform(_source.Current);
                 }
             }
             catch (Exception ex)
@@ -72,6 +74,8 @@ namespace LiteDB
                 throw;
             }
         }
+
+        private BsonValue Transform(BsonValue value) => _skipReadTransform ? value : _state.ReadTransform(_collection, value);
 
         internal MemoryCache SharedPageCache => _state?.Disk?.Cache;
 
@@ -111,7 +115,7 @@ namespace LiteDB
                     try
                     {
                         var read = _source.MoveNext(); // can throw any error here
-                        if (read) _current = _state.ReadTransform(_collection, _source.Current);
+                        if (read) _current = this.Transform(_source.Current);
                         return read;
                     }
                     catch (Exception ex)

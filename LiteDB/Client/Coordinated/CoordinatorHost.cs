@@ -53,6 +53,9 @@ namespace LiteDB.Client.Coordinated
 #if DEBUG || TESTING
         /// <summary>Test hook: runs before the accept loop creates a pipe instance (database filename, stop token).</summary>
         internal static Action<string, CancellationToken> BeforeCreatePipe;
+
+        /// <summary>Test hook: runs after an operation and before its reply is sent (operation, or grant and held for a snapshot).</summary>
+        internal static Action<string> BeforeReply;
 #endif
 
         internal CoordinatorHost(EngineSettings settings, CoordinatorMutex mutex)
@@ -158,6 +161,9 @@ namespace LiteDB.Client.Coordinated
                 {
                     var request = Read(stream);
                     var reply = this.Dispatch(stream, request);
+#if DEBUG || TESTING
+                    BeforeReply?.Invoke(request["op"].AsString);
+#endif
                     if (reply != null) Write(stream, FrameReply(reply));
                 }
             }
@@ -209,11 +215,17 @@ namespace LiteDB.Client.Coordinated
             if (!_gate.TryClose(GrantQuiescence)) return Ok(new BsonDocument { ["busy"] = true });
             try
             {
+#if DEBUG || TESTING
+                BeforeReply?.Invoke("grant");
+#endif
                 Write(stream, Ok(new BsonDocument { ["v"] = _engine.ReadVersion }));
                 var answer = Read(stream, GrantOpenTimeout);
                 // The gate stayed closed from the grant to this answer, so no checkpoint could
                 // miss the client's lease. Only this confirmation lets the client keep the
                 // snapshot; after a timeout the session ends without it.
+#if DEBUG || TESTING
+                BeforeReply?.Invoke("held");
+#endif
                 if (answer["op"] == "opened") Write(stream, Ok(new BsonDocument { ["held"] = true }));
                 return null;
             }
