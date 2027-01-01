@@ -73,6 +73,10 @@ namespace LiteDB
         private static readonly Dictionary<string, int> Precedence =
             Operators.Keys.Select((x, i) => (x, i)).ToDictionary(x => x.x, x => x.i + 1);
 
+        // Whether the text of an expression needs parentheses to be a single operand of this operator.
+        internal static bool BindsWeaker(BsonExpression expression, string operation) =>
+            expression.OperatorPrecedence > Precedence[operation];
+
         internal static readonly MethodInfo _parameterPathMethod = M("PARAMETER_PATH");
         internal static readonly MethodInfo _memberPathMethod = M("MEMBER_PATH");
         internal static readonly MethodInfo _arrayIndexMethod = M("ARRAY_INDEX");

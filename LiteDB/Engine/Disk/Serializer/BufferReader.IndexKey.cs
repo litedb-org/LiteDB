@@ -39,7 +39,7 @@ namespace LiteDB.Engine
                 case BsonType.Guid: return this.ReadGuid();
 
                 case BsonType.Boolean: return this.ReadBoolean();
-                case BsonType.DateTime: return this.ReadDateTime();
+                case BsonType.DateTime: return BsonValue.FromDecodedDateTime(this.ReadDateTime());
 
                 case BsonType.MinValue: return BsonValue.MinValue;
                 case BsonType.MaxValue: return BsonValue.MaxValue;

@@ -252,6 +252,16 @@
       ]
     },
     {
+      "id": "net481-job-limit-60",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The .NET Framework leg runs the complete test assembly and reports every result; a job cut off by its limit is never accepted as evidence.",
+      "reason": "The suite outgrew the 35-minute job limit: runs 51986452792 and 51989636564 were cancelled with no failed test and part of the suite not run. 60 minutes let it complete again. No test, assertion, CI leg or per-test timeout changes; docs/ci-partition-capacity.md has the measurements."
+    },
+    {
       "id": "3058-retain-pinned-legacy-wal-and-vector-fixtures",
       "kind": "fixture-changed",
       "subjects": [
@@ -480,6 +490,31 @@
       "coveredBy": [
         "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
         "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#File_of_a_prerelease_takes_inserts_again"
+      ]
+    },
+    {
+      "id": "ci-split-engine-dates-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "Windows engine (x64 .NET 10, run 51857441170) aborted at the 300-second session limit with 421 cases passed and none failed; RepeatedLocalHour_Tests took 139 s of its 240 s in the run before. engine-dates takes that class out of engine-migration (ci-split-engine-migration-capacity), which keeps the ComputedIndex classes, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier reports 0 methods outside exactly one partition."
+    },
+    {
+      "id": "vector-keys-fixture",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all existing entries keep their path and SHA-256.",
+      "reason": "Adds VectorKeys_6_0_0_prerelease_355.zip, written by the published 6.0.0-prerelease.355 package (tools/VectorKeysFixture), and moves the pin to an artifacts commit that contains the previous pin ddc261e75.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Issues/Issue3190_Tests.cs#Vector_keys_written_by_a_prerelease_stay_usable"
       ]
     }
   ]

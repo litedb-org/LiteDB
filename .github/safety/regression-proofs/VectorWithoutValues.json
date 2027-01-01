@@ -1,0 +1,10 @@
+{
+  "repro": "VectorWithoutValues",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Issues/VectorValue_Tests.cs#Vector_without_values_can_be_stored"
+  ]
+}

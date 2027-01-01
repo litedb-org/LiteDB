@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pr_evidence as evidence
 from safety_fixtures import GitRepo, csharp_class, run_quietly, script_closure
-from test_regression_proof import BASE, LEDGER, REPRO, entry, ledger, run_report
+from test_regression_proof import BASE, REPRO, entry, ledger, run_report
 
 SHA = "b" * 40
 TESTS = "LiteDB.Tests/Engine/Added_Tests.cs"
@@ -48,7 +48,7 @@ class BadgeTests(unittest.TestCase):
         self.assertTrue(evidence.harness_changed(["LiteDB.ReproRunner/LiteDB.ReproRunner.Cli/Program.cs"]))
         self.assertTrue(evidence.harness_changed([".github/actions/pinned-fixtures/action.yml"]))
         self.assertFalse(evidence.harness_changed(["LiteDB.ReproRunner/Repros/Issue_1/Program.cs",
-                                                   ".github/safety/regression-proofs.json", "LiteDB/Engine/X.cs"]))
+                                                   ".github/safety/regression-proofs/Issue_1.json", "LiteDB/Engine/X.cs"]))
 
     def test_the_harness_list_covers_the_whole_import_closure(self):
         self.assertEqual(script_closure("pr_evidence"),
@@ -94,8 +94,8 @@ class SummarizeTests(unittest.TestCase):
             (folder / "proof.json").write_text(json.dumps(run_report()), encoding="utf-8")
             matrix = json.dumps({"include": [{"repro": REPRO, "version": "5.0.20"}]})
             with GitRepo() as repo:
-                base = repo.commit({**BASE, LEDGER: ledger()})
-                repo.commit({LEDGER: ledger(entry()), TESTS: csharp_class("Added_Tests", {
+                base = repo.commit({**BASE, **ledger()})
+                repo.commit({**ledger(entry()), TESTS: csharp_class("Added_Tests", {
                     "One": ("Fact", ""), "Two": ("Theory", "")})})
                 output = repo.path / "pr-evidence.json"
                 code, text = run_quietly(evidence.main, [
