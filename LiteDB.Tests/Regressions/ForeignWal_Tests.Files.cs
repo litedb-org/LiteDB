@@ -132,6 +132,8 @@ namespace LiteDB.Tests.Regressions
 
             internal void Install(byte[] data, byte[] wal)
             {
+                // A one-file Shared engine keeps its files for a second after Dispose. Windows Server 2022 deletes no mapped file.
+                WindowsFileRelease.ReleaseIdleInDirectory(Path.GetDirectoryName(Filename));
                 foreach (var file in Directory.GetFiles(Path.GetDirectoryName(Filename))) File.Delete(file);
                 if (data != null) File.WriteAllBytes(Filename, data);
                 if (wal.Length != 0) File.WriteAllBytes(LogName, wal);
