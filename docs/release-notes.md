@@ -230,6 +230,10 @@ stable. Events 5 and 6 are raised for every connection type, Direct included.
 | 5 | `DisposeHandleCallOverdue` | Warning | file name, milliseconds waited | `LiteDatabase.Dispose` returned at its 10 s bound while a transaction handle call was still executing on another thread; the handle's rollback and the engine release finish in the background when the call returns ([handle lifetime](transaction-handles/lifetime.md)) | all |
 | 6 | `AutomaticCheckpointFailed` | Warning | file name, exception type, message | the automatic checkpoint at the end of a call failed although the call succeeded; the log file stays until a checkpoint succeeds ([details](#a-failed-automatic-checkpoint-2821)) | all |
 
+Events are raised inside the call or close they tell about. That call can still hold the database for writing (event 6
+does in Shared mode), so a listener must return soon, and must neither use the database nor wait for another thread or
+process that does.
+
 The reasons of event 2 are listed in [Shared linger](shared-one-file-linger.md).
 
 ## Shared linger on by default (v6 migration note)
@@ -720,7 +724,11 @@ per page. A caller stream must not replay a write that failed at another positio
 
 A successfully truncated unconfirmed append does not by itself make the WAL unusable;
 the original failure still propagates. I/O failures handled by commit or rollback still
-stop the engine under the normal operation-level policy.
+stop the engine under the normal operation-level policy. The stop comes before the failed commit
+lets go of the database header, so a commit or query that waited for it fails too. Before, also in 5.0.21, such a
+commit could save the failed one's change: a collection was gone although its drop had thrown, or was listed but
+unreadable although its creation had failed ([#3289](https://github.com/litedb-org/LiteDB/issues/3289)). In the same
+way, a call that waited for a failed checkpoint now reports that failure, never a checksum error of the log.
 
 The stop is terminal. A failure that reaches the commit or rollback path is recorded (file,
 operation, error, time, whether the log file was kept) before the stop; a torn WAL append,
