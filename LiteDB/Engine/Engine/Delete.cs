@@ -73,6 +73,9 @@ namespace LiteDB.Engine
         {
             if (collection.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(collection));
 
+            // inside the transaction below, this error would roll back what the caller did before
+            BsonExpression.RequireParameters(predicate);
+
             // do optimization for when using "_id = value" key
             if (predicate != null &&
                 predicate.Type == BsonExpressionType.Equal && 

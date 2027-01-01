@@ -52,6 +52,10 @@ namespace LiteDB.Engine
             if (collection.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(collection));
             if (transform == null) throw new ArgumentNullException(nameof(transform));
 
+            // inside the transaction below, this error would roll back what the caller did before
+            BsonExpression.RequireParameters(transform);
+            BsonExpression.RequireParameters(predicate);
+
             return this.Update(collection, transformDocs());
 
             IEnumerable<BsonDocument> transformDocs()

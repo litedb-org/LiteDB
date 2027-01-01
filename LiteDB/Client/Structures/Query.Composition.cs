@@ -56,8 +56,8 @@ namespace LiteDB
                 if (!names.TryGetValue(next.Value, out var name))
                 {
                     // Rename unbound parameters too so another operand cannot bind
-                    // them accidentally. Standalone @ current-item paths stay intact.
-                    names[next.Value] = name = "q" + index++;
+                    // them accidentally. The error for a missing value shows the name. Standalone @ current-item paths stay intact.
+                    names[next.Value] = name = "q" + index++ + "_" + next.Value;
                 }
                 if (next.Value.Equals("key", StringComparison.OrdinalIgnoreCase) ||
                     expression.GroupKeyAliases?.Contains(next.Value) == true) groupKeys.Add(name);

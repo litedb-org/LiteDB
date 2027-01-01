@@ -210,6 +210,12 @@ namespace LiteDB
             return new LiteException(INVALID_EXPRESSION_TYPE, "Expression '{0}' must be a {1} type.", expr.Source, type);
         }
 
+        internal static LiteException ParameterWithoutValue(string name, BsonExpression expr = null)
+        {
+            return new LiteException(INVALID_EXPRESSION_TYPE, "Parameter '@{0}' has no value{1}. Pass a value for it (BsonValue.Null if null is meant). " +
+                "The text of an expression does not contain the values of its parameters.", name, expr == null ? "" : " in the expression '" + expr.ExactSource + "'");
+        }
+
         internal static LiteException InvalidExpressionTypePredicate(BsonExpression expr)
         {
             return new LiteException(INVALID_EXPRESSION_TYPE, "Expression '{0}' are not supported as predicate expression.", expr.Source);

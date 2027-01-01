@@ -16,6 +16,7 @@ namespace LiteDB.Engine
         {
             if (string.IsNullOrWhiteSpace(collection)) throw new ArgumentNullException(nameof(collection));
             if (query == null) throw new ArgumentNullException(nameof(query));
+            RequireParameters(query);
             _state.Validate();
 
             IEnumerable<BsonDocument> source = null;
@@ -44,6 +45,22 @@ namespace LiteDB.Engine
                 source);
 
             return exec.ExecuteQuery();
+        }
+
+        /// <summary>
+        /// Refuse parameters without a value before the query opens a transaction or reads its first document
+        /// </summary>
+        private static void RequireParameters(Query query)
+        {
+            var grouped = query.GroupBy != null;
+
+            foreach (var include in query.Includes) BsonExpression.RequireParameters(include);
+            foreach (var where in query.Where) BsonExpression.RequireParameters(where);
+            foreach (var order in query.OrderBy) BsonExpression.RequireParameters(order.Expression, grouped);
+
+            BsonExpression.RequireParameters(query.GroupBy);
+            BsonExpression.RequireParameters(query.Having, grouped);
+            BsonExpression.RequireParameters(query.Select, grouped);
         }
     }
 }

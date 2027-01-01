@@ -450,10 +450,28 @@ A `float[]` that is passed to them becomes a vector. A mapped `float[]` member i
 pass a `BsonArray` for it, or use LINQ. `EnsureIndex` refuses such an expression with a `float[]` or a vector,
 also if the index exists, because an index expression cannot have parameters: pass a `BsonArray` there as well.
 
-**Do not turn such an expression into a string.** The text holds only the name of the parameter, and a parameter without
-a value is read as null: `string s = Query.EQ("A", new[] { 1f, 2f }); rows.DeleteMany(s);` deletes the documents whose `A`
-is null. Pass the `BsonExpression` itself. The same has always applied to LINQ expressions and to
-`BsonExpression.Create("A = @0", value)`.
+**Do not turn such an expression into a string.** The text holds only the name of the parameter, not its value, so
+`string s = Query.EQ("A", new[] { 1f, 2f }); rows.DeleteMany(s);` is refused, see
+[below](#breaking-change-a-parameter-without-a-value-is-an-error-3273). Pass the `BsonExpression` itself. The same applies
+to LINQ expressions and to `BsonExpression.Create("A = @0", value)`.
+
+## Breaking change: a parameter without a value is an error (#3273)
+
+An expression that uses a parameter without a value now throws a `LiteException` that names the parameter. Released
+versions read it as null, and every value is greater than null. So a typing error selected other documents:
+
+```csharp
+rows.DeleteMany("N > @mni", new BsonDocument { ["min"] = 5 }); // 5.0.21: deletes every document with a value in N
+```
+
+The same happened with a forgotten argument, and with an expression that was converted to a string, because its text does
+not contain the values. The rule holds for `Find`, `Count`, `Exists`, `UpdateMany`, `DeleteMany`, SQL and expressions that
+you execute yourself. Commands are refused before they read or change anything, also if the collection is empty, and a
+transaction that you opened stays open.
+
+If you left a parameter out to compare with null, pass the null: `["name"] = BsonValue.Null`. `@key` in a grouped query
+still needs no value. An index whose `MAP`, `FILTER` or `SORT` uses a parameter, which released versions accepted,
+keeps working with null, so files need no change. A query cannot use the same expression unless it passes a value.
 
 ## Shared mode on Unix: long and non-ASCII database paths
 

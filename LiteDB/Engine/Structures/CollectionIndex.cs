@@ -38,7 +38,7 @@ namespace LiteDB.Engine
             {
                 var expression = Volatile.Read(ref _bsonExpr);
                 if (expression != null) return expression;
-                expression = BsonExpression.Create(this.Expression);
+                expression = BsonExpression.Create(this.Expression, BsonExpression.IndexParameters);
                 return Interlocked.CompareExchange(ref _bsonExpr, expression, null) ?? expression;
             }
         }
@@ -115,7 +115,7 @@ namespace LiteDB.Engine
             this.Unique = unique;
             this.FreeIndexPageList = uint.MaxValue;
 
-            _bsonExpr = BsonExpression.Create(expr);
+            _bsonExpr = BsonExpression.Create(expr, BsonExpression.IndexParameters);
         }
 
         public CollectionIndex(BufferReader reader)

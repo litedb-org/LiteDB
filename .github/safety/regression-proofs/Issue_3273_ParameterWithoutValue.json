@@ -1,0 +1,12 @@
+{
+  "repro": "Issue_3273_ParameterWithoutValue",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Query/ParameterWithoutValue_Tests.cs#Every_command_refuses_a_misspelled_parameter",
+    "LiteDB.Tests/Query/ParameterWithoutValue_Tests.cs#The_text_of_an_expression_with_parameters_is_refused",
+    "LiteDB.Tests/Query/ParameterWithoutValue_Tests.cs#An_explicit_null_stays_a_value"
+  ]
+}
