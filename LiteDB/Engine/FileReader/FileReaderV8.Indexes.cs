@@ -43,7 +43,7 @@ namespace LiteDB.Engine
                         {
                             ValidateIndex(index);
                         }
-                        catch (LiteException ex)
+                        catch (LiteException ex) when (StorageDamage.IsDamage(ex))
                         {
                             this.HandleError(StorageDamage.Report(ex, $"Index '{index.Name}' of collection '{collection.Key}', which is not rebuilt,"), pageInfo);
                             continue;
@@ -77,7 +77,7 @@ namespace LiteDB.Engine
                         }
                     }
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (StorageDamage.IsDamage(ex))
                 {
                     this.HandleError(ex, pageInfo);
                 }

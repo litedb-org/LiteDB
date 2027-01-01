@@ -35,7 +35,8 @@ namespace LiteDB.Engine
         /// stack for a deeply nested document says nothing about the file either.
         /// </summary>
         internal static bool IsDamage(Exception ex) => (ex is LiteException lite && !lite.StackExhausted) || IsDecodeFailure(ex) ||
-            (ex is InvalidOperationException && !(ex is ObjectDisposedException));
+            (ex is InvalidOperationException && !(ex is ObjectDisposedException) &&
+                !(ex.InnerException is LiteException { StackExhausted: true })); // a sort wraps the errors of its comparer
 
         internal static LiteException Report(Exception cause, string structure) =>
             new LiteException(LiteException.INVALID_DATAFILE_STATE, cause, "{0} is damaged: {1}", structure, cause.Message);

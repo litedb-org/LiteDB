@@ -22,7 +22,7 @@ namespace LiteDB.Engine
             if (!_indexesOrdered) return null;
 
             var indexes = _snapshot.CollectionPage.GetCollectionIndexes()
-                .Where(x => x.IndexType == 0 && this.HasCurrentKeys(x) && !this.HoldsOtherDateParts(x) &&
+                .Where(x => x.IndexType == 0 && !x.ReadsParameters && this.HasCurrentKeys(x) && !this.HoldsOtherDateParts(x) &&
                     !_query.Includes.Any(include => IncludeChangesIndex(include, x.BsonExpr)))
                 .ToArray();
 

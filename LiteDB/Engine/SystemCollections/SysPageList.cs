@@ -94,7 +94,12 @@ namespace LiteDB.Engine
             // A page this snapshot cannot see (a start page given by the caller) lists nothing.
             while (pageID != uint.MaxValue && snapshot.HasPage(pageID))
             {
-                if (!visited.Add(pageID)) ENSURE(false, "Detected loop in the page list at page {0}", pageID);
+                if (!visited.Add(pageID))
+                {
+                    // The caller's writes between two rows move pages to the head of a list
+                    if (snapshot.CanChange) yield break;
+                    ENSURE(false, "Detected loop in the page list at page {0}", pageID);
+                }
 
                 var (document, type, next) = snapshot.ViewPage(pageID, page =>
                 {

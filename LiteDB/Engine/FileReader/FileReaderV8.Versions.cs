@@ -147,7 +147,7 @@ namespace LiteDB.Engine
                     this.GetReplacedVersions(address.PageID, _scan.ColID).Any(x => GetDocumentStarts(address.PageID, new BasePage(x.Buffer))
                         .Any(y => y.Address == address && y.ID.GetHashCode() == key));
             }
-            catch (LiteException)
+            catch (LiteException ex) when (StorageDamage.IsDamage(ex))
             {
                 return false;
             }

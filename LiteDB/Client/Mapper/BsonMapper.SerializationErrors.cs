@@ -11,6 +11,7 @@ namespace LiteDB
 
         private void SerializeMember(BsonDocument document, MemberMapper member, object instance, int depth)
         {
+            Exception failure;
             try
             {
                 var value = member.Getter(instance);
@@ -18,11 +19,13 @@ namespace LiteDB
                 document[member.FieldName] = member.Serialize != null
                     ? member.Serialize(value, this)
                     : this.Serialize(member.DataType, value, depth);
+                return;
             }
             catch (Exception error) when (!ExtendMemberFailure(SerializeAction, instance.GetType(), member, error))
             {
-                throw MemberFailure(SerializeAction, instance.GetType(), member, error);
+                failure = error;
             }
+            throw MemberFailure(SerializeAction, instance.GetType(), member, failure);
         }
     }
 }

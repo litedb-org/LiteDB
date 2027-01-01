@@ -157,6 +157,30 @@ namespace LiteDB.Tests.Document
             }
         }
 
+        // It did not ask for the stack, as only readers of stored documents did.
+        [Theory]
+        [InlineData(0)]
+        [InlineData(16)]
+        [InlineData(24)]
+        public void Public_bson_reader_keeps_its_limit_where_the_stack_is_low(int kilobytesUsed)
+        {
+            var deepest = BsonSerializer.Serialize(NestedDocuments.Create(1, 256));
+            var mixed = BsonSerializer.Serialize(NestedDocuments.Create(1, 256, level => level % 2 == 0));
+            var tooDeep = BsonSerializer.Serialize(NestedDocuments.Create(1, 257));
+
+            NestedDocuments.RunWithLowStack(() => NestedDocuments.UseStack(kilobytesUsed, () =>
+            {
+                NestedDocuments.Depth(BsonSerializer.Deserialize(deepest)).Should().Be(256);
+                NestedDocuments.Depth(BsonSerializer.Deserialize(mixed)).Should().Be(256);
+                Assert.Throws<LiteException>(() => BsonSerializer.Deserialize(tooDeep)).Message.Should().Contain("nesting depth");
+
+                // the rest is skipped
+                var id = new HashSet<string> { "_id" };
+                BsonSerializer.Deserialize(deepest, fields: id).Keys.Should().Equal("_id");
+                Assert.Throws<LiteException>(() => BsonSerializer.Deserialize(tooDeep, fields: id)).Message.Should().Contain("nesting depth");
+            }));
+        }
+
         [Fact]
         public void Pretty_and_compact_json_and_bson_refuse_a_circular_reference()
         {

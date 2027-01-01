@@ -3,6 +3,7 @@ using LiteDB.Utils.Extensions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 
 using static LiteDB.Constants;
 
@@ -107,7 +108,12 @@ namespace LiteDB.Engine
                     // if query use Source (*) need runs with empty data source
                     if (_query.Select.UseSource)
                     {
-                        yield return _query.Select.ExecuteScalar(_pragmas.Collation).AsDocument;
+                        // there is no group, so its key is null
+                        var select = _query.GroupBy == null ? _query.Select : _query.Select.Bind(new BsonDocument(_query.Select.Parameters ?? new BsonDocument()));
+
+                        if (_query.GroupBy != null) GroupByPipe.SetKeyParameter(select, BsonValue.Null);
+
+                        yield return select.ExecuteScalar(_pragmas.Collation).AsDocument;
                     }
 
                     yield break;
@@ -160,17 +166,7 @@ namespace LiteDB.Engine
                     {
                         openRows?.Open();
 
-                        var read = false;
-
-                        try
-                        {
-                            read = enumerator.MoveNext();
-                        }
-                        catch (Exception ex)
-                        {
-                            _state.Handle(ex, passesOn: true);
-                            throw;
-                        }
+                        var read = this.MoveNext(enumerator);
 
                         while (read)
                         {
@@ -183,15 +179,7 @@ namespace LiteDB.Engine
 
                             _cursor.Elapsed.Start();
 
-                            try
-                            {
-                                read = enumerator.MoveNext();
-                            }
-                            catch (Exception ex)
-                            {
-                                _state.Handle(ex, passesOn: true);
-                                throw;
-                            }
+                            read = this.MoveNext(enumerator);
                         }
                     }
                     finally
@@ -215,6 +203,23 @@ namespace LiteDB.Engine
                 _state.ThrowIfInterrupted(ex);
                 throw;
             }
+        }
+
+        private bool MoveNext(IEnumerator<BsonDocument> documents)
+        {
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
+            try
+            {
+                return documents.MoveNext();
+            }
+            catch (Exception ex)
+            {
+                failure = NestingGuard.Capture(ex);
+                _state.Handle(ex, passesOn: true);
+            }
+
+            failure.Throw();
+            return false;
         }
 
         /// <summary>

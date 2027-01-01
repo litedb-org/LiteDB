@@ -174,7 +174,7 @@ namespace LiteDB.Engine
 
                 return doc;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (StorageDamage.IsDamage(ex))
             {
                 scan.Visited.Add(address);
                 this.HandleError(ex, pageInfo);

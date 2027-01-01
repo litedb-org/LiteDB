@@ -21,7 +21,10 @@ namespace LiteDB.Engine
         /// </summary>
         private BsonExpression IsolateParameters(BsonExpression expression)
         {
-            if (expression?.Parameters == null) return expression;
+            if (expression == null) return null;
+
+            // the key of a group needs a document to be written to
+            if (expression.Parameters == null) return expression.Bind(new BsonDocument());
 
             if (this.TestsRowsAgain) return expression.Bind(CopyContent(expression.Parameters));
 

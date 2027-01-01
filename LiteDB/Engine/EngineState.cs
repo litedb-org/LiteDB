@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -178,10 +179,21 @@ namespace LiteDB.Engine
         /// </summary>
         internal void ThrowIfInterrupted(Exception ex)
         {
+            if (this.FindInterruption(ex) is Exception failure) throw failure;
+        }
+
+        /// <summary>
+        /// The same for an exception that is thrown after its catch block, see <see cref="NestingGuard"/>.
+        /// </summary>
+        internal ExceptionDispatchInfo ReplaceInterrupted(ExceptionDispatchInfo thrown) =>
+            this.FindInterruption(thrown.SourceException) is Exception failure ? ExceptionDispatchInfo.Capture(failure) : thrown;
+
+        private Exception FindInterruption(Exception ex)
+        {
             var failure = Volatile.Read(ref _exception);
 
             // The thread that found the failure keeps its own error
-            if (failure == null || ex == failure || ex == failure.InnerException) return;
+            if (failure == null || ex == failure || ex == failure.InnerException) return null;
 
             // The close deletes the file of a sort, and a closed CryptoStream does not support writing
             if (ex is ObjectDisposedException || ex is AggregateException || ex is FileNotFoundException || ex is NotSupportedException ||
@@ -189,8 +201,10 @@ namespace LiteDB.Engine
                     lite.ErrorCode == LiteException.LOCK_TIMEOUT || lite.ErrorCode == LiteException.INVALID_DATAFILE_STATE ||
                     lite.ErrorCode == LiteException.CHECKSUM_MISMATCH)))
             {
-                throw failure;
+                return failure;
             }
+
+            return null;
         }
 
         /// <summary>

@@ -1,5 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 
 namespace LiteDB.Tests
@@ -56,6 +60,60 @@ namespace LiteDB.Tests
             Descend(int.MaxValue, () => { }, ref frames);
             Descend(frames - kilobytes / FrameKilobytes, action, ref frames);
         });
+
+        /// <summary>Run where every container is refused, see <see cref="RefuseContainers"/>.</summary>
+        public static void RunWithoutStackToNest(Action action) => RunWithLowStack(() => RefuseContainers(action));
+
+        /// <summary>Use up the stack left for recursion on a thread whose stack is low, then run the action.</summary>
+        public static void RefuseContainers(Action action)
+        {
+            if (!NestingGuard.Enter()) throw new InvalidOperationException("The stack is not low.");
+            try { UseReserve(action); }
+            finally { NestingGuard.Exit(); }
+        }
+
+        private static void UseReserve(Action action) => UseStack(IntPtr.Size == 8 ? 36 : 18, action);
+
+        /// <summary>Run with this much less stack.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void UseStack(int kilobytes, Action action)
+        {
+            Span<byte> used = stackalloc byte[kilobytes * 1024 + 1];
+            used[0] = 0;
+            action();
+        }
+
+        /// <summary>
+        /// Run an action that fails. Returns how far below the first exception the lowest later one was thrown, in bytes.
+        /// A throw in a catch block starts below the exception it handles, since that still uses its stack. The runtime
+        /// itself does that <paramref name="wrapped"/> times. Fewer throws than expected mean that the path did not run.
+        /// </summary>
+        public static long StackBelowFirstThrow(Action failing, int wrapped = 0, int atLeast = 2)
+        {
+            var thread = Environment.CurrentManagedThreadId;
+            var positions = new List<long>();
+            EventHandler<FirstChanceExceptionEventArgs> thrown = (_, args) =>
+            {
+                if (Environment.CurrentManagedThreadId != thread) return;
+                // files that are not there, and on .NET Framework the check for a low stack, are handled on the way
+                if (positions.Count == 0 && args.Exception is IOException || args.Exception is InsufficientExecutionStackException) return;
+                positions.Add(StackPosition());
+            };
+            AppDomain.CurrentDomain.FirstChanceException += thrown;
+            try { failing(); }
+            finally { AppDomain.CurrentDomain.FirstChanceException -= thrown; }
+
+            if (positions.Count < atLeast) throw new InvalidOperationException("Only " + positions.Count + " exceptions were thrown.");
+            var first = positions.Take(wrapped + 1).Min();
+            return positions.Max(x => first - x);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static unsafe long StackPosition()
+        {
+            byte here;
+            return (long)&here;
+        }
 
         private const int FrameKilobytes = 8;
 

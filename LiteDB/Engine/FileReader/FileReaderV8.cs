@@ -81,7 +81,7 @@ namespace LiteDB.Engine
             {
                 part();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (StorageDamage.IsDamage(ex))
             {
                 this.HandleError(ex, new PageInfo());
             }

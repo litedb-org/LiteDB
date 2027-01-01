@@ -186,6 +186,39 @@ namespace LiteDB.Tests.Issues
             BsonDocument Row(int id) => new BsonDocument { ["_id"] = id, ["k"] = id % 7, ["p"] = new string('p', id % 10 == 0 ? 9000 : 300) };
         }
 
+        [Theory]
+        [InlineData(ConnectionType.Direct)]
+        [InlineData(ConnectionType.Shared)]
+        public void Writes_between_the_rows_of_page_list_are_no_damage(ConnectionType type)
+        {
+            using var file = new TempFile();
+            using (var db = Issue2953_Tests.Open(file.Filename, null, type))
+            {
+                var col = db.GetCollection("a");
+                col.Insert(Enumerable.Range(1, 60).Select(x => Row(x, 1000)));
+                foreach (var id in new[] { 5, 17, 29, 41 }) col.Delete(id);
+
+                db.BeginTrans();
+                col.Update(Row(1, 900));
+                using (var reader = db.Execute("SELECT $ FROM $page_list"))
+                {
+                    var rows = 0;
+                    while (reader.Read() && ++rows < 1000)
+                    {
+                        if (rows != 2) continue;
+                        foreach (var size in new[] { 2500, 1000 })
+                            foreach (var id in Enumerable.Range(1, 60).Reverse()) col.Update(Row(id, size));
+                    }
+                    rows.Should().BeInRange(2, 999);
+                }
+                db.Commit();
+                col.Count().Should().Be(56);
+            }
+            File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+
+            static BsonDocument Row(int id, int size) => new BsonDocument { ["_id"] = id, ["pad"] = new byte[size] };
+        }
+
         [Fact]
         public void A_free_list_that_starts_at_a_missing_page_is_left_out()
         {

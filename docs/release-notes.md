@@ -454,16 +454,19 @@ In a LINQ expression, `Values` of such a member is now refused instead of matchi
 with a `BsonVector`. This includes members with a serializer of their own, and lambdas over a captured list of vectors
 (`vectors.Select(v => v.Values)`): compute such a value before the query. `Values` of a captured vector works.
 
+Thanks to [@RamiNoodle733](https://github.com/RamiNoodle733), who fixed vectors as keys of ordinary indexes
+([#3190](https://github.com/litedb-org/LiteDB/issues/3190), [#3204](https://github.com/litedb-org/LiteDB/pull/3204)).
+
 `Query.EQ`, `Query.Not`, `Query.In` and the other `Query` and `Query.Any()` helpers now compare with a vector that is
 passed to them, as a parameter; before, they compared with an array of its rounded values and selected wrong documents.
 A `float[]` that is passed to them becomes a vector. A mapped `float[]` member is stored as an array, so
 pass a `BsonArray` for it, or use LINQ. `EnsureIndex` refuses such an expression with a `float[]` or a vector,
 also if the index exists, because an index expression cannot have parameters: pass a `BsonArray` there as well.
 
-**Do not turn such an expression into a string.** The text holds only the name of the parameter, and a parameter without
-a value is read as null: `string s = Query.EQ("A", new[] { 1f, 2f }); rows.DeleteMany(s);` deletes the documents whose `A`
-is null. Pass the `BsonExpression` itself. The same has always applied to LINQ expressions and to
-`BsonExpression.Create("A = @0", value)`.
+**Do not turn such an expression into a string.** The text holds only the name of the parameter, not its value, so
+`string s = Query.EQ("A", new[] { 1f, 2f }); rows.DeleteMany(s);` is refused, see
+[a parameter without a value is an error](release-notes/3273-parameter-without-value.md). Pass the `BsonExpression` itself. The same applies
+to LINQ expressions and to `BsonExpression.Create("A = @0", value)`.
 
 ## Shared mode on Unix: long and non-ASCII database paths
 

@@ -246,7 +246,7 @@ namespace LiteDB.Engine
 
                 return page.GetCollectionIndexes().Any(x => x.IndexType == 1);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (StorageDamage.IsDamage(ex))
             {
                 this.ReportUnreadableCollection(ex, pageInfo, owners);
                 return true;

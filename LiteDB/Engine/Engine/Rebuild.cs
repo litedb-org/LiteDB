@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using LiteDB.Vector;
 
@@ -42,6 +43,7 @@ namespace LiteDB.Engine
             var rebuilder = new RebuildService(_settings);
 
             long diff;
+            ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
             try
             {
                 // return how many bytes of diference from original/rebuild version
@@ -56,8 +58,11 @@ namespace LiteDB.Engine
                     _settings.Password = password;
                     _settings.Collation = collation;
                 }
-                throw;
+                failure = ExceptionDispatchInfo.Capture(ex);
+                diff = 0;
             }
+
+            failure?.Throw();
 
             // SharedEngine retains this same settings instance for subsequent opens.
             _settings.Password = password;
@@ -87,6 +92,7 @@ namespace LiteDB.Engine
         {
             // begin transaction and get TransactionID
             var transaction = _monitor.GetTransaction(true, false, out _);
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
 
             try
             {
@@ -138,13 +144,16 @@ namespace LiteDB.Engine
                 transaction.Commit();
 
                 _monitor.ReleaseTransaction(transaction);
+                return;
             }
             catch (Exception ex)
             {
-                this.Close(ex);
+                failure = ExceptionDispatchInfo.Capture(ex);
 
-                throw;
+                this.Close(ex);
             }
+
+            failure.Throw();
         }
 
         private bool CanIndex(IndexInfo index, BsonDocument document, IList<FileReaderError> errors)
@@ -153,7 +162,7 @@ namespace LiteDB.Engine
 
             try
             {
-                var expression = BsonExpression.Create(index.Expression);
+                var expression = BsonExpression.Create(index.Expression, BsonExpression.IndexParameters);
 
                 if (index.IndexType == 1)
                 {

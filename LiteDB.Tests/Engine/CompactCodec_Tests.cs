@@ -96,6 +96,49 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+        // Its limits end the encoding without an exception, which could overflow the stack at the deepest level.
+        [Fact]
+        public void Document_beyond_a_limit_is_left_to_bson_without_an_exception()
+        {
+            static BsonDocument Chain(int levels, bool arrays)
+            {
+                BsonValue value = 1;
+                for (var i = 0; i < levels; i++) value = arrays ? new BsonArray { value } : new BsonDocument { ["a"] = value };
+                return new BsonDocument { ["a"] = value };
+            }
+
+            var tooMany = new BsonDocument();
+            for (var i = 0; i < 65536; i++) tooMany["f" + i] = i;
+            var refused = new[]
+            {
+                Chain(64, false), Chain(64, true), tooMany, new BsonDocument { ["a"] = tooMany },
+                new BsonDocument { ["a"] = new BsonDocument { [new string('n', 65536)] = 1 } },
+                new BsonDocument { ["a"] = new BsonDocument { ["zero\0"] = 1 } }
+            };
+            var thread = Environment.CurrentManagedThreadId;
+            var thrown = 0;
+            EventHandler<System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs> count = (_, args) =>
+            {
+                if (Environment.CurrentManagedThreadId == thread) thrown++;
+            };
+
+            AppDomain.CurrentDomain.FirstChanceException += count;
+            try { refused.Select(x => Encode(x, new SchemaCatalog())).Should().AllBeEquivalentTo((byte[])null); }
+            finally { AppDomain.CurrentDomain.FirstChanceException -= count; }
+
+            thrown.Should().Be(0);
+            Encode(Chain(63, false), new SchemaCatalog()).Should().NotBeNull();
+            Encode(Chain(63, true), new SchemaCatalog()).Should().NotBeNull();
+        }
+
+        [Fact]
+        public void Nested_document_is_left_to_bson_where_the_stack_is_low()
+        {
+            var document = new BsonDocument { ["a"] = new BsonArray { 1 } };
+            LiteDB.Tests.NestedDocuments.RunWithStack(1024, () => Encode(document, new SchemaCatalog()).Should().NotBeNull());
+            LiteDB.Tests.NestedDocuments.RunWithLowStack(() => Encode(document, new SchemaCatalog()).Should().BeNull());
+        }
+
         internal static byte[] Encode(BsonDocument document, SchemaCatalog catalog)
         {
             using var encoder = new CompactDocumentWriter(catalog);

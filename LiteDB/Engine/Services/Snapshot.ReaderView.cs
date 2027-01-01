@@ -40,11 +40,16 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// Whether pages can change between two reads of this snapshot, through writes of its own transaction.
+        /// </summary>
+        internal bool CanChange => _mode == LockMode.Write || _transPages.NewPages.Count > 0 || _transPages.DirtyPages.Count > 0;
+
+        /// <summary>
         /// Head of the empty-page list as of this snapshot. Writers own the live header, also through the page
         /// view of a transaction that has added or written pages: it can have taken them from the list. Readers read
         /// the header image at their version.
         /// </summary>
-        internal uint FreeEmptyPageList => _mode == LockMode.Write || _transPages.NewPages.Count > 0 || _transPages.DirtyPages.Count > 0 ?
+        internal uint FreeEmptyPageList => this.CanChange ?
             _header.FreeEmptyPageList : this.ReadHeaderField(HeaderPage.P_FREE_EMPTY_PAGE_ID);
 
         /// <summary>

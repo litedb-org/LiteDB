@@ -35,17 +35,22 @@ namespace LiteDB
         /// </summary>
         public static object CreateInstance(Type type)
         {
+            // thrown after the catch blocks: members below many entities have no stack for a throw on top of another
+            Exception failure;
             try
             {
                 if (_cacheCtor.TryGetValue(type, out CreateObject c))
                 {
                     return c(null);
                 }
+                failure = null;
             }
             catch (Exception ex)
             {
-                throw LiteException.InvalidCtor(type, ex);
+                failure = ex;
             }
+
+            if (failure != null) throw ConstructorFailure(type, failure);
 
             lock (_cacheCtor)
             {
@@ -99,10 +104,18 @@ namespace LiteDB
                 }
                 catch (Exception ex)
                 {
-                    throw LiteException.InvalidCtor(type, ex);
+                    failure = ex;
                 }
             }
+
+            throw ConstructorFailure(type, failure);
         }
+
+        /// <summary>
+        /// A refusal for a low stack says nothing about the constructor, which can map or read documents itself
+        /// </summary>
+        private static Exception ConstructorFailure(Type type, Exception failure) =>
+            failure is LiteException { StackExhausted: true } ? failure : LiteException.InvalidCtor(type, failure);
 
         #endregion
 
