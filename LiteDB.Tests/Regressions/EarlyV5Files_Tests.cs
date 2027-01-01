@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Reflection;
 using FluentAssertions;
 using LiteDB.Engine;
 using LiteDB.Tests.Engine;
@@ -184,6 +185,42 @@ namespace LiteDB.Tests.Regressions
                 db.CollectionExists("_rebuild_errors").Should().BeFalse();
             }
             using (var db = Open(file, "behind-end.db", shared)) Verify(db, 40);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Read_only_scan_refuses_only_the_collection_with_entries_behind_the_end(bool shared)
+        {
+            using var file = new TempFile();
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename }))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                db.GetCollection("customers").Insert(new BsonDocument { ["_id"] = 1 });
+                db.GetCollection("orders").Insert(new BsonDocument { ["_id"] = 1, ["customer"] = new BsonDocument { ["$id"] = 1, ["$ref"] = "customers" } });
+                var monitor = (TransactionMonitor)typeof(LiteEngine).GetField("_monitor", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+                var transaction = monitor.GetTransaction(true, false, out _);
+                var snapshot = transaction.CreateSnapshot(LockMode.Write, "customers", false);
+                var service = new IndexService(snapshot, Collation.Binary, uint.MaxValue);
+                var index = snapshot.CollectionPage.PK;
+                var node = service.FindAll(index, Query.Ascending).Single();
+                service.GetNode(index.Head).SetNext(0, index.Tail);
+                service.GetNode(index.Tail).SetNext(0, node.Position);
+                transaction.Commit();
+                monitor.ReleaseTransaction(transaction);
+            }
+            IndexMigrationFixtures.Rewrite(file.Filename, null, header =>
+            {
+                header[HeaderPage.P_FILE_VERSION] = HeaderPage.FILE_VERSION;
+                header[EnginePragmas.P_INDEX_ORDER_VERSION] = 0;
+            });
+
+            using var scan = Open(file, "v500.db", shared, x => { x.ReadOnly = true; x.LegacyIndexScan = true; });
+            Action direct = () => scan.GetCollection("customers").FindAll().ToArray();
+            Action included = () => scan.GetCollection("orders").Include("$.customer").FindAll().ToArray();
+            direct.Should().Throw<LiteException>().WithMessage("*entries behind its end*");
+            included.Should().Throw<LiteException>().WithMessage("*entries behind its end*");
+            scan.GetCollection("orders").FindAll().Should().HaveCount(1);
         }
 
         // Without a revision the bytes say nothing; with one they are a stamp and must match, whatever wrote them.

@@ -396,10 +396,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal void EnsureEndsAtTail(CollectionIndex index)
         {
-            ENSURE(this.GetNode(index.Tail).Next[0].IsEmpty,
-                "Index '{0}' of collection '{1}' has entries behind its end, so reading it would miss documents. " +
-                "Open the database writable with `auto-rebuild=true`, twice if the first open fails, to rebuild it from its documents.",
-                index.Name, _snapshot.CollectionName);
+            if (!this.GetNode(index.Tail).Next[0].IsEmpty) throw LiteException.EntriesBehindIndexEnd(_snapshot.CollectionName, index.Name);
         }
 
         #region Find
