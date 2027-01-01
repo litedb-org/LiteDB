@@ -38,7 +38,9 @@ The engine therefore reads a stamp only from a file with an ordering revision
 
 Writers 5.0.0 to 5.0.3 on a newer .NET, such as .NET 8, linked index entries behind the tail
 sentinel, where no scan finds them. Migration and `legacy index scan` refuse such an index with
-error 999, which marks the file for `AutoRebuild`, instead of finishing with empty collections.
+error 999 instead of finishing with empty collections. A writable open also marks the file for
+`AutoRebuild`. The read-only scan leaves the file unchanged, so the first open with
+`auto-rebuild=true` after it can fail too and the second one rebuilds.
 
 Generate a new corpus on Linux with Docker using
 `python3 scripts/generate-release-corpus.py <artifacts-repo>/compatibility/released`.
