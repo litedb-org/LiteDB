@@ -300,17 +300,23 @@ namespace LiteDB.Tests.Issues
             }
         }
 
-        [Fact]
-        public void A_root_that_links_to_itself_first_can_be_deleted()
+        [Theory]
+        [InlineData(1)]
+        [InlineData(3)]
+        public void A_root_that_links_to_itself_first_can_be_deleted(int links)
         {
-            const int documents = 5; // few enough to leave space for one more link
+            const int documents = 5; // few enough to leave space for more links
             var bytes = Create(4, documents);
             var page = Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => Page(bytes, (uint)x)).Single(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Collection);
             var root = page.ReadPageAddress(DamagedLegacyFile.Find(page, "\u0001v\0\u0001\u0004\0") + 3 + 1 + 2 + 1);
             var node = Segment(bytes, root);
-            var count = node[LEVEL_ZERO]++;
-            for (var i = count; i > 0; i--) node.Write(node.ReadPageAddress(LEVEL_ZERO + 1 + (i - 1) * PageAddress.SIZE), LEVEL_ZERO + 1 + i * PageAddress.SIZE);
-            node.Write(root, LEVEL_ZERO + 1);
+            (node[LEVEL_ZERO] + links).Should().BeLessThanOrEqualTo(VectorIndexNode.MaxNeighborsPerLevel);
+            for (var link = 0; link < links; link++)
+            {
+                var count = node[LEVEL_ZERO]++;
+                for (var i = count; i > 0; i--) node.Write(node.ReadPageAddress(LEVEL_ZERO + 1 + (i - 1) * PageAddress.SIZE), LEVEL_ZERO + 1 + i * PageAddress.SIZE);
+                node.Write(root, LEVEL_ZERO + 1);
+            }
             using var file = new TempFile();
             File.WriteAllBytes(file.Filename, bytes);
 

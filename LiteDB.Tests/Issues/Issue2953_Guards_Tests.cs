@@ -120,8 +120,15 @@ namespace LiteDB.Tests.Issues
         [InlineData(long.MaxValue)]
         public void An_impossible_creation_time_does_not_make_the_log_a_foreign_one(long ticks)
         {
-            Rebuild(source => source.Header.Write(ticks, HeaderPage.P_CREATION_TIME),
-                (db, errors) => db.GetCollection(Rows).Count().Should().Be(DamagedLegacyFile.RowCount), Header(0));
+            // Only the log has this commit
+            var log = Header(0);
+            new BufferSlice(log, 0, PAGE_SIZE).Write(77, EnginePragmas.P_USER_VERSION);
+
+            Rebuild(source => source.Header.Write(ticks, HeaderPage.P_CREATION_TIME), (db, errors) =>
+            {
+                db.GetCollection(Rows).Count().Should().Be(DamagedLegacyFile.RowCount);
+                db.UserVersion.Should().Be(77);
+            }, log);
         }
 
         [Theory]
