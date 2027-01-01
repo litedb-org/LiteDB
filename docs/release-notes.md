@@ -792,8 +792,9 @@ it (#2821).
 The event is raised after the close gave back its locks, on the thread of the `Dispose` that closes the files, before that
 `Dispose` returns. A listener should therefore return soon. It may use the database. On a disk that still fails, its own
 close fails as well: until the listener returns, what it does with that database raises no further event 6 or 7, also on
-threads and tasks that it starts. Work that goes on after the listener returned raises them again, so an application that
-retries there needs its own limit. What a listener throws is ignored; one
+threads and tasks that it starts. Work that goes on after the listener returned raises them again, and so does work that the
+listener hands to a thread that already runs. An application that retries there needs its own limit. At most eight
+listeners run inside one another, for different databases. What a listener throws is ignored; one
 whose own wait was interrupted has to interrupt its thread again. A second `Dispose` that runs at the same time can return
 before the listener does. The event can come later or from a background thread:
 

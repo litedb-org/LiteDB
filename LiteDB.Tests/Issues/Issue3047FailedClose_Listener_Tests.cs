@@ -131,13 +131,55 @@ namespace LiteDB.Tests.Issues
             using var events = new CloseEvents(file.Filename);
             void Fail(string failure) => LiteDB.Client.Shared.CloseReports.RaiseLater(
                 () => LiteDB.Client.Shared.CloseReports.Add(file.Settings(), new[] { new IOException(failure) }));
-            events.Raised = () => { if (events.All.Length < 20) Fail("inside the listener"); };
+            var calls = 0;
+            events.Raised = () =>
+            {
+                if (calls >= 20) return;
+                Fail("inside the listener");
+                Interlocked.Increment(ref calls);
+            };
             Fail("first");
-            WaitFor(() => events.All.Length != 0).Should().BeTrue();
+            WaitFor(() => Volatile.Read(ref calls) != 0).Should().BeTrue();
             events.Raised = null;
             Fail("after it");
             WaitFor(() => events.All.Any(report => report.Message == "after it")).Should().BeTrue();
             events.All.Should().HaveCount(2);
+        }
+
+        /// <summary>Nothing tells that two streams read the same file, so only the depth ends this.</summary>
+        [Fact]
+        public void Listener_that_opens_a_stream_database_again_ends()
+        {
+            using var events = new CloseEvents("");
+            int nested = 0, deepest = 0;
+            void Close()
+            {
+                using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
+                engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
+                engine.SimulateDataWriteFail = page => throw new IOException(Failure);
+            }
+            events.Raised = () =>
+            {
+                deepest = Math.Max(deepest, ++nested);
+                try { if (nested <= 20) Close(); }
+                finally { nested--; }
+            };
+            Close();
+            deepest.Should().Be(LiteDB.Client.Shared.ListenerScope.MAX_DEPTH);
+        }
+
+        /// <summary>Event 6 says nothing about the close. A listener that disposes the database then still learns what became of it.</summary>
+        [Fact]
+        public void Close_inside_a_listener_of_a_failed_checkpoint_is_reported()
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            var db = new LiteDatabase(new ConnectionString { Filename = file.Filename });
+            db.Pragma("CHECKPOINT", 1);
+            events.Raised = () => { if (events.All.Length < 20) db.Dispose(); };
+            using (new SyncErrno(path => path == file.Filename ? ENOSPC : 0)) db.GetCollection("rows").Insert(Row(1));
+            events.All.Select(report => report.Id).Should().Equal(6, 7);
+            file.VerifyAtLeast(0, 1);
         }
 
         /// <summary>Two stream databases have no name that tells them apart, but they are two databases.</summary>

@@ -151,7 +151,7 @@ namespace LiteDB.Client.Shared
                 _automatic = automatic;
                 _log = log;
                 _interrupted = interrupted ? Thread.CurrentThread : null;
-                _byListener = ListenerScope.Covers(settings);
+                _byListener = ListenerScope.Covers(settings, automatic);
             }
 
             /// <summary>Tell the listeners. True if this thread has to get an interrupt back.</summary>

@@ -71,7 +71,7 @@ namespace LiteDB.Client.Shared
         [NonEvent]
         internal static void CheckpointFailed(EngineSettings settings, Exception error)
         {
-            try { ListenerScope.Run(settings, () => Log.AutomaticCheckpointFailed(settings.Filename ?? "", error.GetType().FullName, error.Message ?? "")); }
+            try { ListenerScope.Run(settings, checkpoint: true, () => Log.AutomaticCheckpointFailed(settings.Filename ?? "", error.GetType().FullName, error.Message ?? "")); }
             catch (Exception) { /* Diagnostics are best effort; the call must still report its commit. */ }
         }
 
@@ -84,7 +84,7 @@ namespace LiteDB.Client.Shared
         /// on the thread of the <c>Dispose</c> that closes the files, before it returns. Without such a thread
         /// (nobody disposed the database, or Dispose stopped waiting, events 3 and 5) a background thread raises it.
         /// Also raised when a Shared call or open could not close the engine it used itself. What a
-        /// listener of this event or event 6 does with the database it was told about raises neither (<see cref="ListenerScope"/>).
+        /// listener of this event does with the database it was told about raises neither it nor event 6 (<see cref="ListenerScope"/>).
         /// </summary>
         [Event(7, Level = EventLevel.Warning,
             Message = "Closing {0} failed: {1}: {2} (log: {3})")]
@@ -97,7 +97,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         [NonEvent]
         internal static void CloseFailure(EngineSettings settings, List<Exception> failures, string log) =>
-            ListenerScope.Run(settings, () => Log.CloseFailed(settings.Filename ?? "", failures[0].GetType().FullName,
+            ListenerScope.Run(settings, checkpoint: false, () => Log.CloseFailed(settings.Filename ?? "", failures[0].GetType().FullName,
                 string.Join("; ", failures.Select(failure => failure.Message).Distinct()), log));
     }
 }
