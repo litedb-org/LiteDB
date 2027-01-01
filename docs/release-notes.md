@@ -452,7 +452,7 @@ also if the index exists, because an index expression cannot have parameters: pa
 
 **Do not turn such an expression into a string.** The text holds only the name of the parameter, not its value, so
 `string s = Query.EQ("A", new[] { 1f, 2f }); rows.DeleteMany(s);` is refused, see
-[a parameter without a value is an error](release-notes/3281-parameter-without-value.md). Pass the `BsonExpression` itself. The same applies
+[a parameter without a value is an error](release-notes/3273-parameter-without-value.md). Pass the `BsonExpression` itself. The same applies
 to LINQ expressions and to `BsonExpression.Create("A = @0", value)`.
 
 ## Shared mode on Unix: long and non-ASCII database paths
