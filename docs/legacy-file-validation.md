@@ -60,11 +60,12 @@ source as `<name>-backup`, byte for byte, or as `<name>-backup-1`
 and so on, with the first number that is free, if older backups are there. Broken page links, lost pages and
 unreadable documents do not stop the copy. After an upgrade, check the
 `_rebuild_errors` collection. Unless the source had a collection of this name, whose rows
-are kept, it exists only if there is something to report: a
-document that was not copied, an index that was not created, or damage that lost
-nothing. If fewer documents of a collection were read than v4 counted, a row
-gives both numbers. For a document that lost both its data page and its index
-entry, these numbers are the only sign.
+are kept, it exists only if there is something to report: a document that was not copied, an
+index that was not created, damage that lost nothing, or a change to an intact file, see
+[duplicate keys](v4-upgrade-duplicates.md) and [names](v4-upgrade-names.md). If fewer
+documents of a collection were read than v4 counted, a row gives both numbers. Duplicates
+count as read. For a document that lost both its data page and its index entry, these numbers
+are the only sign.
 
 - v7 pages do not name their collection, and v4 never checks a page. The reader
   therefore uses what two places of the file confirm: a document must have the
@@ -87,8 +88,9 @@ entry, these numbers are the only sign.
   it is used. If the link of a data block is damaged, the document is found by its
   `_id` among those that no data block leads to. A row says so in both cases.
 - If an index entry does not find its document, the places are searched to which the entries of other
-  documents of the collection lead by mistake. A document there that has the missing `_id` is
-  copied, and a row names both places.
+  documents lead by mistake. A document there that has the missing `_id` is
+  copied, and a row names both places. If several links are damaged, a second row can say that the same document was
+  not copied: a row too many is better than a loss without one.
 - If the link of an index entry leads behind the end of the file, its upper 12 bits are ignored, as v4
   did. The document there is used like that of an intact link, so its `_id` is
   compared with the entry, and a row names it.
@@ -147,21 +149,17 @@ Some losses cannot be avoided:
   separators that are not short texts, `ITEMS` unless it is the whole expression or
   directly inside a function such as `MAX`, widths in `LPAD` or `RPAD` that are
   not numbers, a `FORMAT` whose format is not a fixed text, widths and numbers in formats that give 1000 or more together, filters with a path from the root (`$`), `*`
-  as a value, more than 3 arrays or documents inside each other, more than 10 paths, and
-  the operators `&&` and `||`. The same applies if a file has very many different expressions
+  as a value, more than 3 arrays or documents inside each other, and more than 10 paths.
+  The same applies if a file has very many different expressions
   with many operators. Create such an index again in the syntax of this version,
   with small limits if it could need much time or memory.
 - An index of v3 on a field whose name has a space or an operator, such as
   `First Name`, is reported and not created. An index of v3 on a field inside the documents
   of an array, such as `items.name`, found them, and in this version it does not. Create it
-  again as `$.items[*].name`.
-- The name of an index keeps only the letters a to z and digits. An index of whose name nothing
-  stays, or whose name then starts with a digit or is that of another index of the collection, is
-  not created, and a row names it. So is an index whose entry in the collection page cannot
-  be read completely.
-- An index on a field whose name is a number or starts with a digit or `-`, or that is only `$`, such as `$.2020`, is
-  not created, and a row names it, because this version reads such a path in another way. One changed bit
-  in a name can have the same result. Create the index again as `$.["2020"]`.
+  again as `$.items[*].name`. For a list, drop the index and create it as `$.Tags[*]`: v3
+  stores `EnsureIndex(x => x.Tags)` as `$.Tags`, and the same call then fails.
+- An index whose entry in the collection page cannot be read completely is not created, and a
+  row names it.
 - A document with more than 100,000 nested documents and arrays is reported, not copied. v4
   itself could only write one on a thread with a very large stack.
 - If the header is an old copy, the collections created later are not read, because an
@@ -175,7 +173,7 @@ Some losses cannot be avoided:
   name, the field or the unique mark of an index, cannot be found. The same is true if
   only the case of a letter changes in a field name inside an `_id`. Neither can the
   upgrade find two exchanged links of the same kind. A unique index with a changed field
-  can get the same key for all documents, and then the upgrade fails as described below.
+  can get the same key for all documents, and then it becomes an ordinary index.
 
 These cases still fail the upgrade. The source is then unchanged, the temporary
 file is removed, and the upgrade can be repeated. Only an I/O error while the finished file
@@ -190,12 +188,7 @@ log file cannot be deleted after a failed upgrade, they stay as well, and can be
   after the date of the journal, move the journal to another folder instead. Another file with
   this name, such as a database, is ignored, but one that cannot be opened stops the upgrade;
 - an intact document larger than the limit of v5 (about 16.7 MB; v4 has
-  no limit);
-- a collection name that v5 refuses, and duplicate keys in a unique index. Keys that are different
-  in v4 can be equal in this version, such as `a` and `A`, or two large numbers of different types.
-  One changed byte in an `_id` that is an array can have the same effect, because v4 treats all arrays
-  as equal and the index entry does not show the damage.
-- a key of an index that is longer than this version allows (1023 bytes).
+  no limit).
 
 See [Issue2826_Tests](../LiteDB.Tests/Issues/Issue2826_Tests.cs) and the other
 `Issue2826` tests next to it.

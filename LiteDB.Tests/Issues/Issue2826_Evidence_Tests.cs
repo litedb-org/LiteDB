@@ -132,7 +132,8 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
-        /// An update of v4 can overwrite a document whose key it calls equal. The user must decide which one to keep.
+        /// An update of v4 can overwrite a document whose key it calls equal. The one with the right key is kept, and the report has the
+        /// other one.
         /// </summary>
         [Fact]
         public void Two_documents_with_one_id_in_a_healthy_file_are_not_called_damage()
@@ -140,11 +141,12 @@ namespace LiteDB.Tests.Issues
             var first = new DateTime(2020, 10, 25, 1, 30, 0, DateTimeKind.Utc);
             var builder = new V7Builder();
             builder.Add("rows", DateRow(first, first.AddHours(1), 10), DateRow(first.AddHours(1), first.AddHours(1), 20));
-            var bytes = builder.Build().ToArray();
 
-            var upgrade = () => Issue2826_Fixture.UpgradeAny(bytes);
+            var result = Issue2826_Fixture.UpgradeAny(builder.Build().ToArray());
 
-            upgrade.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+            result["rows"].Should().ContainSingle().Which["data"].AsBinary.Should().HaveCount(20);
+            result["_rebuild_errors"].Should().ContainSingle(x => x["document"].IsDocument).Which["document"]["data"].AsBinary.Should().HaveCount(10);
+            result.Messages().Should().NotContain(x => x.Contains("damage"));
         }
 
         [Fact]
@@ -161,7 +163,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
             result["rows"].Select(x => x["number"].AsInt32).Should().Equal(1, 3, 4, 5);
-            result.Messages().Should().ContainSingle(x => x.Contains("a document with this _id was already read"));
+            result.Messages().Should().ContainSingle(x => x.StartsWith("Duplicate _id 1 "));
             result.Messages().Should().NotContain(x => x.Contains("no index of a known collection"));
         }
 
@@ -332,7 +334,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
             result["rows"].Should().ContainSingle();
-            result.Messages().Should().Contain(x => x.Contains("which another document has"));
+            result.Messages().Should().Contain(x => x.StartsWith("Duplicate _id "));
         }
 
         [Fact]

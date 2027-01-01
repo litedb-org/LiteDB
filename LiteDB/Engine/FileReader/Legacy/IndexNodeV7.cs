@@ -4,8 +4,8 @@ namespace LiteDB.Engine
 {
     internal sealed class IndexNodeV7
     {
-        private readonly byte[] _buffer;
-        private readonly int _keyPosition;
+        private byte[] _buffer;
+        private int _keyPosition;
         private readonly ushort _keyLength;
 
         public IndexNodeV7(byte[] buffer, int keyPosition, ushort keyLength)
@@ -16,6 +16,26 @@ namespace LiteDB.Engine
         }
 
         public AddressV7 Position { get; set; }
+
+        /// <summary>
+        /// Keep only the key. The entries of a list can come from as many copies of their pages, and each would keep one in memory.
+        /// </summary>
+        public IndexNodeV7 Detach()
+        {
+            // the type is in front of the key, and a damaged length is no limit for a number, a Guid and the like
+            var length = Math.Min(1 + Math.Max((int)_keyLength, 16), _buffer.Length - _keyPosition);
+
+            if (length <= 0 || length == _buffer.Length) return this;
+
+            var key = new byte[length];
+
+            Buffer.BlockCopy(_buffer, _keyPosition, key, 0, length);
+
+            _buffer = key;
+            _keyPosition = 0;
+
+            return this;
+        }
 
         /// <summary>
         /// Number of the index in its collection. The _id index has number 0.

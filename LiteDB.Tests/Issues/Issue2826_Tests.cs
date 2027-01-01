@@ -294,7 +294,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.Upgrade(image);
 
             result.Lost.Should().BeEmpty();
-            result.Errors.Should().ContainSingle().Which.Should().Contain("was not created");
+            result.Errors.Should().ContainSingle().Which.Should().Contain(damage == "expression" ? "was not created" : "was imported as an index with duplicate keys");
         }
 
         [Fact]
@@ -320,10 +320,6 @@ namespace LiteDB.Tests.Issues
             var good = image.ToArray();
             var page = image.Documents(Rows)[Large].Extend;
             image.Set(page, V7Image.NextPage, page);
-            // v5 does not accept this collection name, so every upgrade of the file fails
-            var name = image.HeaderEntry(Rows) - Rows.Length;
-            image[0][name + 3] = (byte)'-';
-            image[image.CollectionPage("int-gers")][25 + 4 + 3] = (byte)'-';
             var bytes = image.ToArray();
             var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "litedb-2826-" + Guid.NewGuid().ToString("n")));
             try
@@ -332,13 +328,25 @@ namespace LiteDB.Tests.Issues
                 File.WriteAllBytes(path, bytes);
                 var settings = new ConnectionString { Filename = path, Password = image.Password, Upgrade = true };
 
-                for (var i = 0; i < 2; i++)
+#if DEBUG || TESTING
+                try
                 {
-                    Action open = () => new LiteDatabase(settings).Dispose();
-                    open.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_COLLECTION_NAME);
-                    directory.GetFiles().Select(x => x.Name).Should().Equal("old.db");
-                    File.ReadAllBytes(path).Should().Equal(bytes);
+                    var thread = Environment.CurrentManagedThreadId; // other upgrades may run at the same time
+                    RebuildService.SimulateBuildFailure = () => { if (Environment.CurrentManagedThreadId == thread) throw new IOException("injected"); };
+
+                    for (var i = 0; i < 2; i++)
+                    {
+                        Action open = () => new LiteDatabase(settings).Dispose();
+                        open.Should().Throw<IOException>().Which.Message.Should().Be("injected");
+                        directory.GetFiles().Select(x => x.Name).Should().Equal("old.db");
+                        File.ReadAllBytes(path).Should().Equal(bytes);
+                    }
                 }
+                finally
+                {
+                    RebuildService.SimulateBuildFailure = null;
+                }
+#endif
 
                 File.WriteAllBytes(path, good);
                 using (var db = new LiteDatabase(settings)) db.GetCollection(Rows).Count().Should().Be(Corpus.Count);

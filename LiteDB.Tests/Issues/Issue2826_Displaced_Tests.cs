@@ -37,7 +37,7 @@ namespace LiteDB.Tests.Issues
 
             result.Ids("rows").Should().Equal(1, 2, 3, 4);
             ShouldBeRight(result["rows"]);
-            result.Messages().Should().Contain(x => x.Contains("(_id 3) was read at") && x.Contains("where the entry of another document leads to"));
+            result.Messages().Should().Contain(x => x.Contains("(_id 3) was read at") && x.Contains("because it was not found at"));
         }
 
         /// <summary>
@@ -126,7 +126,7 @@ namespace LiteDB.Tests.Issues
 
             result.Ids("rows").Should().Equal(1, 2, 4, 5);
             ShouldBeRight(result["rows"]);
-            result.Messages().Should().Contain(x => x.Contains("its _id is 2, which another document has"));
+            result.Messages().Should().Contain(x => x.StartsWith("Duplicate _id 2 in collection 'rows'"));
         }
 
         /// <summary>
@@ -203,7 +203,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
             result.Ids("rows").Should().Equal(1, 2, 3);
-            result.Messages().Should().Contain(x => x.StartsWith($"Index `{index[0]}` of collection `rows` was not created"));
+            result.Messages().Should().Contain(x => x.Replace('\'', '`').StartsWith($"Index `{index[0]}` of collection `rows` was not created"));
         }
 
         /// <summary>

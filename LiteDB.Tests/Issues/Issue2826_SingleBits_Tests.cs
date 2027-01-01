@@ -91,32 +91,32 @@ namespace LiteDB.Tests.Issues
         [InlineData("$.name + 'x\\'.'", true)]
         [InlineData("$.name + '\\'.('", true)]
         [InlineData("$.name + '.'", true)]
-        [InlineData("$.[\"2020\"]", true)]
+        [InlineData("$.[\"2020\"]", false)]
+        [InlineData("$.2020", true)]
         [InlineData("JOIN([\"\"],\"\")+$.name", true)]
-        [InlineData("$.2020", false)]
         [InlineData("$.$", false)]
-        [InlineData("$.-", false)]
+        [InlineData("$.-", true)]
         [InlineData("$. ", false)]
-        [InlineData("$.person.1", false)]
+        [InlineData("$.person.1", true)]
         [InlineData("$.person.$", false)]
         [InlineData("STRING($.!)", false)]
-        [InlineData("STRING($.2020)", false)]
-        [InlineData("$.name+$.8", false)]
+        [InlineData("STRING($.2020)", true)]
+        [InlineData("$.name+$.8", true)]
         [InlineData("$.name+$.#.b", false)]
         [InlineData("$.!.b", false)]
-        [InlineData("$.items[@.8=1].name", false)]
+        [InlineData("$.items[@.8=1].name", true)]
         [InlineData("$.own * 1.5 + 2.", true)]
         [InlineData("$.items[*].name", true)]
         [InlineData("$.a1.b", true)]
         [InlineData("$.$x", true)]
         [InlineData("UPPER($.$x)", true)]
         [InlineData("UPPER($.$)", false)]
-        [InlineData("$.[\"a.\"] + '.8'", true)]
+        [InlineData("$.[\"a.\"] + '.8'", false)]
         public void Index_is_refused_only_if_a_name_is_lost(string expression, bool isValid)
         {
-            new IndexCheckV7().TryCheck("x", new CollectionIndexV7 { Slot = 1, Name = "x", Expression = expression }, out var error).Should().Be(isValid, error);
+            new IndexCheckV7().TryCheck("x", new CollectionIndexV7 { Slot = 1, Name = "x", Expression = expression }, out _, out var error).Should().Be(isValid, error);
 
-            if (isValid == false) error.Should().Contain("has a field whose name is not valid here");
+            if (isValid == false) error.Should().Contain("field name");
         }
 
         /// <summary>

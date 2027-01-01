@@ -138,7 +138,7 @@ namespace LiteDB.Tests.Issues
             }
             var r = Issue2826_Fixture.UpgradeAny(image.ToArray());
             r.Ids(Rows).Should().OnlyHaveUniqueItems().And.HaveCount(255);
-            if (!both) r.Messages().Should().Contain(x => x.Contains($" {docs[7].Address}") && x.Contains("which another document has"));
+            if (!both) r.Messages().Should().Contain(x => x.Contains($" {docs[7].Address}") && x.Contains("which another document or index entry has as well"));
         }
 
         [Fact]
@@ -206,7 +206,7 @@ namespace LiteDB.Tests.Issues
             b[rows[1].Page][rows[1].BlockOffset + 8 + 4 + 5 + 4 + 1] = (byte)'x';
             var r = Issue2826_Fixture.UpgradeAny(b.ToArray());
             r["_chunks"].Should().HaveCount(1);
-            r.Messages().Should().Contain(x => x.Contains("cannot be read: its _id is not the id of a file chunk"));
+            r.Messages().Should().Contain(x => x.Contains("which is not the id of a file chunk"));
         }
 
         [Fact]
@@ -288,7 +288,7 @@ namespace LiteDB.Tests.Issues
             b.Set(rows[2].Page, rows[2].BlockOffset + 8 + 4 + 5, 2u);
             var r = Issue2826_Fixture.UpgradeAny(b.ToArray());
             r["rows"].All(x => x["_id"] == x["n"]).Should().BeTrue();
-            foreach (var i in new[] { 1, 2 }) r.Messages().Should().Contain(x => x.Contains($"{rows[i].Address} (_id 2)"));
+            r.Messages().Should().Contain(x => x.Contains("(_id 2) was read at " + rows[1].Address)).And.Contain(x => x.StartsWith($"The document at {rows[2].Address} was read last: its _id is 2"));
         }
 
         [Fact]

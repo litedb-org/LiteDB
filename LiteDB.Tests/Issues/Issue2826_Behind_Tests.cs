@@ -325,7 +325,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.Upgrade(image);
 
             result.Lost.Should().BeEmpty();
-            result.Errors.Should().Contain(x => x.Contains("another one has the name"));
+            result.Errors.Should().ContainSingle(x => x.Contains($"has the name `{other}_2` in this version"));
         }
     }
 }

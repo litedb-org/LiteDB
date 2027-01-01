@@ -191,6 +191,12 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// Test if the page can hold another index with this name and expression
+        /// </summary>
+        public bool HasSpaceForIndex(string name, string expr) =>
+            _indexes.Count < 255 && this.GetSerializedLength(CollectionIndex.GetLength(name, expr), 0) < P_INDEXES_COUNT;
+
+        /// <summary>
         /// Insert new index inside this collection page
         /// </summary>
         public CollectionIndex InsertCollectionIndex(string name, string expr, bool unique)
@@ -200,9 +206,7 @@ namespace LiteDB.Engine
                 throw LiteException.IndexAlreadyExist(name);
             }
 
-            var totalLength = this.GetSerializedLength(CollectionIndex.GetLength(name, expr), 0);
-
-            if (_indexes.Count == 255 || totalLength >= P_INDEXES_COUNT) throw new LiteException(0, $"This collection has no more space for new indexes");
+            if (this.HasSpaceForIndex(name, expr) == false) throw new LiteException(0, $"This collection has no more space for new indexes");
 
             var slot = (byte)(_indexes.Count == 0 ? 0 : (_indexes.Max(x => x.Value.Slot) + 1));
 

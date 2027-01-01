@@ -1,0 +1,16 @@
+{
+  "id": "Issue_2823_UpgradeDuplicateKeys",
+  "title": "A v4 datafile with duplicate keys cannot be upgraded",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/2823"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof"
+  ],
+  "state": "green"
+}

@@ -80,9 +80,11 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Fill current database with data inside file reader - run inside a transacion
+        /// Fill current database with data inside file reader - run inside a transacion.
+        /// A duplicate key fails the rebuild, unless reportDuplicate is set: then the first document is kept
+        /// and every other one is reported (see <see cref="RebuildDuplicates"/>)
         /// </summary>
-        internal void RebuildContent(IFileReader reader)
+        internal void RebuildContent(IFileReader reader, Action<FileReaderError> reportDuplicate = null)
         {
             // begin transaction and get TransactionID
             var transaction = _monitor.GetTransaction(true, false, out _);
@@ -90,13 +92,20 @@ namespace LiteDB.Engine
 
             try
             {
-                foreach (var collection in reader.GetCollections())
+                var collections = reportDuplicate == null ? reader.GetCollections() :
+                    RebuildDuplicates.GetCollections(reader);
+
+                foreach (var collection in collections)
                 {
                     // get snapshot, indexer and data services
                     var snapshot = transaction.CreateSnapshot(LockMode.Write, collection, true);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
                     var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
                     var vectorService = new VectorIndexService(snapshot, _header.Pragmas.Collation);
+
+                    var duplicates = reportDuplicate == null ? null :
+                        new RebuildDuplicates(transaction, snapshot, indexer, data, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT,
+                            reader.GetIndexes(collection), reportDuplicate, doc => (reader as FileReaderV7)?.GetOriginal(doc));
 
                     // get all documents from current collection
                     var docs = reader.GetDocuments(collection);
@@ -106,11 +115,15 @@ namespace LiteDB.Engine
                     {
                         transaction.Safepoint();
 
+                        if (duplicates != null && !duplicates.Accept(doc)) continue;
+
+                        duplicates?.CheckIndexes(doc);
+
                         this.InsertDocument(snapshot, doc, BsonAutoId.ObjectId, indexer, data, vectorService);
                     }
 
                     // first create all user indexes (exclude _id index)
-                    foreach (var index in reader.GetIndexes(collection))
+                    foreach (var index in duplicates?.GetIndexes() ?? reader.GetIndexes(collection))
                     {
                         if (index.IndexType == 1)
                         {
@@ -122,11 +135,13 @@ namespace LiteDB.Engine
                         }
                         else
                         {
-                            this.EnsureIndex(
+                            var created = this.EnsureIndex(
                                 collection,
                                 index.Name,
                                 BsonExpression.Create(index.Expression),
-                                index.Unique);
+                                index.Unique && duplicates == null);
+
+                            if (created && index.Unique) duplicates?.RestoreUnique(index.Name);
                         }
                     }
                 }

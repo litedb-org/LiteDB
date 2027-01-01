@@ -192,7 +192,7 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
-        /// The upgrade fails where the stack is almost used up. That may not end the process, and the new file is removed.
+        /// Making the key of this index needs too much stack. That may not end the process: the index is left out and reported.
         /// </summary>
         [Fact]
         public void Index_on_a_deeply_nested_value_does_not_end_the_process()
@@ -206,13 +206,15 @@ namespace LiteDB.Tests.Issues
 
             NestedDocuments.RunWithStack(1024, () =>
             {
-                Action open = () => new LiteDatabase($"filename={file.Filename};upgrade=true").Dispose();
+                using var db = new LiteDatabase($"filename={file.Filename};upgrade=true");
 
-                open.Should().Throw<LiteException>();
+                db.GetCollection("rows").Count().Should().Be(1);
+                db.GetCollection("_rebuild_errors").FindAll().Select(x => x["message"].AsString).Should().ContainSingle().Which.Should().StartWith("Index 'deep' of collection 'rows' was not created");
             });
 
-            File.ReadAllBytes(file.Filename).Should().Equal(before);
-            Directory.GetFiles(Path.GetDirectoryName(file.Filename), Path.GetFileNameWithoutExtension(file.Filename) + "*").Should().ContainSingle();
+            var backup = FileHelper.GetSuffixFile(file.Filename, "-backup", false);
+            File.ReadAllBytes(backup).Should().Equal(before);
+            File.Delete(backup);
         }
 
         /// <summary>{ _id: 1, Value: { v: { v: ... } } }</summary>

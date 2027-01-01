@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 
 namespace LiteDB.Engine
 {
@@ -16,20 +15,19 @@ namespace LiteDB.Engine
         // symbols in each expression.
         private const int MAX_EXPRESSION_COST = 500000;
 
-        // texts can have an escaped quote, and numbers can end with a dot
-        private static readonly Regex _values = new Regex(@"'(?:\\.|[^'\\])*'|""(?:\\.|[^""\\])*""|(?<![\w.$])\d+\.?\d*", RegexOptions.CultureInvariant);
-        private static readonly Regex _lostStep = new Regex(@"(?<=[\w$@\])])\.(?:[^\w\s*$\[]|\$(?![\w$])|\d|\z)", RegexOptions.CultureInvariant);
-
         private readonly HashSet<string> _expressions = new HashSet<string>();
         private readonly Dictionary<string, string> _refused = new Dictionary<string, string>();
         private int _expressionCost;
         private int _expressionParts;
 
         /// <summary>
-        /// Tells why the upgrade cannot create an index, or creating it could take too long
+        /// Get the expression of an index in the current syntax, or tell why the upgrade cannot create the index, or creating it
+        /// could take too long
         /// </summary>
-        public bool TryCheck(string name, CollectionIndexV7 index, out string error)
+        public bool TryCheck(string name, CollectionIndexV7 index, out BsonExpression expression, out string error)
         {
+            expression = null;
+
             // the engine does not keep an expression that throws
             if (_refused.TryGetValue(index.Expression, out error)) return false;
 
@@ -69,7 +67,9 @@ namespace LiteDB.Engine
             try
             {
                 // a hostile file could make these run for minutes or fill the memory
-                error = ExpressionGuardV7.FindReasonAgainst(index.Expression);
+                var translated = ExpressionV7.Translate(index.Expression);
+
+                error = ExpressionGuardV7.FindReasonAgainst(translated);
 
                 if (error != null)
                 {
@@ -77,12 +77,10 @@ namespace LiteDB.Engine
                     return false;
                 }
 
-                var expression = BsonExpression.Create(index.Expression);
+                expression = BsonExpression.Create(translated);
 
                 if (name.IsWord() == false) error = "its name is not valid";
-                else if (HasLostName(index.Expression, expression.Source)) error = $"`{ReportV7.Shorten(index.Expression)}` has a field whose name is not valid here";
                 else if (expression.IsIndexable == false) error = $"`{ReportV7.Shorten(index.Expression)}` cannot be indexed";
-                else if (expression.IsScalar == false && index.IsUnique) error = "an index with many keys for each document cannot be unique";
             }
             catch (Exception ex) when (ex is OutOfMemoryException == false)
             {
@@ -92,12 +90,5 @@ namespace LiteDB.Engine
 
             return error == null;
         }
-
-        /// <summary>
-        /// This version takes a path such as `$.8` for the whole document, which is too large for an index key, also as a part of an
-        /// expression. The name can be damaged, or one that only v4 allows.
-        /// </summary>
-        private static bool HasLostName(string expression, string source) => source.Contains(".[\"\"]") || (source == "$" && expression.Trim() != "$") ||
-            _lostStep.IsMatch(_values.Replace(expression, "0"));
     }
 }

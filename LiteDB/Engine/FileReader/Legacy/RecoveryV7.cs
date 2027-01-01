@@ -18,6 +18,7 @@ namespace LiteDB.Engine
         private readonly Func<IEnumerable<IndexNodeV7>> _readEntries;
 
         private Dictionary<BsonValue, int> _keys;
+        private readonly List<DataBlockV7> _repeated = new List<DataBlockV7>();
         private Dictionary<BsonValue, DataBlockV7> _unnamed;
 
         public RecoveryV7(string collection, PageReaderV7 reader, IndexMapV7 indexes, DataReaderV7 data, ContentReaderV7 contents, Func<IEnumerable<IndexNodeV7>> readEntries)
@@ -74,67 +75,42 @@ namespace LiteDB.Engine
         {
             this.LoadUnnamed();
 
-            return _unnamed.Values.Where(x => x != null && _indexes.GetOwner(_collection, x.Position.PageID, true) == DataOwnerV7.Same);
+            return _unnamed.Values.Where(x => x != null).Concat(_repeated).Where(x => _indexes.GetOwner(_collection, x.Position.PageID, true) == DataOwnerV7.Same);
         }
 
         /// <summary>
-        /// Get the entries whose document was not found, by their key. If several entries have the key, one of them is damaged, and
-        /// the document of another one can be the right one.
+        /// Find the documents of entries with a wrong link in blocks that only the entry of another document leads to: its number is
+        /// damaged, or the block is an older one. The same rules apply as for a document that no entry leads to.
         /// </summary>
-        public Dictionary<BsonValue, LossV7> GetMissing(CollectionStateV7 state)
+        public List<KeyValuePair<LossV7, DataBlockV7>> FindMisnamed(CollectionStateV7 state)
         {
             var missing = new Dictionary<BsonValue, LossV7>(IdComparerV7.Instance);
+            var found = new Dictionary<LossV7, DataBlockV7>();
 
-            foreach (var loss in state.Losses)
+            foreach (var loss in state.Losses.Where(x => x.Primary && x.IsFound == false))
             {
-                var key = loss.Node.ReadKey();
-
-                if (key != null) missing[key] = loss;
+                // if several entries have the key, one of them is damaged
+                if (loss.Node.ReadKey() is BsonValue key && this.CountEntries(key) == 1) missing[key] = loss;
             }
-
-            if (missing.Keys.Any(x => this.CountEntries(x) > 1))
-            {
-                foreach (var node in _readEntries())
-                {
-                    var key = node.ReadKey();
-
-                    if (key is null || missing.ContainsKey(key) == false) continue;
-
-                    var blocks = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(node.DataBlock.Index);
-
-                    if (blocks != null && blocks.Exists(x => state.Returned.Contains(x.Place) && ContentReaderV7.IsSameKey(key, this.Read(x).Id))) missing.Remove(key);
-                }
-            }
-
-            return missing;
-        }
-
-        /// <summary>
-        /// Find the documents of these entries in blocks that only the entry of another document leads to: its number is damaged,
-        /// or the block is an older one. The same rules apply as for a document that no entry leads to.
-        /// </summary>
-        public List<KeyValuePair<BsonValue, DataBlockV7>> FindMisnamed(Dictionary<BsonValue, LossV7> missing, BlockSetV7 returned)
-        {
-            var found = new Dictionary<BsonValue, DataBlockV7>(IdComparerV7.Instance);
 
             if (missing.Count == 0) return found.ToList();
 
             foreach (var page in this.GetPages())
             {
-                foreach (var block in page.Blocks.Where(x => returned.Contains(x.Place) == false && _indexes.IsContested(x.Position) == false))
+                foreach (var block in page.Blocks.Where(x => state.Returned.Contains(x.Place) == false && state.LatePlaces.Contains(x.Place) == false && _indexes.IsContested(x.Position) == false))
                 {
                     if (_data.IsShared(block, false)) continue;
 
                     var content = this.Read(block);
 
                     if (content.Error != null || content.Id is null || content.Bytes.IsDoubtful) continue;
-                    if (missing.TryGetValue(content.Id, out var loss) == false || this.CountEntries(content.Id) > 1) continue;
+                    if (missing.TryGetValue(content.Id, out var loss) == false) continue;
 
                     // the block was refused for another reason
                     if (loss.Node.DataBlock.Equals(block.Position)) continue;
 
                     // two documents with the same _id: nothing tells which one is right
-                    found[content.Id] = found.ContainsKey(content.Id) ? null : block;
+                    found[loss] = found.ContainsKey(loss) ? null : block;
                 }
             }
 
@@ -193,8 +169,16 @@ namespace LiteDB.Engine
 
                     if (content.Error != null || content.Id is null || content.Bytes.IsDoubtful) continue;
 
+                    if (_unnamed.TryGetValue(content.Id, out var other) == false)
+                    {
+                        _unnamed[content.Id] = block;
+                        continue;
+                    }
+
                     // two documents with the same _id: nothing tells which one is right
-                    _unnamed[content.Id] = _unnamed.ContainsKey(content.Id) ? null : block;
+                    if (other != null) _repeated.Add(other);
+                    _repeated.Add(block);
+                    _unnamed[content.Id] = null;
                 }
             }
         }
