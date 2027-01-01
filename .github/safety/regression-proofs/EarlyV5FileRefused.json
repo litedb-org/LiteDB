@@ -1,0 +1,14 @@
+{
+  "repro": "EarlyV5FileRefused",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Regressions/EarlyV5Files_Tests.cs#Writable_open_migrates_the_file_with_every_document",
+    "LiteDB.Tests/Regressions/EarlyV5Files_Tests.cs#Read_only_open_asks_for_the_migration_or_scans_and_changes_nothing",
+    "LiteDB.Tests/Regressions/EarlyV5Files_Tests.cs#Auto_rebuild_of_a_marked_file_keeps_every_document",
+    "LiteDB.Tests/Regressions/EarlyV5Files_Tests.cs#Interrupted_migration_is_repeated",
+    "scripts/test-release-compatibility.py"
+  ]
+}

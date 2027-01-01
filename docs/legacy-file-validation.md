@@ -29,9 +29,12 @@ their own focused migration and recovery regressions.
 fail until a named engine fix lands, with the owner and reason for each. They stay
 in the inventory and hash checks. The script still runs them and requires the
 recorded diagnostic and unchanged source bytes; when one passes, the script fails
-until its entry is removed. Currently the v5.0.0 to v5.0.5 files are pending: those
-writers stored `LIMIT_SIZE` in header bytes 92..95, which the current engine reads
-as a collation stamp.
+until its entry is removed. No fixture is pending.
+
+The v5.0.0 to v5.0.5 writers stored `LIMIT_SIZE` in header bytes 92..95, which hold the
+collation stamp since ordering revision 1. Later 5.x releases left the old value there.
+The engine therefore reads a stamp only from a file with an ordering revision
+(byte 165); `EarlyV5Files_Tests` covers real files of these versions.
 
 Generate a new corpus on Linux with Docker using
 `python3 scripts/generate-release-corpus.py <artifacts-repo>/compatibility/released`.

@@ -23,7 +23,9 @@ namespace LiteDB.Engine
         public const int P_COLLATION_LCID = 80; // 80-83 (4 bytes)
         public const int P_COLLATION_SORT = 84; // 84-87 (4 bytes)
         public const int P_TIMEOUT = 88; // 88-91 (4 bytes)
-        public const int P_COLLATION_STAMP = 92; // 92-95 (4 bytes)
+        // 92-95 (4 bytes). Releases 5.0.0 to 5.0.5 stored LIMIT_SIZE here and later 5.x releases left it behind,
+        // so these bytes are a stamp only in files with an index order revision.
+        public const int P_COLLATION_STAMP = 92;
         public const int P_UTC_DATE = 96; // 96-96 (1 byte)
         public const int P_CHECKPOINT = 97; // 97-100 (4 bytes)
         public const int P_LIMIT_SIZE = 101; // 101-108 (8 bytes)
@@ -144,11 +146,7 @@ namespace LiteDB.Engine
                     Name = Engine.Pragmas.LIMIT_SIZE,
                     Get = () => this.LimitSize,
                     Set = (v) => this.LimitSize = v.AsInt64,
-                    Read = (b) =>
-                    {
-                        var limit = b.ReadInt64(P_LIMIT_SIZE);
-                        this.LimitSize = limit == 0 ? long.MaxValue : limit;
-                    },
+                    Read = (b) => this.LimitSize = ReadLimitSize(b),
                     Validate = (v, h) =>
                     {
                         if (v < 4 * PAGE_SIZE) throw new LiteException(0, "Pragma LIMIT_SIZE must be at least 4 pages (32768 bytes)");
@@ -187,10 +185,21 @@ namespace LiteDB.Engine
                 pragma.Read(buffer);
             }
 
-            this.CollationStamp = buffer.ReadUInt32(P_COLLATION_STAMP);
             this.IndexOrderVersion = buffer[HeaderPage.P_FILE_VERSION] >= HeaderPage.INDEX_FILE_VERSION ? buffer.ReadByte(P_INDEX_ORDER_VERSION) : (byte)0;
+            // Every writer of stamps also writes a revision. Without one (legacy files, and files whose index
+            // migration was interrupted) the indexes are not trusted anyway: they are migrated or scanned.
+            this.CollationStamp = this.IndexOrderVersion == 0 ? 0 : buffer.ReadUInt32(P_COLLATION_STAMP);
             _newFile = false;
             _isDirty = false;
+        }
+
+        /// <summary>
+        /// Zero means that the file never stored a limit here (releases 5.0.0 to 5.0.5).
+        /// </summary>
+        internal static long ReadLimitSize(BufferSlice buffer)
+        {
+            var limit = buffer.ReadInt64(P_LIMIT_SIZE);
+            return limit == 0 ? long.MaxValue : limit;
         }
 
         public void UpdateBuffer(BufferSlice buffer)
