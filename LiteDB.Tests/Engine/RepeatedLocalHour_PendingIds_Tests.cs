@@ -155,7 +155,8 @@ namespace LiteDB.Tests.Engine
         public void A_damaged_page_of_the_primary_key_does_not_hide_the_others()
         {
             using var file = new TempFile();
-            CreatePending(file.Filename, x => { }, Enumerable.Range(1, 4000).Select(i => (Row(Minute(i), 0, i), Row(Minute(i), 0, i))).ToArray());
+            CreatePending(file.Filename, x => { }, Enumerable.Range(1, 4000).Select(i => (Row(Minute(i), 0, i), Row(Minute(i), 0, i)))
+                .Prepend((Row(OldKey(DateTime.MinValue, -3), 0, 0), Row(DateTime.MinValue, 0, 0))).ToArray());
             uint page;
             using (var engine = new LiteEngine(file.Filename))
                 page = InTransaction(engine, x =>
@@ -165,9 +166,11 @@ namespace LiteDB.Tests.Engine
                     var indexer = new IndexService(snapshot, Collation.Binary, uint.MaxValue);
                     var nodes = indexer.FindAll(pk, Query.Ascending).ToArray();
                     // the pages that a search for one of the first rows can read
-                    var needed = nodes.Take(7).Concat(new[] { indexer.GetNode(pk.Head) })
+                    var needed = nodes.Take(8).Concat(new[] { indexer.GetNode(pk.Head) })
                         .SelectMany(n => n.Next.Select(next => next.PageID).Concat(new[] { n.Position.PageID })).ToArray();
-                    return nodes.Select(n => n.Position.PageID).Except(needed).Except(new[] { pk.Tail.PageID }).Last();
+                    // and not the last one, which has room for an insert
+                    var others = nodes.Select(n => n.Position.PageID).Except(needed).Except(new[] { pk.Tail.PageID }).ToArray();
+                    return others[others.Length / 2];
                 });
             OrderedIndexFixtures.SetRevision(file.Filename, null, 2);
             var bytes = File.ReadAllBytes(file.Filename);
@@ -178,6 +181,17 @@ namespace LiteDB.Tests.Engine
             OrderedIndexFixtures.Pending(db).Should().BeTrue();
             db.GetCollection("rows").Update(Row(Minute(6), 1, 6)).Should().BeTrue();
             db.GetCollection("rows").FindById(Minute(5))["n"].AsInt32.Should().Be(5);
+
+            // nobody knows which dates have a wrong key, so a new _id with a date could be a second one
+            var rows = db.GetCollection("rows");
+            foreach (var id in new BsonValue[] { DateTime.MinValue, new BsonDocument { ["d"] = DateTime.MinValue } })
+            {
+                rows.Invoking(x => x.Insert(Row(id, 1, 0))).Should().Throw<LiteException>().WithMessage("*primary key*damaged*");
+                rows.Invoking(x => x.Upsert(Row(id, 1, 0))).Should().Throw<LiteException>().WithMessage("*primary key*damaged*");
+            }
+            rows.Invoking(x => x.Insert(Row(Minute(5), 1, 0))).Should().Throw<LiteException>().Where(x => x.ErrorCode == LiteException.INDEX_DUPLICATE_KEY);
+            rows.Upsert(Row(Minute(4), 1, 4)).Should().BeFalse();
+            db.GetCollection("other").Insert(Row(DateTime.MinValue, 1, 0));
         }
 
         /// <summary>Wrong contents under a right checksum, which the decoder refuses.</summary>

@@ -105,7 +105,8 @@ member paths or scan documents, so results are correct but can be slower. This a
   memory first, which can be several times what the rebuild needs.
 
 Nothing of the rebuild is committed and the file opens anyway. A query that would use an outdated index reads
-documents instead, so a document that cannot be read makes it fail; `_id = value` and `_id IN values` do not. What was damaged before stays
+documents instead, so a document that cannot be read makes it fail; `_id = value` and `_id IN values` do not. If the primary key itself
+is damaged, a new document whose `_id` is or contains a date is refused, because it could exist already. What was damaged before stays
 unusable: operations that need a damaged page fail, and a collection with damaged vector
 metadata refuses writes and vector queries.
 

@@ -31,6 +31,9 @@ namespace LiteDB.Engine
 
             public bool InOrder;
 
+            /// <summary>For a primary key that could not be read to its end: nobody knows its wrong keys</summary>
+            public bool IsDamaged;
+
             /// <summary>For the primary key: the wrong keys of an _id</summary>
             public readonly SortedDictionary<BsonValue, List<BsonValue>> WrongKeys;
 
@@ -165,7 +168,7 @@ namespace LiteDB.Engine
             {
                 // Damaged: queries that can do without this index must not fail because of it. None can do without the
                 // primary key, which then serves as it is.
-                return new State(_pragmas.Collation) { IsCurrent = primary };
+                return new State(_pragmas.Collation) { IsCurrent = primary, IsDamaged = primary };
             }
         }
 
@@ -186,6 +189,17 @@ namespace LiteDB.Engine
                 ? found.Where(x => this.Matches(predicate, new DataService(snapshot, snapshot.MaxItemsCount), indexer.GetNode(x).DataBlock)).Take(1)
                 : found.Take(1);
             return chosen.Select(indexer.GetNode).FirstOrDefault();
+        }
+
+        /// <summary>
+        /// The primary key itself finds a duplicate only under its right key
+        /// </summary>
+        internal void EnsureNewId(Snapshot snapshot, IndexService indexer, BsonValue id)
+        {
+            if (_pragmas.ComputedKeysCurrent) return;
+            if (this.FindPrimary(snapshot, indexer, id) != null) throw LiteException.IndexDuplicateKey("_id", id);
+            if (HasDate(id) && this.GetState(snapshot, snapshot.CollectionPage.PK).IsDamaged)
+                throw LiteException.UncheckedDateId(snapshot.CollectionName);
         }
 
         /// <summary>

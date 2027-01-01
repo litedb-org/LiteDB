@@ -468,6 +468,14 @@ namespace LiteDB
             return new LiteException(INVALID_DATAFILE_STATE, message);
         }
 
+        internal static LiteException UncheckedDateId(string collection)
+        {
+            return new LiteException(INVALID_DATAFILE_STATE,
+                $"The primary key of collection '{collection}' is damaged and can hold dates under keys of an earlier version, so a new _id with a date " +
+                "could exist already. Rebuild the database first.")
+            { PreserveStorageOnRefusal = true };
+        }
+
         internal static LiteException InvalidVectorMetadata(string message)
         {
             return new LiteException(INVALID_DATAFILE_STATE, message) { PreserveStorageOnRefusal = true };
