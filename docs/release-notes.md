@@ -444,6 +444,9 @@ In a LINQ expression, `Values` of such a member is now refused instead of matchi
 with a `BsonVector`. This includes members with a serializer of their own, and lambdas over a captured list of vectors
 (`vectors.Select(v => v.Values)`): compute such a value before the query. `Values` of a captured vector works.
 
+Thanks to [@RamiNoodle733](https://github.com/RamiNoodle733), who fixed vectors as keys of ordinary indexes
+([#3190](https://github.com/litedb-org/LiteDB/issues/3190), [#3204](https://github.com/litedb-org/LiteDB/pull/3204)).
+
 `Query.EQ`, `Query.Not`, `Query.In` and the other `Query` and `Query.Any()` helpers now compare with a vector that is
 passed to them, as a parameter; before, they compared with an array of its rounded values and selected wrong documents.
 A `float[]` that is passed to them becomes a vector. A mapped `float[]` member is stored as an array, so
