@@ -57,6 +57,8 @@ namespace LiteDB.Engine
             // v4 counts the documents of each collection. Those that come later can belong to another one, so they do not count.
             if (state.Count != documentCount || state.Losses.Count > 0 || state.HasStarts)
             {
+                foreach (var doc in this.ReadMisnamed(state)) yield return doc;
+
                 state.CollectMissing();
 
                 foreach (var node in _nodes.ReadSecondary(collection))

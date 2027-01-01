@@ -48,6 +48,32 @@ namespace LiteDB.Engine
             state.Losses.AddRange(state.Late.Where(x => x.IsMatched && x.Loss.IsFound == false).Select(x => x.Loss));
         }
 
+        /// <summary>
+        /// Read the documents of entries with a wrong link that only the entry of another document still leads to
+        /// </summary>
+        private IEnumerable<BsonDocument> ReadMisnamed(CollectionStateV7 state)
+        {
+            foreach (var item in state.Recovery.FindMisnamed(state))
+            {
+                var loss = item.Key;
+                var block = item.Value;
+                var content = _account.ReadContent(state, block, loss.Node.ReadKey());
+
+                if (content.Error != null) continue;
+
+                var doc = this.Return(state, loss.Node, true, block, content);
+
+                // it has its own reason if it was refused
+                loss.IsFound = true;
+
+                if (doc == null) continue;
+
+                _report.Add(state.Collection, loss.Node.Position.PageID, PageType.Index, $"The document of {LossV7.Describe(loss.Node, true)} was read at {block.Position}, where the entry of another document leads to, because it was not found at {loss.Node.DataBlock}: {loss.Reason}. If its _id is damaged, it can be that other document");
+
+                yield return doc;
+            }
+        }
+
         private BsonDocument AddLate(CollectionStateV7 state, LateDocumentV7 late)
         {
             // an entry of another collection must not take it for one that nobody asked for

@@ -79,6 +79,45 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// Find the documents of entries with a wrong link in blocks that only the entry of another document leads to: its number is
+        /// damaged, or the block is an older one. The same rules apply as for a document that no entry leads to.
+        /// </summary>
+        public List<KeyValuePair<LossV7, DataBlockV7>> FindMisnamed(CollectionStateV7 state)
+        {
+            var missing = new Dictionary<BsonValue, LossV7>(IdComparerV7.Instance);
+            var found = new Dictionary<LossV7, DataBlockV7>();
+
+            foreach (var loss in state.Losses.Where(x => x.Primary && x.IsFound == false))
+            {
+                // if several entries have the key, one of them is damaged
+                if (loss.Node.ReadKey() is BsonValue key && this.CountEntries(key) == 1) missing[key] = loss;
+            }
+
+            if (missing.Count == 0) return found.ToList();
+
+            foreach (var page in this.GetPages())
+            {
+                foreach (var block in page.Blocks.Where(x => state.Returned.Contains(x.Place) == false && state.LatePlaces.Contains(x.Place) == false && _indexes.IsContested(x.Position) == false))
+                {
+                    if (_data.IsShared(block, false)) continue;
+
+                    var content = this.Read(block);
+
+                    if (content.Error != null || content.Id is null || content.Bytes.IsDoubtful) continue;
+                    if (missing.TryGetValue(content.Id, out var loss) == false) continue;
+
+                    // the block was refused for another reason
+                    if (loss.Node.DataBlock.Equals(block.Position)) continue;
+
+                    // two documents with the same _id: nothing tells which one is right
+                    found[loss] = found.ContainsKey(loss) ? null : block;
+                }
+            }
+
+            return found.Where(x => x.Value != null).ToList();
+        }
+
+        /// <summary>
         /// Data pages that an entry names, and that certainly belong to the collection
         /// </summary>
         private IEnumerable<PageV7> GetPages()

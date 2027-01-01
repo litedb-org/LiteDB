@@ -75,6 +75,26 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
+        /// The entry of document 17 is wrong, and an entry of another collection is the only one that leads to it
+        /// </summary>
+        [Fact]
+        public void Document_that_only_an_entry_of_another_collection_leads_to_is_read()
+        {
+            var builder = new V7Builder();
+            var first = builder.Add("first", Document(1, "a"), Document(28, "b"));
+            var rows = builder.Add("rows", Document(14, "c"), Document(17, "d"), Document(25, "e"));
+            builder.Build();
+            builder.Relink(first[0], rows[1]);
+            builder.Relink(rows[1], rows[2]);
+
+            var (docs, errors) = Issue2823_Damage_Tests.Read(builder);
+
+            docs["first"].Should().BeEquivalentTo("1 a", "28 b");
+            docs["rows"].Should().BeEquivalentTo("14 c", "17 d", "25 e");
+            errors.Should().ContainSingle(x => x.Contains($"(_id 17) was read at {rows[1].Address}, where the entry of another document leads to"));
+        }
+
+        /// <summary>
         /// v3 rounds the _id of a date, and v4 cuts the same date in the index. So the first entry has a lower key than its document,
         /// whose _id is the key of the second entry.
         /// </summary>
