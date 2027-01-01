@@ -287,6 +287,7 @@ namespace LiteDB.Engine
                 // if all entries behind it are valid, its length is right, and only its own values are damaged
                 if (damaged >= 0 || new CollectionPageRepairV7(buffer).IsIntactFrom(slot + 1, reader.Position) == false)
                 {
+                    index.IsDoubtful = true;
                     throw Damaged("an entry in its list of indexes is not valid");
                 }
 

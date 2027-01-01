@@ -147,12 +147,15 @@ namespace LiteDB.Tests.Issues
 
             foreach (var page in new[] { index, collection })
             {
-                PageRepairV7.Find(page, Pages);
-                var watch = Stopwatch.StartNew();
-                for (var i = 0; i < 200; i++) PageRepairV7.Find(page, Pages);
+                // 0.1 ms each: the fastest of several rounds, because other programs can interrupt some
+                var fastest = Enumerable.Range(0, 10).Min(_ =>
+                {
+                    var watch = Stopwatch.StartNew();
+                    for (var i = 0; i < 20; i++) PageRepairV7.Find(page, Pages);
+                    return watch.ElapsedMilliseconds;
+                });
 
-                // 0.1 ms each, and much more on a busy computer
-                watch.ElapsedMilliseconds.Should().BeLessThan(600);
+                fastest.Should().BeLessThan(60);
             }
         }
 

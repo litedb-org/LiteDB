@@ -86,6 +86,9 @@ entry, these numbers are the only sign.
   to the next page is damaged, the only page that names this one as the page before
   it is used. If the link of a data block is damaged, the document is found by its
   `_id` among those that no data block leads to. A row says so in both cases.
+- If an index entry does not find its document, the places are searched to which the entries of other
+  documents of the collection lead by mistake. A document there that has the missing `_id` is
+  copied, and a row names both places.
 - If the `_id` index does not lead to all documents that the collection page
   counts, the other indexes of the collection are read too, and then the documents
   without an entry on data pages that certainly belong to the collection. A row names
@@ -129,7 +132,10 @@ Some losses cannot be avoided:
 - If a part of a data or index page is damaged, the entries behind it are still read if
   their links or lengths prove them, but the damaged ones are lost. In an encrypted file, one changed bit makes 16 bytes
   unreadable and changes one bit of the next 16, so it can damage two of them. An extend
-  page without its header loses its document.
+  page without its header loses its document. Two exchanged sectors in an index page can lose a
+  small collection that has only the `_id` index, and a zeroed sector the last entry of its page.
+- If the type and the number of items of a data page are damaged together with one of its
+  documents, the documents in front of the damaged one can be lost, with rows.
 - If the first part of a page was replaced by that of a page of another type, the rest is
   not always recognized. Then its documents are listed, or a row says that they are missing.
 - An index on an expression that v4 did not have, or that could take unlimited time
@@ -147,7 +153,8 @@ Some losses cannot be avoided:
   again as `$.items[*].name`.
 - The name of an index keeps only the letters a to z and digits. An index of whose name nothing
   stays, or whose name then starts with a digit or is that of another index of the collection, is
-  not created, and a row names it.
+  not created, and a row names it. So is an index whose entry in the collection page is damaged,
+  or whose expression has a field without a name.
 - A document with more than 100,000 nested documents and arrays is reported, not copied. v4
   itself could only write one on a thread with a very large stack.
 - If the header is an old copy, the collections created later are not read, because an
@@ -172,11 +179,13 @@ above all the backup.
 - a `<name>-journal` file of LiteDB v3 next to the database. v3 did not finish a
   write, and only v3 can undo it: open the database once with v3. If the database was used
   after the date of the journal, move the journal to another folder instead. Another file with
-  this name, such as a database, is ignored;
+  this name, such as a database, is ignored, but one that cannot be opened stops the upgrade;
 - an intact document larger than the limit of v5 (about 16.7 MB; v4 has
   no limit);
 - a collection name that v5 refuses, and duplicate keys in a unique index. Keys that are different
   in v4 can be equal in this version, such as `a` and `A`, or two large numbers of different types.
+  One changed byte in an `_id` that is an array can have the same effect, because v4 treats all arrays
+  as equal and the index entry does not show the damage.
 
 See [Issue2826_Tests](../LiteDB.Tests/Issues/Issue2826_Tests.cs) and the other
 `Issue2826` tests next to it.

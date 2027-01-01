@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-using static LiteDB.Constants;
-
 namespace LiteDB.Engine
 {
     /// <summary>
@@ -49,29 +47,34 @@ namespace LiteDB.Engine
             // v4 counts the documents of each collection
             if (state.Count != documentCount || state.Losses.Count > 0)
             {
-                // entries of the _id index whose document can still arrive through another index
-                var missing = new Dictionary<BsonValue, LossV7>(IdComparerV7.Instance);
+                // entries of the _id index whose document can still arrive in another way
+                var missing = state.Recovery.GetMissing(state);
 
-                foreach (var loss in state.Losses)
+                foreach (var item in state.Recovery.FindMisnamed(missing, state.Returned))
                 {
-                    var key = loss.Node.ReadKey();
+                    var loss = missing[item.Key];
+                    var content = this.ReadContent(state, item.Value, item.Key);
 
-                    if (key != null) missing[key] = loss;
+                    if (content.Error != null) continue;
+
+                    missing.Remove(item.Key);
+                    loss.IsFound = true;
+
+                    var doc = this.Return(state, loss.Node, true, item.Value, content);
+
+                    // it has its own reason if it was refused
+                    if (doc == null) continue;
+
+                    _report.Add(collection, loss.Node.Position.PageID, PageType.Index, $"The document of {LossV7.Describe(loss.Node, true)} was read at {item.Value.Position}, where the entry of another document leads to, because it was not found at {loss.Node.DataBlock}: {loss.Reason}");
+
+                    yield return doc;
                 }
 
-                foreach (var node in this.ReadNodes(_indexes.GetSecondaryPages(collection)))
-                {
-                    var doc = this.ReadSecondary(state, node, missing);
+                var others = this.ReadNodes(_indexes.GetSecondaryPages(collection)).Select(x => this.ReadSecondary(state, x, missing));
 
-                    if (doc != null) yield return doc;
-                }
-
-                foreach (var block in state.Recovery.GetUnnamed())
-                {
-                    var doc = this.ReadWithoutEntry(state, block);
-
-                    if (doc != null) yield return doc;
-                }
+                // evaluated one by one: what is unnamed depends on the documents in front of it
+                foreach (var doc in others.Where(x => x != null)) yield return doc;
+                foreach (var doc in state.Recovery.GetUnnamed().Select(x => this.ReadWithoutEntry(state, x)).Where(x => x != null)) yield return doc;
             }
 
             LossV7.Report(state, _report);

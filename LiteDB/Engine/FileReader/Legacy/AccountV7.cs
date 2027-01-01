@@ -84,13 +84,16 @@ namespace LiteDB.Engine
             var unowned = new List<KeyValuePair<uint, byte>>();
 
             // v4 reserves page 1 for its file locks and never writes a page there
-            for (uint pageID = 2; pageID < end; pageID++)
+            // and a page whose place is behind the end of a truncated file can have been read from another one
+            var pages = Enumerable.Range(2, (int)Math.Max(0, end - 2)).Select(x => (uint)x).Concat(_reader.CutOffPages);
+
+            foreach (var pageID in pages)
             {
                 var page = _reader.ReadPage(pageID, out _);
 
-                if (page.PageType == 0) continue;
+                if (page == null || page.PageType == 0) continue;
 
-                if (pageID >= _reader.UsedPages)
+                if (pageID >= _reader.ExpectedPages)
                 {
                     // the rest of the file can hold old copies of pages, which name another place
                     if (page.IsMisnamed || page.PageType > PageV7.TYPE_EXTEND) continue;

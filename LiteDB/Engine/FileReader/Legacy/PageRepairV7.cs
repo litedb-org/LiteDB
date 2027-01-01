@@ -271,8 +271,8 @@ namespace LiteDB.Engine
 
                 if (ReadBlocks(copy, end, -1, 0, 0, out items) && items.Count == count)
                 {
-                    // behind the last document of a page are zeros, so both lengths can fit
-                    if (isBlockWrong == false || DataReaderV7.IsDocument(copy.Skip(position + 8).Take(length).ToArray())) return repair;
+                    // behind the last document of a page are zeros, so both lengths can fit, and a wrong one can hide the next document
+                    if (DataReaderV7.IsDocument(copy.Skip(position + 8).Take(length).ToArray())) return repair;
                 }
             }
 
@@ -341,6 +341,10 @@ namespace LiteDB.Engine
             return buffer[position] is BSON_DOCUMENT or BSON_ARRAY or BSON_BINARY or BSON_DATE or BSON_INT32 or BSON_INT64 or BSON_DECIMAL;
         }
 
+        private static bool IsComplete(byte[] buffer, int position) =>
+            BitConverter.ToUInt32(buffer, position + 2) != uint.MaxValue ||
+            DataReaderV7.IsDocument(buffer.Skip(position + 8).Take(BitConverter.ToUInt16(buffer, position + 6)).ToArray());
+
         private static bool IsExtendBlock(byte[] buffer, int position, Func<uint, bool> isExtendStart) =>
             GetNextBlock(buffer, position, -1, 0, 0) == position + 8 &&
             BitConverter.ToUInt16(buffer, position) <= MAX_BLOCK_INDEX &&
@@ -388,7 +392,8 @@ namespace LiteDB.Engine
 
                 // a block from another page can also end where the content ends
                 // The last bytes of a document can look like a block as well, so the first one counts if both rows are as long.
-                if (first < 0 || counts[position] >= counts[first]) first = position;
+                // An old block can end behind the content, so a complete document counts more.
+                if (first < 0 || counts[position] > counts[first] || (counts[position] == counts[first] && (IsComplete(buffer, first) == false || IsComplete(buffer, position)))) first = position;
             }
 
             // Only a number at the end of a damaged document can be such a block, and nothing in front of it is one. Blocks with

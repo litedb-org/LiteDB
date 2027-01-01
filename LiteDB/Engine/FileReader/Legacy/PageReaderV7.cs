@@ -61,6 +61,11 @@ namespace LiteDB.Engine
         public IEnumerable<KeyValuePair<uint, uint>> MovedPages => _places.Moved;
 
         /// <summary>
+        /// Pages behind the end of a truncated file whose content is at another place
+        /// </summary>
+        public IEnumerable<uint> CutOffPages => _places.GetCutOff();
+
+        /// <summary>
         /// Number of pages in the file or in the header, whichever is higher
         /// </summary>
         public long MaxPages => Math.Max(this.ExpectedPages, _filePages);

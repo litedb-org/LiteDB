@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace LiteDB.Engine
 {
@@ -14,6 +15,9 @@ namespace LiteDB.Engine
         // about 10 seconds, or 30 for the slowest operators. The most indexes that a file can have (255 x 15) stay below it with up to 11
         // symbols in each expression.
         private const int MAX_EXPRESSION_COST = 500000;
+
+        private static readonly Regex _text = new Regex("'[^']*'|\"[^\"]*\"", RegexOptions.CultureInvariant);
+        private static readonly Regex _emptyStep = new Regex(@"\.([^\w\s$*\[-]|\z)", RegexOptions.CultureInvariant);
 
         private readonly HashSet<string> _expressions = new HashSet<string>();
         private readonly Dictionary<string, string> _refused = new Dictionary<string, string>();
@@ -34,6 +38,13 @@ namespace LiteDB.Engine
             if (symbols > MAX_EXPRESSION_SYMBOLS)
             {
                 error = "its expression is too complex";
+                return false;
+            }
+
+            // a damaged name of one letter: v5 takes it for the whole document, which is too large for an index key
+            if (_emptyStep.IsMatch(_text.Replace(index.Expression, "''")))
+            {
+                error = $"`{ReportV7.Shorten(index.Expression)}` has a field without a name";
                 return false;
             }
 
