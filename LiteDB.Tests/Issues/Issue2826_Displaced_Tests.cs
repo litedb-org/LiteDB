@@ -230,6 +230,71 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
+        /// A damaged entry of `rows` leads to the page of `more`, whose collection page is lost. Document 2 of `more` has the _id of a
+        /// lost document of `rows`.
+        /// </summary>
+        [Fact]
+        public void Document_of_a_lost_collection_is_not_read_for_a_lost_one()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs(4, 3000));
+            var foreign = Docs(3, 100);
+            foreach (var doc in foreign) doc["own"] = 100 + doc["_id"].AsInt32;
+            var more = builder.Add("more", foreign);
+            builder.Build();
+            builder.Relink(rows[0], more[2]);
+            Array.Clear(builder[rows[1].Page], 0, V7Image.PageSize);
+            Array.Clear(builder[builder.CollectionPage(1)], 0, V7Image.PageSize);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Should().Contain(new[] { 3, 4 });
+            ShouldBeRight(result["rows"]);
+            result.Messages().Should().Contain(x => x.Contains($"on page {more[1].Page} were not copied") && x.Contains("(_id 2)"));
+        }
+
+        /// <summary>
+        /// Only the last step of the upgrade finds a document that no entry leads to. Then the pages behind the last one of the header count.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Gap_that_is_found_last_tells_about_the_pages_behind_the_end(bool hasGap)
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs(2, 100));
+            builder.Build();
+            var page = rows[0].Page;
+
+            if (hasGap) WriteBlock(builder[page], rows[1].BlockOffset + 8 + rows[1].Document.Length, 2, 9);
+
+            var bytes = builder.ToArray();
+            var tail = bytes.Length / V7Image.PageSize;
+            var added = new byte[V7Image.PageSize];
+            Write(added, 0, (uint)tail);
+            added[4] = 4;
+            Write(added, V7Image.PrevPage, V7Image.None);
+            Write(added, V7Image.NextPage, V7Image.None);
+            WriteBlock(added, 25, 0, 50);
+
+            var messages = Issue2826_Fixture.UpgradeAny(bytes.Concat(added).ToArray()).Messages();
+
+            messages.Count(x => x.Contains($"on page {page} were not copied") && x.Contains("(_id 9)")).Should().Be(hasGap ? 1 : 0);
+            messages.Count(x => x.Contains($"on page {tail} were not copied") && x.Contains("(_id 50)")).Should().Be(hasGap ? 1 : 0);
+            if (hasGap == false) messages.Should().BeEmpty();
+        }
+
+        private static void WriteBlock(byte[] page, int position, ushort index, int id)
+        {
+            var document = BsonSerializer.Serialize(new BsonDocument { ["_id"] = id, ["own"] = id, ["data"] = new byte[100] });
+            BitConverter.GetBytes(index).CopyTo(page, position);
+            Write(page, position + 2, V7Image.None);
+            BitConverter.GetBytes((ushort)document.Length).CopyTo(page, position + 6);
+            document.CopyTo(page, position + 8);
+            BitConverter.GetBytes((ushort)(index + 1)).CopyTo(page, V7Image.ItemCount);
+        }
+
+        /// <summary>
         /// Write a second index with the entries of the first one
         /// </summary>
         private static byte[] AddSecondIndex(V7Builder builder, int nodes)

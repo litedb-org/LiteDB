@@ -180,7 +180,8 @@ Some losses cannot be avoided:
 These cases still fail the upgrade. The source is then unchanged, the temporary
 file is removed, and the upgrade can be repeated. Only an I/O error while the finished file
 is put in the place of the source can leave more behind: then keep all files with this name,
-above all the backup. If the temporary file cannot be deleted after a failed upgrade, it stays as well, and can be deleted.
+above all the backup. If the temporary file or its
+log file cannot be deleted after a failed upgrade, they stay as well, and can be deleted.
 
 - an unreadable header, a wrong password, or an I/O error;
 - an encrypted file without any page that the password can decrypt, because the salt in its header is damaged;
