@@ -90,7 +90,8 @@ content. A document whose damaged `_id` equals that of another one never replace
 it. When a page in the log is in the place of another one, the documents of that one
 come from the version before: they can lack their last changes, and each has an
 entry. An index whose expression fails on a damaged value is reported and left out;
-the documents stay, so create it again after that value is corrected.
+the documents stay, so create it again after that value is corrected. Until then a
+unique index that was left out does not refuse duplicates.
 When the header has no space for the name `_rebuild_errors`, the documents are kept
 without the reports: a trace warning says how many there are, and the original file
 stays as the backup.
