@@ -66,7 +66,8 @@ namespace LiteDB.Engine
 
             var owner = _indexes.GetOwner(state.Collection, block.Position.PageID, true);
 
-            return owner == DataOwnerV7.Same || (owner == DataOwnerV7.Likely && isMissing);
+            // the page can be that of a lost collection, see RecoveryV7.GetPages
+            return owner == DataOwnerV7.Same || (owner == DataOwnerV7.Likely && isMissing && _indexes.HasAllCollections);
         }
 
         /// <summary>

@@ -97,9 +97,6 @@ namespace LiteDB.Engine
 
             foreach (var page in this.GetPages())
             {
-                // the only entry that leads to the page is a wrong one, so the page can be that of a lost collection
-                if (_indexes.HasAllCollections == false && _indexes.GetOwner(_collection, page.PageID, true) != DataOwnerV7.Same) continue;
-
                 foreach (var block in page.Blocks.Where(x => state.Returned.Contains(x.Place) == false && state.LatePlaces.Contains(x.Place) == false && _indexes.IsContested(x.Position) == false))
                 {
                     if (_data.IsShared(block, false)) continue;
@@ -131,7 +128,8 @@ namespace LiteDB.Engine
             {
                 var owner = _indexes.GetOwner(_collection, pageID, true);
 
-                if (owner != DataOwnerV7.Same && owner != DataOwnerV7.Likely) continue;
+                // if only one entry leads to the page, it can be a wrong one, and the page that of a lost collection
+                if (owner != DataOwnerV7.Same && (owner != DataOwnerV7.Likely || _indexes.HasAllCollections == false)) continue;
 
                 var page = _reader.ReadPage(pageID, PageV7.TYPE_DATA, out _);
 

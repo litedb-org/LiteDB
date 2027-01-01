@@ -95,6 +95,26 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
+        /// The entry of document 1 leads to document 2 of a collection that is lost, and document 2 of "rows" is lost as well
+        /// </summary>
+        [Fact]
+        public void Document_of_a_lost_collection_does_not_replace_a_lost_one()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Document(1, "a", 3000), Document(2, "b", 3000), Document(3, "c", 3000));
+            var lost = builder.Add("lost", Document(1, "x"), Document(2, "y"), Document(3, "z"));
+            builder.Build();
+            builder.Relink(rows[0], lost[1]);
+            Array.Clear(builder[rows[1].Page], 0, 4096);
+            Array.Clear(builder[builder.CollectionPage(1)], 0, 4096);
+
+            var (docs, errors) = Issue2823_Damage_Tests.Read(builder);
+
+            docs["rows"].Should().Contain("3 c").And.NotContain("2 y");
+            errors.Should().Contain(x => x.Contains($"on page {lost[1].Page} were not copied") && x.Contains("(_id 2)"));
+        }
+
+        /// <summary>
         /// v3 rounds the _id of a date, and v4 cuts the same date in the index. So the first entry has a lower key than its document,
         /// whose _id is the key of the second entry.
         /// </summary>
