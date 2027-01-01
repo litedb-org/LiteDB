@@ -154,14 +154,11 @@ namespace LiteDB.Engine
             {
                 var buffer = result.Value.Buffer;
 
-                this.LoadPragma(Pragmas.USER_VERSION, buffer.ReadInt32(EnginePragmas.P_USER_VERSION), pageInfo);
-                this.LoadPragma(Pragmas.CHECKPOINT, buffer.ReadInt32(EnginePragmas.P_CHECKPOINT), pageInfo);
-                this.LoadPragma(Pragmas.TIMEOUT, buffer.ReadInt32(EnginePragmas.P_TIMEOUT), pageInfo);
-                this.LoadPragma(Pragmas.UTC_DATE, buffer.ReadBool(EnginePragmas.P_UTC_DATE), pageInfo);
-
-                // The first 5.x releases store no limit as zero, as EnginePragmas reads it
-                var limit = buffer.ReadInt64(EnginePragmas.P_LIMIT_SIZE);
-                if (limit != 0) this.LoadPragma(Pragmas.LIMIT_SIZE, limit, pageInfo);
+                _pragmas[Pragmas.USER_VERSION] = buffer.ReadInt32(EnginePragmas.P_USER_VERSION);
+                _pragmas[Pragmas.CHECKPOINT] = EnginePragmas.StoredCheckpoint(buffer);
+                _pragmas[Pragmas.TIMEOUT] = EnginePragmas.StoredTimeout(buffer);
+                _pragmas[Pragmas.UTC_DATE] = buffer.ReadBool(EnginePragmas.P_UTC_DATE);
+                _pragmas[Pragmas.LIMIT_SIZE] = EnginePragmas.StoredLimitSize(buffer);
             }
             else
             {

@@ -187,7 +187,7 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
-        public void A_free_list_that_starts_at_a_missing_page_is_damage_in_page_list()
+        public void A_free_list_that_starts_at_a_missing_page_is_left_out()
         {
             var source = new DamagedLegacyFile();
             var last = source.PageCount;
@@ -196,7 +196,15 @@ namespace LiteDB.Tests.Issues
             using var stream = new MemoryStream(source.Bytes);
             using var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, LogStream = new MemoryStream(), ReadOnly = true, LegacyIndexScan = true }));
 
-            Issue2953_Tests.AssertDamage(Record.Exception(() => db.Execute("SELECT $ FROM $page_list").ToArray()));
+            // It can be a page that this snapshot cannot see yet, so the list only ends there
+            db.Execute("SELECT $ FROM $page_list").ToArray().Should().NotBeEmpty();
+
+            using var file = new TempFile();
+            source.Save(file.Filename, null);
+            using var writer = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+            writer.GetCollection("new").Insert(new BsonDocument());
+            writer.GetCollection("new").Count().Should().Be(1);
+            writer.GetCollection(DamagedLegacyFile.Rows).Count().Should().Be(DamagedLegacyFile.RowCount);
         }
 
         [Theory]

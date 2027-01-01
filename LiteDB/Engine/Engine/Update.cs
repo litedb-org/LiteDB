@@ -28,7 +28,7 @@ namespace LiteDB.Engine
 
                 LOG($"update `{collection}`", "COMMAND");
 
-                foreach (var doc in CallerItems.Guard(docs))
+                foreach (var doc in _state.CallerFailures.Track(docs))
                 {
                     _state.Validate();
 

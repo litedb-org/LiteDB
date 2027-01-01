@@ -56,7 +56,7 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
-        public void A_size_limit_below_the_rebuilt_file_is_raised_and_reported()
+        public void A_size_limit_below_the_rebuilt_file_is_raised()
         {
             using var file = new TempFile();
             using var backup = new Issue2953_Tests.BackupFile(file.Filename);
@@ -68,11 +68,10 @@ namespace LiteDB.Tests.Issues
             using var db = Rebuild(file.Filename);
             Ids(db, Rows).Should().HaveCount(DamagedLegacyFile.RowCount);
             db.LimitSize.Should().BeGreaterThan(4 * PAGE_SIZE);
-            Errors(db).Should().Contain(x => x.StartsWith("LIMIT_SIZE"));
         }
 
         [Fact]
-        public void Damaged_settings_get_their_defaults_and_are_reported()
+        public void Impossible_settings_get_the_nearest_valid_values()
         {
             using var file = new TempFile();
             using var backup = new Issue2953_Tests.BackupFile(file.Filename);
@@ -84,10 +83,10 @@ namespace LiteDB.Tests.Issues
             source.Save(file.Filename, null);
 
             using var db = Rebuild(file.Filename);
-            db.CheckpointSize.Should().Be(1000);
+            db.CheckpointSize.Should().Be(0);
             db.LimitSize.Should().Be(long.MaxValue);
             db.UserVersion.Should().Be(41);
-            Errors(db).Should().ContainSingle().Which.Should().Contain("CHECKPOINT");
+            db.CollectionExists("_rebuild_errors").Should().BeFalse();
         }
 
         [Theory]

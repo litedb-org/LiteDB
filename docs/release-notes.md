@@ -80,8 +80,7 @@ Damage in a 5.x data file often surfaced as an `IndexOutOfRangeException`, an
 damaged bytes now always fails with error 999, and the next writable open with
 AutoRebuild rebuilds the file from every document that can still be read. What it could not
 keep is listed in the collection `_rebuild_errors`. An I/O error or a wrong argument
-does not mark the file. The pragma TIMEOUT accepts at most 2,147,483 seconds: files
-with a larger value could not be written, and AutoRebuild resets it to 60. See
+does not mark the file. See
 [what starts automatic rebuild](rebuild-recovery.md#what-starts-automatic-rebuild).
 
 ## Shared mapped reads

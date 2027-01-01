@@ -156,9 +156,9 @@ namespace LiteDB.Tests.Issues
                     .Should().Equal(Enumerable.Range(1, DamagedLegacyFile.RowCount).Select(x => DamagedLegacyFile.Row(x).ToString()));
                 rows.Insert(DamagedLegacyFile.Row(500));
 
-                // An I/O error stops the engine, as everywhere else, but it is not damage either
+                // An I/O error of the caller is not one of this database either
                 Record.Exception(() => Write(rows, Failing())).Should().BeOfType<IOException>().Which.Message.Should().Be(FailingStream.Message);
-                Record.Exception(() => rows.Count()).Should().NotBeNull("the engine stopped");
+                rows.Count().Should().Be(DamagedLegacyFile.RowCount + 1);
             }
 
             File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);

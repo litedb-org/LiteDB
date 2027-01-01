@@ -10,8 +10,9 @@ namespace Issue_1776_DeleteManyRepeatedHour;
 
 /// <summary>
 /// Two documents have dates one hour apart as _id. In Moscow both are 01:30 on 2014-10-26, because the clock went back.
-/// The known-bad engine deletes the first when asked to delete the second (exit 0). The fix deletes the second (exit 10,
-/// required by repro.json). Any other outcome exits 2.
+/// Converting that local time back gives the first date on Linux and the second on Windows. So each document is deleted
+/// once, in a new file. The known-bad engine deletes the other one in one of the two cases (exit 0). The fix never does
+/// (exit 10, required by repro.json). Any other outcome exits 2.
 /// </summary>
 internal static class Program
 {
@@ -33,7 +34,7 @@ internal static class Program
         try
         {
             UseLocalZone();
-            var outcome = Reproduce(Path.Combine(directory, "r.db"));
+            var outcome = Reproduce(directory);
             Console.WriteLine(outcome);
             var reproduced = outcome.StartsWith("REPRODUCED", StringComparison.Ordinal);
             host.SendResult(reproduced, outcome);
@@ -51,19 +52,27 @@ internal static class Program
         }
     }
 
-    private static string Reproduce(string path)
+    private static string Reproduce(string directory)
     {
-        using var db = new LiteDatabase(path);
-        var rows = db.GetCollection("rows");
-        rows.Insert(new BsonDocument { ["_id"] = First, ["name"] = "first" });
-        rows.Insert(new BsonDocument { ["_id"] = Second, ["name"] = "second" });
+        var wrong = "";
+        foreach (var (name, other) in new[] { ("first", "second"), ("second", "first") })
+        {
+            using var db = new LiteDatabase(Path.Combine(directory, name + ".db"));
+            var rows = db.GetCollection("rows");
+            // Through a unique index the query is done after one row. A scan goes on, and the known-bad engine also fails
+            // (#3195) if the row that it deleted by mistake is the next one.
+            rows.EnsureIndex("name", true);
+            rows.Insert(new BsonDocument { ["_id"] = First, ["name"] = "first" });
+            rows.Insert(new BsonDocument { ["_id"] = Second, ["name"] = "second" });
 
-        var deleted = rows.DeleteMany("$.name = 'second'");
-        var left = string.Join(",", rows.FindAll().Select(x => x["name"].AsString));
+            var deleted = rows.DeleteMany($"$.name = '{name}'");
+            var left = string.Join(",", rows.FindAll().Select(x => x["name"].AsString));
 
-        if (deleted == 1 && left == "first") return "FIXED: only the first document is left";
-        if (deleted == 1 && left == "second") return "REPRODUCED: DeleteMany(name = 'second') deleted the first document";
-        return $"UNEXPECTED: {deleted} deleted, left: {left}";
+            if (deleted == 1 && left == name) wrong = $"REPRODUCED: DeleteMany(name = '{name}') deleted the {other} document";
+            else if (deleted != 1 || left != other) return $"UNEXPECTED: {deleted} deleted by name = '{name}', left: {left}";
+        }
+
+        return wrong != "" ? wrong : "FIXED: only the matching document was deleted, in both cases";
     }
 
     /// <summary>CI runs in UTC, which has no summer time. .NET has no API to replace the local zone of a process.</summary>

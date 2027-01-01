@@ -40,9 +40,6 @@ namespace LiteDB.Engine
             }
         }
 
-        /// <summary>The file size that LIMIT_SIZE must allow.</summary>
-        internal long AllocatedSize => (_header.LastPageID + 1L) * PAGE_SIZE;
-
         private void EnsureSameCollation(string stored)
         {
             if (_settings.Collation != null && _settings.Collation.ToString() != stored)

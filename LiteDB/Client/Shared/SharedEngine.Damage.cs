@@ -38,18 +38,19 @@ namespace LiteDB
 
             try
             {
-                return new DamageReportingReader(snapshot.Query(collection, query), ex => this.AddDamagedRead(read, ex));
+                return new DamageReportingReader(snapshot.Query(collection, query), ex => this.AddDamagedRead(snapshot, read, ex));
             }
-            catch (Exception ex) when (this.AddDamagedRead(read, ex))
+            catch (Exception ex) when (this.AddDamagedRead(snapshot, read, ex))
             {
                 throw;
             }
         }
 
-        // Runs as an exception filter, so the exception passes with its own stack trace
-        private bool AddDamagedRead(DamagedRead read, Exception ex)
+        // Runs as an exception filter, so the exception passes with its own stack trace. Damage has stopped the snapshot;
+        // the same error from a callback of the user has not.
+        private bool AddDamagedRead(LiteEngine snapshot, DamagedRead read, Exception ex)
         {
-            if (!(ex is LiteException error) || error.ErrorCode != LiteException.INVALID_DATAFILE_STATE || CallerItems.Failed(ex)) return false;
+            if (!(ex is LiteException error) || error.ErrorCode != LiteException.INVALID_DATAFILE_STATE || !snapshot.IsStopped) return false;
 
             DamagedRead[] before, after;
 

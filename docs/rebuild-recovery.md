@@ -69,16 +69,17 @@ in another database, from which the caller reads the documents or ids for
 `Insert`, `Update`, `Upsert` or `Delete`, only rolls back the operation in this
 one.
 
-A header whose collation, timeout, size limit, checkpoint size, page identity or
-collection list is damaged cannot be opened, so it cannot be marked either. With
-`AutoRebuild` it is rebuilt in the same open (in the next one if the damaged
-header is still in the log), if the settings and the file rights allow it. A size
-limit below the size of the rebuilt file is raised and reported. The collation is
-stored only there: if it is the damaged part, pass the original one as
-`Collation`, otherwise the open is refused.
+A header whose collation, page identity or collection list is damaged cannot be
+opened, so it cannot be marked either. With `AutoRebuild` it is rebuilt in the same
+open (in the next one if the damaged header is still in the log), if the settings
+and the file rights allow it. The collation is stored only there: if it is the
+damaged part, pass the original one as `Collation`, otherwise the open is refused.
+A timeout, checkpoint size or size limit that cannot be used is no damage: it is
+read as the nearest valid value. A rebuild raises a size limit that is below the
+size of the new file.
 
 The rebuild reads the data pages and then the primary key, which finds documents
-on pages that no longer say what they are. Each document, index, setting or page
+on pages that no longer say what they are. Each document, index or page
 that cannot be read has an entry in the collection `_rebuild_errors`. A collection
 whose name is lost is kept as `col_<page number>`, or under a short name when so
 many names are lost that these do not fit into the header, followed by `_` if that

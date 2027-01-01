@@ -60,6 +60,9 @@ namespace LiteDB.Engine
 
             foreach (var i in snapshot.GetStoredPages(start, Math.Min(end, _header.LastPageID)))
             {
+                // The live LastPageID can name pages of commits this snapshot cannot see.
+                if (!snapshot.HasPage(i)) continue;
+
                 var page = GetPage(snapshot, i, out var origin, out var position, out var walVersion);
 
                 if (page == null) continue;

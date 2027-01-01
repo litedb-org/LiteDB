@@ -383,9 +383,6 @@ namespace LiteDB.Tests.Issues
             Interrupted(new IOException()).Should().BeNull();
             Interrupted(failure).Should().BeNull("this thread found the failure itself");
             Interrupted(LiteException.IndexDuplicateKey("x", 1)).Should().BeNull();
-            var mine = LiteException.InvalidDatafileState("another database");
-            CallerItems.Mark(mine);
-            Interrupted(mine).Should().BeNull();
 
             Exception Interrupted(Exception ex) => Record.Exception(() => state.ThrowIfInterrupted(ex));
         }

@@ -18,10 +18,19 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// Take over the size limit of a rebuilt database. Its file can be larger than the limit: by one page when
+        /// it was full, or by more when the limit was stored by an earlier version.
+        /// </summary>
+        internal void RestoreLimitSize(long limit) =>
+            this.Pragma(Pragmas.LIMIT_SIZE, Math.Max(limit, (_header.LastPageID + 1L) * PAGE_SIZE));
+
+        /// <summary>
         /// Set engine pragma new value (some pragmas will be affected only after realod)
         /// </summary>
         public bool Pragma(string name, BsonValue value)
         {
+            if (value == null) throw new ArgumentNullException(nameof(value));
+
             if (this.Pragma(name) == value) return false;
 
             if (_locker.IsInTransaction) throw LiteException.AlreadyExistsTransaction();

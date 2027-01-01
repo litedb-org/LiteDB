@@ -42,6 +42,9 @@ namespace LiteDB.Engine
         /// </summary>
         internal DiskService Disk { get; set; }
 
+        /// <summary>What code and files of the caller threw inside this engine's operations.</summary>
+        internal CallerFailures CallerFailures { get; }
+
         private readonly LiteEngine _engine; // can be null for unit tests
         private readonly EngineSettings _settings;
 
@@ -76,6 +79,7 @@ namespace LiteDB.Engine
         {
             _engine = engine;
             _settings = settings;
+            this.CallerFailures = new CallerFailures(this);
 #if DEBUG || TESTING
             CheckpointStage = settings?.CheckpointStage;
 #endif
@@ -177,7 +181,7 @@ namespace LiteDB.Engine
             var failure = Volatile.Read(ref _exception);
 
             // The thread that found the failure keeps its own error
-            if (failure == null || ex == failure || ex == failure.InnerException || CallerItems.Failed(ex)) return;
+            if (failure == null || ex == failure || ex == failure.InnerException) return;
 
             // The close deletes the file of a sort, and a closed CryptoStream does not support writing
             if (ex is ObjectDisposedException || ex is AggregateException || ex is FileNotFoundException || ex is NotSupportedException ||
@@ -192,14 +196,15 @@ namespace LiteDB.Engine
         /// <summary>
         /// An operation failed: false when the failure stopped the engine, true when the caller rolls its
         /// transaction back and the engine goes on. An I/O failure or a damaged file stops it for good;
-        /// a write or sync failure is recorded first (<see cref="StopAfter"/>).
+        /// a write or sync failure is recorded first (<see cref="StopAfter"/>). The same error from the
+        /// caller's own code or files does not stop it. <paramref name="passesOn"/>: an outer part of the same
+        /// operation asks again.
         /// </summary>
-        public bool Handle(Exception ex)
+        public bool Handle(Exception ex, bool passesOn = false)
         {
             LOG(ex.Message, "ERROR");
 
-            // Another database that the caller reads from can be damaged; that says nothing about this one
-            if (ex is LiteException && CallerItems.Failed(ex) && !this.Stopped) return true;
+            if (passesOn ? this.CallerFailures.Contains(ex) : this.CallerFailures.Take(ex)) return true;
 
             if (IsFatal(ex))
             {
@@ -304,20 +309,14 @@ namespace LiteDB.Engine
         {
             if (_settings?.ReadTransform is null) return value;
 
-            BsonValue result;
-
-            try
-            {
-                result = _settings.ReadTransform(collection, value);
-            }
-            catch (Exception ex) when (CallerItems.Mark(ex))
-            {
-                throw;
-            }
-
+            var result = this.RunReadTransform(collection, value);
             if (value is BsonDocument source && result is BsonDocument target)
                 target.IsProjectionValue = source.IsProjectionValue;
             return result;
         }
+
+        // Apart from its caller, which would allocate the closure for every document without a transform.
+        private BsonValue RunReadTransform(string collection, BsonValue value) =>
+            this.CallerFailures.Run(() => _settings.ReadTransform(collection, value));
     }
 }

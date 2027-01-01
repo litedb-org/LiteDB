@@ -142,7 +142,7 @@ namespace LiteDB.Tests.Issues
                 names.Add("c" + i);
                 size += 6 + names[i].Length;
             }
-            SaveCollections(file.Filename, names, header => header.Write(-1, EnginePragmas.P_CHECKPOINT));
+            SaveCollections(file.Filename, names, MarkWithWrongPageCount);
 
             using var db = Rebuild(file.Filename);
             db.GetCollectionNames().Should().BeEquivalentTo(names);
@@ -154,11 +154,18 @@ namespace LiteDB.Tests.Issues
         {
             using var file = new TempFile();
             using var backup = new Issue2953_Tests.BackupFile(file.Filename);
-            SaveCollections(file.Filename, new[] { "_rebuild_errors" }, header => header.Write(-1, EnginePragmas.P_CHECKPOINT));
+            SaveCollections(file.Filename, new[] { "_rebuild_errors" }, MarkWithWrongPageCount);
 
             using var db = Rebuild(file.Filename);
             db.GetCollection("_rebuild_errors").FindById("id")["name"].AsString.Should().Be("_rebuild_errors");
-            db.GetCollection("_rebuild_errors").Count("$.message LIKE '%CHECKPOINT%'").Should().Be(1);
+            db.GetCollection("_rebuild_errors").Count("$.message LIKE '%LastPageID%'").Should().Be(1);
+        }
+
+        /// <summary>The rebuild reports the page count and loses nothing.</summary>
+        private static void MarkWithWrongPageCount(BufferSlice header)
+        {
+            header.Write(9999u, HeaderPage.P_LAST_PAGE_ID);
+            header[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
         }
 
         /// <summary>A file of 5.x with one document in each collection.</summary>

@@ -201,11 +201,6 @@ namespace LiteDB.Tests.Issues
                 f.CollectionPageID(Rows), f.CollectionPageID(DamagedLegacyFile.Others)),
             ["header: collection list with a page twice"] = f => CollectionList(f, new[] { "rows", "others" },
                 f.CollectionPageID(Rows), f.CollectionPageID(Rows)),
-            ["header: checkpoint"] = f => Header(f, header => header.Write(-1, EnginePragmas.P_CHECKPOINT)),
-            ["header: timeout"] = f => Header(f, header => header.Write(-1, EnginePragmas.P_TIMEOUT)),
-            ["header: timeout past every lock"] = f => Header(f, header => header.Write(int.MaxValue, EnginePragmas.P_TIMEOUT)),
-            ["header: size limit"] = f => Header(f, header => header.Write(5L, EnginePragmas.P_LIMIT_SIZE)),
-            ["header: negative size limit"] = f => Header(f, header => header.Write(-5L, EnginePragmas.P_LIMIT_SIZE)),
             ["header: two kinds of sort options"] = f => Header(f, header =>
                 header.Write((int)(CompareOptions.Ordinal | CompareOptions.IgnoreCase), EnginePragmas.P_COLLATION_SORT)),
             ["header: collection page: none"] = f => Header(f, header => header.Write(-1,

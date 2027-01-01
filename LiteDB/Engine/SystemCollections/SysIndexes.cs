@@ -17,7 +17,7 @@ namespace LiteDB.Engine
             {
                 var snapshot = transaction.CreateSnapshot(LockMode.Read, collection.Key, false);
 
-                // dropped by another connection since the list was read
+                // dropped since the header was read
                 if (snapshot.CollectionPage == null) continue;
 
                 foreach(var index in snapshot.CollectionPage.GetCollectionIndexes())
