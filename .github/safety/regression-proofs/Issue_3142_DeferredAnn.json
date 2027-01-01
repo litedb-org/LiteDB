@@ -1,0 +1,12 @@
+{
+  "repro": "Issue_3142_DeferredAnn",
+  "knownBad": {
+    "kind": "pr-commit",
+    "commit": "6b2ecd3af26829c52d964da9dc0c33d67c7753a4",
+    "reason": "Refusal was introduced in this unmerged PR; no published package contains it.",
+    "pr": 3142
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Query/VectorIndexBoundedRepair_Tests.cs#Budget_exhaustion_succeeds_bounds_writes_and_survives_rollback_reopen_and_rebuild"
+  ]
+}

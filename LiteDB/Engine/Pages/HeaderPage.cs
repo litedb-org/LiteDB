@@ -48,6 +48,10 @@ namespace LiteDB.Engine
         public const int P_LAST_PAGE_ID = 64; // 64-67 (4 bytes)
         public const int P_CREATION_TIME = 68; // 68-75 (8 bytes)
 
+        /// <summary>Whether a header can store these ticks as its creation time. Others are damage.</summary>
+        internal static bool IsCreationTime(long ticks) => ticks > 0 && ticks <= DateTime.MaxValue.Ticks;
+
+
         // private const int P_PRAGMAS = 76; // 76-190 (115 bytes)
         public const int P_INVALID_DATAFILE_STATE = 191; // 191-191 (1 byte)
 

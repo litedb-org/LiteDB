@@ -158,10 +158,10 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
-        [InlineData(0)]
-        [InlineData(2)]
-        [InlineData(255)]
-        public void An_index_that_is_no_longer_a_vector_index_is_not_rebuilt(int type)
+        [InlineData(0, "has nodes of a vector index, but no such index: it is lost")]
+        [InlineData(2, "Index 'v' of collection 'a', which is not rebuilt, is damaged: Unknown index type 2")]
+        [InlineData(255, "Index 'v' of collection 'a', which is not rebuilt, is damaged: Unknown index type 255")]
+        public void An_index_that_is_no_longer_a_vector_index_is_reported(int type, string report)
         {
             var bytes = Create(4);
             var page = Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => Page(bytes, (uint)x)).Single(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Collection);
@@ -174,23 +174,108 @@ namespace LiteDB.Tests.Issues
             using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
 
             Ids(db).Should().Equal(Enumerable.Range(1, COUNT));
-            db.GetCollection("_rebuild_errors").FindAll().Should().ContainSingle(x => x["message"].AsString.StartsWith("Index 'v' of collection 'a' is not rebuilt"));
+            db.GetCollection("_rebuild_errors").FindAll().Should().ContainSingle(x => x["message"].AsString.Contains(report));
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("key length")]
+        [InlineData("document page")]
+        [InlineData("collection number")]
+        public void Vectors_can_be_keys_of_ordinary_indexes(string damage)
+        {
+            const int dimensions = 4;
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+            {
+                db.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1 });
+                var rows = db.GetCollection("a");
+                rows.EnsureIndex("v", "$.v");
+                rows.Insert(Enumerable.Range(1, COUNT).Select(x => new BsonDocument { ["_id"] = new BsonVector(Vector(x, dimensions)), ["n"] = x, ["v"] = new BsonVector(Vector(x + 50, dimensions)) }));
+            }, Collation.Default);
+            var pages = Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => Page(bytes, (uint)x)).ToArray();
+            var data = pages.Last(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Data);
+            if (damage == "key length")
+            {
+                var index = pages.Last(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Index);
+                var node = Segment(bytes, new PageAddress(index.ReadUInt32(BasePage.P_PAGE_ID), index[BasePage.P_HIGHEST_INDEX]));
+                node.ReadUInt16(node.Count - dimensions * 4 - 2).Should().Be(dimensions);
+                node.Write((ushort)(dimensions - 1), node.Count - dimensions * 4 - 2);
+            }
+            // Only the primary key still leads to the documents
+            else if (damage == "document page") data[BasePage.P_PAGE_TYPE] = (byte)PageType.Index;
+            else if (damage == "collection number") data.Write(1u, BasePage.P_COL_ID);
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            if (damage != null)
+            {
+                Issue2953_Tests.AssertDamage(Record.Exception(() => { using var refused = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct); AssertRows(refused); }));
+                File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(1);
+            }
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: damage != null)) AssertRows(db);
+            File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+
+            static void AssertRows(LiteDatabase db)
+            {
+                var rows = db.GetCollection("a");
+                rows.Count().Should().Be(COUNT);
+                for (var id = 1; id <= COUNT; id++)
+                {
+                    rows.FindById(new BsonVector(Vector(id, dimensions)))["n"].AsInt32.Should().Be(id);
+                    rows.Find(Query.EQ("v", new BsonVector(Vector(id + 50, dimensions)))).Single()["n"].AsInt32.Should().Be(id);
+                }
+                db.GetCollection("other").Count().Should().Be(1);
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Blocks_of_external_vectors_are_no_lost_parts_of_documents(bool damaged)
+        {
+            var bytes = Create(5000); // three blocks each
+            if (damaged) Segment(bytes, Nodes(bytes)[3]).Write(PageAddress.Empty, VectorOffset + 2);
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            var errors = Issue2953_Reports_Tests.Rebuild(file.Filename);
+
+            if (damaged) errors.Should().NotBeEmpty().And.HaveCountLessThan(5); // only what is left of this vector
+            else errors.Should().BeEmpty();
+            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+            for (var id = 1; id <= COUNT; id++) Nearest(db, id, 5000).Should().HaveCount(COUNT).And.StartWith(id);
         }
 
         [Fact]
-        public void A_vector_in_an_ordinary_index_is_a_mistake_of_the_caller()
+        public void A_vector_cannot_take_the_id_of_a_document_that_only_the_primary_key_finds()
         {
-            using var file = new TempFile();
-            using (var db = new LiteDatabase(file.Filename))
+            const int dimensions = 3000;
+            var content = new BsonDocument { ["_id"] = 1, ["fake"] = "" };
+            content["fake"] = new string('>', dimensions * 4 - BsonSerializer.Serialize(content).Length);
+            var values = new float[dimensions];
+            Buffer.BlockCopy(BsonSerializer.Serialize(content), 0, values, 0, dimensions * 4);
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
             {
                 var rows = db.GetCollection("a");
-                rows.Insert(Enumerable.Range(1, 4).Select(x => new BsonDocument { ["_id"] = x, ["v"] = new BsonVector(Vector(x, 4)) }));
-                Assert.Throws<LiteException>(() => rows.EnsureIndex("v", "$.v")).ErrorCode.Should().Be(LiteException.INVALID_INDEX_KEY);
-                rows.EnsureIndex("w", "$.w");
-                Assert.Throws<LiteException>(() => rows.Insert(new BsonDocument { ["_id"] = 5, ["w"] = new BsonVector(Vector(5, 4)) })).ErrorCode.Should().Be(LiteException.INVALID_INDEX_KEY);
-                Ids(db).Should().Equal(1, 2, 3, 4);
-            }
-            File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+                rows.Insert(new BsonDocument { ["_id"] = 1, ["text"] = new string('x', 8000) });
+                rows.EnsureIndex("v", "$.v", new VectorIndexOptions(dimensions, VectorDistanceMetric.Euclidean));
+                rows.Insert(new BsonDocument { ["_id"] = 2, ["v"] = new BsonVector(values) });
+            }, Collation.Default);
+            // The scan does not find document 1, and nothing confirms the vector
+            var page = Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => Page(bytes, (uint)x)).First(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Data);
+            page[BasePage.P_PAGE_TYPE] = 77;
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            Issue2953_Reports_Tests.Rebuild(file.Filename).Should().NotBeEmpty();
+
+            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+            Ids(db).Should().Equal(1, 2);
+            db.GetCollection("a").FindById(1).ContainsKey("text").Should().BeTrue();
         }
 
         [Theory]

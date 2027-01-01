@@ -65,12 +65,18 @@ namespace LiteDB.Engine
                         transactions[transactionID] = new List<PagePosition> { position };
                     }
 
-                    if (isConfirmed && pageID == 0 && IsHeader(buffer) && creation.HasValue && buffer.ReadInt64(HeaderPage.P_CREATION_TIME) != creation)
+                    if (isConfirmed && pageID == 0 && IsHeader(buffer) && creation.HasValue && buffer.ReadInt64(HeaderPage.P_CREATION_TIME) != creation &&
+                        HeaderPage.IsCreationTime(buffer.ReadInt64(HeaderPage.P_CREATION_TIME)))
                     {
                         isForeign = true;
                     }
                     else if (isConfirmed)
                     {
+                        if (pageID == 0 && IsHeader(buffer) && !HeaderPage.IsCreationTime(buffer.ReadInt64(HeaderPage.P_CREATION_TIME)))
+                        {
+                            this.HandleError($"Log page {currentPosition / PAGE_SIZE} is a file header with an impossible creation time", pageInfo);
+                        }
+
                         // 5.x can use the ID of a finished transaction again after a crash, so finish each one here
                         _commits++;
                         foreach (var page in transactions[transactionID]) this.UseLogPage(page);
@@ -113,7 +119,7 @@ namespace LiteDB.Engine
 
             var ticks = header.ReadInt64(HeaderPage.P_CREATION_TIME);
 
-            return ticks > 0 && ticks <= DateTime.MaxValue.Ticks ? ticks : (long?)null;
+            return HeaderPage.IsCreationTime(ticks) ? ticks : (long?)null;
         }
 
         private static bool IsHeader(PageBuffer page)

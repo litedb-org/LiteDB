@@ -121,7 +121,7 @@ namespace LiteDB
                     break;
 
                 case BsonType.DateTime:
-                    this.WriteExtendDataType("$date", value.AsDateTime.ToUniversalTime().ToString("o"));
+                    this.WriteExtendDataType("$date", value.AsUtcDateTime.ToString("o"));
                     break;
 
                 case BsonType.Int64:

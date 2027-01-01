@@ -1,5 +1,7 @@
 # Release notes
 
+Notes that are not in this file yet: [release-notes/](release-notes/README.md).
+
 ## Dates keep their value in upgrades and rebuilds
 
 Most time zones repeat a local hour, usually at the end of summer time. The v4 upgrade,
@@ -21,20 +23,29 @@ from a stream: close it, save the stream as a file (and a log stream that is not
 `-log` file next to it), run `Rebuild()` on that file, and use its content from then on. After
 the rebuild, do not open the file in an older prerelease.
 
-**Use `UtcDate = true` if you need every instant exactly.** Without it, documents are read with local
-dates, and local time cannot name every instant. Reading a document and writing it back now keeps the
-repeated hour in most zones, such as Vienna, London, New York and Sydney. It still loses
+Without `UtcDate`, documents are read with local dates, and local time cannot name every instant. So
+`DeleteMany` could delete, and `Update` could overwrite, the document of the other pass if the `_id` was
+such a date. `UpdateMany`, SQL `UPDATE` and `SELECT ... INTO` could move dates that they should only copy,
+and filters, `ORDER BY` and `GROUP BY` without an index could mix two instants up. A `BsonValue` that was
+read from a database now keeps its exact instant beside the local `DateTime`, and is compared, indexed and
+written by it. This also works for a `BsonDocument` that you read, change and write back, for `DateTimeOffset`
+members of mapped classes, and for a date in a query text that names its instant, as `Query.EQ` writes it.
+Text with `Z` or an offset close to the ends of the range, such as `DateTime.MaxValue` or `default(DateTimeOffset)`
+in JSON, could be refused or read a day late, and is now read exactly if the instant exists. `$date` with
+`9999-12-31T23:59:59`, without fractions, is now stored as that second and not as `DateTime.MaxValue`.
+
+**Use `UtcDate = true` if you map documents to classes and need every instant exactly.** A `DateTime`
+property, or a date in an `object` property, holds only the local time. Writing it back keeps the repeated hour in most zones, such as Vienna,
+London, New York and Sydney. It still loses
 
 - the repeated hour in zones where .NET cannot tell its two passes apart. Which ones depends on the
   time zone data of the machine: with the data of 2026, Vancouver, Edmonton and Winnipeg up to 2025;
 - the hour that repeats because a zone changed its UTC offset (Moscow, 2014-10-26);
 - dates close to the ends of the range.
 
-This also applies to SQL `UPDATE`, `UpdateMany` and `SELECT ... INTO`, and to filters, `ORDER BY` and
-`GROUP BY` that do not use an index on the date. If the `_id` is such a date, `Update` and `DeleteMany`
-can change or delete the document of the other pass. Index expressions that compute with a date, make
-text, or use `+` or `-`, such as `HOUR($.t)`, `DATEADD(...)` or `STRING(...)`, read local dates when
-the index is built, whatever `UtcDate` says.
+If the `_id` is such a date, `Update(entity)` can then still change the document of the other pass. Dates that
+an expression computes, such as `$.t + 1` or `DATEADD(...)`, also hold only the local time, and so does the
+upload date of a file in `FileStorage`, which `SetMetadata` writes back.
 
 ## Shared mode excludes processes with different named mutexes on Unix
 
@@ -69,9 +80,8 @@ Damage in a 5.x data file often surfaced as an `IndexOutOfRangeException`, an
 damaged bytes now always fails with error 999, and the next writable open with
 AutoRebuild rebuilds the file from every document that can still be read. What it could not
 keep is listed in the collection `_rebuild_errors`. An I/O error or a wrong argument
-does not mark the file. An ordinary index refuses vectors with error 111; a key
-stored before could not be read again. The pragma TIMEOUT accepts at most 2,147,483
-seconds: files with a larger value could not be written, and AutoRebuild resets it to 60. See
+does not mark the file. The pragma TIMEOUT accepts at most 2,147,483 seconds: files
+with a larger value could not be written, and AutoRebuild resets it to 60. See
 [what starts automatic rebuild](rebuild-recovery.md#what-starts-automatic-rebuild).
 
 ## Shared mapped reads
@@ -431,6 +441,30 @@ Up to 6.0.0-prerelease.355, inserts into a vector index failed with error 999 ("
 space enouth for this new vector node") and stopped the engine for vectors of 365 to 378, 467 to 519,
 637 to 801 or 977 to 1646 dimensions, such as 512, 768, 1024 and 1536. This version inserts them, also
 into files written by those prereleases. The indexes need no rebuild.
+
+`Rebuild()` no longer reads vectors as documents. A vector of 1,997 values or more is stored outside its
+index node, in the data pages of the collection, and up to 6.0.0-prerelease.355 a rebuild tried to read each of
+them as a document. Usually that only added false entries to `_rebuild_errors`; bytes that happened to form a
+document were added to the collection or took the place of a stored document. In a collection with a vector index,
+documents that an index refers to now come first, and documents without a clear owner are counted in `_rebuild_errors`.
+
+A `BsonVector` can now be an `_id` or a key of an ordinary index (up to 255 values, as keys are limited to 1,023 bytes),
+a mapped `BsonVector` member can be read back, and `new BsonVector(null)` is a BSON null. Such a member reads only a
+BSON vector; for another stored form, or for a class derived from `BsonVector`, use `BsonMapper.RegisterType`.
+In a LINQ expression, `Values` of such a member is now refused instead of matching nothing; compare the member itself
+with a `BsonVector`. This includes members with a serializer of their own, and lambdas over a captured list of vectors
+(`vectors.Select(v => v.Values)`): compute such a value before the query. `Values` of a captured vector works.
+
+`Query.EQ`, `Query.Not`, `Query.In` and the other `Query` and `Query.Any()` helpers now compare with a vector that is
+passed to them, as a parameter; before, they compared with an array of its rounded values and selected wrong documents.
+A `float[]` that is passed to them becomes a vector. A mapped `float[]` member is stored as an array, so
+pass a `BsonArray` for it, or use LINQ. `EnsureIndex` refuses such an expression with a `float[]` or a vector,
+also if the index exists, because an index expression cannot have parameters: pass a `BsonArray` there as well.
+
+**Do not turn such an expression into a string.** The text holds only the name of the parameter, and a parameter without
+a value is read as null: `string s = Query.EQ("A", new[] { 1f, 2f }); rows.DeleteMany(s);` deletes the documents whose `A`
+is null. Pass the `BsonExpression` itself. The same has always applied to LINQ expressions and to
+`BsonExpression.Create("A = @0", value)`.
 
 ## Shared mode on Unix: long and non-ASCII database paths
 

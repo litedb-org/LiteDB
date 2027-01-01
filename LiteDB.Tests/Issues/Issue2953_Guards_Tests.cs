@@ -25,13 +25,8 @@ namespace LiteDB.Tests.Issues
             for (var i = 0; i < 3; i++) page.Insert(100, out _).Fill((byte)(i + 1));
             page.UpdateBuffer();
             buffer[BasePage.P_HIGHEST_INDEX] = highestIndex;
-            var before = buffer.ToArray();
 
-            Issue2953_Tests.AssertDamage(Record.Exception(() => new BasePage(buffer).Insert(50, out _)));
-
-            var after = buffer.ToArray();
-            buffer.ShareCounter = 0;
-            after.Should().Equal(before);
+            AssertRefused(buffer, 50);
         }
 
         [Fact]
@@ -43,13 +38,53 @@ namespace LiteDB.Tests.Issues
             page.Update(0, 500);
             page.UpdateBuffer();
             buffer[BasePage.P_HIGHEST_INDEX] = 1;
-            var before = buffer.ToArray();
 
-            Issue2953_Tests.AssertDamage(Record.Exception(() => new BasePage(buffer).Insert(2300, out _)));
+            AssertRefused(buffer, 2300);
+        }
 
-            var after = buffer.ToArray();
-            buffer.ShareCounter = 0;
-            after.Should().Equal(before);
+        private static void AssertRefused(PageBuffer buffer, ushort length)
+        {
+            try
+            {
+                var before = buffer.ToArray();
+                Issue2953_Tests.AssertDamage(Record.Exception(() => new BasePage(buffer).Insert(length, out _)));
+                buffer.ToArray().Should().Equal(before);
+            }
+            finally
+            {
+                buffer.ShareCounter = 0; // its finalizer checks it
+            }
+        }
+
+        [Fact]
+        public void A_document_whose_own_id_is_too_long_does_not_stop_the_rebuild()
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+            {
+                // A null and a missing field are equal keys, so only the key of the second document is short
+                var id = new BsonDocument { ["a"] = 1 };
+                var rows = db.GetCollection("a");
+                rows.Insert(new BsonDocument { ["_id"] = id });
+                rows.Insert(new BsonDocument { ["_id"] = new BsonDocument { ["a"] = 2 }, ["x"] = new string('x', 1100) });
+            }, Collation.Default);
+            var page = Issue2953_Reports_Tests.DataPages(bytes).Single();
+            var row = page.Slice(page.ReadUInt16(BasePage.CalcPositionAddr(1)), page.ReadUInt16(BasePage.CalcLengthAddr(1)));
+            var content = new BsonDocument { ["a"] = 2, [new string('n', 1068)] = BsonValue.Null };
+            var document = new BsonDocument { ["_id"] = content };
+            var written = BsonSerializer.Serialize(document);
+            var space = row.Count - DataBlock.P_BUFFER;
+            written.Length.Should().BeLessThanOrEqualTo(space);
+            Buffer.BlockCopy(written, 0, row.Array, row.Offset + DataBlock.P_BUFFER, written.Length);
+            row[DataBlock.P_EXTEND] = 1; // only the primary key finds it
+            bytes[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+
+            db.GetCollection("a").Count().Should().Be(1);
+            db.GetCollection("_rebuild_errors").FindAll().Should().Contain(x => x["message"].AsString.Contains("Invalid _id value of "));
         }
 
         [Fact]
@@ -87,6 +122,26 @@ namespace LiteDB.Tests.Issues
         {
             Rebuild(source => source.Header.Write(ticks, HeaderPage.P_CREATION_TIME),
                 (db, errors) => db.GetCollection(Rows).Count().Should().Be(DamagedLegacyFile.RowCount), Header(0));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void An_impossible_creation_time_is_damage_for_the_open_too(bool inLog)
+        {
+            var source = new DamagedLegacyFile();
+            var log = Header(0);
+            (inLog ? new BufferSlice(log, 0, PAGE_SIZE) : source.Header).Write(-1L, HeaderPage.P_CREATION_TIME);
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            source.Save(file.Filename, null);
+            File.WriteAllBytes(FileHelper.GetLogFile(file.Filename), log);
+
+            Issue2953_Tests.AssertDamage(Record.Exception(() => Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct).Dispose()));
+
+            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+            db.GetCollection(Rows).Count().Should().Be(DamagedLegacyFile.RowCount);
+            if (inLog) db.GetCollection("_rebuild_errors").FindAll().Should().Contain(x => x["message"].AsString.Contains("impossible creation time"));
         }
 
         [Theory]

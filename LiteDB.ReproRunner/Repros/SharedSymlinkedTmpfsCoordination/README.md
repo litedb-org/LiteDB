@@ -35,4 +35,4 @@ export RestoreAdditionalProjectSources="$PWD/artifacts_temp/knownbad-feed"
 dotnet run --project LiteDB.ReproRunner/LiteDB.ReproRunner.Cli -- run SharedSymlinkedTmpfsCoordination
 ```
 
-See `.github/safety/regression-proofs.json` for the pinned proof and permanent guards.
+See `.github/safety/regression-proofs/` for the pinned proof and permanent guards.

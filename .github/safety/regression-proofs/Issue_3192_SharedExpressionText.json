@@ -1,0 +1,13 @@
+{
+  "repro": "Issue_3192_SharedExpressionText",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Issues/Issue3192_Tests.cs#An_expression_keeps_its_result_whatever_ran_before",
+    "LiteDB.Tests/Issues/Issue3192_Tests.cs#Both_filters_select_their_own_rows_through_every_entry_point",
+    "LiteDB.Tests/Issues/Issue3192_Tests.cs#An_index_means_the_expression_it_was_created_with",
+    "LiteDB.Tests/Expressions/ExactSource_Tests.cs#Random_expressions_mean_what_the_model_says"
+  ]
+}

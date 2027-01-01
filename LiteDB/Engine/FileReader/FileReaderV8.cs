@@ -213,6 +213,7 @@ namespace LiteDB.Engine
             if (missing > 0)
             {
                 // The file lost them, or a transaction reserved these pages before a crash
+                _hasUnreadablePages = true;
                 this.HandleError($"{missing} pages up to LastPageID {lastPageID} are blank or in neither file: if they were ever stored, their content is lost", pageInfo);
             }
 
@@ -234,6 +235,7 @@ namespace LiteDB.Engine
             {
                 this.EnsureAnswer(result, pageInfo);
                 if (pageID != 0 && this.IsBlankPage(pageID)) return false;
+                _hasUnreadablePages = true;
                 this.HandleError(result.Exception, pageInfo);
                 return true;
             }
@@ -247,7 +249,8 @@ namespace LiteDB.Engine
             var pages =
                 page.PageType == PageType.Collection ? _collectionPages :
                 page.PageType == PageType.Data ? _collectionsDataPages :
-                page.PageType == PageType.Index ? _collectionsIndexPages : null;
+                page.PageType == PageType.Index ? _collectionsIndexPages :
+                page.PageType == PageType.VectorIndex ? _collectionsVectorPages : null;
 
             if (pages == null) return true;
 

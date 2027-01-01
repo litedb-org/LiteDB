@@ -19,6 +19,7 @@ namespace LiteDB.Engine
         {
             public string Collection;
             public uint ColID;
+            public BlockOwners Owners;
             public readonly HashSet<BsonValue> UniqueIDs = new HashSet<BsonValue>();
             public readonly HashSet<PageAddress> Visited = new HashSet<PageAddress>();
             public readonly Dictionary<PageAddress, FileReaderError> Lost = new Dictionary<PageAddress, FileReaderError>();
@@ -64,7 +65,10 @@ namespace LiteDB.Engine
 
             if (!_collectionsDataPages.TryGetValue(colID, out var dataPages)) dataPages = new List<uint>();
 
-            foreach (var dataPage in dataPages)
+            // null unless the data pages can hold vectors too
+            var owners = scan.Owners = this.ReadBlockOwners(colID);
+
+            foreach (var dataPage in owners == null ? dataPages : owners.OrderPages(dataPages))
             {
                 var page = this.ReadPage(dataPage, out var pageInfo);
 
@@ -79,7 +83,11 @@ namespace LiteDB.Engine
 
                 for (int i = 0; i <= page.Value.HighestIndex; i++)
                 {
-                    var doc = this.ReadScanned(scan, page.Value.Buffer, new PageAddress(dataPage, (byte)i), pageInfo);
+                    var address = new PageAddress(dataPage, (byte)i);
+
+                    if (owners != null && !owners.Includes(address)) continue;
+
+                    var doc = this.ReadScanned(scan, page.Value.Buffer, address, pageInfo);
 
                     if (doc != null) yield return doc;
                 }
@@ -101,7 +109,17 @@ namespace LiteDB.Engine
                 yield return doc;
             }
 
+            // What may be a vector comes last: it must not take the _id of a stored document
+            foreach (var address in owners?.GetPossibleVectors() ?? Enumerable.Empty<PageAddress>())
+            {
+                var page = this.ReadPage(address.PageID, out var pageInfo).GetValue();
+                var doc = this.ReadScanned(scan, page.Buffer, address, pageInfo, last: true);
+
+                if (doc != null) yield return doc;
+            }
+
             this.ReportUnusedBlocks(scan);
+            this.ReportUnclearOwners(owners, collection, colID);
         }
 
         /// <summary>
@@ -116,6 +134,8 @@ namespace LiteDB.Engine
             {
                 // empty slot
                 if (buffer.ReadUInt16(BasePage.CalcPositionAddr(address.Index)) == 0) return null;
+
+                if (!last && this.IsVectorOrLater(scan, buffer, address)) return null;
 
                 var doc = this.ReadDocument(scan.Collection, scan.ColID, buffer, address, ref pageInfo, out var extend, skipExtend: true);
 
@@ -149,6 +169,8 @@ namespace LiteDB.Engine
                 ENSURE(this.AddID(scan, id, isConfirmed), "Duplicated _id value: {0}", id);
 
                 this.UseBlocks(scan, id, address);
+
+                scan.Owners?.CountDocument(address);
 
                 return doc;
             }

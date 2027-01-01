@@ -34,7 +34,7 @@ namespace LiteDB.Engine
                     {
                         if (used < page.ItemsCount) _pagesWithLostSlots.Add(page.PageID);
 
-                        this.HandleError($"Page {page.PageID} counts {page.ItemsCount} items, but has {used}: some of them can be lost", pageInfo);
+                        this.HandleError($"Page {page.PageID} counts {page.ItemsCount} items, but has {used} slots in use: some of them can be lost", pageInfo);
                     }
                     break;
 
@@ -44,13 +44,17 @@ namespace LiteDB.Engine
                     {
                         if (page.Buffer[i] == 0) continue;
 
+                        _hasUnreadablePages = true;
                         this.HandleError($"Page {page.PageID} has content, but is marked as empty: its content can be lost", pageInfo);
                         break;
                     }
                     break;
 
                 case PageType.Header:
-                    if (pageInfo.PageID != 0) this.HandleError($"Page {page.PageID} is marked as a file header: its content can be lost", pageInfo);
+                    if (pageInfo.PageID == 0) break;
+
+                    _hasUnreadablePages = true;
+                    this.HandleError($"Page {page.PageID} is marked as a file header: its content can be lost", pageInfo);
                     break;
 
                 case PageType.Collection:
@@ -59,6 +63,7 @@ namespace LiteDB.Engine
                     break;
 
                 default:
+                    _hasUnreadablePages = true;
                     this.HandleError($"Page {page.PageID} has the unknown type {(byte)page.PageType}: its content can be lost", pageInfo);
                     break;
             }

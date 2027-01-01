@@ -103,7 +103,7 @@ namespace LiteDB.Engine
 
                 var isRight = false;
 
-                foreach (var start in GetDocumentStarts(pageID, result.Value).Where(x => !x.ID.IsNull))
+                foreach (var start in GetDocumentStarts(pageID, result.Value).Where(x => !x.ID.IsNull && _scan.Owners?.IsOnlyOfVector(x.Address) != true))
                 {
                     var id = start.ID.GetHashCode();
 
@@ -290,7 +290,7 @@ namespace LiteDB.Engine
 
                     if (extend || !this.WereEqual(doc["_id"], id)) continue;
 
-                    EnsureValidID(id);
+                    EnsureValidID(doc["_id"]);
 
                     this.HandleError($"Document {id} at {address} is kept from an older version of its page: the last one in the log holds another page", pageInfo);
 

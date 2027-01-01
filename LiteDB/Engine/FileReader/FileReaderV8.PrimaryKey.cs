@@ -341,6 +341,8 @@ namespace LiteDB.Engine
             }
 
             var page = new IndexPage(result.Value.Buffer);
+            LiteException damage = null;
+            var damaged = 0;
 
             for (var i = 0; i <= page.HighestIndex && i < byte.MaxValue; i++)
             {
@@ -359,10 +361,13 @@ namespace LiteDB.Engine
                 }
                 catch (LiteException ex)
                 {
-                    // Indexes are rebuilt from the documents, but this node can be the only one that leads to a lost one
-                    if (slots != null) this.HandleError(StorageDamage.Report(ex, $"Index node {new PageAddress(pageID, (byte)i)}"), pageInfo);
+                    damage ??= StorageDamage.Report(ex, $"Index node {new PageAddress(pageID, (byte)i)}");
+                    damaged++;
                 }
             }
+
+            // Indexes are rebuilt from the documents, but such a node can be the only one that leads to a lost one
+            if (slots != null && damaged > 0) this.ReportOnce($"{damaged} entries of the page could not be read. First: {damage.Message}", pageInfo);
 
             return keys;
         }
@@ -405,7 +410,7 @@ namespace LiteDB.Engine
 
                 // An address can be damaged too, or its block can be in use by another document.
                 ENSURE(this.WereEqual(doc["_id"], id), "The primary key leads to document {0}", doc["_id"]);
-                EnsureValidID(id);
+                EnsureValidID(doc["_id"]);
 
                 // The flag of its first block can be the damage
                 scan.Continuations.Remove(address);

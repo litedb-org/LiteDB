@@ -91,6 +91,8 @@ namespace LiteDB.Engine
 
         internal bool HasDamagedVectorMetadata => _vectorMetadataFault != null;
 
+        internal string VectorMetadataFault => _vectorMetadataFault;
+
         internal void ThrowIfDamagedVectorMetadata(string collectionName)
         {
             if (!this.HasDamagedVectorMetadata) return;
