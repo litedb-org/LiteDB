@@ -145,8 +145,6 @@ namespace LiteDB.Tests.Issues
         [InlineData("$.s + 'x' 'y'", "$.s + 'x'")]
         [InlineData("$.l[*]. name", "$.l[*]")]
         [InlineData("$.l[*].a .b", "$.l[*].a")]
-        [InlineData("$. a", "$")]
-        [InlineData("$...a", "$")]
         [InlineData("$.a-.", "$.[\"a-\"]")]
         [InlineData("$.l[*].[0]", "$.l[*]")]
         [InlineData("$.a[@.b = 1.5].c", "$.a[@.b = 1.5].c")]
@@ -220,6 +218,13 @@ namespace LiteDB.Tests.Issues
             // v4 ends the filter at the dot, the current parser does not
             translate = () => ExpressionV7.Translate("$.l[@. a = 1]");
             translate.Should().Throw<LiteException>();
+
+            // v4 indexes the whole document here, which only a damaged name leads to
+            foreach (var source in new[] { "$. a", "$...a", "$.!" })
+            {
+                translate = () => ExpressionV7.Translate(source);
+                translate.Should().Throw<LiteException>();
+            }
 
             // the second minus must not become a comment
             ExpressionV7.Translate("$.a--1").Should().Be("$.[\"a--1\"]");

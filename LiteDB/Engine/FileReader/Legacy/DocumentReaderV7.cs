@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-using static LiteDB.Constants;
-
 namespace LiteDB.Engine
 {
     /// <summary>
@@ -466,6 +464,8 @@ namespace LiteDB.Engine
             }
 
             if (content.LostField != null) state.AddLostField(block, this.LastWithLostField = content);
+
+            if (node?.DamagedLink != null) state.ReportLink(_report, node, block, primary);
 
             state.Returned.Add(block.Place);
             state.Count++;

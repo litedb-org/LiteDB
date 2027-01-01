@@ -48,6 +48,11 @@ namespace LiteDB
         public const int CHECKSUM_MISMATCH = 140;
         /// <summary>An internal ANN search requires a connected, current vector index.</summary>
         public const int VECTOR_REPAIR_DEFERRED = 142;
+        /// <summary>
+        /// BeginTrans or Commit was refused because an open query or a running operation uses the transaction
+        /// of this thread. The transaction goes on.
+        /// </summary>
+        public const int TRANSACTION_IN_USE = 143;
 
         public const int INVALID_FORMAT = 200;
         public const int DOCUMENT_MAX_DEPTH = 201;
@@ -239,8 +244,8 @@ namespace LiteDB
         {
             var message = "Cannot insert duplicate key in unique index '{0}'. The duplicate value is '{1}'.";
 
-            // #2357: the duplicate is real, but baffling when the two inputs looked different
-            if (key.IsDateTime && CollapsesAcrossDaylightSaving(local ?? key.AsDateTime, zone ?? TimeZoneInfo.Local)) message += DaylightSavingKeyHint;
+            // #2357: the duplicate is real, but baffling when the two inputs looked different. A date that was read is exact
+            if (key.IsDateTime && !key.IsStoredLocalDate && CollapsesAcrossDaylightSaving(local ?? key.AsDateTime, zone ?? TimeZoneInfo.Local)) message += DaylightSavingKeyHint;
 
             return new LiteException(INDEX_DUPLICATE_KEY, message, field, key);
         }

@@ -382,7 +382,8 @@ namespace LiteDB.Tests.Issues
         public void Too_many_found_collections_do_not_end_the_upgrade()
         {
             var builder = new V7Builder();
-            for (var i = 0; i < 200; i++) builder.Add("c" + i.ToString("000") + new string('a', 56), new BsonDocument { ["_id"] = i });
+            for (var i = 0; i < 200; i++) builder.Add("c" + i.ToString("000") + new string('a', 55), new BsonDocument { ["_id"] = i });
+            builder.Add("x", new BsonDocument { ["_id"] = 1000 });
 
             // more names than a header has room for: it has three of them, and claims a fourth
             builder.Build(3)[0][HeaderCount] = 4;
@@ -391,6 +392,9 @@ namespace LiteDB.Tests.Issues
 
             result.Count.Should().BeGreaterThan(30);
             result.Messages().Should().ContainSingle(x => x.Contains("which has no room for more collections"));
+
+            // a short name that comes later still fits
+            result.Ids("x").Should().Equal(1000);
         }
 
         [Fact]

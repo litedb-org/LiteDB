@@ -10,8 +10,8 @@ namespace Issue_2826_LegacyBrokenLinks;
 
 /// <summary>
 /// Repro of LiteDB issue #2826. Exit code 0 means the bug reproduced, which the known-bad
-/// LiteDB pinned in the .csproj must do; exit code 1 means that the upgrade kept the other
-/// 1023 documents and reported the lost one, which the fixed source must do. Exit code 2: anything else.
+/// LiteDB pinned in the .csproj must do; exit code 1 means that the upgrade kept all
+/// 1024 documents and reported the repaired link, which the fixed source must do. Exit code 2: anything else.
 /// </summary>
 internal static class Program
 {
@@ -61,8 +61,8 @@ internal static class Program
             var documents = new[] { "integers", "guids", "objectids", "strings" }.Sum(x => db.GetCollection(x).FindAll().Count());
             var errors = db.GetCollection("_rebuild_errors").FindAll().Select(x => x["message"].AsString).ToList();
 
-            // one report names the document, and the other the count of its collection
-            if (documents != 1023 || errors.Count != 2 || !errors[0].Contains("(_id ") || !errors[1].EndsWith("and 255 were read"))
+            // the next page still names the one before it, so no document is lost, and the report names the repaired link
+            if (documents != 1024 || errors.Count != 1 || !errors[0].Contains("(_id ") || !errors[0].Contains(" has a wrong link to page 1000000 "))
             {
                 throw new InvalidOperationException($"The upgrade kept {documents} of 1024 documents and reported: {string.Join(" | ", errors)}");
             }

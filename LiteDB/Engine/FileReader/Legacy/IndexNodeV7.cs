@@ -23,6 +23,12 @@ namespace LiteDB.Engine
         public byte Slot { get; set; }
 
         public AddressV7 DataBlock { get; set; }
+
+        /// <summary>
+        /// The address in the file, if it is damaged and another one was found
+        /// </summary>
+        public AddressV7? DamagedLink { get; set; }
+
         public AddressV7[] Prev { get; set; }
         public AddressV7[] Next { get; set; }
 

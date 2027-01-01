@@ -78,12 +78,11 @@ namespace LiteDB.Engine
             return _unnamed.Values.Where(x => x != null).Concat(_repeated).Where(x => _indexes.GetOwner(_collection, x.Position.PageID, true) == DataOwnerV7.Same);
         }
 
-        private void LoadUnnamed()
+        /// <summary>
+        /// Data pages that an entry names, and that certainly belong to the collection
+        /// </summary>
+        private IEnumerable<PageV7> GetPages()
         {
-            if (_unnamed != null) return;
-
-            _unnamed = new Dictionary<BsonValue, DataBlockV7>(IdComparerV7.Instance);
-
             var pages = new HashSet<uint>(_readEntries().Select(x => x.DataBlock.PageID));
 
             foreach (var pageID in pages.OrderBy(x => x))
@@ -94,8 +93,30 @@ namespace LiteDB.Engine
 
                 var page = _reader.ReadPage(pageID, PageV7.TYPE_DATA, out _);
 
-                if (page == null || page.IsMisnamed) continue;
+                if (page != null && page.IsMisnamed == false) yield return page;
+            }
+        }
 
+        /// <summary>
+        /// Read a document once, however often it is asked for
+        /// </summary>
+        private ContentV7 Read(DataBlockV7 block)
+        {
+            var content = _contents.GetKnown(block) ?? _contents.Read(block, null);
+
+            _contents.Remember(block, content);
+
+            return content;
+        }
+
+        private void LoadUnnamed()
+        {
+            if (_unnamed != null) return;
+
+            _unnamed = new Dictionary<BsonValue, DataBlockV7>(IdComparerV7.Instance);
+
+            foreach (var page in this.GetPages())
+            {
                 var repeated = new HashSet<ushort>(page.Blocks.GroupBy(x => x.Position.Index).Where(x => x.Count() > 1).Select(x => x.Key));
 
                 foreach (var block in page.Blocks)
@@ -104,9 +125,7 @@ namespace LiteDB.Engine
                     if (_indexes.IsReferenced(block.Position) && repeated.Contains(block.Position.Index) == false) continue;
                     if (_data.IsShared(block, false)) continue;
 
-                    var content = _contents.GetKnown(block) ?? _contents.Read(block, null);
-
-                    _contents.Remember(block, content);
+                    var content = this.Read(block);
 
                     if (content.Error != null || content.Id is null || content.Bytes.IsDoubtful) continue;
 

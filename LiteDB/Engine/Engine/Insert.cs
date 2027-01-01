@@ -27,7 +27,7 @@ namespace LiteDB.Engine
 
                 LOG($"insert `{collection}`", "COMMAND");
 
-                foreach (var doc in docs)
+                foreach (var doc in _state.CallerFailures.Track(docs))
                 {
                     _state.Validate();
 
@@ -83,7 +83,7 @@ namespace LiteDB.Engine
             {
                 // for each index, get all keys (supports multi-key) - gets distinct values only
                 // if index are unique, get single key only
-                var keys = index.BsonExpr.GetIndexKeys(doc, _header.Pragmas.Collation);
+                var keys = index.GetKeys(doc, _header.Pragmas.Collation);
 
                 // do a loop with all keys (multi-key supported)
                 foreach(var key in keys)

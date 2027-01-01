@@ -61,6 +61,11 @@ namespace LiteDB.Engine
         public IEnumerable<KeyValuePair<uint, uint>> MovedPages => _places.Moved;
 
         /// <summary>
+        /// Pages behind the end of a truncated file whose content is at another place
+        /// </summary>
+        public IEnumerable<uint> CutOffPages => _places.GetCutOff();
+
+        /// <summary>
         /// Number of pages in the file or in the header, whichever is higher
         /// </summary>
         public long MaxPages => Math.Max(this.ExpectedPages, _filePages);
@@ -108,6 +113,7 @@ namespace LiteDB.Engine
                 _journal = journal.Pages;
 
                 if (_journal.TryGetValue(0, out var header)) this.Header = ReadHeader(this.ReadBuffer(header));
+                if (_aes != null) this.CheckSalt();
             }
             catch
             {
@@ -278,6 +284,32 @@ namespace LiteDB.Engine
             this.OnRepaired?.Invoke(page, $"Page {pageID} was repaired: {_repairs[pageID].Message}");
 
             return this.ReadPage(pageID, PageV7.TYPE_EXTEND, out error);
+        }
+
+        /// <summary>
+        /// The password is right, but with a damaged salt it gives the wrong key. Then no page can be read, and the upgrade would
+        /// put an empty database in the place of the file. Stops at the first page that is right.
+        /// </summary>
+        private void CheckSalt()
+        {
+            // these copies are not encrypted
+            if (_journal.Keys.Any(x => x > 1)) return;
+
+            var isAnyEncrypted = false;
+
+            for (uint pageID = 2; pageID < this.UsedPages; pageID++)
+            {
+                var buffer = this.ReadPlace(pageID);
+
+                if (buffer.IsFullZero()) continue;
+
+                // a part of the file can have moved, so the page can name another one
+                if (BitConverter.ToUInt32(buffer, 0) < this.MaxPages && buffer[4] <= PageV7.TYPE_EXTEND) return;
+
+                isAnyEncrypted = true;
+            }
+
+            if (isAnyEncrypted) throw LiteException.InvalidDatafileState("No page of the encrypted file can be read with this password. The salt in its header is damaged, or all its pages are.");
         }
 
         private PageV7 ReadHeader(byte[] buffer)

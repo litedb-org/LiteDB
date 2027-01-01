@@ -28,7 +28,7 @@ namespace LiteDB.Engine
 
                 LOG($"update `{collection}`", "COMMAND");
 
-                foreach (var doc in docs)
+                foreach (var doc in _state.CallerFailures.Track(docs))
                 {
                     _state.Validate();
 
@@ -140,7 +140,7 @@ namespace LiteDB.Engine
             foreach (var index in col.GetCollectionIndexes().Where(x => x.Name != "_id" && x.IndexType == 0))
             {
                 // getting all keys from expression over document
-                var keys = index.BsonExpr.GetIndexKeys(doc, _header.Pragmas.Collation);
+                var keys = index.GetKeys(doc, _header.Pragmas.Collation);
 
                 foreach (var key in keys)
                 {

@@ -22,7 +22,7 @@ with `FileAccess.Read`, then through a read-only `MemoryStream` beside an empty 
   the file afterwards migrates it with every document.
 - Any other outcome exits `2` and fails the proof.
 
-The permanent guard is `LegacyReadOnlyStream_Tests`; see `.github/safety/regression-proofs.json` and
+The permanent guard is `LegacyReadOnlyStream_Tests`; see `.github/safety/regression-proofs/` and
 `docs/rules/safety-evidence.md#regression-proofs`.
 
 ```bash

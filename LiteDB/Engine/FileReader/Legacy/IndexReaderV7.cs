@@ -25,7 +25,12 @@ namespace LiteDB.Engine
         {
             foreach (var pageID in indexPages)
             {
-                foreach (var node in _reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _).Nodes)
+                var page = _reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _);
+
+                // the end of a document can prove later that this is an extend page with a damaged type
+                if (page == null) continue;
+
+                foreach (var node in page.Nodes)
                 {
                     if (node.HasDocument) yield return node;
                 }
@@ -49,7 +54,7 @@ namespace LiteDB.Engine
             {
                 if (page?.PageID != address.PageID) page = _reader.ReadPage(address.PageID, PageV7.TYPE_INDEX, out _);
 
-                var node = page.FindNode(address.Index);
+                var node = page?.FindNode(address.Index);
 
                 if (node == null || visited.Add(address) == false) break;
                 if (node.HasDocument) yield return node;
@@ -60,6 +65,8 @@ namespace LiteDB.Engine
             foreach (var pageID in pages)
             {
                 page = _reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _);
+
+                if (page == null) continue;
 
                 foreach (var node in page.Nodes)
                 {

@@ -16,6 +16,12 @@ namespace LiteDB.Engine
 
         public bool IsUnique => this.UniqueFlag == 1;
 
+        /// <summary>
+        /// Values that v4 never writes. If the list of indexes is damaged as well, the length of the name can be wrong, and with it the
+        /// expression.
+        /// </summary>
+        public bool HasWrongValues => this.UniqueFlag > 1 || this.Head.PageID < 2 || this.Tail.PageID < 2;
+
         public AddressV7 Head { get; set; }
         public AddressV7 Tail { get; set; }
     }

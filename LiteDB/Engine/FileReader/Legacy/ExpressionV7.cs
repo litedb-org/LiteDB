@@ -15,6 +15,8 @@ namespace LiteDB.Engine
         // v4 reads a field name as long as possible, with dashes and dollar signs, and the first one needs no dot
         private const string FIELD = @"[\$\-\w]+";
 
+        private const string NO_FIELD = "A dot without a field name is not supported in an expression.";
+
         private static readonly Regex _tokens = new Regex(
             @"(?<text>'[^']*')|" +
             @"(?<root>[\$@])(\.?(?<field>" + FIELD + @"))?(\.(?<field>" + FIELD + @"))*|" +
@@ -64,6 +66,9 @@ namespace LiteDB.Engine
 
                 if (isPath == false && token.Groups["field"].Success) return result.ToString(0, length + 1);
 
+                // the name is damaged, and without it this would be the whole document
+                if (token.Value == "$" && expression.ElementAtOrDefault(position) == '.') throw new LiteException(0, NO_FIELD);
+
                 // v4 ignores everything behind a complete value that is not an operator
                 if (_operator.IsMatch(expression, position) == false && (isPath && expression[position] == '[') == false) return result.ToString();
             }
@@ -92,7 +97,7 @@ namespace LiteDB.Engine
 
             if (token.Groups["operator"].Success) throw new LiteException(0, "v4 does not have its operator " + token.Value.ToUpperInvariant() + ".");
 
-            if (token.Groups["dot"].Success) throw new LiteException(0, "A dot without a field name is not supported in an expression.");
+            if (token.Groups["dot"].Success) throw new LiteException(0, NO_FIELD);
 
             if (token.Groups["open"].Success) brackets.Push(new Level(expression, token.Index + 1));
 

@@ -113,6 +113,17 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// Get the pages that are at another place, because the file ends in front of their own one
+        /// </summary>
+        public List<uint> GetCutOff()
+        {
+            if (_reader.IsInterrupted || _reader.FilePages >= _reader.ExpectedPages) return new List<uint>();
+            if (_places == null) this.Load();
+
+            return _places.Where(x => x.Value != SEVERAL && x.Key >= _reader.FilePages && x.Key < _reader.ExpectedPages).Select(x => x.Key).OrderBy(x => x).ToList();
+        }
+
+        /// <summary>
         /// All of the page is at this place. If it is too damaged to tell, the page that it was exchanged with can still prove that.
         /// </summary>
         private bool IsWhole(byte[] buffer, uint place)

@@ -49,6 +49,21 @@ thread, so its commits are durable before the reply returns, as in direct mode.
   pulling the next document, the coordinator returns the previous document's final `_id`, so the
   Mapper's generated-ID handoff (the entity's `Id` property) behaves exactly as with a local
   engine. This costs one round trip per document.
+- **Nested calls:** the client's document source may use the database itself, as `FileStorage` does.
+  Such a request runs on the coordinator inside the waiting operation and its transaction. As in
+  direct mode, a source that swallows the error of a nested write, or rolls the transaction back,
+  makes the whole operation fail. A `Commit` in a source is refused, and so is a call that is nested
+  more than 100 sources deep. Nested reads use a direct snapshot until the operation has received
+  its first document or a nested write. After that they run on the coordinator, which buffers each
+  result, because only the coordinator sees what was written. Vector queries always use the snapshot,
+  so they do not see the operation's own writes.
+- **`ReadTransform`:** a read uses the one of the connection that asks. Two cases use the one of the
+  coordinator: `SELECT ... INTO` for the documents it copies, and the inner query of `$query(...)`
+  whenever the read runs on the coordinator, as in a transaction, in a document source or `FOR UPDATE`. Set the same `ReadTransform` everywhere if you use these.
+- **A lost coordinator:** if the coordinator exits while it reads a source, every further call of that
+  source is refused, because a new coordinator would store it outside its operation.
+- **Errors of the source:** an error of the client's source, or a client that disappears during an
+  operation, rolls the operation back. The coordinator's engine goes on.
 - **Closed sessions:** a closed session rolls back its transaction on the coordinator.
 
 ## Reads
@@ -150,9 +165,19 @@ The earlier negative control remains: removing the lease file makes
 - **Coordinator is killed:**
   - Every acknowledged write was committed and survives.
   - A write whose reply was lost fails with *"outcome is unknown"*. It may or may not have
-    committed, and it is **not** retried automatically.
-  - An open explicit transaction fails with *"transaction was aborted"*.
+    committed, and it is **not** retried automatically. The same goes for the `Commit` of an
+    explicit transaction.
+  - An open explicit transaction fails with *"transaction was aborted"*. If a document source hid
+    that error, the next call of the caller reports it again.
   - Reads are retried after re-election.
+- **`Thread.Interrupt` during a call:** if the call was already sent, its outcome is unknown, and the client
+  gives up its connection for all its threads, as if the coordinator had exited. Their open explicit transactions
+  fail with *"transaction was aborted"*, and a write that is running fails with *"outcome is unknown"*.
+  A call that is interrupted before it is sent, or a read that only waits for a snapshot, does not have
+  this effect: an open transaction is then still open.
+- **Calls inside an uploaded stream:** `FileStorage.Upload` reports that the file was not stored if the
+  coordinator exits during a call that the content stream makes. If the stream hid the error of its
+  call, the explicit transaction has ended, and a later call is stored by itself.
 - **Client is killed:** its sessions close, and the coordinator rolls back their transactions.
   Its lease files are released by the OS.
 - **Coordinator hangs without dying** (a deadlocked or suspended process): nothing detects this.
@@ -166,6 +191,8 @@ The earlier negative control remains: removing the lease file makes
 - Mixed participants are unsupported (see above), and so are cross-user and cross-machine access.
 - `Rebuild` is not supported. Vector index creation must run in the coordinator process. Vector
   queries inside a client transaction are not supported.
+- A client does not apply `RejectInvalidLocalTime`: it sends dates as UTC, so a local time that summer
+  time skips is stored as the hour after it. Only the coordinator process refuses its own.
 - Only the IPC grant fallback stalls writers (for one read-only engine open). A cached snapshot
   or a long reader holds back WAL reclamation like any leased reader.
 - The status page carries a heartbeat that the coordinator renews every 100 ms with the
@@ -210,7 +237,8 @@ The earlier negative control remains: removing the lease file makes
 - **Not exercised:**
   - killing at every protocol boundary with several simultaneous takeover contenders;
   - an independent exhaustive Unix socket cleanup fault campaign.
-- **The IPC protocol is not versioned.** It changed within #3003 (the grant acknowledgement).
+- **The IPC protocol is not versioned.** It changed within #3003 (the grant acknowledgement), and messages
+  can now name the dates that are UTC.
   Processes running different LiteDB versions must not be mixed; nothing detects or refuses it
   yet.
 

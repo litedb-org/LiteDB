@@ -56,15 +56,16 @@ the manifest. Before generating a corpus, confirm the checkout with
 ## Upgrading damaged v3/v4 files
 
 `Upgrade=true` copies a v3/v4 file (file version 7) into a new file and keeps the
-source as `<name>-backup`, byte for byte. Broken page links, lost pages and
+source as `<name>-backup`, byte for byte, or as `<name>-backup-1`
+and so on, with the first number that is free, if older backups are there. Broken page links, lost pages and
 unreadable documents do not stop the copy. After an upgrade, check the
-`_rebuild_errors` collection. It exists only if there is something to report: a
-document that was not copied, an index that was not created, damage that lost
-nothing, or a change to an intact file, see [duplicate keys](v4-upgrade-duplicates.md)
-and [names](v4-upgrade-names.md). If fewer documents of a collection were read
-than v4 counted, a row gives both numbers. Duplicates count as read. For a
-document that lost both its data page and its index entry, these numbers are the
-only sign.
+`_rebuild_errors` collection. Unless the source had a collection of this name, whose rows
+are kept, it exists only if there is something to report: a document that was not copied, an
+index that was not created, damage that lost nothing, or a change to an intact file, see
+[duplicate keys](v4-upgrade-duplicates.md) and [names](v4-upgrade-names.md). If fewer
+documents of a collection were read than v4 counted, a row gives both numbers. Duplicates
+count as read. For a document that lost both its data page and its index entry, these numbers
+are the only sign.
 
 - v7 pages do not name their collection, and v4 never checks a page. The reader
   therefore uses what two places of the file confirm: a document must have the
@@ -86,6 +87,12 @@ only sign.
   to the next page is damaged, the only page that names this one as the page before
   it is used. If the link of a data block is damaged, the document is found by its
   `_id` among those that no data block leads to. A row says so in both cases.
+- If an index entry does not find its document, the places are searched to which the entries of other
+  documents of the collection lead by mistake. A document there that has the missing `_id` is
+  copied, and a row names both places.
+- If the link of an index entry leads behind the end of the file, its upper 12 bits are ignored, as v4
+  did. The document there is used like that of an intact link, so its `_id` is
+  compared with the entry, and a row names it.
 - If the `_id` index does not lead to all documents that the collection page
   counts, the other indexes of the collection are read too, and then the documents
   without an entry on data pages that certainly belong to the collection. A row names
@@ -129,22 +136,29 @@ Some losses cannot be avoided:
 - If a part of a data or index page is damaged, the entries behind it are still read if
   their links or lengths prove them, but the damaged ones are lost. In an encrypted file, one changed bit makes 16 bytes
   unreadable and changes one bit of the next 16, so it can damage two of them. An extend
-  page without its header loses its document.
+  page without its header loses its document. If a document is alone on its data page, and the
+  link of its only index entry is damaged, it is listed, not copied. Two exchanged sectors in an index page can lose a
+  small collection that has only the `_id` index, and a zeroed sector the last entry of its page.
+- If the type and the number of items of a data page are damaged together with one of its
+  documents, the documents in front of the damaged one can be lost, with rows.
 - If the first part of a page was replaced by that of a page of another type, the rest is
   not always recognized. Then its documents are listed, or a row says that they are missing.
 - An index on an expression that v4 did not have, or that could take unlimited time
   or memory, is not created, and a row names it. This includes `JSON`, `JOIN` with
   separators that are not short texts, `ITEMS` unless it is the whole expression or
-  directly inside a function such as `MAX`, widths in `LPAD`, `RPAD` or `FORMAT` that are
-  not numbers or give 1000 or more together, filters with a path from the root (`$`), `*`
+  directly inside a function such as `MAX`, widths in `LPAD` or `RPAD` that are
+  not numbers, a `FORMAT` whose format is not a fixed text, widths and numbers in formats that give 1000 or more together, filters with a path from the root (`$`), `*`
   as a value, more than 3 arrays or documents inside each other, and more than 10 paths.
-  The same applies if a file has very many different expressions with many operators. Create
-  such an index again in the syntax of this version.
+  The same applies if a file has very many different expressions
+  with many operators. Create such an index again in the syntax of this version,
+  with small limits if it could need much time or memory.
 - An index of v3 on a field whose name has a space or an operator, such as
   `First Name`, is reported and not created. An index of v3 on a field inside the documents
   of an array, such as `items.name`, found them, and in this version it does not. Create it
   again as `$.items[*].name`. For a list, drop the index and create it as `$.Tags[*]`: v3
   stores `EnsureIndex(x => x.Tags)` as `$.Tags`, and the same call then fails.
+- An index whose entry in the collection page cannot be read completely is not created, and a
+  row names it.
 - A document with more than 100,000 nested documents and arrays is reported, not copied. v4
   itself could only write one on a thread with a very large stack.
 - If the header is an old copy, the collections created later are not read, because an
@@ -161,12 +175,16 @@ Some losses cannot be avoided:
   can get the same key for all documents, and then it becomes an ordinary index.
 
 These cases still fail the upgrade. The source is then unchanged, the temporary
-file is removed, and the upgrade can be repeated:
+file is removed, and the upgrade can be repeated. Only an I/O error while the finished file
+is put in the place of the source can leave more behind: then keep all files with this name,
+above all the backup.
 
 - an unreadable header, a wrong password, or an I/O error;
+- an encrypted file without any page that the password can decrypt, because the salt in its header is damaged;
 - a `<name>-journal` file of LiteDB v3 next to the database. v3 did not finish a
-  write, and only v3 can undo it: open the database once with v3. Another file with
-  this name, such as a database, is ignored;
+  write, and only v3 can undo it: open the database once with v3. If the database was used
+  after the date of the journal, move the journal to another folder instead. Another file with
+  this name, such as a database, is ignored, but one that cannot be opened stops the upgrade;
 - an intact document larger than the limit of v5 (about 16.7 MB; v4 has
   no limit).
 

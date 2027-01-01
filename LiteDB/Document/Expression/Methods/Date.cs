@@ -133,7 +133,7 @@ namespace LiteDB
         {
             if (date.IsDateTime)
             {
-                return date.AsDateTime.ToLocalTime();
+                return date.ToLocalDate();
             }
 
             return BsonValue.Null;
@@ -146,7 +146,7 @@ namespace LiteDB
         {
             if (date.IsDateTime)
             {
-                return date.AsDateTime.ToUniversalTime();
+                return date.ToUtcDate();
             }
 
             return BsonValue.Null;

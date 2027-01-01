@@ -102,6 +102,7 @@ namespace LiteDB.Engine
 
         // collection page
         private bool _areIndexesRead;
+        private readonly LostPartsV7 _lostParts;
         private bool _isMisled;
 
         public string CollectionName { get; private set; }
@@ -148,6 +149,7 @@ namespace LiteDB.Engine
 
         public PageV7(uint pageID, byte[] buffer, PageRepairV7 repair = null, bool isAmbiguous = false, LostPartsV7 lostParts = null)
         {
+            _lostParts = lostParts;
             this.IsAmbiguous = isAmbiguous;
             this.IsStartLost = repair?.IsStart == true;
 
@@ -285,10 +287,7 @@ namespace LiteDB.Engine
                 if (wrong <= 1 && field.IndexOf('\0') < 0 && (slot > 0 || index.Name == "_id")) continue;
 
                 // if all entries behind it are valid, its length is right, and only its own values are damaged
-                if (damaged >= 0 || new CollectionPageRepairV7(buffer).IsIntactFrom(slot + 1, reader.Position) == false)
-                {
-                    throw Damaged("an entry in its list of indexes is not valid");
-                }
+                if (damaged >= 0 || new CollectionPageRepairV7(buffer).IsIntactFrom(slot + 1, reader.Position) == false) throw Damaged("an entry in its list of indexes is not valid");
 
                 damaged = slot;
                 wrong = 0;
@@ -395,11 +394,15 @@ namespace LiteDB.Engine
                 // skip DataType + KeyValue
                 reader.Skip(1 + keyLength);
 
+                var link = ReadAddress(reader);
+                var block = _lostParts?.FindBlock(link) ?? link;
+
                 var node = new IndexNodeV7(buffer, keyPosition, keyLength)
                 {
                     Position = position,
                     Slot = slot,
-                    DataBlock = ReadAddress(reader),
+                    DataBlock = block,
+                    DamagedLink = block.Equals(link) ? null : link,
                     Prev = new AddressV7[levels],
                     Next = new AddressV7[levels]
                 };

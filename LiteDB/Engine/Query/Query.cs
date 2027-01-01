@@ -26,6 +26,12 @@ namespace LiteDB
         public int Limit { get; set; } = int.MaxValue;
         public bool ForUpdate { get; set; } = false;
 
+        /// <summary>Return the documents as they are stored, without <see cref="EngineSettings.ReadTransform"/>.</summary>
+        internal bool SkipReadTransform { get; set; }
+
+        /// <summary>In shared mode, run in the write operation of this thread, if there is one.</summary>
+        internal bool ReadOwnWrites { get; set; }
+
         /// <summary>
         /// Vector index expression. An expression that cannot be parsed or matched
         /// leaves a hand-built query's ordinary predicates and ordering in effect.
@@ -135,7 +141,7 @@ namespace LiteDB
                 var vectorExpr = $"VECTOR_SIM({field}, [{string.Join(",", this.VectorTarget)}])";
                 if (this.Where.Count > 0)
                 {
-                    sb.AppendLine($"WHERE ({string.Join(" AND ", this.Where.Select(x => x.ExactSource))}) AND {vectorExpr} <= {this.VectorMaxDistance}");
+                    sb.AppendLine($"WHERE ({JoinConditions(this.Where)}) AND {vectorExpr} <= {this.VectorMaxDistance}");
                 }
                 else
                 {
@@ -144,7 +150,7 @@ namespace LiteDB
             }
             else if (this.Where.Count > 0)
             {
-                sb.AppendLine($"WHERE {string.Join(" AND ", this.Where.Select(x => x.ExactSource))}");
+                sb.AppendLine($"WHERE {JoinConditions(this.Where)}");
             }
 
             return sb.ToString().Trim();

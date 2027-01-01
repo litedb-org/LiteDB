@@ -143,7 +143,7 @@ namespace LiteDB.Engine
                 // v3 allows any field. Some names are another expression in v5.
                 var isField = index.Expression == "$." + index.Name;
                 BsonExpression expression = null;
-                string error = null;
+                var error = page.Damage != null && index.HasWrongValues ? "its entry in the list of indexes is damaged" : null;
 
                 if (isField && Regex.IsMatch(index.Name, @"^[\w$-]+(\[\*\])*(\.[\w$-]+(\[\*\])*)*\z") == false) error = "its field is not valid as an expression";
 
@@ -230,14 +230,22 @@ namespace LiteDB.Engine
                 if (file.Length >= buffer.Length) stream.ReadRequired(buffer, PageV7.PAGE_SIZE, PageV7.PAGE_SIZE);
             }
 
-            var pageID = BitConverter.ToUInt32(buffer, 0);
-            var pageType = buffer[4];
-
             // the first two pages of a v7 database are its header and the empty page 1
-            if (pageID == 0) return IsVersion(buffer) && (file.Length < buffer.Length || buffer.Skip(PageV7.PAGE_SIZE).Any(x => x != 0));
+            if (BitConverter.ToUInt32(buffer, 0) == 0) return IsVersion(buffer) && (file.Length < buffer.Length || buffer.Skip(PageV7.PAGE_SIZE).Any(x => x != 0));
 
-            return pageID != 1 && pageType <= PageV7.TYPE_EXTEND;
+            // a damaged copy does not hide the next one
+            return IsJournalPage(buffer, 0) || IsJournalPage(buffer, PageV7.PAGE_SIZE);
         }
+
+        /// <summary>
+        /// All versions of v3 write the last 8 bytes of a page header as zero, and never count more items or free bytes than fit
+        /// </summary>
+        private static bool IsJournalPage(byte[] buffer, int start) =>
+            BitConverter.ToUInt32(buffer, start) > 1 &&
+            (buffer[start + 4] == 0 || buffer[start + 4] >= PageV7.TYPE_COLLECTION && buffer[start + 4] <= PageV7.TYPE_EXTEND) &&
+            BitConverter.ToUInt16(buffer, start + 13) <= PageV7.EXTEND_DATA_SIZE &&
+            BitConverter.ToUInt16(buffer, start + 15) <= PageV7.EXTEND_DATA_SIZE &&
+            BitConverter.ToUInt64(buffer, start + 17) == 0;
 
         private void LoadCollections()
         {
@@ -280,6 +288,13 @@ namespace LiteDB.Engine
                 var entry = group.Key;
                 var page = _reader.ReadPage(entry.Value, PageV7.TYPE_COLLECTION, out var error);
                 var name = page == null ? null : this.GetName(entry, page, ref error);
+
+                // two damaged names can be the same, and nothing tells which page is the right one
+                if (name != null && _collections.TryGetValue(name, out var first))
+                {
+                    error = $"page {first.PageID} has the same name as page {page.PageID}";
+                    name = null;
+                }
 
                 if (name == null)
                 {
@@ -339,6 +354,7 @@ namespace LiteDB.Engine
 
             // the header of v4 has room for less, but the names in it can be damaged
             var space = MAX_COLLECTIONS_SIZE - _names.Sum(GetHeaderSize);
+            var skipped = new List<KeyValuePair<uint, string>>();
 
             foreach (var item in this.GetIntactPages().SelectMany(x => x).OrderBy(x => x.Key))
             {
@@ -347,23 +363,30 @@ namespace LiteDB.Engine
 
                 if (used.Contains(pageID) || IsValidName(name) == false || _collections.ContainsKey(name)) continue;
 
-                space -= GetHeaderSize(name);
-
-                if (space < 0)
+                // a shorter name can still fit
+                if (space < GetHeaderSize(name))
                 {
-                    _report.Add(null, pageID, PageType.Collection, $"The page {pageID} of a collection `{name}` was found, but not its entry in the header, which has no room for more collections. It was not read");
-                    return;
+                    skipped.Add(item);
+                    continue;
                 }
+
+                space -= GetHeaderSize(name);
 
                 var entry = failed.FindIndex(x => IsSameName(x.Key, name));
 
                 // the name in the entry can be damaged as well
-                if (entry < 0 && failed.Count == 0 && _reader.Header.Damage == null && _reader.Header.Collections.Count > 0) return;
+                if (entry < 0 && failed.Count == 0 && _reader.Header.Damage == null && _reader.Header.Collections.Count > 0) break;
                 if (entry >= 0) failed.RemoveAt(entry);
 
                 _report.Add(name, pageID, PageType.Collection, $"Collection `{name}` was read, because its page {pageID} was found, although no intact entry of the header leads to it");
 
                 this.AddCollection(name, _reader.ReadPage(pageID, out _));
+            }
+
+            if (skipped.Count > 0)
+            {
+                _report.Add(null, skipped[0].Key, PageType.Collection, $"The page {skipped[0].Key} of a collection `{skipped[0].Value}` was found, but not its entry in the header, which has no room for more collections. It was not read" +
+                    (skipped.Count > 1 ? $". The same is true for {skipped.Count - 1} more, on pages {string.Join(", ", skipped.Skip(1).Take(100).Select(x => x.Key))}" : ""));
             }
         }
 
@@ -459,7 +482,7 @@ namespace LiteDB.Engine
         // the current version has no extend pages
         private static PageType GetPageType(PageV7 page) => page.PageType == PageV7.TYPE_EXTEND ? PageType.Data : (PageType)page.PageType;
 
-        private static int GetHeaderSize(string name) => Encoding.UTF8.GetByteCount(name) + 8;
+        private static int GetHeaderSize(string name) => name.Length + 8;
 
         private static bool IsSameName(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 

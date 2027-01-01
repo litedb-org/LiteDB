@@ -107,13 +107,16 @@ namespace LiteDB.Engine
             var unowned = new List<KeyValuePair<uint, byte>>();
 
             // v4 reserves page 1 for its file locks and never writes a page there
-            for (uint pageID = 2; pageID < end; pageID++)
+            // and a page whose place is behind the end of a truncated file can have been read from another one
+            var pages = Enumerable.Range(2, (int)Math.Max(0, end - 2)).Select(x => (uint)x).Concat(_reader.CutOffPages);
+
+            foreach (var pageID in pages)
             {
                 var page = _reader.ReadPage(pageID, out _);
 
-                if (page.PageType == 0) continue;
+                if (page == null || page.PageType == 0) continue;
 
-                if (pageID >= _reader.UsedPages)
+                if (pageID >= _reader.ExpectedPages)
                 {
                     // the rest of the file can hold old copies of pages, which name another place
                     if (page.IsMisnamed || page.PageType > PageV7.TYPE_EXTEND) continue;
@@ -122,7 +125,7 @@ namespace LiteDB.Engine
 
                     if (page.PageType == PageV7.TYPE_COLLECTION && page.Damage == null && _indexes.HasCollectionPage(pageID) == false)
                     {
-                        _report.Add(page.CollectionName, pageID, PageType.Collection, $"Page {pageID} behind the last page of the header is that of a collection `{ReportV7.Shorten(page.CollectionName)}`. It was not read. Either it is the rest of an interrupted write, or the header is an old copy and collections are missing");
+                        _report.Add(page.CollectionName, pageID, PageType.Collection, $"Page {pageID} behind the last page of the header is that of a collection {(page.CollectionName == null ? "whose name is lost" : $"`{ReportV7.Shorten(page.CollectionName)}`")}. It was not read. Either it is the rest of an interrupted write, or the header is an old copy and collections are missing");
                     }
 
                     if (isTailUsed == false) continue;

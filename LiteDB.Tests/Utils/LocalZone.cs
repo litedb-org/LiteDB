@@ -62,6 +62,7 @@ namespace LiteDB.Tests
                     name == "Europe/Moscow" ? "Russian Standard Time" :
                     name == "America/New_York" ? "Eastern Standard Time" :
                     name == "Australia/Lord_Howe" ? "Lord Howe Standard Time" :
+                    name == "Europe/London" ? "GMT Standard Time" :
                     name);
             }
         }

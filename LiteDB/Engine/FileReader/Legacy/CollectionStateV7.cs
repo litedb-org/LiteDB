@@ -127,6 +127,12 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// The link of the entry led behind the end of the file, and was repaired
+        /// </summary>
+        public void ReportLink(ReportV7 report, IndexNodeV7 node, DataBlockV7 block, bool primary) => report.Add(this.Collection, node.Position.PageID, PageType.Index,
+            $"The document of {LossV7.Describe(node, primary)} was read at {block.Position}, because its link to {node.DamagedLink} leads behind the end of the file");
+
+        /// <summary>
         /// A document was read through another index, and no entry of the _id index is known to be lost
         /// </summary>
         public void AddUnlisted(DataBlockV7 block, ContentV7 content)

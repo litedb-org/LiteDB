@@ -14,6 +14,7 @@ namespace LiteDB.Engine
         private readonly Dictionary<uint, KeyValuePair<int, int>> _lastNodes = new Dictionary<uint, KeyValuePair<int, int>>();
         private readonly Dictionary<uint, KeyValuePair<int, int>> _lastIndexes = new Dictionary<uint, KeyValuePair<int, int>>();
         private readonly Dictionary<uint, ushort[]> _lastBlocks = new Dictionary<uint, ushort[]>();
+        private readonly Dictionary<uint, bool> _isData = new Dictionary<uint, bool>();
         private readonly PageReaderV7 _reader;
 
         public LostPartsV7(PageReaderV7 reader)
@@ -34,6 +35,27 @@ namespace LiteDB.Engine
             result = buffer[4] == PageV7.TYPE_EXTEND && BitConverter.ToUInt32(buffer, 0) == pageID && BitConverter.ToUInt32(buffer, 5) == uint.MaxValue;
 
             return _isExtendStart[pageID] = result;
+        }
+
+        /// <summary>
+        /// The position of a page in the file had 32 bits in old versions, so they ignored the upper 12 bits of its number. Returns the
+        /// data page without them if a link leads behind the end of the file. The caller must still compare the document
+        /// with the key.
+        /// </summary>
+        public AddressV7 FindBlock(AddressV7 link)
+        {
+            var pageID = link.PageID & 0xFFFFF;
+
+            if (link.IsEmpty || link.PageID < _reader.MaxPages || pageID < 2 || pageID >= _reader.UsedPages) return link;
+
+            if (_isData.TryGetValue(pageID, out var isData) == false)
+            {
+                var buffer = _reader.ReadContent(pageID);
+
+                _isData[pageID] = isData = buffer[4] == PageV7.TYPE_DATA && BitConverter.ToUInt32(buffer, 0) == pageID;
+            }
+
+            return isData ? new AddressV7(pageID, link.Index) : link;
         }
 
         /// <summary>

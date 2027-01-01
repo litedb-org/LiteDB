@@ -84,7 +84,7 @@ namespace LiteDB.Engine
             }
 
             // return new BsonDataReader with IEnumerable source
-            return new BsonDataReader(enumerable, _collection, _state);
+            return new BsonDataReader(enumerable, _collection, _state, _query.SkipReadTransform);
 
             IEnumerable<BsonDocument> RunQuery()
             {
@@ -103,7 +103,7 @@ namespace LiteDB.Engine
                 }
 
                 // execute optimization before run query (will fill missing _query properties instance)
-                var optimizer = new QueryOptimization(snapshot, _query, _source, _pragmas.Collation, _pragmas.IndexesOrdered, _pragmas.ComputedKeysCurrent);
+                var optimizer = new QueryOptimization(snapshot, _query, _source, _pragmas.Collation, _pragmas.IndexesOrdered, _pragmas.ComputedKeysCurrent, _pragmas.UtcDate);
 
                 var queryPlan = optimizer.ProcessQuery();
 
@@ -157,7 +157,7 @@ namespace LiteDB.Engine
                         }
                         catch (Exception ex)
                         {
-                            _state.Handle(ex);
+                            _state.Handle(ex, passesOn: true);
                             throw;
                         }
 
@@ -178,7 +178,7 @@ namespace LiteDB.Engine
                             }
                             catch (Exception ex)
                             {
-                                _state.Handle(ex);
+                                _state.Handle(ex, passesOn: true);
                                 throw;
                             }
                         }
