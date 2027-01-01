@@ -10,7 +10,7 @@ namespace LiteDB.Engine
     /// </summary>
     internal static class TransactionPageCleanup
     {
-        internal static void Release(Snapshot snapshot, MemoryCache cache, bool releaseLock, ref List<Exception> errors)
+        internal static void Release(Snapshot snapshot, MemoryCache cache, ref List<Exception> errors)
         {
             try
             {
@@ -45,9 +45,9 @@ namespace LiteDB.Engine
 
             snapshot.ReleaseSnapshotPin();
 
-            // Collection locks are thread-affine. During normal release, free
-            // the lock even if a page lease failed; shutdown can run elsewhere.
-            if (releaseLock && snapshot.Mode == LockMode.Write)
+            // Collection locks can be released from any thread (e.g. off-thread cursor disposal).
+            // Free the lock even if a page lease failed.
+            if (snapshot.Mode == LockMode.Write)
             {
                 try
                 {

@@ -99,11 +99,13 @@ namespace LiteDB.Engine
         /// <summary>
         /// Exit collection in reserved lock
         /// </summary>
-        public void ExitLock(string collectionName)
+        public void ExitLock(string collectionName) => this.ExitLock(collectionName, Thread.CurrentThread);
+
+        public void ExitLock(string collectionName, Thread owner)
         {
             if (_collections.TryGetValue(collectionName, out var collection) == false) throw LiteException.CollectionLockerNotFound(collectionName);
 
-            collection.Exit();
+            collection.Exit(owner);
         }
 
         /// <summary>

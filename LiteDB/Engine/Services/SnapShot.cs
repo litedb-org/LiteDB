@@ -29,6 +29,7 @@ namespace LiteDB.Engine
         private readonly LockMode _mode;
         private readonly string _collectionName;
         private readonly CollectionPage _collectionPage;
+        private readonly Thread _lockOwner;
 
         // local page cache - contains only pages about this collection (but do not contains CollectionPage - use this.CollectionPage)
         private readonly Dictionary<uint, BasePage> _localPages = new Dictionary<uint, BasePage>();
@@ -84,6 +85,7 @@ namespace LiteDB.Engine
             if (mode == LockMode.Write)
             {
                 _locker.EnterLock(_collectionName);
+                _lockOwner = Thread.CurrentThread;
             }
 
             var srv = new CollectionService(_header, _disk, this, _transPages);
@@ -120,7 +122,7 @@ namespace LiteDB.Engine
                     if (_mode == LockMode.Write) _disk.Cache.DiscardPage(page.Buffer);
                     else page.Buffer.Release();
                 }
-                if (_mode == LockMode.Write) _locker.ExitLock(_collectionName);
+                if (_mode == LockMode.Write) _locker.ExitLock(_collectionName, _lockOwner);
                 throw;
             }
         }

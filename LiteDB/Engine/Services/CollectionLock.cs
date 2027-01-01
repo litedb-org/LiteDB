@@ -1,35 +1,55 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 
 namespace LiteDB.Engine
 {
     /// <summary>
-    /// Provides a target-specific collection lock while preserving timed Monitor semantics.
+    /// Provides a timed, reentrant collection write lock whose lease can be
+    /// released from another thread when a cursor or transaction is disposed off-thread.
     /// </summary>
     internal sealed class CollectionLock
     {
-#if NET9_0_OR_GREATER
-        private readonly Lock _lock = new Lock();
-#else
-        private readonly object _lock = new object();
-#endif
+        private readonly object _sync = new object();
+        private Thread _owner;
+        private int _depth;
 
         public bool TryEnter(TimeSpan timeout)
         {
-#if NET9_0_OR_GREATER
-            return _lock.TryEnter(timeout);
-#else
-            return Monitor.TryEnter(_lock, timeout);
-#endif
+            var elapsed = Stopwatch.StartNew();
+            var thread = Thread.CurrentThread;
+            lock (_sync)
+            {
+                while (_owner != null && _owner != thread)
+                {
+                    var remaining = timeout - elapsed.Elapsed;
+                    if (remaining <= TimeSpan.Zero) return false;
+                    Monitor.Wait(_sync, remaining);
+                }
+
+                _owner = thread;
+                _depth++;
+                return true;
+            }
         }
 
-        public void Exit()
+        public void Exit() => this.Exit(Thread.CurrentThread);
+
+        public void Exit(Thread owner)
         {
-#if NET9_0_OR_GREATER
-            _lock.Exit();
-#else
-            Monitor.Exit(_lock);
-#endif
+            lock (_sync)
+            {
+                if (_owner != owner || _depth == 0)
+                {
+                    throw new SynchronizationLockException();
+                }
+
+                if (--_depth == 0)
+                {
+                    _owner = null;
+                    Monitor.PulseAll(_sync);
+                }
+            }
         }
     }
 }
