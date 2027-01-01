@@ -40,6 +40,7 @@ namespace LiteDB.Engine
                     foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
                     {
                         if (index.IndexType != 0) continue;
+                        if (migrating) indexes.EnsureEndsAtTail(index);
                         BsonValue previous = null;
                         foreach (var node in indexes.FindAll(index, LiteDB.Query.Ascending))
                         {

@@ -390,6 +390,18 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// Releases 5.0.0 to 5.0.3 running on a newer .NET linked nodes behind the tail. Only a seek reaches those, so a
+        /// scan, and a migration that scans, would silently miss their documents. A rebuild reads the data pages instead.
+        /// </summary>
+        internal void EnsureEndsAtTail(CollectionIndex index)
+        {
+            ENSURE(this.GetNode(index.Tail).Next[0].IsEmpty,
+                "Index '{0}' of collection '{1}' has entries behind its end, so reading it would miss documents. " +
+                "Open the database writable with `auto-rebuild=true`, twice if the first open fails, to rebuild it from its documents.",
+                index.Name, _snapshot.CollectionName);
+        }
+
         #region Find
 
         /// <summary>

@@ -12,6 +12,8 @@ using LiteDB;
 //   dotnet run --project tools/EarlyV5Fixture -p:LiteDbVersion=5.0.4 -- wal.db write limit,log
 //   dotnet run --project tools/EarlyV5Fixture -p:LiteDbVersion=5.0.5 -- continued.db write limit
 //   dotnet run --project tools/EarlyV5Fixture -p:LiteDbVersion=5.0.21 -- continued.db continue
+// behind-end.db is the exception: 5.0.0 on .NET 8 (-p:WriterFramework=net8.0), which links entries behind the index end:
+//   dotnet run --project tools/EarlyV5Fixture -p:WriterFramework=net8.0 -p:LiteDbVersion=5.0.0 -- behind-end.db write
 // Collection "rows": _id 1..40, name "row<id>", n 41 - _id, a unique index on n, one on name and a computed one,
 // UPPER(name). "limit" sets LIMIT_SIZE to 100 MiB, "log" leaves everything but an empty data file in the log.
 // "continue" adds _id 41..60 and sets USER_VERSION to 21.

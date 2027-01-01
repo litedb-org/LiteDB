@@ -36,6 +36,10 @@ collation stamp since ordering revision 1. Later 5.x releases left the old value
 The engine therefore reads a stamp only from a file with an ordering revision
 (byte 165); `EarlyV5Files_Tests` covers real files of these versions.
 
+Writers 5.0.0 to 5.0.3 on a newer .NET, such as .NET 8, linked index entries behind the tail
+sentinel, where no scan finds them. Migration and `legacy index scan` refuse such an index with
+error 999, which marks the file for `AutoRebuild`, instead of finishing with empty collections.
+
 Generate a new corpus on Linux with Docker using
 `python3 scripts/generate-release-corpus.py <artifacts-repo>/compatibility/released`.
 The generator uses original NuGet packages in a pinned .NET Core 3.1 runtime image,

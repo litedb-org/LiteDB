@@ -40,7 +40,7 @@ namespace LiteDB.Tests.Regressions
             using (var db = Open(file, entry, shared))
             {
                 Verify(db, count);
-                // The old limit was never in effect after a reopen, and 5.0.6 and later ignore it too.
+                // 5.0.6 and later ignore the old limit too.
                 db.LimitSize.Should().Be(long.MaxValue);
                 db.CheckpointSize.Should().Be(entry == "wal.db" ? 0 : 1000);
                 db.Timeout.Should().Be(TimeSpan.FromMinutes(1));
@@ -84,7 +84,9 @@ namespace LiteDB.Tests.Regressions
             using (var db = Open(file, entry, shared, x => { x.ReadOnly = true; x.LegacyIndexScan = true; })) Verify(db, Count(entry));
 
             File.ReadAllBytes(file.Filename).Should().Equal(data);
-            if (log != null) File.ReadAllBytes(logName).Should().Equal(log);
+            if (log == null) return;
+            File.ReadAllBytes(logName).Should().Equal(log);
+            File.Delete(logName);
         }
 
         [Theory]
@@ -146,6 +148,42 @@ namespace LiteDB.Tests.Regressions
             using (var db = Open(file, "v500.db", shared)) Verify(db, 40);
             Header(file.Filename, null)[EnginePragmas.P_INDEX_ORDER_VERSION].Should().Be(EnginePragmas.INDEX_ORDER_VERSION);
             using (var db = Open(file, "v500.db", shared)) Verify(db, 40);
+        }
+
+        // 5.0.0 to 5.0.3 on .NET 8 linked every index entry behind the end of its index. 5.0.21 finds these documents by
+        // _id, but not in a scan. The migration scans: it would finish with empty collections.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Entries_behind_the_end_of_an_index_are_refused_and_rebuilt(bool shared)
+        {
+            using var file = Extract("behind-end.db");
+            var original = File.ReadAllBytes(file.Filename);
+            Action scan = () =>
+            {
+                using var db = Open(file, "behind-end.db", shared, x => { x.ReadOnly = true; x.LegacyIndexScan = true; });
+                db.GetCollection("rows").FindAll().ToArray();
+            };
+            scan.Should().Throw<LiteException>().WithMessage("*entries behind its end*auto-rebuild*");
+            File.ReadAllBytes(file.Filename).Should().Equal(original);
+
+            Action open = () =>
+            {
+                using var db = Open(file, "behind-end.db", shared);
+                db.GetCollection("rows").Count();
+            };
+            open.Should().Throw<LiteException>().WithMessage("*entries behind its end*auto-rebuild*")
+                .Which.ErrorCode.Should().Be(LiteException.INVALID_DATAFILE_STATE);
+            var marked = File.ReadAllBytes(file.Filename);
+            marked[HeaderPage.P_INVALID_DATAFILE_STATE] = original[HeaderPage.P_INVALID_DATAFILE_STATE];
+            marked.Should().Equal(original, "only the mark for AutoRebuild may change");
+
+            using (var db = Open(file, "behind-end.db", shared, x => x.AutoRebuild = true))
+            {
+                Verify(db, 40);
+                db.CollectionExists("_rebuild_errors").Should().BeFalse();
+            }
+            using (var db = Open(file, "behind-end.db", shared)) Verify(db, 40);
         }
 
         // Without a revision the bytes say nothing; with one they are a stamp and must match, whatever wrote them.

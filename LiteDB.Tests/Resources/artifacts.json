@@ -1,5 +1,5 @@
 {
-  "revision": "0ae6fbb9b9851325d65f121f2f4f0d386c1f650f",
+  "revision": "b8e3530e91aae345bd132dda212048eed7515f7b",
   "files": {
     "DamagedDocument_5_0_21.zip": {
       "path": "compatibility/fixtures/DamagedDocument_5_0_21.zip",
@@ -15,7 +15,7 @@
     },
     "EarlyV5Files.zip": {
       "path": "compatibility/fixtures/EarlyV5Files.zip",
-      "sha256": "a52cd4808dbc63c9fdff80c5156cdf55d134723f4ad4910709ce62f955933a63"
+      "sha256": "86e2dee805eca14d2ecf2676f1ec5b00561cbe1a6097618211d4d13ca42ca1a6"
     },
     "VectorFreePages_6_0_0_prerelease_355.zip": {
       "path": "compatibility/fixtures/VectorFreePages_6_0_0_prerelease_355.zip",
