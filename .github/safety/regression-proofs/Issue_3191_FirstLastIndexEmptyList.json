@@ -1,0 +1,13 @@
+{
+  "repro": "Issue_3191_FirstLastIndexEmptyList",
+  "knownBad": {
+    "kind": "package",
+    "version": "5.0.21"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Issues/Issue3191_Tests.cs#Insert_and_reopen_and_rebuild",
+    "LiteDB.Tests/Issues/Issue3191_Tests.cs#Create_index_over_existing_documents",
+    "LiteDB.Tests/Issues/Issue3191_Tests.cs#Update_upsert_and_delete",
+    "LiteDB.Tests/Expressions/ExpressionClrNull_Tests.cs#Result_is_never_a_clr_null"
+  ]
+}

@@ -121,7 +121,7 @@ namespace LiteDB
 
         protected BsonValue(float[] value)
         {
-            this.Type = BsonType.Vector;
+            this.Type = value == null ? BsonType.Null : BsonType.Vector;
             this.RawValue = value;
         }
 
@@ -176,6 +176,7 @@ namespace LiteDB
                 var v = (BsonValue)value;
                 this.Type = v.Type;
                 this.RawValue = v.RawValue;
+                _instant = v._instant;
             }
             else
             {
@@ -537,6 +538,11 @@ namespace LiteDB
                 {
                     return BsonNumberComparison.Compare(this, other);
                 }
+                // MaxValue stays above every type, including Vector whose type number is higher
+                else if (this.IsMaxValue || other.IsMaxValue)
+                {
+                    return this.IsMaxValue ? +1 : -1;
+                }
                 // if not, order by sort type order
                 else
                 {
@@ -588,15 +594,16 @@ namespace LiteDB
                         return left.Length < right.Length ? -1 : 1;
                     }
                 case BsonType.DateTime:
-                    var d0 = this.AsDateTime;
-                    var d1 = other.AsDateTime;
-                    if (d0.Kind != DateTimeKind.Utc) d0 = d0.ToUniversalTime();
-                    if (d1.Kind != DateTimeKind.Utc) d1 = d1.ToUniversalTime();
-                    return d0.CompareTo(d1);
+                    return this.UtcInstant.CompareTo(other.UtcInstant);
 
                 default: throw new NotImplementedException();
             }
         }
+
+        // Existing indexes store document and array keys with a nested Vector above MaxValue; keep that order.
+        internal int CompareNestedTo(BsonValue other, Collation collation) =>
+            this.IsMaxValue && other.IsVector ? -1 :
+            this.IsVector && other.IsMaxValue ? +1 : this.CompareTo(other, collation);
 
         public bool Equals(BsonValue other)
         {

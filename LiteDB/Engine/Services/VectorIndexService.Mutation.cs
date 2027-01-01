@@ -12,7 +12,7 @@ namespace LiteDB.Engine
                 this.RetryDeferredRepair(metadata, PageAddress.Empty);
                 return;
             }
-            var value = index.BsonExpr.ExecuteScalar(document, _collation);
+            var value = index.BsonExpr.ExecuteScalar(index.AsStored(document), _collation);
 
             if (!TryExtractVector(value, metadata.Dimensions, out var vector))
             {

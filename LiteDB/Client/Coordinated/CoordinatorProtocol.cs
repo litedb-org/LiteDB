@@ -81,9 +81,18 @@ namespace LiteDB.Client.Coordinated
         {
             if (message.GetBytesCount(true) > MaxMessageBytes) throw LiteException.DocumentSizeExceeded(MaxMessageBytes);
             var body = BsonSerializer.Serialize(message);
-            var frame = new byte[4 + body.Length];
-            BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length);
+            var kinds = DateKindsElement(message);
+            if (body.Length + kinds.Length > MaxMessageBytes) throw LiteException.DocumentSizeExceeded(MaxMessageBytes);
+            var frame = new byte[4 + body.Length + kinds.Length];
+            BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length + kinds.Length);
             Buffer.BlockCopy(body, 0, frame, 4, body.Length);
+            if (kinds.Length > 0)
+            {
+                // append the element to the document, which starts with its length and ends with a zero
+                BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(4), body.Length + kinds.Length);
+                kinds.CopyTo(frame, 4 + body.Length - 1);
+                frame[frame.Length - 1] = 0;
+            }
             return frame;
         }
 
@@ -100,7 +109,73 @@ namespace LiteDB.Client.Coordinated
             var body = new byte[length];
             ReadExactly(stream, body, token);
             // The message wraps documents, which adds levels; the engine checks what it is asked to write.
-            return BsonSerializer.DeserializeStored(body);
+            var message = BsonSerializer.DeserializeStored(body);
+            ReadDateKinds(message);
+            return message;
+        }
+
+        /// <summary>
+        /// BSON stores only the instant of a date, but HOUR(@0), an index on HOUR($.t) and the caller of a query with
+        /// UtcDate also need to know whether it is UTC. "utc" says it: true for every date, or one byte per date
+        /// in the order of the message. Without it, all dates are local.
+        /// </summary>
+        private const string DateKinds = "utc";
+
+        /// <summary>The element with the kinds as BSON, or nothing if all dates are local.</summary>
+        private static byte[] DateKindsElement(BsonDocument message)
+        {
+            var kinds = new List<byte>();
+            VisitDates(message, date => { kinds.Add(date.AsDateTime.Kind == DateTimeKind.Utc ? (byte)1 : (byte)0); return false; });
+            if (!kinds.Contains(1)) return Array.Empty<byte>();
+            var element = BsonSerializer.Serialize(new BsonDocument
+            {
+                [DateKinds] = kinds.Contains(0) ? new BsonValue(kinds.ToArray()) : new BsonValue(true)
+            });
+            return element.AsSpan(4, element.Length - 5).ToArray();
+        }
+
+        /// <summary>Min/max values have no kind in a document. All others count, in the order in which they are written.</summary>
+        private static bool HasKind(BsonValue value) =>
+            value.IsDateTime && value.StoredUtc != DateTime.MinValue && value.StoredUtc != DateTime.MaxValue;
+
+        /// <summary>
+        /// Visits every date that has a kind in the order of the message, which can hold documents of any depth. A date
+        /// for which <paramref name="toUtc"/> returns true becomes a UTC date.
+        /// </summary>
+        private static void VisitDates(BsonDocument message, Func<BsonValue, bool> toUtc)
+        {
+            var changes = new List<(BsonValue Container, string Key, int Index, BsonValue Date)>();
+            var walk = new ContainerWalk(message);
+            do
+            {
+                while (walk.Next(out var key, out var value))
+                {
+                    if (value.IsDocument || value.IsArray) walk.Enter(value);
+                    else if (HasKind(value) && toUtc(value)) changes.Add((walk.Container, key, walk.ArrayIndex, value.UtcInstant));
+                }
+            }
+            while (walk.Leave());
+
+            foreach (var change in changes)
+            {
+                if (change.Key == null) change.Container.AsArray[change.Index] = change.Date;
+                else change.Container.AsDocument[change.Key] = change.Date;
+            }
+        }
+
+        private static void ReadDateKinds(BsonDocument message)
+        {
+            if (!message.TryGetValue(DateKinds, out var value)) return;
+            message.Remove(DateKinds);
+            var kinds = value.IsBinary ? value.AsBinary : null;
+            var next = 0;
+            VisitDates(message, date =>
+            {
+                if (kinds == null) return true;
+                // a session ends on an IOException; any other exception would end the coordinator's process
+                if (next == kinds.Length) throw new IOException("Invalid coordinator message: it has more dates than date kinds.");
+                return kinds[next++] == 1;
+            });
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, CancellationToken token)

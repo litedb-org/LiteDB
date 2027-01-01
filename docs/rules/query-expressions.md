@@ -29,7 +29,8 @@ and differential-test setup: [shared query IR](../shared-query-ir.md).
   `Math.Min`, and a hidden `ContainsKey` need not implement the dictionary contract.
   Test user-defined conversions, nullables, lambdas, and nested collection calls.
 - Existing literal query helpers must keep self-contained `Source`/`ToSQL()`
-  round trips. Use the opt-in parameterized helpers when values require separate
+  round trips, except for values with a vector, which has no literal and is passed
+  as a parameter. Use the opt-in parameterized helpers when values require separate
   bindings; composition must not alias mutable operand parameter containers.
 
 ## Cache ownership and keys
@@ -86,7 +87,8 @@ an expression to a string). A factory that builds `Source` from children must bu
 `ExactSource` too. Text can also depend on the operator around it: `RangeText` holds
 `1 AND 2`, which is a range only inside `BETWEEN` and a logical `AND` on its own. LINQ
 builds operands without the parentheses that a parser would need; `OperatorPrecedence`
-tells the factory to write them into `ExactSource`.
+tells the factory to write them into `ExactSource`. Code that joins the texts of whole
+expressions with an operator, as `Query.And` does, must ask `BindsWeaker` for each of them.
 
 ## SQL aliases
 

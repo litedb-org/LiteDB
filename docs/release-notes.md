@@ -1,100 +1,6 @@
 # Release notes
 
-## Errors of the caller no longer stop the database
-
-An `IOException` from the caller's own document source or read transform, an external
-`$file` that cannot be read and a pragma value of the wrong type each stopped the engine
-until it was reopened. Now the operation fails and the database stays usable. As for every
-failed write, an explicit transaction is rolled back as a whole, with its earlier writes, and
-has ended. A failure of the database's own files still stops the engine.
-
-The same goes for such an error inside `$query(...)`.
-
-An operation whose document source ends the operation's transaction (it calls `Rollback`,
-or swallows the error of another write) now fails with an error. Before, it reported
-success for documents that were rolled back, or stopped the engine. What the source writes
-after that rollback is stored on its own, as before.
-
-`DeleteMany` with a condition no longer runs the read transform, which could change the id of
-the document to delete.
-
-`Commit` is refused while a write operation of the same transaction runs: a source could store
-half of it. In shared mode, `Commit` and `Rollback` outside an explicit transaction still return
-false and do nothing. A write that lost pages, because the log failed during a query of its
-source, is no longer committed without them.
-
-`BeginTrans` or `Commit` beside an open query of the same transaction, and a refused `Commit`
-in a source, report error code 143 (`TRANSACTION_IN_USE`). The transaction goes on. Before, a
-refused `Commit` in shared mode dropped it.
-
-A pragma value is checked as it is stored: `CHECKPOINT = '-5'`, `TIMEOUT = 0.4`,
-`TIMEOUT = '0'` and `TIMEOUT = false` were accepted and are now refused. The longest
-`TIMEOUT` is 2147483 seconds. Every write failed with a longer one. A file that has a
-refused value stored opens and rebuilds with the nearest valid one. A `CHECKPOINT` of
-262144 pages and more no longer checkpoints after every commit. A database that is larger
-than its `LIMIT_SIZE`, or has just reached it, can be rebuilt: the limit is raised to the size
-of the rebuilt file where it has to be.
-
-`$dump` or `$page_list` beside a transaction that has added pages stopped the engine as well.
-Now they succeed and the transaction goes on. They leave out pages that their own snapshot
-cannot see, such as those that another transaction has added.
-
-In shared mode, a query that a document source runs outside an explicit transaction can still
-miss what the running write has stored, when its result is large or a read transform is set.
-File storage calls in a source do see it.
-
-## FileStorage replaces a file as a whole
-
-`OpenWrite` keeps the content and metadata of an existing file until the stream is flushed
-or disposed, and then replaces both together. If the new metadata is refused, the process
-ends or a write fails, the old file stays. After a failed write the stream stores nothing
-any more: open a new one. As for every write, an error of the automatic checkpoint right after
-the commit, for example on a full disk, is reported although the new
-content is stored, and the database has to be reopened. A `Write` with invalid arguments is
-not a failed write: it changes nothing, and `Dispose` still stores what was written before it.
-
-The last writer that opens a file wins. If another writer has opened or replaced the file
-since, or it was deleted, or a rollback removed the new content, the next `Write` that stores
-a chunk, `Flush` or `Dispose` throws instead of storing it. A `Write` that only fills the
-buffer does not notice, and after an error `Dispose` does nothing. When the stream was flushed
-before and nothing was written since, a later change of another writer or a rollback simply
-stays. A `SetMetadata` call while a stream is open is overwritten by its next flush, as before.
-
-For an existing file, the new content is written next to the old one and copied into place
-at the end. While that runs, the data file and the log together can grow by about four times
-the size of the new content and once that of the old one. About twice the size of the new
-content can stay in the data file for later writes until a rebuild, so a `LIMIT_SIZE` must
-allow the old content plus about twice the new one.
-
-The copy also locks the files and chunks collections, so other file writes wait for it. A
-writer that waits longer than the `TIMEOUT` for these locks fails and has to start again. For
-large files prefer `Upload` outside a transaction, which replaces a file without the second
-copy. A new file is written once, as before.
-
-Disposing the stream stores what was written so far, also when the code between failed. Use
-`Upload` for a source that can fail: it stores all of it or nothing. The source stream must not
-call `Commit` or `Rollback` on the same database: a commit there would store half of the file,
-and a failed upload rolls back a transaction that the source began. While a stream is open,
-the chunks collection has a small document that marks its writer, also for an empty file. It,
-and content that an interrupted writer left, are removed by the next write of the file or the
-deletion of a stored one, but not by an older version of LiteDB. An id of nearly 1023 bytes,
-the limit of a key, could store an empty file with `OpenWrite` before and is now refused.
-
-`FileInfo` of an open writer shows the length and chunks of the stored content until the next
-flush. Before, it counted the chunks that were written.
-
-Inside a transaction of the caller, a replacement that the database refuses rolls that
-transaction back, as every other refused write does. Metadata that `OpenWrite` or `Upload`
-refuses before the first write, because it is too large or nested too deeply, leaves the
-transaction open: roll it back if its earlier writes must not stay. A `Commit` that the mapper or the
-read transform calls while a file is stored is refused, and a `Rollback` there makes the
-replacement fail. If that code stores, opens or deletes the same file before the new content
-is written, a stream with content that is not stored yet fails as well. `SetMetadata` fails when
-the mapper stores the same file meanwhile.
-
-A file with the id `0`, an empty `Guid` or an empty `ObjectId` is stored under that id.
-Before, its record got a generated one and the file could not be found again. To repair such
-a file, store it again and delete the record with the generated id from the files collection.
+Notes that are not in this file yet: [release-notes/](release-notes/README.md).
 
 ## Dates keep their value in upgrades and rebuilds
 
@@ -117,20 +23,29 @@ from a stream: close it, save the stream as a file (and a log stream that is not
 `-log` file next to it), run `Rebuild()` on that file, and use its content from then on. After
 the rebuild, do not open the file in an older prerelease.
 
-**Use `UtcDate = true` if you need every instant exactly.** Without it, documents are read with local
-dates, and local time cannot name every instant. Reading a document and writing it back now keeps the
-repeated hour in most zones, such as Vienna, London, New York and Sydney. It still loses
+Without `UtcDate`, documents are read with local dates, and local time cannot name every instant. So
+`DeleteMany` could delete, and `Update` could overwrite, the document of the other pass if the `_id` was
+such a date. `UpdateMany`, SQL `UPDATE` and `SELECT ... INTO` could move dates that they should only copy,
+and filters, `ORDER BY` and `GROUP BY` without an index could mix two instants up. A `BsonValue` that was
+read from a database now keeps its exact instant beside the local `DateTime`, and is compared, indexed and
+written by it. This also works for a `BsonDocument` that you read, change and write back, for `DateTimeOffset`
+members of mapped classes, and for a date in a query text that names its instant, as `Query.EQ` writes it.
+Text with `Z` or an offset close to the ends of the range, such as `DateTime.MaxValue` or `default(DateTimeOffset)`
+in JSON, could be refused or read a day late, and is now read exactly if the instant exists. `$date` with
+`9999-12-31T23:59:59`, without fractions, is now stored as that second and not as `DateTime.MaxValue`.
+
+**Use `UtcDate = true` if you map documents to classes and need every instant exactly.** A `DateTime`
+property, or a date in an `object` property, holds only the local time. Writing it back keeps the repeated hour in most zones, such as Vienna,
+London, New York and Sydney. It still loses
 
 - the repeated hour in zones where .NET cannot tell its two passes apart. Which ones depends on the
   time zone data of the machine: with the data of 2026, Vancouver, Edmonton and Winnipeg up to 2025;
 - the hour that repeats because a zone changed its UTC offset (Moscow, 2014-10-26);
 - dates close to the ends of the range.
 
-This also applies to SQL `UPDATE`, `UpdateMany` and `SELECT ... INTO`, and to filters, `ORDER BY` and
-`GROUP BY` that do not use an index on the date. If the `_id` is such a date, `Update` and `DeleteMany`
-can change or delete the document of the other pass. Index expressions that compute with a date, make
-text, or use `+` or `-`, such as `HOUR($.t)`, `DATEADD(...)` or `STRING(...)`, read local dates when
-the index is built, whatever `UtcDate` says.
+If the `_id` is such a date, `Update(entity)` can then still change the document of the other pass. Dates that
+an expression computes, such as `$.t + 1` or `DATEADD(...)`, also hold only the local time, and so does the
+upload date of a file in `FileStorage`, which `SetMetadata` writes back.
 
 ## Shared mode excludes processes with different named mutexes on Unix
 
@@ -515,6 +430,30 @@ Up to 6.0.0-prerelease.355, inserts into a vector index failed with error 999 ("
 space enouth for this new vector node") and stopped the engine for vectors of 365 to 378, 467 to 519,
 637 to 801 or 977 to 1646 dimensions, such as 512, 768, 1024 and 1536. This version inserts them, also
 into files written by those prereleases. The indexes need no rebuild.
+
+`Rebuild()` no longer reads vectors as documents. A vector of 1,997 values or more is stored outside its
+index node, in the data pages of the collection, and up to 6.0.0-prerelease.355 a rebuild tried to read each of
+them as a document. Usually that only added false entries to `_rebuild_errors`; bytes that happened to form a
+document were added to the collection or took the place of a stored document. In a collection with a vector index,
+documents that an index refers to now come first, and documents without a clear owner are counted in `_rebuild_errors`.
+
+A `BsonVector` can now be an `_id` or a key of an ordinary index (up to 255 values, as keys are limited to 1,023 bytes),
+a mapped `BsonVector` member can be read back, and `new BsonVector(null)` is a BSON null. Such a member reads only a
+BSON vector; for another stored form, or for a class derived from `BsonVector`, use `BsonMapper.RegisterType`.
+In a LINQ expression, `Values` of such a member is now refused instead of matching nothing; compare the member itself
+with a `BsonVector`. This includes members with a serializer of their own, and lambdas over a captured list of vectors
+(`vectors.Select(v => v.Values)`): compute such a value before the query. `Values` of a captured vector works.
+
+`Query.EQ`, `Query.Not`, `Query.In` and the other `Query` and `Query.Any()` helpers now compare with a vector that is
+passed to them, as a parameter; before, they compared with an array of its rounded values and selected wrong documents.
+A `float[]` that is passed to them becomes a vector. A mapped `float[]` member is stored as an array, so
+pass a `BsonArray` for it, or use LINQ. `EnsureIndex` refuses such an expression with a `float[]` or a vector,
+also if the index exists, because an index expression cannot have parameters: pass a `BsonArray` there as well.
+
+**Do not turn such an expression into a string.** The text holds only the name of the parameter, and a parameter without
+a value is read as null: `string s = Query.EQ("A", new[] { 1f, 2f }); rows.DeleteMany(s);` deletes the documents whose `A`
+is null. Pass the `BsonExpression` itself. The same has always applied to LINQ expressions and to
+`BsonExpression.Create("A = @0", value)`.
 
 ## Shared mode on Unix: long and non-ASCII database paths
 

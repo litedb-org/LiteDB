@@ -1,0 +1,13 @@
+{
+  "repro": "Issue_3027_LegacyReadOnlyStream",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.319"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Regressions/LegacyReadOnlyStream_Tests.cs#Read_only_stream_of_a_5_0_21_database_can_be_queried",
+    "LiteDB.Tests/Regressions/LegacyReadOnlyStream_Tests.cs#Read_only_stream_of_a_5_0_21_database_accepts_transactions_and_rejects_writes",
+    "LiteDB.Tests/Regressions/LegacyReadOnlyStream_Tests.cs#Crash_images_over_non_writable_streams_open_without_any_change",
+    "LiteDB.Tests/Regressions/LegacyReadOnlyStream_Tests.cs#Read_only_stream_of_a_current_database_keeps_transactions_that_change_nothing"
+  ]
+}

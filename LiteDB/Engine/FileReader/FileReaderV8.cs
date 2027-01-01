@@ -167,9 +167,12 @@ namespace LiteDB.Engine
                             _collectionsDataPages[page.ColID] = new List<uint> { page.PageID };
                         }
                     }
+                    else if (page.PageType == PageType.Index) AddPage(_collectionsIndexPages, page);
+                    else if (page.PageType == PageType.VectorIndex) AddPage(_collectionsVectorPages, page);
                 }
                 else
                 {
+                    _hasUnreadablePages = true;
                     this.HandleError(result.Exception, pageInfo);
                 }
             }
