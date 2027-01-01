@@ -55,15 +55,24 @@ sync test verifies that later buffered bytes remain owned by their writer.
 The WAL directory
 barrier still precedes acknowledgement. Unsupported-sync handling retains the
 existing documented degraded mode. Any actual failure publishes the engine's
-fatal state before releasing the sync monitor, fails all pending waiters, and
-tears down outside the monitors. Failure while flushing managed buffers or
-capturing the descriptor publishes the stop under the WAL writer monitor, before
+fatal state before releasing the sync monitor, fails every pending waiter whose
+commit no sync covered, and tears down outside the monitors. Failure while
+flushing managed buffers or capturing the descriptor publishes the stop under the WAL writer monitor, before
 another writer can append. A leader rechecks terminal state after target capture
-and before starting its device barrier; an already in-flight sync may finish but
-cannot publish durability after another writer stopped the engine. The first
-group failure records its causal WAL write diagnostic before stopping.
-Reopening retains the existing unknown-outcome
-contract for an interrupted or failed commit.
+and before starting its device barrier. The first group failure records its causal
+WAL write diagnostic before stopping. Reopening retains the existing
+unknown-outcome contract for an interrupted or failed commit.
+
+A failure that stops the engine does not undo a sync (#2821). A waiting commit
+still succeeds when its group's own sync completed, or when the checkpoint that
+failed had already synced the log with the commit in it, whatever failed after that. A sync of the
+checkpoint that the storage refused does not count, and a commit whose own sync was refused is judged like one without a
+sync (release notes). It fails, with an unknown outcome, when neither did; when the WAL's directory entry still had to be synced;
+when a sync of the log failed before one covered the commit, or beside it, because the system
+reports lost writes only once per open file, so that a later sync of it can
+succeed without them; and when the failure shows a damaged file.
+`GroupCommitFailedCheckpoint_Tests` forces each of these orders except the refused sync, which
+`GroupCommitCoveredSync_Tests` covers, and the pending directory sync, which `GroupCommitStop_Tests` covers.
 
 After unsupported device sync disables new grouped appends, completion still
 uses the existing group for every issued ticket, including zero-frame results,
@@ -152,8 +161,9 @@ existing WAL fault tests cover actual writes.
 
 `GroupCommitStop_Tests` forces uncertain follower confirmation failures while a
 leader has captured its target, both before and during its device barrier. The
-leader and a zero-frame dependent committer must fail before teardown; no further
-write or sync may start. Separate I/O and non-I/O managed flush failures verify
+WAL is new, so its directory entry is not synced yet: the leader and a zero-frame
+dependent committer must fail before teardown, and no further write or sync may
+start. Separate I/O and non-I/O managed flush failures verify
 stop publication under the writer monitor. Repeated file-backed recovery checks
 complete old/new unknown outcomes, seed payloads and exact secondary indexes.
 These are exception/interleaving probes, not physical torn-write or device-reset

@@ -239,7 +239,7 @@ namespace LiteDB.Engine
         /// (a torn retirement record, a reserved slot it never wrote, an outstanding header journal).
         /// Returns whether the stop was begun; teardown follows once the locks are released.
         /// </summary>
-        internal bool BeginCheckpointStop(Exception exception, out bool owned)
+        internal bool BeginCheckpointStop(Exception exception, bool closing, out bool owned)
         {
             owned = false;
 #if DEBUG || TESTING
@@ -249,6 +249,10 @@ namespace LiteDB.Engine
             // Close marks the engine disposed before checkpointing, so BeginStop
             // deliberately declines ownership there. Its structural unwind must
             // still never clear the mapped fence after a failed final checkpoint.
+            if (closing) _state.CloseCheckpointFailure = exception;
+            // Without a stop, the record keeps the close from retrying on the failed handle. The close's own
+            // checkpoint is the last one. A log that goes with the engine has no other copy: whatever failed counts.
+            else if (!owned && (exception is IOException || exception is UnauthorizedAccessException || LogIsVolatile)) this.RecordWriteFailure("A checkpoint", exception);
             (_signals as IWriteAdmissionSignals)?.FenceUncertain();
             return true;
         }

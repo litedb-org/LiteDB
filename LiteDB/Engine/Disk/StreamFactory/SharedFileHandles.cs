@@ -138,6 +138,11 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// The path of an open file. A stream over a leased handle has no name of its own; its lease knows the path.
+        /// </summary>
+        internal static string PathOf(FileStream stream) => stream is LeasedFileStream lease ? lease.Path : stream.Name;
+
+        /// <summary>
         /// Close idle handles, for example before this connection replaces the files.
         /// Leased handles close when their streams are disposed.
         /// </summary>
@@ -186,6 +191,8 @@ namespace LiteDB.Engine
             private readonly string _path;
             private readonly FileAccess _access;
             private readonly FileOptions _options;
+
+            internal string Path => _path;
 
             internal Key(string path, FileAccess access, FileOptions options)
             {
@@ -268,6 +275,8 @@ namespace LiteDB.Engine
             private readonly Key _key;
             private readonly int _generation;
             private Entry _entry;
+
+            internal string Path => _key.Path;
 
             internal LeasedFileStream(SharedFileHandles cache, Key key, Entry entry, int generation,
                 FileAccess access, int bufferSize)
