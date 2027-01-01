@@ -55,7 +55,7 @@ namespace LiteDB.Engine
             foreach (var doc in this.ReadMatches(state)) yield return doc;
 
             // v4 counts the documents of each collection. Those that come later can belong to another one, so they do not count.
-            if (state.Count != documentCount || state.Losses.Count > 0)
+            if (state.Count != documentCount || state.Losses.Count > 0 || state.HasStarts)
             {
                 state.CollectMissing();
 
@@ -238,22 +238,47 @@ namespace LiteDB.Engine
                 }
             }
 
+            // if the link of the entry is wrong, another entry can lead to its document, see ReadMatches
+            var target = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(node.DataBlock.Index);
+            var isTargetRead = target?.Count == 1 && state.Returned.Contains(target[0].Place);
+            var doc = isTargetRead ? null : this.ReadLostStart(state, node, key);
+
+            if (doc != null) return doc;
+
+            state.AddLoss(node, true, reason, error, isPageLoss);
+
+            var loss = state.Losses[state.Losses.Count - 1];
+
+            loss.IsTargetRead = isTargetRead;
+            state.Misses.Add(loss);
+
+            return null;
+        }
+
+        /// <summary>
+        /// The link of an entry or of its data block is wrong. Search the document among those that no data block leads to.
+        /// </summary>
+        private BsonDocument ReadLostStart(CollectionStateV7 state, IndexNodeV7 node, BsonValue key)
+        {
+            // it would be refused
+            if (key is null || (state.IsChunks && ContentReaderV7.TryConvertChunkId(key, out _) == false)) return null;
+
             var blocks = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(node.DataBlock.Index);
-            var isFree = key is object && blocks?.Count == 1 && state.ExtraIds.Contains(key) == false && state.Recovery.CountEntries(key) == 1;
+            var isFree = blocks?.Count == 1 && state.Recovery.CountEntries(key) == 1;
             var found = isFree ? _contents.FindLostStart(blocks[0], key) : null;
 
             // the block itself leads to another document, which its own entry can still ask for
             if (found != null && (state.Returned.Contains(blocks[0].Place) || _contents.ReadOnce(blocks[0]).Id is object)) found.Place = new AddressV7(found.ExtendPageID, ushort.MaxValue);
 
-            if (found != null && _account.AddStart(found, blocks[0]))
+            if (found != null && _account.SharedChains.Contains(found.ExtendPageID) == false && _account.AddStart(found, blocks[0]))
             {
                 _report.Add(state.Collection, node.DataBlock.PageID, PageType.Data, $"The document of {LossV7.Describe(node, true)} was read from extend page {found.ExtendPageID}, because its link to data block {node.DataBlock} or the link of that block to page {blocks[0].ExtendPageID} is wrong. If more links are damaged, it can be a document of another collection");
+
+                state.HasStarts = true;
 
                 return this.Return(state, node, true, found, _account.ReadContent(state, found, key));
             }
 
-            state.AddLoss(node, true, reason, error, isPageLoss);
-            state.Misses.Add(state.Losses[state.Losses.Count - 1]);
             return null;
         }
 

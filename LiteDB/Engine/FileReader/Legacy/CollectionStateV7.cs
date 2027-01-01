@@ -21,6 +21,10 @@ namespace LiteDB.Engine
 
         public string Collection;
         public long Count;
+
+        // a document was read from its first extend page. It can be one of another collection, so the count proves nothing.
+        public bool HasStarts;
+
         public RecoveryV7 Recovery;
         public BlockSetV7 Returned = new BlockSetV7();
         public HashSet<uint> Chains = new HashSet<uint>();
@@ -80,7 +84,7 @@ namespace LiteDB.Engine
             // several entries of the other indexes can name the same document
             if (this.LostAddresses.Add(node.DataBlock) == false && primary == false) return;
 
-            this.Losses.Add(new LossV7 { Node = node, Primary = primary, Reason = reason, Error = error, IsPageLoss = isPageLoss });
+            this.Losses.Add(new LossV7 { Node = node.Detach(), Primary = primary, Reason = reason, Error = error, IsPageLoss = isPageLoss });
         }
 
         public void AddMisled(LateDocumentV7 document)
@@ -88,6 +92,7 @@ namespace LiteDB.Engine
             // many entries can lead to a number that many blocks have
             if (document.Loss == null && _misledPlaces.Add(document.Block.Place) == false) return;
 
+            document.Node?.Detach();
             document.Order = this.Misled.Count;
             this.Misled.Add(document);
         }

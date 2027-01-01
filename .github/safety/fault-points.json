@@ -1708,7 +1708,7 @@
         {
           "test": "LiteDB.Tests/Issues/Issue2826_Tests.cs#Failed_upgrade_leaves_the_source_alone_and_can_be_repeated",
           "model": "exception",
-          "proves": "A failed upgrade of a damaged v4 file, plain and encrypted, leaves only the unchanged source, and the upgrade works again afterwards."
+          "proves": "A failed upgrade of a damaged v4 file, plain and encrypted, leaves only the unchanged source. After the intact file is put back, the upgrade of it is complete."
         }
       ]
     },

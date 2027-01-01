@@ -256,6 +256,28 @@ namespace LiteDB.Tests.Issues
             });
         }
 
+        /// <summary>
+        /// The next number must fit behind the last _id of an earlier report, whatever its type is
+        /// </summary>
+        [Theory]
+        [InlineData(7, true)]
+        [InlineData(int.MaxValue - 1, false)]
+        [InlineData(5_000_000_000L, false)]
+        [InlineData(1.5, false)]
+        [InlineData("text", false)]
+        [InlineData(null, true)]
+        public void Report_rows_are_added_behind_any_id(object id, bool isNumber)
+        {
+            using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
+
+            if (id != null) engine.Insert("_rebuild_errors", new[] { new BsonDocument { ["_id"] = new BsonValue(id) } }, BsonAutoId.ObjectId);
+
+            var reportId = RebuildDuplicates.GetReportId(engine, 3);
+
+            reportId.Should().Be(isNumber ? BsonAutoId.Int32 : BsonAutoId.ObjectId);
+            engine.Insert("_rebuild_errors", Enumerable.Range(0, 3).Select(x => new BsonDocument { ["n"] = x }), reportId).Should().Be(3);
+        }
+
         [Fact]
         public void Copy_that_compares_equal_but_is_not_identical_is_reported_with_its_content()
         {

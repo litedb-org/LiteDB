@@ -131,7 +131,7 @@ namespace LiteDB.Engine
                     {
                         engine.RebuildContent(reader);
 
-                        reportId = RebuildDuplicates.GetReportId(engine);
+                        reportId = RebuildDuplicates.GetReportId(engine, options.Errors.Count);
                     }
 
                     // insert error report

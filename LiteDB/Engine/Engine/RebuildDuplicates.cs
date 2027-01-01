@@ -122,7 +122,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Type of the _id of report rows that are added to the report of an earlier upgrade or rebuild
         /// </summary>
-        public static BsonAutoId GetReportId(LiteEngine engine)
+        public static BsonAutoId GetReportId(LiteEngine engine, int count)
         {
             var query = new Query { Limit = 1 };
 
@@ -130,7 +130,12 @@ namespace LiteDB.Engine
 
             using (var reader = engine.Query(RebuildOptions.ERRORS_COLLECTION, query))
             {
-                return reader.Read() && !reader.Current["_id"].IsNumber ? BsonAutoId.ObjectId : BsonAutoId.Int32;
+                if (!reader.Read()) return BsonAutoId.Int32;
+
+                // a generated number follows the last _id, so that one must leave enough of them
+                var last = reader.Current["_id"];
+
+                return last.IsInt32 && last.AsInt32 < int.MaxValue - count ? BsonAutoId.Int32 : BsonAutoId.ObjectId;
             }
         }
 

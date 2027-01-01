@@ -33,6 +33,17 @@ namespace LiteDB.Engine
                 if (doc != null) yield return doc;
             }
 
+            // no other entry leads to their document, so search it among those that no data block leads to
+            foreach (var loss in state.Misses.Where(x => x.IsTargetRead && x.IsFound == false && x.Match == null))
+            {
+                var doc = this.ReadLostStart(state, loss.Node, loss.Node.ReadKey());
+
+                if (doc == null) continue;
+
+                loss.IsFound = true;
+                yield return doc;
+            }
+
             // the document of these entries was not found, and the one they lead to belongs to another entry
             state.Losses.AddRange(state.Late.Where(x => x.IsMatched && x.Loss.IsFound == false).Select(x => x.Loss));
         }
@@ -46,6 +57,7 @@ namespace LiteDB.Engine
             // a large file can have many, so do not keep their bytes
             if (late.Loss == null) late.Block = new DataBlockV7 { Position = late.Block.Position, Place = late.Block.Place, ExtendPageID = late.Block.ExtendPageID };
 
+            late.Node?.Detach();
             state.Late.Add(late);
             return null;
         }
@@ -67,7 +79,18 @@ namespace LiteDB.Engine
             }
 
             // see AddLate. All entries of the list stay in memory until the end of the collection
-            if (block.Data == null) block = _reader.ReadPage(block.Place.PageID, out _).Blocks[block.Place.Index];
+            if (block.Data == null) block = _reader.ReadPage(block.Place.PageID, out _)?.Blocks.ElementAtOrDefault(block.Place.Index);
+
+            // a document that was read since then showed that it is an extend page
+            if (block == null)
+            {
+                var reason = $"page {late.Block.Place.PageID} is an extend page of another document";
+
+                if (node != null) state.AddLoss(node, late.Primary, reason);
+                else _report.Add(state.Collection, late.Block.Place.PageID, PageType.Data, $"The document at {late.Block.Position} was not copied: {reason}");
+
+                return null;
+            }
 
             var content = _account.ReadLate(state, late, block);
 
