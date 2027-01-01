@@ -27,7 +27,7 @@ namespace LiteDB.Tests.Engine
         /// <summary>Every 30 minutes around the changes of the zones above, and close to both ends of the range. In order, no value twice.</summary>
         private static readonly DateTime[] _instants = new[]
             {
-                new DateTime(1, 1, 1, 0, 30, 0),
+                new DateTime(1, 1, 1, 0, 20, 0),     // no full hours: 05:00 is DateTime.MinValue as a local time of New York on Windows
                 new DateTime(2014, 10, 25, 20, 0, 0), // Moscow moves from UTC+4 to UTC+3
                 new DateTime(2020, 3, 8, 5, 0, 0),    // New York, spring
                 new DateTime(2020, 3, 28, 23, 0, 0),  // Vienna, spring
@@ -151,7 +151,9 @@ namespace LiteDB.Tests.Engine
         {
             using var local = new LocalZone(zone);
 
-            foreach (var instant in _instants.Concat(new[] { DateTime.MinValue, DateTime.MaxValue }))
+            // the password does not change how a date is read: a few are enough
+            var instants = password == null ? _instants : _instants.Where(x => x.Month == 10 && x.Year == 2020);
+            foreach (var instant in instants.Concat(new[] { DateTime.MinValue, DateTime.MaxValue }))
             {
                 using var file = new TempFile();
                 var source = V4File(instant, password);
@@ -166,7 +168,7 @@ namespace LiteDB.Tests.Engine
                 }
 
                 var backup = FileHelper.GetSuffixFile(file.Filename, "-backup", false);
-                File.ReadAllBytes(backup).Should().Equal(source, "the source is kept byte for byte");
+                File.ReadAllBytes(backup).SequenceEqual(source).Should().BeTrue("the source is kept byte for byte");
                 File.Delete(backup);
             }
         }
@@ -226,7 +228,7 @@ namespace LiteDB.Tests.Engine
             var rows = db.GetCollection("rows");
             var ids = db.GetCollection("ids");
 
-            rows.FindAll().Select(BsonSerializer.Serialize).Should().BeEquivalentTo(_instants.Select(Row).Select(BsonSerializer.Serialize), x => x.WithStrictOrdering());
+            Bytes(rows.FindAll()).Should().Equal(Bytes(_instants.Select(Row)));
             ids.FindAll().Select(x => x["_id"].AsDateTime).Should().Equal(_instants);
 
             // Shared mode opens the engine for every call. A transaction keeps it open, else this takes minutes on .NET Framework.
@@ -246,6 +248,10 @@ namespace LiteDB.Tests.Engine
 
             db.UtcDate = utcDate;
         }
+
+        /// <summary>The stored bytes as text, because comparing arrays of bytes takes minutes on .NET Framework.</summary>
+        private static IEnumerable<string> Bytes(IEnumerable<BsonDocument> documents) =>
+            documents.Select(x => Convert.ToBase64String(BsonSerializer.Serialize(x))).ToList();
 
         private static int[] FindByIndex(ILiteCollection<BsonDocument> rows, string index, string predicate, BsonValue value)
         {

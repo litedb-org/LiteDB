@@ -120,7 +120,7 @@ namespace LiteDB
             #region Register CustomTypes
 
             RegisterType<Uri>(uri => uri.IsAbsoluteUri ? uri.AbsoluteUri : uri.ToString(), bson => new Uri(bson.AsString, UriKind.RelativeOrAbsolute));
-            RegisterType<DateTimeOffset>(value => new BsonValue(value.UtcDateTime), bson => bson.AsDateTime.ToUniversalTime());
+            RegisterType<DateTimeOffset>(value => new BsonValue(value.UtcDateTime), bson => new DateTimeOffset(DateTime.SpecifyKind(bson.StoredUtc, DateTimeKind.Utc)));
             RegisterType<TimeSpan>(value => new BsonValue(value.Ticks), bson => new TimeSpan(bson.AsInt64));
             RegisterType<Regex>(
                 r => r.Options == RegexOptions.None ? new BsonValue(r.ToString()) : new BsonDocument { { "p", r.ToString() }, { "o", (int)r.Options } },

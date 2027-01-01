@@ -1,0 +1,11 @@
+{
+  "repro": "Issue_3135_WarmAbandonedReader",
+  "knownBad": {
+    "kind": "dev-commit",
+    "commit": "e80e43e6ed1d27ef307f7c3737b89df12db32a57",
+    "reason": "Confirmed on origin/dev e80e43e6e before this fix; no published package contains the #3135 cleanup this gap belongs to."
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Engine/SharedCachedAbandonedReader_Tests.cs#Collected_cached_snapshot_stream_releases_its_reader_count_lease_and_pins"
+  ]
+}

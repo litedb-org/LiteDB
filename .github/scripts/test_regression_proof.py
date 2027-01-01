@@ -17,7 +17,7 @@ import regression_proof as proof
 import safety_common as common
 from safety_fixtures import GitRepo, csharp_class, run_quietly, script_closure
 
-LEDGER = ".github/safety/regression-proofs.json"
+OLD_LEDGER = common.OLD_PROOFS
 REPRO = "Issue_1_Sample"
 FOLDER = f"LiteDB.ReproRunner/Repros/{REPRO}"
 GUARD = "LiteDB.Tests/Issues/Issue1_Tests.cs#Guards_the_fix"
@@ -37,7 +37,7 @@ def manifest(**changes):
 
 
 def ledger(*entries):
-    return json.dumps({"proofs": list(entries)})
+    return {common.proof_path(entry["repro"]): json.dumps(entry) for entry in entries}
 
 
 def entry(**changes):
@@ -57,13 +57,13 @@ BASE = {
 class LedgerTests(unittest.TestCase):
     def run_check(self, files, argv=("validate",), base_files=None):
         with GitRepo() as repo:
-            base = repo.commit({**BASE, LEDGER: ledger(), **(base_files or {})})
+            base = repo.commit({**BASE, **ledger(), **(base_files or {})})
             repo.commit(files)
             args = list(argv) + (["--base", base] if argv[0] == "select" else [])
             return run_quietly(proof.main, args)
 
     def test_a_published_package_proof_with_its_guard_is_valid(self):
-        code, output = self.run_check({LEDGER: ledger(entry())})
+        code, output = self.run_check({**ledger(entry())})
         self.assertEqual(code, 0, output)
 
     def test_invalid_proofs_are_rejected(self):
@@ -85,24 +85,24 @@ class LedgerTests(unittest.TestCase):
         }
         for expected, (files, value) in cases.items():
             with self.subTest(expected):
-                code, output = self.run_check({**files, LEDGER: ledger(value)})
+                code, output = self.run_check({**files, **ledger(value)})
                 self.assertEqual(code, 1)
                 self.assertIn(expected, output)
 
     def test_select_runs_only_added_or_changed_proofs(self):
-        code, output = self.run_check({LEDGER: ledger(entry())}, argv=("select",))
+        code, output = self.run_check({**ledger(entry())}, argv=("select",))
         self.assertIn(f"`{REPRO}` (known bad: package 5.0.20)", output)
-        code, output = self.run_check({"docs/x.md": "y"}, argv=("select",), base_files={LEDGER: ledger(entry())})
+        code, output = self.run_check({"docs/x.md": "y"}, argv=("select",), base_files={**ledger(entry())})
         self.assertIn("none (no regression proof added or changed)", output)
         code, output = self.run_check({f"{FOLDER}/Program.cs": "return 1;"}, argv=("select",),
-                                      base_files={LEDGER: ledger(entry())})
+                                      base_files={**ledger(entry())})
         self.assertIn(f"`{REPRO}`", output)
         for harness in ("LiteDB.ReproRunner/LiteDB.ReproRunner.Cli/Evaluator.cs",
                         ".github/workflows/regression-proof.yml", ".github/scripts/repro_scaffold.py",
                         ".github/actions/pinned-fixtures/action.yml"):
             with self.subTest(harness):
                 code, output = self.run_check({harness: "# changed"}, argv=("select",),
-                                              base_files={LEDGER: ledger(entry())})
+                                              base_files={**ledger(entry())})
                 self.assertIn(f"`{REPRO}`", output)  # a harness change re-proves every entry
 
     def test_a_push_to_dev_that_changes_the_harness_starts_the_workflow(self):
@@ -130,7 +130,7 @@ class BugPullRequestTests(unittest.TestCase):
             return run_quietly(proof.main, ["select", "--base", base, *flags])
 
     def test_the_bug_fix_labels_require_a_new_proof(self):
-        base, head = {LEDGER: ledger()}, {"LiteDB/Fix.cs": "fixed"}
+        base, head = {**ledger()}, {"LiteDB/Fix.cs": "fixed"}
         for labels, expected in (('["bug"]', 1), ('["area: storage", "bugfix-fix"]', 1),
                                  ('["enhancement"]', 0), ("[]", 0), ("null", 0)):
             with self.subTest(labels):
@@ -141,29 +141,72 @@ class BugPullRequestTests(unittest.TestCase):
 
     def test_a_bug_pr_without_a_new_proof_fails(self):
         for label, base, head in (
-                ("no proofs at all", {LEDGER: ledger()}, {"LiteDB/Fix.cs": "fixed"}),
-                ("only an existing proof", {LEDGER: ledger(entry())}, {"LiteDB/Fix.cs": "fixed"}),
-                ("only a touched repro", {LEDGER: ledger(entry())}, {f"{FOLDER}/Program.cs": "return 1;"})):
+                ("no proofs at all", {**ledger()}, {"LiteDB/Fix.cs": "fixed"}),
+                ("only an existing proof", {**ledger(entry())}, {"LiteDB/Fix.cs": "fixed"}),
+                ("only a touched repro", {**ledger(entry())}, {f"{FOLDER}/Program.cs": "return 1;"})):
             with self.subTest(label):
                 code, output = self.select_bug_pr(base, head)
                 self.assertEqual(code, 1)
                 self.assertIn("must add at least 1 regression proof", output)
 
     def test_a_bug_pr_with_a_new_or_repinned_proof_passes_selection(self):
-        repinned = {LEDGER: ledger(entry(knownBad={"kind": "package", "version": "5.0.21"})),
+        repinned = {**ledger(entry(knownBad={"kind": "package", "version": "5.0.21"})),
                     f"{FOLDER}/{REPRO}.csproj": csproj("5.0.21")}
-        for label, base, head in (("new proof", {LEDGER: ledger()}, {LEDGER: ledger(entry())}),
-                                  ("re-pinned proof", {LEDGER: ledger(entry())}, repinned)):
+        for label, base, head in (("new proof", {**ledger()}, {**ledger(entry())}),
+                                  ("re-pinned proof", {**ledger(entry())}, repinned)):
             with self.subTest(label):
                 code, output = self.select_bug_pr(base, head)
                 self.assertEqual(code, 0, output)
                 self.assertIn(f"`{REPRO}`", output)
 
 
+class OldFileTests(unittest.TestCase):
+    """The file that held every proof until each got its own."""
+
+    OLD = {OLD_LEDGER: json.dumps({"schemaVersion": 1, "proofs": [entry()]})}
+
+    def test_moving_a_proof_to_its_own_file_does_not_prove_it_again(self):
+        with GitRepo() as repo:
+            base = repo.commit({**BASE, **self.OLD})
+            repo.commit({OLD_LEDGER: None, **ledger(entry())})
+            code, output = run_quietly(proof.main, ["select", "--base", base])
+            self.assertEqual(code, 0, output)
+            self.assertIn("none (no regression proof added or changed)", output)
+
+    def test_a_revision_that_still_has_the_old_file_fails_and_split_repairs_it(self):
+        with GitRepo() as repo:
+            repo.commit({**BASE, **self.OLD})
+            code, output = run_quietly(proof.main, ["validate"])
+            self.assertEqual(code, 1)
+            self.assertIn("regression_proof.py split", output)
+            self.assertEqual(0, run_quietly(proof.main, ["split"])[0])
+            self.assertFalse((repo.path / OLD_LEDGER).exists())
+            code, output = run_quietly(proof.main, ["validate", "--head", common.WORKTREE])
+            self.assertEqual(code, 0, output)
+
+    def test_split_keeps_equal_files_and_stops_at_a_different_one(self):
+        with GitRepo() as repo:
+            repo.commit({**BASE, **self.OLD, **ledger(entry())})
+            self.assertEqual(0, run_quietly(proof.main, ["split"])[0])
+            repo.write({**self.OLD, **ledger(entry(permanentGuard=[]))})
+            with self.assertRaisesRegex(SystemExit, REPRO):
+                run_quietly(proof.main, ["split"])
+            self.assertTrue((repo.path / OLD_LEDGER).exists())
+
+    def test_a_file_named_after_another_repro_or_unreadable_fails(self):
+        for content, message in ((json.dumps(entry()), "must be named after its repro"), ("{", "not valid JSON"),
+                                 ("[]", "must be a JSON object")):
+            with self.subTest(message), GitRepo() as repo:
+                repo.commit({**BASE, f"{common.PROOFS_DIR}/Other.json": content})
+                code, output = run_quietly(proof.main, ["validate"])
+                self.assertEqual(code, 1)
+                self.assertIn(message, output)
+
+
 class ScaffoldTests(unittest.TestCase):
     def test_new_creates_a_valid_pinned_repro_that_fails_until_written(self):
         with GitRepo() as repo:
-            repo.commit({**BASE, LEDGER: json.dumps({"schemaVersion": 1, "description": "d", "proofs": [entry()]})})
+            repo.commit({**BASE, **ledger(entry())})
             code, output = run_quietly(proof.main, [
                 "new", "--id", "Issue_42_Lost_update", "--issue", "42", "--title", "Update is lost",
                 "--known-bad", "package:5.0.21", "--guard", GUARD])
@@ -172,9 +215,9 @@ class ScaffoldTests(unittest.TestCase):
             self.assertIn(">5.0.21</LiteDBPackageVersion>", (folder / "Issue_42_Lost_update.csproj").read_text())
             self.assertIn("throw new NotImplementedException", (folder / "Program.cs").read_text())
             self.assertIn("ReproConfigurationReporter.SendConfiguration(host)", (folder / "Program.cs").read_text())
-            data = json.loads((repo.path / LEDGER).read_text())
-            self.assertEqual([item["repro"] for item in data["proofs"]], [REPRO, "Issue_42_Lost_update"])
-            self.assertEqual(data["description"], "d")
+            added = json.loads((repo.path / common.proof_path("Issue_42_Lost_update")).read_text())
+            self.assertEqual({"kind": "package", "version": "5.0.21"}, added["knownBad"])
+            self.assertEqual(json.dumps(entry()), (repo.path / common.proof_path(REPRO)).read_text())
             code, output = run_quietly(proof.main, ["validate", "--head", common.WORKTREE])
             self.assertEqual(code, 0, output)
 
@@ -458,7 +501,7 @@ class ForkShapeTests(unittest.TestCase):
         }
         for expected, bad in cases.items():
             with self.subTest(expected), GitRepo() as repo:
-                repo.commit({**BASE, **repro_files, LEDGER: ledger(entry(knownBad=bad))})
+                repo.commit({**BASE, **repro_files, **ledger(entry(knownBad=bad))})
                 code, output = run_quietly(proof.main, ["validate"])
                 if expected is None:
                     self.assertEqual(code, 0, output)

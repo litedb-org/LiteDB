@@ -77,14 +77,15 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Test the conditions of the index with the document its keys are made from. The stored one can give others: its
-        /// dates have the kind the database returns, not the one the caller used. DateTime.MaxValue is an exception: east of
-        /// UTC the index reads such a key back as another time than the caller's, so an updated row can be left out.
+        /// Test the conditions of the index with the document as its keys are made from it, see
+        /// <see cref="CollectionIndex.AsStored"/>. The caller's dates can be of another kind.
         /// </summary>
         private bool StaysInIndex(BsonDocument document)
         {
             try
             {
+                if (_indexConditions.Count > 0) document = document.WithStoredDates().AsDocument;
+
                 foreach (var condition in _indexConditions)
                 {
                     var result = condition.ExecuteScalar(document, _collation);

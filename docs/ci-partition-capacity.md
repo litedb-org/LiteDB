@@ -37,6 +37,16 @@ previous completed `net481` run leaves 1,021 seconds, or 48.6%. This is a timeou
 capacity guard, not a claim that the Framework suite is fast; future growth or
 another cancellation should trigger a dedicated xunit partitioning change.
 
+Two runs on `dev` were then cancelled at 35 minutes with no failed test:
+[51986452792](https://github.com/litedb-org/LiteDB/actions/runs/51986452792) after 7,313 results and
+[51989636564](https://github.com/litedb-org/LiteDB/actions/runs/51989636564) after 7,188. The last complete run,
+[51983341438](https://github.com/litedb-org/LiteDB/actions/runs/51983341438), had 7,460 results in 34:49. The two
+commits after it (#3250, #3253) add tests, and `RepeatedLocalHour_Tests` went from 123 to 255 seconds. With them the
+suite also finished in 32:32 (attempt 2 of 51989636564) and 34:26
+([52143312123](https://github.com/litedb-org/LiteDB/actions/runs/52143312123)), so 35 minutes is enough on some runners
+only. The limit is now **60 minutes**, 42% headroom over the slowest complete run. A cut-off leg blocks the prerelease,
+which needs a complete `net481` leg; partitioning the session is still the real fix.
+
 The new filters regroup each TRX result using its TestDefinitions class/method
 name and VSTest's case-insensitive FullyQualifiedName matching. Sum the recorded
 result durations for each new slice, excluding the two repeated TestHost guards.
@@ -289,3 +299,12 @@ into `engine`. The aborted run would have given about 163 s and 135 s plus the c
 that had not run. `-VerifyPartitions` reports 2,916 methods, 0 outside exactly one
 partition. Tests with `shared` in their name stay in `engine-shared`, as before.
 Every session keeps its 300-second limit.
+
+## engine-dates split (Windows 300-second abort)
+
+`engine`, windows-latest x64 .NET 10, job
+[160333201940](https://github.com/litedb-org/LiteDB/actions/runs/51857441170/job/160333201940) aborted
+at the 300-second limit with 421 cases passed and none failed. In the previous run of the same pull request
+the session took 239 s, 139 s of them in `RepeatedLocalHour_Tests`. That class is now the session
+`engine-dates`, split off `engine-migration` above, which keeps `ComputedIndex`. On .NET Framework the same class took 664 s of the
+2,028 s run, mostly in an assertion that compared arrays of bytes; it now compares text.
