@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -28,6 +27,9 @@ namespace LiteDB.Client.Coordinated
         private readonly object _leaseLock = new object();
         private Stream _lease;
         private int _disposed;
+
+        /// <summary>The connection failed in a call that reported another error.</summary>
+        internal volatile bool IsLost;
 
         // Only tests read these counts. A 32-bit process does not align a long, which can make counting slow.
         internal int DirectReads;
@@ -66,89 +68,127 @@ namespace LiteDB.Client.Coordinated
         internal BsonValue Call(BsonDocument request, TimeSpan? connectTimeout = null)
         {
             var session = this.GetSession(connectTimeout);
+            if (session.Streaming > 0) session.HasNestedWrites = true;
+            return Result(this.Receive(session, Frame(request)));
+        }
+
+        /// <summary>Send a frame, if there is one, and read the next message.</summary>
+        private BsonDocument Receive(Session session, byte[] frame)
+        {
+            var received = false;
             try
             {
-                Write(session.Stream, request);
-                return Result(Read(session.Stream));
+                if (frame != null) Write(session.Stream, frame);
+                var message = Read(session.Stream);
+                received = true;
+                return message;
             }
             catch (Exception ex) when (IsPipeFailure(ex))
             {
-                session.Dispose();
                 throw new CoordinatorLostException(ex);
-            }
-        }
-
-        /// <summary>Send documents one at a time; see <c>CoordinatorHost.Pull</c>.</summary>
-        internal int Stream(BsonDocument header, IEnumerable<BsonDocument> docs)
-        {
-            // Before the coordinator hears of it: as on a local engine, an open transaction goes on.
-            if (docs == null) throw new ArgumentNullException(nameof(docs));
-
-            var session = this.GetSession(null);
-            var stream = session.Stream;
-            IEnumerator<BsonDocument> source = null;
-            try
-            {
-                ExceptionDispatchInfo sourceError = null;
-                try
-                {
-                    Write(stream, header);
-                    BsonDocument previous = null;
-                    while (true)
-                    {
-                        var message = Read(stream);
-                        if (!message.ContainsKey("next")) return Result(message).AsInt32;
-                        if (previous != null && !message["id"].IsNull) previous["_id"] = message["id"];
-                        byte[] frame = null;
-                        try
-                        {
-                            source ??= docs.GetEnumerator();
-                            if (source.MoveNext())
-                            {
-                                previous = source.Current;
-                                frame = Frame(new BsonDocument { ["doc"] = previous });
-                            }
-                            else
-                            {
-                                // Before "end", which commits: a source that fails here has failed the operation.
-                                var finished = source;
-                                source = null;
-                                finished.Dispose();
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            // Let the engine roll the operation back, then report the caller's error. The coordinator
-                            // waits for this message, so it must not carry the error's text, which may be too long to send.
-                            sourceError = ExceptionDispatchInfo.Capture(ex);
-                            Write(stream, new BsonDocument { ["abort"] = ex.GetType().FullName });
-                            Read(stream);
-                            break;
-                        }
-                        if (frame == null)
-                        {
-                            Write(stream, new BsonDocument { ["end"] = true });
-                            return Result(Read(stream)).AsInt32;
-                        }
-                        Write(stream, frame);
-                    }
-                }
-                catch (Exception ex) when (IsPipeFailure(ex))
-                {
-                    session.Dispose();
-                    // The engine must learn of the loss, whatever the source reports now.
-                    try { source?.Dispose(); }
-                    catch (Exception) { }
-                    source = null;
-                    throw new CoordinatorLostException(ex);
-                }
-                // Outside the pipe's error handling: an IOException of the source is not a lost coordinator.
-                sourceError.Throw();
-                throw sourceError.SourceException;
             }
             finally
             {
-                source?.Dispose();
+                // Also when the thread was interrupted: the next call must not read this answer.
+                if (!received) this.GiveUp(session);
+            }
+        }
+
+        /// <summary>
+        /// A new session would run the next call outside the transaction that this one takes along, so the
+        /// whole client is lost.
+        /// </summary>
+        private void GiveUp(Session session)
+        {
+            this.IsLost = true;
+            session.Dispose();
+        }
+
+        /// <summary>
+        /// Send documents one at a time; see <c>CoordinatorHost.Pull</c>. <paramref name="ended"/> runs when the
+        /// operation is over and its source is still to be disposed.
+        /// </summary>
+        internal int Stream(BsonDocument header, IEnumerable<BsonDocument> documents, Action ended)
+        {
+            var opening = Frame(header);
+            var session = this.GetSession(null);
+            var stream = session.Stream;
+            var answered = false;
+            Exception callerError = null;
+            IEnumerator<BsonDocument> source = null;
+            session.Streaming++;
+            try
+            {
+                Write(stream, opening);
+                BsonDocument previous = null;
+                while (true)
+                {
+                    var message = Read(stream);
+                    if (!message.ContainsKey("next"))
+                    {
+                        answered = true;
+                        return Result(message).AsInt32;
+                    }
+                    if (previous != null && !message["id"].IsNull) previous["_id"] = message["id"];
+                    byte[] frame = null;
+                    try
+                    {
+                        source ??= documents.GetEnumerator();
+                        if (source.MoveNext())
+                        {
+                            previous = source.Current;
+                            frame = Frame(new BsonDocument { ["doc"] = previous });
+                        }
+                        else
+                        {
+                            // Before the operation completes: as in direct mode, an error of it fails the operation.
+                            var completed = source;
+                            source = null;
+                            completed.Dispose();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // Let the engine roll the operation back, then report the caller's error.
+                        // It can be an I/O error too, which says nothing about the pipe.
+                        callerError = ex;
+                        try
+                        {
+                            Write(stream, new BsonDocument { ["abort"] = ex.GetType().FullName });
+                            Read(stream);
+                            answered = true;
+                        }
+                        // The coordinator is gone, or a nested call found that out: it rolls back as well.
+                        catch (Exception lost) when (IsPipeFailure(lost)) { }
+                        throw;
+                    }
+                    if (frame == null)
+                    {
+                        Write(stream, new BsonDocument { ["end"] = true });
+                        var result = Read(stream);
+                        answered = true;
+                        return Result(result).AsInt32;
+                    }
+                    session.HasNestedWrites = true;
+                    Write(stream, frame);
+                }
+            }
+            catch (Exception ex) when (ex != callerError && IsPipeFailure(ex))
+            {
+                throw new CoordinatorLostException(ex);
+            }
+            finally
+            {
+                // The coordinator still waits for the source: the next call must not answer it.
+                if (!answered) this.GiveUp(session);
+                if (--session.Streaming == 0) session.HasNestedWrites = false;
+                if (source != null)
+                {
+                    ended();
+                    // The operation failed; its own error is the one to report.
+                    try { source.Dispose(); }
+                    catch (Exception) { }
+                }
             }
         }
 
@@ -156,34 +196,54 @@ namespace LiteDB.Client.Coordinated
         {
             Interlocked.Increment(ref IpcReads);
             var session = this.GetSession(null);
+            if (session.Streaming > 0) session.HasNestedWrites = true;
             var rows = new List<BsonValue>();
+            var frame = Frame(new BsonDocument { ["op"] = "query", ["c"] = collection, ["q"] = QueryToBson(query) });
             BsonDocument result;
-            try
+            // Large results arrive as several frames; see CoordinatorProtocol.Chunk.
+            do
             {
-                Write(session.Stream, new BsonDocument { ["op"] = "query", ["c"] = collection, ["q"] = QueryToBson(query) });
-                // Large results arrive as several frames; see CoordinatorProtocol.Chunk.
-                while (true)
-                {
-                    result = Result(Read(session.Stream)).AsDocument;
-                    rows.AddRange(result["rows"].AsArray);
-                    if (!result["more"].AsBoolean) break;
-                }
-            }
-            catch (Exception ex) when (IsPipeFailure(ex))
-            {
-                session.Dispose();
-                throw new CoordinatorLostException(ex);
-            }
-            return new BufferedDataReader(rows, result["c"].IsNull ? collection : result["c"].AsString);
+                result = Result(this.Receive(session, frame)).AsDocument;
+                rows.AddRange(RowsOf(result));
+                frame = null;
+            } while (result["more"].AsBoolean);
+            var reader = new BufferedDataReader(rows, result["c"].IsNull ? null : result["c"].AsString);
+            // Of an INTO only the count arrives here, which is no document to transform.
+            return _settings.ReadTransform == null || query.SkipReadTransform || query.Into != null
+                ? reader
+                : new TransformingDataReader(reader, _settings.ReadTransform);
+        }
+
+        /// <summary>The session of this thread, or null. Another thread that notices a lost coordinator disposes this client.</summary>
+        private Session ThreadSession()
+        {
+            try { return _sessions.Value; }
+            catch (ObjectDisposedException ex) { throw new CoordinatorLostException(ex); }
         }
 
         private Session GetSession(TimeSpan? connectTimeout)
         {
-            var session = _sessions.Value;
+            if (this.IsLost) throw new CoordinatorLostException(null);
+            var session = this.ThreadSession();
             if (session != null && !session.Broken) return session;
+            // A new session would run a nested call outside the operation it belongs to.
+            if (session?.Streaming > 0) throw new CoordinatorLostException(null);
             session?.Dispose();
             session = new Session(this.OpenPipe(connectTimeout ?? TimeSpan.FromSeconds(5)));
-            _sessions.Value = session;
+            try { _sessions.Value = session; }
+            catch (ObjectDisposedException ex)
+            {
+                session.Dispose();
+                throw new CoordinatorLostException(ex);
+            }
+            // Dispose marks the client before it closes the sessions that it finds. This one can be too late for
+            // it, and it replaced a session whose transaction is gone: the call would be stored by itself.
+            Interlocked.MemoryBarrier();
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                session.Dispose();
+                throw new CoordinatorLostException(null);
+            }
             return session;
         }
 
@@ -235,6 +295,15 @@ namespace LiteDB.Client.Coordinated
             internal Session(Stream stream) => this.Stream = stream;
             internal Stream Stream { get; }
             internal bool Broken { get; private set; }
+
+            /// <summary>Operations on this thread that are streaming the documents of a caller's enumerator.</summary>
+            internal int Streaming { get; set; }
+
+            /// <summary>
+            /// The streaming operation may have written something that only the coordinator sees: it has
+            /// received a document, or a call of the enumerator went to the coordinator.
+            /// </summary>
+            internal bool HasNestedWrites { get; set; }
 
             public void Dispose()
             {
