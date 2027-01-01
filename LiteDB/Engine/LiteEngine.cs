@@ -334,7 +334,7 @@ namespace LiteDB.Engine
             // After a failure (its stop in progress, or recorded) nothing may be written, and no sync
             // retried on the handle that failed.
             if (checkpoint && !repairFailed && !_settings.ReadOnly && !_state.Stopped && _state.WriteFailure == null &&
-                _header != null && this.CheckpointPages > 0 && (final || this.CloseCheckpointDue()) && !this.AdmittedFileReplaced)
+                _header != null && (_disk.CommitsEndWithEngine || (this.CheckpointPages > 0 && (final || this.CloseCheckpointDue()))) && !this.AdmittedFileReplaced)
             {
                 // Backfill safe pages; reclaim only when all readers have drained.
                 tc.Catch(() => _walIndex?.TryCloseCheckpoint());
