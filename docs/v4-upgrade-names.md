@@ -35,7 +35,8 @@ Valid names never change. The same file always gives the same names. Change the 
 - **Keys:** if an imported document has a key that an index cannot hold any more (`MinValue`, `MaxValue`, or a function
   fails), the index is left out. The documents are complete.
 - **Expression:** an index is left out if its expression is not valid any more (for example `ALL(...)`), or if it belongs
-  to v3 and its field is no valid path, such as `First Name`. The same applies if the indexes of a collection need more space than its page has, which
+  to v3 and its field is no valid path, such as `First Name`. It is also left out if it starts with `$.` and no field name that v4
+  can read follows, such as `$.["name"]`: v4 indexes the whole document then. The same applies if the indexes of a collection need more space than its page has, which
   takes many long expressions.
 - **Limits:** a damaged file could hold an expression that runs for minutes or fills the memory. An index is therefore left
   out, and the report names the reason, if its expression has

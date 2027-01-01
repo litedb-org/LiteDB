@@ -88,8 +88,9 @@ are the only sign.
   it is used. If the link of a data block is damaged, the document is found by its
   `_id` among those that no data block leads to. A row says so in both cases.
 - If an index entry does not find its document, the places are searched to which the entries of other
-  documents of the collection lead by mistake. A document there that has the missing `_id` is
-  copied, and a row names both places.
+  documents lead by mistake. A document there that has the missing `_id` is
+  copied, and a row names both places. If several links are damaged, a second row can say that the same document was
+  not copied: a row too many is better than a loss without one.
 - If the link of an index entry leads behind the end of the file, its upper 12 bits are ignored, as v4
   did. The document there is used like that of an intact link, so its `_id` is
   compared with the entry, and a row names it.
