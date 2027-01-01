@@ -296,13 +296,7 @@ namespace LiteDB.Engine
                         // pages never reached the WAL (concurrent writers).
                         if (pageID == 0)
                         {
-                            var creation = buffer.ReadInt64(HeaderPage.P_CREATION_TIME);
-                            if (creation != legacyCreation)
-                            {
-                                // An impossible time names no other database
-                                ENSURE(HeaderPage.IsCreationTime(creation) && HeaderPage.IsCreationTime(legacyCreation), "the log or the data file has an impossible creation time");
-                                throw LegacyForeignLog();
-                            }
+                            if (buffer.ReadInt64(HeaderPage.P_CREATION_TIME) != legacyCreation) throw LegacyForeignLog();
                             legacyLimit = Math.Max(legacyLimit, buffer.ReadUInt32(HeaderPage.P_LAST_PAGE_ID));
                         }
                         foreach (var entry in list)

@@ -127,8 +127,9 @@ namespace LiteDB.Tests.Issues
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
-        public void An_impossible_creation_time_is_damage_for_the_open_too(bool inLog)
+        public void A_log_with_another_impossible_creation_time_is_refused_and_changes_nothing(bool inLog)
         {
+            // The log can belong to another database: then its pages must not replace these
             var source = new DamagedLegacyFile();
             var log = Header(0);
             (inLog ? new BufferSlice(log, 0, PAGE_SIZE) : source.Header).Write(-1L, HeaderPage.P_CREATION_TIME);
@@ -137,11 +138,14 @@ namespace LiteDB.Tests.Issues
             source.Save(file.Filename, null);
             File.WriteAllBytes(FileHelper.GetLogFile(file.Filename), log);
 
-            Issue2953_Tests.AssertDamage(Record.Exception(() => Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct).Dispose()));
+            for (var i = 0; i < 2; i++)
+            {
+                var error = Record.Exception(() => Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true).Dispose());
 
-            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
-            db.GetCollection(Rows).Count().Should().Be(DamagedLegacyFile.RowCount);
-            if (inLog) db.GetCollection("_rebuild_errors").FindAll().Should().Contain(x => x["message"].AsString.Contains("impossible creation time"));
+                error.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
+                File.ReadAllBytes(file.Filename).Should().Equal(source.Bytes);
+                File.Exists(backup.Name).Should().BeFalse();
+            }
         }
 
         [Theory]

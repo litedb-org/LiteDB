@@ -158,9 +158,8 @@ namespace LiteDB.Engine
 
         private void UseVectorBlocks(DocumentScan scan, PageAddress block)
         {
-            var visited = new HashSet<PageAddress>();
-
-            while (!block.IsEmpty && visited.Add(block))
+            // What is behind a block with a user was walked before
+            while (!block.IsEmpty && !scan.BlockUsers.ContainsKey(block))
             {
                 var page = this.ReadPage(block.PageID, out var pageInfo);
 
@@ -175,7 +174,7 @@ namespace LiteDB.Engine
 
                     if (!extend) return;
 
-                    if (!scan.BlockUsers.ContainsKey(block)) scan.BlockUsers[block] = BsonValue.Null;
+                    scan.BlockUsers[block] = BsonValue.Null;
                     block = nextBlock;
                 }
                 catch (LiteException)
