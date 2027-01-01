@@ -57,6 +57,27 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void A_document_with_nearly_the_id_of_its_key_cannot_repeat_the_id_of_another()
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+                db.GetCollection("a").Insert(new[] { new BsonDocument { ["_id"] = 1.0, ["n"] = 1 }, new BsonDocument { ["_id"] = 1.0000000000005, ["n"] = 2 } }), Collation.Default);
+            var page = Issue2953_Reports_Tests.DataPages(bytes).Single();
+            var row = page.Slice(page.ReadUInt16(BasePage.CalcPositionAddr(1)), page.ReadUInt16(BasePage.CalcLengthAddr(1)));
+            row.ReadDouble(DataBlock.P_BUFFER + 4 + 5).Should().Be(1.0000000000005);
+            row.Write(1.0, DataBlock.P_BUFFER + 4 + 5);
+            row[DataBlock.P_EXTEND] = 1; // only the primary key finds it
+            bytes[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+
+            db.GetCollection("a").FindAll().Single()["n"].AsInt32.Should().Be(1);
+            db.GetCollection("_rebuild_errors").FindAll().Should().Contain(x => x["message"].AsString.Contains("another document has its _id"));
+        }
+
+        [Fact]
         public void A_document_whose_own_id_is_too_long_does_not_stop_the_rebuild()
         {
             var bytes = Issue2953_Reports_Tests.Legacy(db =>

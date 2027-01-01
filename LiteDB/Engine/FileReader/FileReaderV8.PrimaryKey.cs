@@ -219,10 +219,7 @@ namespace LiteDB.Engine
 
                     if (replaced != null)
                     {
-                        this.AddID(scan, entry.Key, isConfirmed: true);
-                        this.UseBlocks(scan, entry.Key, entry.Value);
-
-                        yield return replaced;
+                        if (this.KeepMissedDocument(scan, replaced, entry.Key, entry.Value)) yield return replaced;
                         continue;
                     }
                 }
@@ -274,11 +271,24 @@ namespace LiteDB.Engine
                     continue;
                 }
 
-                this.AddID(scan, entry.Key, isConfirmed: true);
-                this.UseBlocks(scan, entry.Key, entry.Value);
-
-                yield return doc;
+                if (this.KeepMissedDocument(scan, doc, entry.Key, entry.Value)) yield return doc;
             }
+        }
+
+        /// <summary>The _id of the document can differ a little from its key, see WereEqual, and another document can have it.</summary>
+        private bool KeepMissedDocument(DocumentScan scan, BsonDocument doc, BsonValue key, PageAddress address)
+        {
+            var id = doc["_id"];
+
+            if (!this.AddID(scan, id, isConfirmed: this.SourceCollation.Compare(id, key) == 0))
+            {
+                this.HandleError($"Document {key} at {address} is lost: another document has its _id {id}", new PageInfo { PageID = address.PageID, ColID = scan.ColID });
+                return false;
+            }
+
+            this.UseBlocks(scan, id, address);
+
+            return true;
         }
 
         private void CompareUnconfirmedIDs(DocumentScan scan, List<uint> indexPages)

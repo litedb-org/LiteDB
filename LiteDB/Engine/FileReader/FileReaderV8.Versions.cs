@@ -72,8 +72,12 @@ namespace LiteDB.Engine
 
                 stream.Position = pageInfo.Position;
 
-                if (stream.ReadFully(buffer.Array, 0, PAGE_SIZE) == PAGE_SIZE && buffer.ReadUInt32(BasePage.P_PAGE_ID) == pageID &&
-                    buffer.ReadByte(BasePage.P_PAGE_TYPE) == (byte)PageType.Data && buffer.ReadUInt32(BasePage.P_COL_ID) == colID)
+                if (stream.ReadFully(buffer.Array, 0, PAGE_SIZE) != PAGE_SIZE || buffer.ReadUInt32(BasePage.P_PAGE_ID) != pageID) continue;
+
+                // All documents of the older versions were deleted
+                if (buffer.ReadByte(BasePage.P_PAGE_TYPE) == (byte)PageType.Empty) yield break;
+
+                if (buffer.ReadByte(BasePage.P_PAGE_TYPE) == (byte)PageType.Data && buffer.ReadUInt32(BasePage.P_COL_ID) == colID)
                 {
                     yield return (buffer, pageInfo);
                 }
@@ -120,7 +124,10 @@ namespace LiteDB.Engine
                 isReplaced &= !isRight;
             }
 
-            return _replacedPages[(pageID, colID)] = isReplaced;
+            // Before the scan of this collection its keys are unknown
+            if (isReplaced || _scan?.ColID == colID) _replacedPages[(pageID, colID)] = isReplaced;
+
+            return isReplaced;
         }
 
         /// <summary>

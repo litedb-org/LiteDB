@@ -53,6 +53,19 @@ namespace LiteDB.Tests.Issues
             errors.Should().Contain(x => x.StartsWith($"Document {victim} at ") && x.Contains("is lost"));
         }
 
+        [Fact]
+        public void Deleted_documents_do_not_come_back_when_another_collection_uses_their_page()
+        {
+            var source = new DamagedLegacyFile();
+            var address = source.RowAddress(1);
+            var deleted = source.RowsOnPage(address.PageID);
+            var empty = source.Buffer(address.PageID).ToArray();
+            Clear(new BufferSlice(empty, 0, PAGE_SIZE));
+            var used = source.Page(source.Pages(DamagedLegacyFile.Others, PageType.Data).Single()).ToArray();
+
+            Rebuild(source, null, Commit(empty).Concat(Commit(used, address.PageID)).ToArray(), deleted);
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
