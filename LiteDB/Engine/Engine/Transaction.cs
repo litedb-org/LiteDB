@@ -315,7 +315,7 @@ namespace LiteDB.Engine
                     // The stop wraps the cause in advice for the next call on this engine. Another thread's failure
                     // took a file or lock away from this checkpoint: name that failure.
                     var cause = ex is ObjectDisposedException ? state.Failure ?? ex : ex;
-                    SharedDiagnostics.CheckpointFailed(_settings.Filename, ReferenceEquals(cause, state.Failure) ? cause.InnerException ?? cause : cause);
+                    SharedDiagnostics.CheckpointFailed(_settings, ReferenceEquals(cause, state.Failure) ? cause.InnerException ?? cause : cause);
                 }
                 UninterruptedLock.HandBack(ex);
             }

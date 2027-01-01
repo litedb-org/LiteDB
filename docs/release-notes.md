@@ -790,7 +790,10 @@ last read it, neither is reported, because the log is left by choice. If only th
 it (#2821).
 
 The event is raised after the close gave back its locks, on the thread of the `Dispose` that closes the files, before that
-`Dispose` returns. A listener should therefore return soon. It may use the database. What it throws is ignored; a listener
+`Dispose` returns. A listener should therefore return soon. It may use the database. On a disk that still fails, its own
+close fails as well: until the listener returns, what it does with that database raises no further event 6 or 7, also on
+threads and tasks that it starts. Work that goes on after the listener returned raises them again, so an application that
+retries there needs its own limit. What a listener throws is ignored; one
 whose own wait was interrupted has to interrupt its thread again. A second `Dispose` that runs at the same time can return
 before the listener does. The event can come later or from a background thread:
 
@@ -798,6 +801,8 @@ before the listener does. The event can come later or from a background thread:
 - when a Shared connection closed its files itself while it was idle, or after a call or open. This one is also raised with
   linger on,
 - when `Dispose` ran inside a call of the same or another Shared connection: after that call.
+
+`Rebuild` closes the database first. If it ends because that close failed, it throws, and the event says what became of the log.
 
 An application that closes the streams of a stream database before the database itself gets the event too. Native AOT needs
 `<EventSourceSupport>true</EventSourceSupport>` for all these events.

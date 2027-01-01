@@ -388,6 +388,42 @@ namespace LiteDB.Tests.Issues
             file.VerifyRows(0, 1);
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>A rebuild refuses to go on after a close that failed. Its caller gets that error, and the log is still needed.</summary>
+        [OneFileTheory]
+        [InlineData(ConnectionType.Direct, 0, "data")]
+        [InlineData(ConnectionType.Direct, 0, "log")]
+        [InlineData(ConnectionType.Shared, 0, "data")]
+        [InlineData(ConnectionType.Shared, 0, "log")]
+        [InlineData(ConnectionType.Shared, 60000, "data")]
+        [InlineData(ConnectionType.Shared, 60000, "log")]
+        public void Failed_close_that_ends_a_rebuild_is_reported_once(ConnectionType connection, int linger, string failing)
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            var db = new LiteDatabase(new ConnectionString
+            {
+                Filename = file.Filename, Connection = connection, SharedOneFile = true, SharedLinger = linger
+            });
+            db.GetCollection("rows").Insert(Row(1));
+            // A Shared call checkpoints at its end only if its log is long enough.
+            for (var i = 0; i < SharedEngine.CLOSE_CHECKPOINT_PAGES && connection == ConnectionType.Shared; i++) db.GetCollection("rows").Update(Row(1));
+            var target = failing == "log" ? file.Log : file.Filename;
+            using (new SyncErrno(path => path == target ? ENOSPC : 0))
+            {
+                Action rebuild = () => db.Rebuild();
+                rebuild.Should().Throw<AggregateException>().WithMessage("Mapped rebuild refused*");
+                db.Dispose();
+            }
+            new FileInfo(file.Log).Length.Should().BeGreaterThan(0);
+            var report = events.All.Should().ContainSingle().Subject;
+            report.Id.Should().Be(7);
+            report.Message.Should().Contain("Device sync of");
+            report.Log.Should().Be("kept");
+            file.VerifyRows(0, 1);
+        }
+#endif
+
         /// <summary>A rebuild closes the database first. If both fail, the caller gets the rebuild's error and the event has the other.</summary>
         [Fact]
         public void Failed_close_of_a_failed_rebuild_is_reported()

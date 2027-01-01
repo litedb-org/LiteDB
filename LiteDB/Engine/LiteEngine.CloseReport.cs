@@ -56,6 +56,16 @@ namespace LiteDB.Engine
         internal bool ReportClose(List<Exception> errors, bool final = true) =>
             errors.Count != 0 && CloseReports.Add(_settings, errors, _closeCheckpointFailure, !final, _logLeft);
 
+        /// <summary>A rebuild ends because its own close failed. The caller gets that error, but not what became of the log.</summary>
+        private void ReportRefusedRebuild(List<Exception> errors)
+        {
+            var reported = this.ReportClose(errors);
+#if NET8_0_OR_GREATER
+            // The final close of the Shared connection finds the same failure: still one report.
+            if (_settings.CoordinationSignals is SharedMemoryReaderTable table) table.CoreClosed(this.StopCause, errors, reported);
+#endif
+        }
+
         /// <summary>
         /// Report the close that a Dispose of this engine ran, or found done. A failure that stopped the engine left
         /// the log as it was, and no checkpoint may follow it: if the log has content, this Dispose did not leave a

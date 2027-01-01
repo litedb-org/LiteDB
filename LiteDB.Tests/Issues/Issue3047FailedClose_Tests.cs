@@ -23,7 +23,7 @@ namespace LiteDB.Tests.Issues
     [Collection(NativeFileSyncCollection.Name)]
     public partial class Issue3047FailedClose_Tests
     {
-        private const int EIO = 5;
+        private const int EIO = 5, ENOSPC = 28;
         private const string Failure = "injected close failure";
 
         public static IEnumerable<object[]> DirectFailures() =>

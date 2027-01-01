@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.Tracing;
 using System.Linq;
+using LiteDB.Engine;
 
 namespace LiteDB.Client.Shared
 {
@@ -68,9 +69,9 @@ namespace LiteDB.Client.Shared
 
         /// <summary>Report a failed automatic checkpoint. Reporting itself never throws.</summary>
         [NonEvent]
-        internal static void CheckpointFailed(string fileName, Exception error)
+        internal static void CheckpointFailed(EngineSettings settings, Exception error)
         {
-            try { Log.AutomaticCheckpointFailed(fileName ?? "", error.GetType().FullName, error.Message ?? ""); }
+            try { ListenerScope.Run(settings, () => Log.AutomaticCheckpointFailed(settings.Filename ?? "", error.GetType().FullName, error.Message ?? "")); }
             catch (Exception) { /* Diagnostics are best effort; the call must still report its commit. */ }
         }
 
@@ -82,7 +83,8 @@ namespace LiteDB.Client.Shared
         /// too: no checkpoint may follow it. Raised for every connection type after the close gave its locks back,
         /// on the thread of the <c>Dispose</c> that closes the files, before it returns. Without such a thread
         /// (nobody disposed the database, or Dispose stopped waiting, events 3 and 5) a background thread raises it.
-        /// Also raised when a Shared call or open could not close the engine it used itself.
+        /// Also raised when a Shared call or open could not close the engine it used itself. What a
+        /// listener of this event or event 6 does with the database it was told about raises neither (<see cref="ListenerScope"/>).
         /// </summary>
         [Event(7, Level = EventLevel.Warning,
             Message = "Closing {0} failed: {1}: {2} (log: {3})")]
@@ -94,8 +96,8 @@ namespace LiteDB.Client.Shared
         /// of an event may; only <see cref="CloseReports"/> calls it, which ends that.
         /// </summary>
         [NonEvent]
-        internal static void CloseFailure(string fileName, List<Exception> failures, string log) =>
-            Log.CloseFailed(fileName ?? "", failures[0].GetType().FullName,
-                string.Join("; ", failures.Select(failure => failure.Message).Distinct()), log);
+        internal static void CloseFailure(EngineSettings settings, List<Exception> failures, string log) =>
+            ListenerScope.Run(settings, () => Log.CloseFailed(settings.Filename ?? "", failures[0].GetType().FullName,
+                string.Join("; ", failures.Select(failure => failure.Message).Distinct()), log));
     }
 }
