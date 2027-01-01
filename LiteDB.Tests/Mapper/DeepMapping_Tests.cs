@@ -245,6 +245,35 @@ namespace LiteDB.Tests.Mapper
             }
         }
 
+        private class MappingConstructor
+        {
+            [ThreadStatic] public static Action Map;
+            public MappingConstructor() => Map();
+        }
+
+        // The constructor exists, so a refusal inside it must not be reported as a missing one.
+        [Fact]
+        public void Refusal_inside_a_constructor_is_not_reported_as_a_constructor_error()
+        {
+            NestedDocuments.RunWithStack(1024, () =>
+            {
+                var inner = new BsonMapper();
+                var deep = NestedDocuments.Create(1, 100_000)["Value"];
+                MappingConstructor.Map = () => inner.Deserialize<Node>(deep);
+
+                // the first call creates the constructor delegate, the second one finds it in the cache
+                for (var i = 0; i < 2; i++)
+                {
+                    Action map = () => Reflection.CreateInstance(typeof(MappingConstructor));
+                    map.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+                }
+
+                MappingConstructor.Map = () => throw new InvalidOperationException("broken");
+                Action broken = () => Reflection.CreateInstance(typeof(MappingConstructor));
+                broken.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_CTOR);
+            });
+        }
+
         private static BsonValue WithWrongLeaf(int containers)
         {
             var document = NestedDocuments.Create(1, containers);

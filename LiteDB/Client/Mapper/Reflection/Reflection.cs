@@ -50,7 +50,7 @@ namespace LiteDB
                 failure = ex;
             }
 
-            if (failure != null) throw LiteException.InvalidCtor(type, failure);
+            if (failure != null) throw ConstructorFailure(type, failure);
 
             lock (_cacheCtor)
             {
@@ -108,8 +108,14 @@ namespace LiteDB
                 }
             }
 
-            throw LiteException.InvalidCtor(type, failure);
+            throw ConstructorFailure(type, failure);
         }
+
+        /// <summary>
+        /// A refusal for a low stack says nothing about the constructor, which can map or read documents itself
+        /// </summary>
+        private static Exception ConstructorFailure(Type type, Exception failure) =>
+            failure is LiteException { StackExhausted: true } ? failure : LiteException.InvalidCtor(type, failure);
 
         #endregion
 
