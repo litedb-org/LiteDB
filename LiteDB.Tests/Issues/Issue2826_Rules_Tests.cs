@@ -274,6 +274,26 @@ namespace LiteDB.Tests.Issues
             }
         }
 
+        /// <summary>The page is read for the first time while the entries of an index page are parsed</summary>
+        [Fact]
+        public void Failed_read_behind_a_damaged_link_is_not_taken_for_damage()
+        {
+            var b = new V7Builder();
+            var rows = b.Add("rows", Docs("rows", 1, 3, 2500));
+            b.Build();
+            b.Set(rows[1].NodePage, rows[1].LinkOffset, rows[1].Page | 0x100000);
+            using (var stream = new OnceFailingStream(b.ToArray(), rows[1].Page * (long)V7Image.PageSize))
+            using (var reader = new FileReaderV7(new EngineSettings { DataStream = stream }, new List<FileReaderError>()))
+            {
+                Action read = () =>
+                {
+                    reader.Open();
+                    foreach (var name in reader.GetCollections()) reader.GetDocuments(name).Count();
+                };
+                read.Should().Throw<IOException>();
+            }
+        }
+
         private static readonly int OnePage = 4068 - BsonSerializer.Serialize(Docs("a1", 1, 1)[0]).Length;
         [Fact]
         public void Extend_page_that_was_written_to_a_wrong_place_is_not_used()

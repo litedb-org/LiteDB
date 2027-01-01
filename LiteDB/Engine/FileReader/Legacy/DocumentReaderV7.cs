@@ -128,7 +128,7 @@ namespace LiteDB.Engine
             foreach (var block in candidates)
             {
                 var isKnown = ContentReaderV7.IsSameKey(key, _contents.GetKnown(block)?.Id);
-                var isRefused = state.IsChunks && ContentReaderV7.TryConvertChunkId(key, out _) == false;
+                var isRefused = key is object && IsRefused(state, key);
 
                 if (isKnown)
                 {
@@ -228,7 +228,7 @@ namespace LiteDB.Engine
         {
             var block = state.Recovery.FindUnnamed(key);
 
-            if (block != null && _account.Blocks.Contains(block.Place) == false)
+            if (block != null && _account.Blocks.Contains(block.Place) == false && IsRefused(state, key) == false)
             {
                 var content = _account.ReadContent(state, block, key);
 
@@ -263,7 +263,7 @@ namespace LiteDB.Engine
         private BsonDocument ReadLostStart(CollectionStateV7 state, IndexNodeV7 node, BsonValue key)
         {
             // it would be refused
-            if (key is null || (state.IsChunks && ContentReaderV7.TryConvertChunkId(key, out _) == false)) return null;
+            if (key is null || IsRefused(state, key)) return null;
 
             var blocks = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(node.DataBlock.Index);
             var isFree = blocks?.Count == 1 && state.Recovery.CountEntries(key) == 1;
@@ -283,6 +283,11 @@ namespace LiteDB.Engine
 
             return null;
         }
+
+        /// <summary>
+        /// Every chunk has the id of its file, so another document in that collection is not copied
+        /// </summary>
+        private static bool IsRefused(CollectionStateV7 state, BsonValue id) => state.IsChunks && ContentReaderV7.TryConvertChunkId(id, out _) == false;
 
         private bool IsDoubtful(DataOwnerV7 owner) => owner != DataOwnerV7.Same && (owner == DataOwnerV7.Likely && _indexes.IsIntact) == false;
 

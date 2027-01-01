@@ -134,6 +134,40 @@ namespace LiteDB.Tests.Issues
             docs["rows"].Should().BeEquivalentTo("1 a", "2 b", "3 c");
         }
 
+        /// <summary>
+        /// Damage of another collection makes the second document with an _id come last. It is too large for this version.
+        /// </summary>
+        [Fact]
+        public void Second_document_with_an_id_that_is_too_large_is_named()
+        {
+            var builder = new V7Builder();
+            builder.Add("rows", Document(1, "a"), Document(1, "b", 16_700_000));
+            var other = builder.Add("other", Document(1, "o"), Document(2, "p"));
+            builder.Build();
+            builder.Set(other[0].NodePage, other[0].LinkOffset + 16, (ushort)77);
+
+            Action read = () => Issue2823_Damage_Tests.Read(builder);
+
+            read.Should().Throw<LiteException>().WithMessage("The document of index entry * (_id 1) in collection `rows` has * bytes, and the limit*");
+        }
+
+        /// <summary>
+        /// A document in the collection of the file chunks that is no chunk, and whose entry has a wrong link
+        /// </summary>
+        [Fact]
+        public void Document_that_is_no_chunk_is_not_reported_as_read()
+        {
+            var builder = new V7Builder();
+            var chunks = builder.Add("_chunks", Document("f\\00000", "a"), Document("f\\00001", "b"), Document("other", "c"));
+            builder.Build();
+            builder.Set(chunks[2].NodePage, chunks[2].LinkOffset, NO_PAGE);
+
+            var (docs, errors) = Issue2823_Damage_Tests.Read(builder);
+
+            docs["_chunks"].Should().HaveCount(2);
+            errors.Should().Contain(x => x.Contains("(_id \"other\")")).And.NotContain(x => x.Contains("(_id \"other\") was read"));
+        }
+
         [Fact]
         public void Entry_keeps_its_key_without_its_page()
         {

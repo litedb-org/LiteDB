@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 namespace LiteDB.Engine
@@ -180,9 +181,9 @@ namespace LiteDB.Engine
                 }
 
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException == false)
             {
-                // only memory is read here, so any failure is caused by the content of the page
+                // all but a failed read of another page is caused by the content of this one
                 this.Damage = ex is LiteException ? ex.Message : "a number in it is out of range";
 
                 if (this.PageType == TYPE_DATA && lostParts != null) this.ReadLastBlocks(buffer, lostParts.FindBlocks(pageID, buffer));

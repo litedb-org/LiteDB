@@ -19,7 +19,7 @@ namespace LiteDB.Engine
                 var block = loss.Match.Block;
                 var content = _account.ReadContent(state, block, null);
 
-                if (content.Error != null)
+                if (content.Error != null || (content.Id is object && IsRefused(state, content.Id)))
                 {
                     loss.Match.IsMatched = false;
                     continue;
@@ -126,7 +126,10 @@ namespace LiteDB.Engine
                 return null;
             }
 
-            if (state.IsChunks && ContentReaderV7.TryConvertChunkId(content.Id, out _) == false)
+            // the _id of a document over the size limit was not read
+            if (content.Bytes.Data == null && content.Id is null) throw LossV7.TooLarge(state.Collection, node, late.Primary, content.Bytes.Length);
+
+            if (IsRefused(state, content.Id))
             {
                 if (node != null) state.AddLoss(node, late.Primary, $"its _id is {ReportV7.Shorten(content.Id)}, which is not the id of a file chunk");
                 return null;

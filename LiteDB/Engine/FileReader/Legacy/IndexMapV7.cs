@@ -14,7 +14,6 @@ namespace LiteDB.Engine
         private readonly PageReaderV7 _reader;
         private readonly List<KeyValuePair<string, PageV7>> _collections;
         private readonly Dictionary<string, int> _ordinals;
-        private readonly bool _allCollectionsReadable;
         private readonly Action<string, uint, string> _report;
 
         private readonly Dictionary<uint, Group> _groups = new Dictionary<uint, Group>();
@@ -45,7 +44,7 @@ namespace LiteDB.Engine
             _reader = reader;
             _collections = collections.ToList();
             _ordinals = _collections.Select((x, i) => i).ToDictionary(i => _collections[i].Key);
-            _allCollectionsReadable = allCollectionsReadable;
+            this.HasAllCollections = allCollectionsReadable;
             _report = report;
 
             this.LoadPrimary();
@@ -55,6 +54,9 @@ namespace LiteDB.Engine
         /// All collections and all their _id indexes are free of damage, so every document has its entry
         /// </summary>
         public bool IsIntact { get; private set; }
+
+        /// <summary>False if a collection is lost, which can own what nothing else names</summary>
+        public bool HasAllCollections { get; }
 
         /// <summary>
         /// Pages of the _id index of a collection
@@ -156,7 +158,7 @@ namespace LiteDB.Engine
 
             this.AssignIntact(_primary);
 
-            this.IsIntact = _allCollectionsReadable && _primary.Count == _collections.Count &&
+            this.IsIntact = this.HasAllCollections && _primary.Count == _collections.Count &&
                 _primary.All(x => x.Intact && x.Groups.All(g => g.Problems.Count == 0));
 
             if (_primary.Any(x => x.Intact == false || x.Groups.Any(g => g.Unconfirmed.Count > 0 || g.LostPages.Count > 0)))
@@ -286,7 +288,7 @@ namespace LiteDB.Engine
         private void AssignDamaged(List<Index> indexes)
         {
             // an unclaimed or wrongly claimed group can belong to a collection that is lost, unless the index has its start or its end there
-            if (_allCollectionsReadable == false)
+            if (this.HasAllCollections == false)
             {
                 foreach (var index in indexes.Where(x => x.Intact == false))
                 {
