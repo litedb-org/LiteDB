@@ -130,6 +130,26 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
+        /// The link of entry 2 is damaged, and so is the key of entry 3, which is now 2 as well. Another index leads to both.
+        /// </summary>
+        [Fact]
+        public void Entry_with_a_damaged_key_does_not_hide_a_lost_document()
+        {
+            var builder = new V7Builder { SecondIndex = "own" };
+            var rows = builder.Add("rows", Docs(5, 10));
+            builder.Build();
+            var nodes = (int)rows[0].NodePage;
+            var bytes = AddSecondIndex(builder, nodes);
+            bytes[nodes * V7Image.PageSize + rows[1].LinkOffset + 4] = 99;
+            bytes[nodes * V7Image.PageSize + rows[2].LinkOffset - 4] = 2;
+
+            var result = Issue2826_Fixture.UpgradeAny(bytes);
+
+            result.Ids("rows").Should().Equal(1, 2, 3, 4, 5);
+            ShouldBeRight(result["rows"]);
+        }
+
+        /// <summary>
         /// A page was read from another place, and its own one is behind the end of the file
         /// </summary>
         [Fact]
@@ -189,8 +209,10 @@ namespace LiteDB.Tests.Issues
         /// <summary>
         /// The length of the index name is too small, and the mark for a unique index is damaged as well
         /// </summary>
-        [Fact]
-        public void Index_whose_entry_is_damaged_is_not_created()
+        [Theory]
+        [InlineData(7u)]
+        [InlineData(8u)]
+        public void Index_whose_entry_is_damaged_is_not_created(uint length)
         {
             var builder = new V7Builder { SecondIndex = "name=$.own" };
             builder.Add("rows", Docs(5, 1500));
@@ -198,13 +220,13 @@ namespace LiteDB.Tests.Issues
             var page = builder.CollectionPage(0);
             var second = IndexOf(builder[page], 0, "name=$.own") - 4;
             Array.Copy(builder[page], IndexOf(builder[page], 0, "_id") + 4, builder[page], second + 4 + 10 + 1, 12);
-            builder.Set(page, second, 7u);
+            builder.Set(page, second, length);
             builder[page][second + 4 + 10] = 77;
 
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
             result.Ids("rows").Should().Equal(1, 2, 3, 4, 5);
-            result.Messages().Should().Contain(x => x.StartsWith("Index `name` of collection `rows` was not created"));
+            result.Messages().Should().Contain(x => x.StartsWith("Index `name` of collection `rows` was not created: its entry in the list of indexes is damaged"));
         }
 
         /// <summary>

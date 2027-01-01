@@ -102,7 +102,7 @@ namespace LiteDB.Engine
 
                     var blocks = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(node.DataBlock.Index);
 
-                    if (blocks != null && blocks.Exists(x => state.Returned.Contains(x.Place))) missing.Remove(key);
+                    if (blocks != null && blocks.Exists(x => state.Returned.Contains(x.Place) && ContentReaderV7.IsSameKey(key, this.Read(x).Id))) missing.Remove(key);
                 }
             }
 
@@ -125,9 +125,7 @@ namespace LiteDB.Engine
                 {
                     if (_data.IsShared(block, false)) continue;
 
-                    var content = _contents.GetKnown(block) ?? _contents.Read(block, null);
-
-                    _contents.Remember(block, content);
+                    var content = this.Read(block);
 
                     if (content.Error != null || content.Id is null || content.Bytes.IsDoubtful) continue;
                     if (missing.TryGetValue(content.Id, out var loss) == false || this.CountEntries(content.Id) > 1) continue;
@@ -162,6 +160,18 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// Read a document once, however often it is asked for
+        /// </summary>
+        private ContentV7 Read(DataBlockV7 block)
+        {
+            var content = _contents.GetKnown(block) ?? _contents.Read(block, null);
+
+            _contents.Remember(block, content);
+
+            return content;
+        }
+
         private void LoadUnnamed()
         {
             if (_unnamed != null) return;
@@ -178,9 +188,7 @@ namespace LiteDB.Engine
                     if (_indexes.IsReferenced(block.Position) && repeated.Contains(block.Position.Index) == false) continue;
                     if (_data.IsShared(block, false)) continue;
 
-                    var content = _contents.GetKnown(block) ?? _contents.Read(block, null);
-
-                    _contents.Remember(block, content);
+                    var content = this.Read(block);
 
                     if (content.Error != null || content.Id is null || content.Bytes.IsDoubtful) continue;
 

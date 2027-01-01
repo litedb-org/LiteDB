@@ -121,7 +121,11 @@ namespace LiteDB.Engine
         {
             try
             {
-                return BsonSerializer.DeserializeStored(bytes, utcDate: true).GetBytesCount(true) == bytes.Length;
+                // the size of the result can differ: one of two fields whose names differ only in case is left out
+                using (var reader = new BufferReader(bytes, true) { AllowDeeperNesting = true })
+                {
+                    return BitConverter.ToInt32(bytes, 0) == bytes.Length && reader.ReadDocument().GetValue() != null && reader.Position == bytes.Length;
+                }
             }
             catch (Exception ex) when (ex is OutOfMemoryException == false)
             {

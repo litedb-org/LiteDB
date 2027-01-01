@@ -65,7 +65,7 @@ namespace LiteDB.Engine
                     // it has its own reason if it was refused
                     if (doc == null) continue;
 
-                    _report.Add(collection, loss.Node.Position.PageID, PageType.Index, $"The document of {LossV7.Describe(loss.Node, true)} was read at {item.Value.Position}, where the entry of another document leads to, because it was not found at {loss.Node.DataBlock}: {loss.Reason}");
+                    _report.Add(collection, loss.Node.Position.PageID, PageType.Index, $"The document of {LossV7.Describe(loss.Node, true)} was read at {item.Value.Position}, where the entry of another document leads to, because it was not found at {loss.Node.DataBlock}: {loss.Reason}. If its _id is damaged, it can be that other document");
 
                     yield return doc;
                 }
@@ -470,6 +470,8 @@ namespace LiteDB.Engine
             }
 
             if (content.LostField != null) state.AddLostField(block, content);
+
+            if (node?.DamagedLink != null) state.ReportLink(_report, node, block, primary);
 
             state.Returned.Add(block.Place);
             state.Count++;

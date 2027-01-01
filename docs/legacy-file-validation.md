@@ -89,6 +89,8 @@ entry, these numbers are the only sign.
 - If an index entry does not find its document, the places are searched to which the entries of other
   documents of the collection lead by mistake. A document there that has the missing `_id` is
   copied, and a row names both places.
+- If the link of an index entry leads behind the end of the file, its upper 12 bits are ignored, as v4
+  did. The document there is copied only if it has the `_id` of the entry, and a row says so.
 - If the `_id` index does not lead to all documents that the collection page
   counts, the other indexes of the collection are read too, and then the documents
   without an entry on data pages that certainly belong to the collection. A row names
@@ -132,7 +134,8 @@ Some losses cannot be avoided:
 - If a part of a data or index page is damaged, the entries behind it are still read if
   their links or lengths prove them, but the damaged ones are lost. In an encrypted file, one changed bit makes 16 bytes
   unreadable and changes one bit of the next 16, so it can damage two of them. An extend
-  page without its header loses its document. Two exchanged sectors in an index page can lose a
+  page without its header loses its document. If a document is alone on its data page, and the
+  link of its only index entry is damaged, it is listed, not copied. Two exchanged sectors in an index page can lose a
   small collection that has only the `_id` index, and a zeroed sector the last entry of its page.
 - If the type and the number of items of a data page are damaged together with one of its
   documents, the documents in front of the damaged one can be lost, with rows.
@@ -153,8 +156,11 @@ Some losses cannot be avoided:
   again as `$.items[*].name`.
 - The name of an index keeps only the letters a to z and digits. An index of whose name nothing
   stays, or whose name then starts with a digit or is that of another index of the collection, is
-  not created, and a row names it. So is an index whose entry in the collection page is damaged,
-  or whose expression has a field without a name.
+  not created, and a row names it. So is an index whose entry in the collection page cannot
+  be read completely.
+- An index on a field whose name is a number or starts with a digit, `-` or `$`, such as `$.2020`, is
+  not created, and a row names it, because this version reads such a path in another way. One changed bit
+  in a name can have the same result. Create the index again as `$.["2020"]`.
 - A document with more than 100,000 nested documents and arrays is reported, not copied. v4
   itself could only write one on a thread with a very large stack.
 - If the header is an old copy, the collections created later are not read, because an
@@ -176,6 +182,7 @@ is put in the place of the source can leave more behind: then keep all files wit
 above all the backup.
 
 - an unreadable header, a wrong password, or an I/O error;
+- an encrypted file without any page that the password can decrypt, because the salt in its header is damaged;
 - a `<name>-journal` file of LiteDB v3 next to the database. v3 did not finish a
   write, and only v3 can undo it: open the database once with v3. If the database was used
   after the date of the journal, move the journal to another folder instead. Another file with
@@ -186,6 +193,7 @@ above all the backup.
   in v4 can be equal in this version, such as `a` and `A`, or two large numbers of different types.
   One changed byte in an `_id` that is an array can have the same effect, because v4 treats all arrays
   as equal and the index entry does not show the damage.
+- a key of an index that is longer than this version allows (1023 bytes).
 
 See [Issue2826_Tests](../LiteDB.Tests/Issues/Issue2826_Tests.cs) and the other
 `Issue2826` tests next to it.

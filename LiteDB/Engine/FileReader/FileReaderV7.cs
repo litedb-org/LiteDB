@@ -142,7 +142,7 @@ namespace LiteDB.Engine
 
                 // v3 allows any field. Some names are another expression in v5.
                 var isField = index.Expression == "$." + index.Name;
-                var error = index.IsDoubtful ? "its entry in the list of indexes is damaged" : null;
+                var error = page.Damage != null && index.HasWrongValues ? "its entry in the list of indexes is damaged" : null;
 
                 if (isField && Regex.IsMatch(index.Name, @"^[\w$-]+(\[\*\])*(\.[\w$-]+(\[\*\])*)*\z") == false) error = "its field is not valid as an expression";
 
