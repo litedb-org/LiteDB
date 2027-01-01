@@ -15,6 +15,14 @@ namespace LiteDB.Tests.Issues
     {
         private static BsonDocument Row(int id) => new BsonDocument { ["_id"] = id, ["text"] = new string((char)('a' + id), 6000) };
 
+        /// <summary>This kind of connection asks for one-file Shared, which this platform refuses.</summary>
+        private static bool NeedsOneFile(string kind) =>
+#if NET8_0_OR_GREATER
+            kind.StartsWith("shared") && !kind.Contains("legacy") && !LiteDB.Client.Shared.SharedMemoryAuthority.IsPlatformQualified;
+#else
+            false;
+#endif
+
         private static IDisposable Fail(LiteEngine engine, Database file, string failure, Action hit)
         {
             var checkpointing = false;

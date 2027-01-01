@@ -784,7 +784,8 @@ checkpoint may follow such a failure. If the connection is then disposed and its
 that earlier failure. If another process still has the database open, that is left to the last process to leave; a
 read-only one reports nothing. After a writer in another process failed or was killed, the last Shared connection to leave runs no checkpoint
 either, because only the next open may repair its work: `CloseFailed` says so. The same failure can be reported once in each process
-that met it. With `CHECKPOINT = 0`, as the connection
+that met it. Each connection of two-file Shared tries its own final checkpoint, and each one that fails is reported.
+With `CHECKPOINT = 0`, as the connection
 last read it, neither is reported, because the log is left by choice. If only the checkpoint at the end of a Shared call failed, the connection goes on and event 6 reports
 it (#2821).
 
