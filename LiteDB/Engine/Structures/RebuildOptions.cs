@@ -70,15 +70,16 @@ namespace LiteDB.Engine
         /// </summary>
         public IEnumerable<BsonDocument> GetErrorReport()
         {
-            var docs = this.Errors.Select(x => new BsonDocument
+            var docs = this.Errors.Select(x => new { Error = x, Exception = x.Exception ?? new LiteException(LiteException.INVALID_DATABASE, x.Message) }).Select(x => new BsonDocument
             {
                 ["buildId"] = _buildId,
-                ["created"] = x.Created,
-                ["pageID"] = (int)x.PageID,
-                ["positionID"] = (long)x.Position,
-                ["origin"] = x.Origin.ToString(),
-                ["pageType"] = x.PageType.ToString(),
-                ["message"] = x.Message,
+                ["created"] = x.Error.Created,
+                ["pageID"] = (int)x.Error.PageID,
+                ["positionID"] = (long)x.Error.Position,
+                ["origin"] = x.Error.Origin.ToString(),
+                ["pageType"] = x.Error.PageType.ToString(),
+                ["collection"] = x.Error.Collection,
+                ["message"] = x.Error.Message,
                 ["exception"] = new BsonDocument
                 {
                     ["code"] = (x.Exception is LiteException lex ? lex.ErrorCode : -1),

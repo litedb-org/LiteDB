@@ -99,7 +99,8 @@ namespace LiteDB.Tests.Issues
             var settings = new EngineSettings { DataStream = shortReads, Password = password };
             Action classify = () => new RebuildService(settings);
             classify.Should().NotThrow();
-            using (var reader = new FileReaderV7(settings))
+            var errors = new List<FileReaderError>();
+            using (var reader = new FileReaderV7(settings, errors))
             {
                 reader.Open();
                 if (password == null)
@@ -114,6 +115,7 @@ namespace LiteDB.Tests.Issues
                             "4ac8f759-248f-4114-8be6-e510ad4e140d:Jesse",
                             "db503008-84d5-42d8-b372-d7616ea133f1:Bob");
                 }
+                errors.Should().BeEmpty();
             }
             shortReads.ToArray().Should().Equal(original);
         }

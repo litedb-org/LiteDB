@@ -1,0 +1,28 @@
+{
+  "id": "Issue_2826_LegacyBrokenLinks",
+  "title": "Upgrading a v3/v4 file with one broken page link fails or fills memory",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/2826"
+  ],
+  "failingSince": "5.0.21",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "legacy-4.1.4",
+    "upgrade"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 1
+    }
+  }
+}
