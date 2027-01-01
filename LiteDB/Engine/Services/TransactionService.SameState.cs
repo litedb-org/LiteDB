@@ -39,9 +39,11 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// A write snapshot holds the lock of its collection: no other transaction has changed that since. So with one of
-        /// <paramref name="state"/>, no commit that changed both collections lies after it.
+        /// <paramref name="state"/>, no commit that changed both collections lies after it, and with an earlier one of
+        /// <paramref name="current"/>, none lies between the two.
         /// </summary>
         private static bool IsSameState(Snapshot current, Snapshot state) => current.ReadVersion == state.ReadVersion ||
-            state.Mode == LockMode.Write && (current.Mode == LockMode.Write || current.ReadVersion > state.ReadVersion);
+            state.Mode == LockMode.Write && (current.Mode == LockMode.Write || current.ReadVersion > state.ReadVersion) ||
+            current.Mode == LockMode.Write && current.ReadVersion < state.ReadVersion;
     }
 }

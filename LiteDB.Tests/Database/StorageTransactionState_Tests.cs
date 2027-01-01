@@ -166,6 +166,26 @@ namespace LiteDB.Tests.Database
         }
 
         [Fact]
+        public void Own_chunks_written_before_the_record_was_read_are_seen()
+        {
+            Run("direct", (db, other) =>
+            {
+                Upload(db, 1, 10);
+                db.BeginTrans();
+                var chunks = db.GetCollection("_chunks");
+                var chunk = chunks.FindAll().Single();
+                chunk["data"] = Enumerable.Repeat((byte)7, 10).ToArray();
+                chunks.Update(chunk).Should().BeTrue();
+                OtherThread.Run(() => other.FileStorage.SetMetadata("f", new BsonDocument { ["a"] = 1 }).Should().BeTrue());
+
+                var content = new MemoryStream();
+                db.FileStorage.Download("f", content).Metadata["a"].AsInt32.Should().Be(1);
+                content.ToArray().Should().HaveCount(10).And.OnlyContain(x => x == 7);
+                db.Rollback();
+            });
+        }
+
+        [Fact]
         public void A_transaction_over_its_page_limit_reads_one_version()
         {
             using var file = new TempFile();
