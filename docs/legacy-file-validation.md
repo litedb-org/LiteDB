@@ -90,7 +90,8 @@ entry, these numbers are the only sign.
   documents of the collection lead by mistake. A document there that has the missing `_id` is
   copied, and a row names both places.
 - If the link of an index entry leads behind the end of the file, its upper 12 bits are ignored, as v4
-  did. The document there is copied only if it has the `_id` of the entry, and a row says so.
+  did. The document there is used like that of an intact link, so its `_id` is
+  compared with the entry, and a row names it.
 - If the `_id` index does not lead to all documents that the collection page
   counts, the other indexes of the collection are read too, and then the documents
   without an entry on data pages that certainly belong to the collection. A row names

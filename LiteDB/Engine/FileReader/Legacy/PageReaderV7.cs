@@ -292,6 +292,9 @@ namespace LiteDB.Engine
         /// </summary>
         private void CheckSalt()
         {
+            // these copies are not encrypted
+            if (_journal.Keys.Any(x => x > 1)) return;
+
             var isAnyEncrypted = false;
 
             for (uint pageID = 2; pageID < this.UsedPages; pageID++)

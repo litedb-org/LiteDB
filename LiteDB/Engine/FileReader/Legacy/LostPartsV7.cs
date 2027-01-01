@@ -39,7 +39,8 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// The position of a page in the file had 32 bits in old versions, so they ignored the upper 12 bits of its number. Returns the
-        /// data page without them if a link leads behind the end of the file. The caller must still compare the document.
+        /// data page without them if a link leads behind the end of the file. The caller must still compare the document
+        /// with the key.
         /// </summary>
         public AddressV7 FindBlock(AddressV7 link)
         {

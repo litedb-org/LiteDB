@@ -98,6 +98,16 @@ namespace LiteDB.Tests.Issues
         [InlineData("$. ", false)]
         [InlineData("$.person.1", false)]
         [InlineData("$.person.$", false)]
+        [InlineData("STRING($.!)", false)]
+        [InlineData("STRING($.2020)", false)]
+        [InlineData("$.name+$.8", false)]
+        [InlineData("$.name+$.#.b", false)]
+        [InlineData("$.!.b", false)]
+        [InlineData("$.items[@.8=1].name", false)]
+        [InlineData("$.own * 1.5 + 2.", true)]
+        [InlineData("$.items[*].name", true)]
+        [InlineData("$.a1.b", true)]
+        [InlineData("$.[\"a.\"] + '.8'", true)]
         public void Index_is_refused_only_if_a_name_is_lost(string expression, bool isValid)
         {
             new IndexCheckV7().TryCheck("x", new CollectionIndexV7 { Slot = 1, Name = "x", Expression = expression }, out var error).Should().Be(isValid, error);
