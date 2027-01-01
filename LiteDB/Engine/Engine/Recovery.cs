@@ -59,7 +59,8 @@ namespace LiteDB.Engine
             {
                 Collation = collation,
                 Password = _settings.Password,
-                IncludeErrorReport = true
+                IncludeErrorReport = true,
+                LostIndexes = new Dictionary<(string, string), FileReaderError>()
             };
 
             // run rebuild process

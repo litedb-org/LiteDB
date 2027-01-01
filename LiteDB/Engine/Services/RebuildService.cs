@@ -71,16 +71,23 @@ namespace LiteDB.Engine
             var backupLogFilename = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_settings.Filename), "-backup", true);
             var tempFilename = FileHelper.GetSuffixFile(_settings.Filename, "-temp", true);
 
-            ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
-            try
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
+            int lostIndexes;
+            do
             {
-                this.BuildReplacement(tempFilename, options, currentCollation);
+                failure = null;
+                lostIndexes = options.LostIndexes?.Count ?? 0;
+                try
+                {
+                    this.BuildReplacement(tempFilename, options, currentCollation);
+                }
+                catch (Exception buildException)
+                {
+                    DiscardReplacement(tempFilename, buildException);
+                    failure = ExceptionDispatchInfo.Capture(buildException);
+                }
             }
-            catch (Exception buildException)
-            {
-                DiscardReplacement(tempFilename, buildException);
-                failure = ExceptionDispatchInfo.Capture(buildException);
-            }
+            while (failure != null && options.LostIndexes?.Count > lostIndexes);
 
             failure?.Throw();
 
@@ -94,6 +101,10 @@ namespace LiteDB.Engine
         {
             // open file reader
             var compactStorage = options.CompactStorage ?? _settings.CompactStorage;
+
+            // Every attempt reports what it finds
+            options.Errors.Clear();
+            foreach (var lost in options.LostIndexes?.Values ?? Enumerable.Empty<FileReaderError>()) options.Errors.Add(lost);
 
             using (var reader = _fileVersion == 7 ?
                 new FileReaderV7(_settings) :
@@ -122,7 +133,7 @@ namespace LiteDB.Engine
                     engine.Pragma(Pragmas.CHECKPOINT, 0);
 
                     // rebuild all content from reader into new engine
-                    engine.RebuildContent(reader, _fileVersion == 7 ? null : options.Errors);
+                    engine.RebuildContent(reader, _fileVersion == 7 ? null : options.Errors, _fileVersion == 7 ? null : options.LostIndexes);
 
                     var pragmas = reader.GetPragmas();
 

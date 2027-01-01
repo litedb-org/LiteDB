@@ -161,6 +161,36 @@ namespace LiteDB.Tests.Issues
             db.GetCollection("_rebuild_errors").Count("$.message LIKE '%LastPageID%'").Should().Be(1);
         }
 
+        [Fact]
+        public void A_unique_index_that_recovered_documents_contradict_is_reported_and_left_out()
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+            {
+                var col = db.GetCollection("a");
+                col.EnsureIndex("first", "$.u", true);
+                col.EnsureIndex("second", "$.u + 1", true);
+                col.EnsureIndex("other", "$.o", true);
+                col.Insert(Enumerable.Range(1, 40).Select(x => new BsonDocument { ["_id"] = x, ["u"] = 1000000 + x, ["o"] = x }));
+            }, Collation.Default);
+            var page = Issue2953_Reports_Tests.DataPages(bytes).First();
+            var at = Enumerable.Range(0, PAGE_SIZE - 4).Single(x => page.ReadInt32(x) == 1000002);
+            page.Write(1000001, at);
+            new BufferSlice(bytes, 0, PAGE_SIZE)[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            // A rebuild that the caller asked for fails and changes nothing
+            (Record.Exception(() => Issue2953_Reports_Tests.Rebuild(file.Filename)) as LiteException)?.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+            File.ReadAllBytes(file.Filename).Should().Equal(bytes);
+
+            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+            db.GetCollection("a").Count().Should().Be(40);
+            db.GetCollection("$indexes").FindAll().Where(x => x["collection"] == "a").Select(x => x["name"].AsString).Should().BeEquivalentTo("_id", "other");
+            db.GetCollection("_rebuild_errors").FindAll().Select(x => x["message"].AsString).Should().HaveCount(2)
+                .And.Contain(x => x.Contains("'first'")).And.Contain(x => x.Contains("'second'"));
+        }
+
         /// <summary>The rebuild reports the page count and loses nothing.</summary>
         private static void MarkWithWrongPageCount(BufferSlice header)
         {
