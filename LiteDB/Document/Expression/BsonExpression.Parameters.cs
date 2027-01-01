@@ -20,29 +20,43 @@ namespace LiteDB
         {
             if (expression?.Expression == null) return;
 
-            new ParameterCheck(expression, hasGroupKey).Run();
+            var missing = new ParameterSearch(name =>
+                expression.Parameters?.ContainsKey(name) != true && !(hasGroupKey && expression.IsGroupKey(name))).Run(expression);
+
+            if (missing != null) throw LiteException.ParameterWithoutValue(missing, expression);
         }
 
         /// <summary>
-        /// Visits with a list of its own instead of recursion, because a filter can have thousands of terms.
+        /// The result depends on a parameter, also if only the body of a MAP, FILTER or SORT uses it
         /// </summary>
-        private sealed class ParameterCheck : ExpressionVisitor
+        internal static bool ReadsParameters(BsonExpression expression) =>
+            expression?.Expression != null && new ParameterSearch(name => true).Run(expression) != null;
+
+        /// <summary>
+        /// The name stands for the key of a group: @key, or the name that the composition of a query gave it
+        /// </summary>
+        internal bool IsGroupKey(string name) =>
+            name.Equals("key", StringComparison.OrdinalIgnoreCase) || this.GroupKeyAliases?.Contains(name) == true;
+
+        /// <summary>
+        /// Finds the first matching parameter. Visits with a list of its own instead of recursion, because a filter can
+        /// have thousands of terms.
+        /// </summary>
+        private sealed class ParameterSearch : ExpressionVisitor
         {
             private readonly Stack<Expression> _pending = new Stack<Expression>();
-            private readonly BsonExpression _expression;
-            private readonly bool _hasGroupKey;
+            private readonly Func<string, bool> _matches;
+            private string _found;
 
-            public ParameterCheck(BsonExpression expression, bool hasGroupKey)
+            public ParameterSearch(Func<string, bool> matches) => _matches = matches;
+
+            public string Run(BsonExpression expression)
             {
-                _expression = expression;
-                _hasGroupKey = hasGroupKey;
-            }
+                _pending.Push(expression.Expression);
 
-            public void Run()
-            {
-                _pending.Push(_expression.Expression);
+                while (_found == null && _pending.Count > 0) base.Visit(_pending.Pop());
 
-                while (_pending.Count > 0) base.Visit(_pending.Pop());
+                return _found;
             }
 
             public override Expression Visit(Expression node)
@@ -56,10 +70,7 @@ namespace LiteDB
             {
                 if (node.Method == BsonExpressionFactory._parameterPathMethod &&
                     node.Arguments[1] is ConstantExpression constant && constant.Value is string name &&
-                    name.Length > 0 && !this.HasValue(name))
-                {
-                    throw LiteException.ParameterWithoutValue(name, _expression);
-                }
+                    name.Length > 0 && _matches(name)) _found = name;
 
                 return base.VisitMethodCall(node);
             }
@@ -71,11 +82,6 @@ namespace LiteDB
 
                 return node;
             }
-
-            private bool HasValue(string name) =>
-                _expression.Parameters?.ContainsKey(name) == true ||
-                (_hasGroupKey && (name.Equals("key", StringComparison.OrdinalIgnoreCase) ||
-                    _expression.GroupKeyAliases?.Contains(name) == true));
         }
     }
 }

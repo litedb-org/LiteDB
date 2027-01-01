@@ -64,6 +64,24 @@ namespace LiteDB.Tests.Engine
             clientDb.GetCollectionNames().Should().Contain("items");
         }
 
+        [Fact]
+        public void Composed_group_filter_keeps_its_group_key_inside_a_transaction()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var rows = db.GetCollection("rows");
+            foreach (var n in new[] { 1, 5, 9 }) rows.Insert(new BsonDocument { ["_id"] = n, ["N"] = n });
+
+            db.BeginTrans().Should().BeTrue();
+            using (var reader = rows.Query().GroupBy("N").Having(LiteDB.Query.And("@key > 1", "COUNT(*) = 1")).Select("{ k: @key }").ExecuteReader())
+                reader.ToList().Select(x => x["k"].AsInt32).Should().Equal(5, 9);
+            rows.Invoking(x => x.DeleteMany("N > @mni")).Should().Throw<LiteException>().WithMessage("*'@mni'*");
+            db.Commit().Should().BeTrue();
+            rows.Count().Should().Be(3);
+        }
+
         // The message around a document adds nesting levels that must not count against it (#2981).
         [Fact]
         public void Client_and_coordinator_agree_on_the_deepest_document()

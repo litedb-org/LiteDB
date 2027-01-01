@@ -46,6 +46,22 @@ namespace LiteDB.Engine
         private BsonExpression _bsonExpr;
         private int _localDates; // 0 = not checked yet, 1 = no, 2 = yes
 
+        private int _readsParameters; // 0 = not checked yet, 1 = no, 2 = yes
+
+        /// <summary>
+        /// The expression uses a parameter, which was null for every key. A query passes a value for it, so the keys do
+        /// not belong to its expression, although both have the same text.
+        /// </summary>
+        public bool ReadsParameters
+        {
+            get
+            {
+                if (_readsParameters == 0) _readsParameters = this.Expression.IndexOf('@') >= 0 && BsonExpression.ReadsParameters(this.BsonExpr) ? 2 : 1;
+
+                return _readsParameters == 2;
+            }
+        }
+
         /// <summary>
         /// Get the keys of a document that a caller is about to write
         /// </summary>

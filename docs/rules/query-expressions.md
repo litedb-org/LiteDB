@@ -24,7 +24,8 @@ and differential-test setup: [shared query IR](../shared-query-ir.md).
 - A parameter without a value is an error, never null. `LiteEngine` checks all clauses with
   `BsonExpression.RequireParameters` before a transaction starts; a new entry point that runs a caller's expression
   must do so too. Only stored index expressions read null (`BsonExpression.IndexParameters`), because
-  released versions wrote such keys: build them through `CollectionIndex.BsonExpr`.
+  released versions wrote such keys: build them through `CollectionIndex.BsonExpr`. The planner must skip such an
+  index (`CollectionIndex.ReadsParameters`), because the same text with a value is another expression.
 - Preserve captured evaluation order, count, short circuits, conversion semantics,
   and reflection exception chains. Do not freeze `NOW()`/`GUID()` inside a closed
   CLR subtree or evaluate an unchosen throwing branch during binding.

@@ -212,8 +212,15 @@ namespace LiteDB
 
         internal static LiteException ParameterWithoutValue(string name, BsonExpression expr = null)
         {
+            var source = expr == null ? "" : " in the expression '" + expr.ExactSource + "'";
+
+            if (expr?.IsGroupKey(name) == true)
+            {
+                return new LiteException(INVALID_EXPRESSION_TYPE, "The key of a group '@{0}' has no value{1}. Only the SELECT, HAVING and ORDER BY of a grouped query have one.", name, source);
+            }
+
             return new LiteException(INVALID_EXPRESSION_TYPE, "Parameter '@{0}' has no value{1}. Pass a value for it (BsonValue.Null if null is meant). " +
-                "The text of an expression does not contain the values of its parameters.", name, expr == null ? "" : " in the expression '" + expr.ExactSource + "'");
+                "The text of an expression does not contain the values of its parameters.", name, source);
         }
 
         internal static LiteException InvalidExpressionTypePredicate(BsonExpression expr)

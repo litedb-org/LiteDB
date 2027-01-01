@@ -129,8 +129,31 @@ namespace LiteDB.Tests.QueryTest
             Refuses(db, "v", () => db.Execute("SELECT { k: @key, v: @v } FROM rows GROUP BY N"));
             Refuses(db, "key", () => db.Execute("SELECT @key FROM rows"));
             Refuses(db, "key", () => db.Execute("SELECT COUNT(*) FROM rows WHERE N = @key GROUP BY N"));
-            // also without a document that would read the parameter, and on every use of a cached statement
-            for (var i = 0; i < 4; i++) Refuses(db, "v", () => db.Execute("SELECT $ FROM missing WHERE N = @v"));
+            Refuses(db, "v", () => db.Execute("SELECT 1 = 2 AND 1 = @v"));
+        }
+
+        [Theory]
+        [InlineData("SELECT $ FROM missing WHERE N = @v", "v")]
+        [InlineData("SELECT $ FROM missing WHERE COUNT(MAP(L[*] => @ + @v)) = 1", "v")]
+        [InlineData("SELECT $ FROM missing INCLUDE $.R[@v]", "v")]
+        [InlineData("SELECT $ FROM rows INCLUDE $.R[@v]", "v")]
+        [InlineData("SELECT @v FROM missing", "v")]
+        [InlineData("SELECT $ FROM missing ORDER BY N + @v", "v")]
+        [InlineData("SELECT { k: @key } FROM missing GROUP BY N + @v", "v")]
+        [InlineData("SELECT { k: @key } FROM missing GROUP BY N HAVING COUNT(*) > @v", "v")]
+        [InlineData("SELECT { k: @key, v: @v } FROM missing GROUP BY N", "v")]
+        [InlineData("SELECT { k: @key } FROM missing GROUP BY N ORDER BY @v", "v")]
+        [InlineData("SELECT @key FROM missing", "key")]
+        [InlineData("SELECT $ FROM missing ORDER BY @key", "key")]
+        [InlineData("SELECT { k: @key } FROM missing WHERE N = @key GROUP BY N", "key")]
+        [InlineData("SELECT { k: @key } FROM missing GROUP BY @key", "key")]
+        [InlineData("EXPLAIN SELECT $ FROM rows WHERE N = @v", "v")]
+        public void A_clause_is_checked_without_a_document_that_reads_the_parameter(string sql, string name)
+        {
+            using var db = Open();
+
+            // also on every use of a cached statement
+            for (var i = 0; i < 4; i++) Refuses(db, name, () => db.Execute(sql));
         }
 
         [Fact]
@@ -144,6 +167,11 @@ namespace LiteDB.Tests.QueryTest
             rows.Invoking(x => x.DeleteMany("N > @mni")).Should().Throw<LiteException>();
             rows.Invoking(x => x.UpdateMany("{ N: @v }", "N > 0")).Should().Throw<LiteException>();
             rows.Invoking(x => x.Find("N > @mni").ToList()).Should().Throw<LiteException>();
+            foreach (var filter in new[] { "N > @mni", "_id = @mni", "COUNT(MAP(L[*] => @ + @mni)) = 1" })
+            {
+                rows.Invoking(x => x.DeleteMany(filter)).Should().Throw<LiteException>();
+                rows.Invoking(x => x.UpdateMany("{ N: 0 }", filter)).Should().Throw<LiteException>();
+            }
             rows.DeleteMany("N > @min", new BsonDocument { ["min"] = 5 }).Should().Be(1);
             db.Commit().Should().BeTrue();
 
@@ -193,8 +221,18 @@ namespace LiteDB.Tests.QueryTest
             var rows = db.GetCollection("rows");
 
             rows.Invoking(x => x.DeleteMany(LiteDB.Query.And("N > @mni", LiteDB.Query.EQ("A", "y"))))
-                .Should().Throw<LiteException>().WithMessage("*mni*");
+                .Should().Throw<LiteException>().WithMessage("*'@q0_mni'*");
+            var nested = LiteDB.Query.And("N > @mni", "N > 0", "N > 1", "N > 2");
+            rows.Invoking(x => x.DeleteMany(nested)).Should().Throw<LiteException>().WithMessage("*'@q0_mni'*");
             rows.Count().Should().Be(3);
+        }
+
+        [Fact]
+        public void The_text_of_a_composed_query_grows_with_its_operands_only()
+        {
+            var query = Enumerable.Range(0, 60).Select(x => BsonExpression.Create("@key != " + x + " AND 1 = @other")).Aggregate(LiteDB.Query.And);
+
+            ((string)query).Length.Should().BeLessThan(60 * 50);
         }
 
         [Fact]
@@ -204,12 +242,74 @@ namespace LiteDB.Tests.QueryTest
 
             db.Execute("SELECT { k: @key, c: COUNT(*) } FROM rows GROUP BY N > 1 HAVING @key = true ORDER BY @key")
                 .ToList().Should().ContainSingle().Which["c"].AsInt32.Should().Be(2);
-            db.Execute("SELECT { k: @key, c: COUNT(*) } FROM missing GROUP BY N")
-                .ToList().Should().ContainSingle().Which["k"].IsNull.Should().BeTrue();
+            var values = new BsonDocument { ["v"] = 7 };
+            var empty = db.Execute("SELECT { k: @KEY, c: COUNT(*), v: @v } FROM missing GROUP BY N", values).ToList().Should().ContainSingle().Subject;
+            empty["k"].IsNull.Should().BeTrue();
+            empty["v"].AsInt32.Should().Be(7);
+            var select = BsonExpression.Create("{ k: @key, c: COUNT(*), v: @v }", values);
+            using (var missing = db.GetCollection("missing").Query().GroupBy("N").Select(select).ExecuteReader()) missing.ToList().Should().ContainSingle();
+            values.Keys.Should().Equal("v");
+
+            // a clause that was created without a parameter document gets one
+            using (var unbound = db.GetCollection("rows").Query().GroupBy("N").Having(BsonExpression.Create("@key > 1", (BsonDocument)null)).Select("{ k: @key }").ExecuteReader())
+                unbound.ToList().Select(x => x["k"].AsInt32).Should().Equal(5, 9);
 
             var composed = new Query { Select = "{ k: @key }", GroupBy = "N", Having = LiteDB.Query.And("@key > 1", "COUNT(*) = 1") };
             using var reader = db.GetCollection("rows").Query().GroupBy("N").Having(composed.Having).Select(composed.Select).ExecuteReader();
             reader.ToList().Select(x => x["k"].AsInt32).Should().Equal(5, 9);
+        }
+
+        [Fact]
+        public void The_message_for_the_key_of_a_group_does_not_ask_for_a_value()
+        {
+            using var db = Open();
+
+            db.Invoking(x => x.GetCollection<Row>("rows").Query().GroupBy(r => r.N).Where(g => g.Key > 1).Select(g => g.Key).ToList())
+                .Should().Throw<LiteException>().WithMessage("The key of a group '@key' has no value*");
+        }
+
+        [Theory]
+        [InlineData("MAP($.L[*] => @ = @p)", "MAP($.L[*] => @ = @p) ANY = true")]
+        [InlineData("COUNT(FILTER($.L[*] => @ = @p))", "COUNT(FILTER($.L[*] => @ = @p)) > 0")]
+        public void An_index_with_a_parameter_does_not_answer_for_another_value(string index, string filter)
+        {
+            using var db = Open();
+            var rows = db.GetCollection("rows");
+            rows.Insert(new BsonDocument { ["_id"] = 4, ["N"] = 0, ["L"] = new BsonArray { 7, BsonValue.Null } });
+            rows.EnsureIndex("nulls", index).Should().BeTrue();
+
+            BsonDocument With(BsonValue value) => new BsonDocument { ["p"] = value };
+            int[] Ids(BsonValue value) => rows.Query().Where(filter, With(value)).Select("_id").ToEnumerable().Select(x => x["_id"].AsInt32).OrderBy(x => x).ToArray();
+
+            Ids(1).Should().Equal(1);
+            Ids(BsonValue.Null).Should().Equal(4);
+            rows.Query().OrderBy(BsonExpression.Create("COUNT(FILTER($.L[*] => @ = @p))", With(3)), -1).First()["_id"].AsInt32.Should().Be(2);
+            db.Execute("SELECT { k: @key, c: COUNT(*) } FROM rows GROUP BY COUNT(FILTER($.L[*] => @ = @p))", With(1))
+                .ToList().Select(x => x["c"].AsInt32).Should().Equal(3, 1);
+            rows.DeleteMany(filter, With(1)).Should().Be(1);
+            rows.FindAll().Select(x => x["_id"].AsInt32).Should().Equal(2, 3, 4);
+        }
+
+        [Fact]
+        public void A_vector_search_refuses_parameters_in_its_field()
+        {
+            using var db = Open();
+            var query = db.GetCollection("rows").Query();
+            var field = BsonExpression.Create("COALESCE($.A, @p)", new BsonDocument { ["p"] = BsonValue.Null });
+
+            query.Invoking(x => x.WhereNear(field, new[] { 1f, 2f }, 1)).Should().Throw<ArgumentException>().WithMessage("*cannot use parameters*");
+            query.Invoking(x => x.TopKNear(field, new[] { 1f, 2f }, 1)).Should().Throw<ArgumentException>().WithMessage("*cannot use parameters*");
+            query.Count().Should().Be(3);
+        }
+
+        [Fact]
+        public void The_evaluator_over_stored_bytes_does_not_read_null_either()
+        {
+            BorrowedPredicateEvaluator.TryCreate(new[] { BsonExpression.Create("N > @p") }, out var evaluator).Should().BeTrue();
+            using var values = new BorrowedValueBuffer(evaluator.SlotCount);
+            values.Reset(evaluator.SlotCount);
+
+            Assert.Throws<LiteException>(() => evaluator.TryEvaluate(values, Collation.Binary, out _));
         }
 
         [Fact]
@@ -246,10 +346,21 @@ namespace LiteDB.Tests.QueryTest
         [Fact]
         public void A_filter_with_many_terms_is_checked_without_recursion()
         {
-            using var db = Open();
-            var terms = string.Join(" OR ", Enumerable.Range(10, 1500).Select(x => "N = " + x));
+            BsonExpression filter = null;
+            Exception failure = null;
+            // parsing needs more stack than the check may use
+            Run(() => filter = BsonExpression.Create("N = @mni OR " + string.Join(" OR ", Enumerable.Range(0, 6000).Select(x => "N = " + x))), 64 * 1024 * 1024);
+            filter.Should().NotBeNull();
 
-            Refuses(db, "mni", () => db.GetCollection("rows").DeleteMany("N = @mni OR " + terms));
+            Run(() => failure = Assert.Throws<LiteException>(() => BsonExpression.RequireParameters(filter)), 256 * 1024);
+            failure.Should().NotBeNull();
+
+            void Run(Action action, int stack)
+            {
+                var thread = new System.Threading.Thread(() => action(), stack);
+                thread.Start();
+                thread.Join();
+            }
         }
     }
 }
