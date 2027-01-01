@@ -24,7 +24,7 @@ jobs:
             dotnet build LiteDB.Tests -c Release -f $f -p:TestingEnabled=true -v q -clp:ErrorsOnly
             for i in $(seq 12); do
               echo "=== $f $i"
-              dotnet test LiteDB.Tests -c Release -f $f --no-build -p:TestingEnabled=true --settings tests.runsettings --filter "FullyQualifiedName~LowStackRefusal" > out.txt 2>&1
+              dotnet test LiteDB.Tests -c Release -f $f --no-build -p:TestingEnabled=true --settings tests.runsettings --filter "FullyQualifiedName~DeepMapping|FullyQualifiedName~DeepNesting|FullyQualifiedName~NestingGuard|FullyQualifiedName~LowStackRefusal|FullyQualifiedName~ThreadAbort" > out.txt 2>&1
               grep -E "Passed!|Failed!" out.txt; grep -A45 "Error Message" out.txt | cut -c1-260
             done
           done
