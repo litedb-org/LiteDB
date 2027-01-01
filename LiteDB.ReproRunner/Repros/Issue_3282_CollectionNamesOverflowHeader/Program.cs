@@ -54,40 +54,48 @@ internal static class Program
         typeof(LiteDatabase).Assembly.GetType("LiteDB.LiteDBPragmas")
             ?.GetMethod("I_AM_AWARE_MY_DATABASE_BREAKS_WHEN_I_USE_THIS")?.Invoke(null, null);
 
-        using var db = new LiteDatabase(databasePath);
         var row = new BsonDocument { ["_id"] = 1 };
-        db.GetCollection("first").Insert(row);
+        var stopped = false;
+        using (var db = new LiteDatabase(databasePath))
+        {
+            db.GetCollection("first").Insert(row);
 
-        db.BeginTrans();
-        try
-        {
-            for (var i = 0; i < 400; i++) db.GetCollection("collection_with_a_long_name_" + i).Insert(row);
-        }
-        catch (LiteException error) when (error.ErrorCode == LiteException.INVALID_COLLECTION_NAME)
-        {
-            db.Rollback();
-            db.GetCollection("second").Insert(row);
-            if (db.GetCollectionNames().Count() != 2) throw new InvalidOperationException("Other collections than the two expected.");
-            return false;
-        }
-
-        try
-        {
-            db.Commit();
-        }
-        catch (Exception)
-        {
-            // Which error depends on where the last name that fits ends.
+            db.BeginTrans();
             try
             {
-                db.GetCollection("second").Insert(row);
+                for (var i = 0; i < 400; i++) db.GetCollection("collection_with_a_long_name_" + i).Insert(row);
             }
-            catch (Exception stopped) when (stopped.Message.StartsWith("Engine closed after a transaction completion failure"))
+            catch (LiteException error) when (error.ErrorCode == LiteException.INVALID_COLLECTION_NAME)
+            {
+                db.Rollback();
+                db.GetCollection("second").Insert(row);
+                if (db.GetCollectionNames().Count() != 2) throw new InvalidOperationException("Other collections than the two expected.");
+                return false;
+            }
+
+            // Which error this is, and with which one the stopped engine answers, depends on where the last name that fits ends.
+            if (!Fails(() => db.Commit())) throw new InvalidOperationException("The names fit in the header page.");
+            stopped = Fails(() => db.GetCollection("second").Insert(row)) && Fails(() => db.GetCollection("first").Count());
+        }
+
+        // The file is undamaged: only the engine had stopped.
+        using var reopened = new LiteDatabase(databasePath);
+        reopened.GetCollection("second").Insert(row);
+        if (!stopped || reopened.GetCollection("first").Count() != 1)
+            throw new InvalidOperationException("The failed commit did something else than stop the engine.");
+        return true;
+
+        static bool Fails(Action action)
+        {
+            try
+            {
+                action();
+                return false;
+            }
+            catch (Exception)
             {
                 return true;
             }
         }
-
-        throw new InvalidOperationException("The transaction neither stopped the engine nor was refused.");
     }
 }
