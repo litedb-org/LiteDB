@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Coordinated;
 using LiteDB.Vector;
@@ -20,7 +21,7 @@ namespace LiteDB.Engine
     /// docs/experimental-coordinator.md for the design, limits and failure semantics.
     /// </summary>
     [Experimental(DiagnosticId)]
-    public sealed class CoordinatedEngine : ILiteEngine
+    public sealed partial class CoordinatedEngine : ILiteEngine
     {
         public const string DiagnosticId = "LITEDB_EXPERIMENTAL_COORDINATOR";
 
@@ -30,6 +31,10 @@ namespace LiteDB.Engine
         private readonly string _mutexName;
         private readonly object _roleLock = new object();
         private readonly ThreadLocal<int> _transaction = new ThreadLocal<int>();
+        // The client of the statement whose documents this thread is enumerating.
+        private readonly ThreadLocal<CoordinatorClient> _statement = new ThreadLocal<CoordinatorClient>();
+        // This thread ends the documents of a statement that failed.
+        private readonly ThreadLocal<bool> _refused = new ThreadLocal<bool>();
         private CoordinatorHost _host;
         private CoordinatorClient _client;
         private int _generation;
@@ -159,11 +164,21 @@ namespace LiteDB.Engine
                     Reachability.Sometimes("refusal:coordinator-transaction-aborted");
                     throw new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
                 }
+                // The documents went on after their statement failed or was cut off: nothing of theirs may be saved without it.
+                if (_refused.Value || _statement.Value != null && (_statement.Value != client || !client.InStatement))
+                    throw new LiteException(0, "The statement whose documents make this call failed or was cut off.");
                 if (host != null) return host.Run(local);
                 try { return remote(client); }
-                catch (CoordinatorLostException)
+                catch (CoordinatorLostException lost)
                 {
                     this.Lost(client);
+                    if (lost.Statement != null)
+                    {
+                        // The statement had failed before. The lost coordinator rolled it back, with its transaction.
+                        _transaction.Value = 0;
+                        lost.Statement.Attach(SecondaryFailure.StatementRollback, lost);
+                        ExceptionDispatchInfo.Capture(lost.Statement).Throw();
+                    }
                     if (_transaction.Value != 0)
                     {
                         _transaction.Value = 0;
@@ -181,7 +196,7 @@ namespace LiteDB.Engine
             Func<LiteEngine, int> local)
         {
             var header = new BsonDocument { ["op"] = op, ["c"] = collection, ["a"] = (int)autoId };
-            return this.Execute(local, c => c.Stream(header, docs), retrySafe: false);
+            return this.Execute(local, c => c.Stream(header, new StatementInput(this, c, docs)), retrySafe: false);
         }
 
         #endregion
@@ -220,7 +235,9 @@ namespace LiteDB.Engine
                 client =>
                 {
                     // Inside a transaction only the coordinator sees this thread's uncommitted writes.
-                    if (writes || _transaction.Value != 0) return client.QueryOverIpc(collection, query);
+                    // The same holds for the statement whose documents this thread is enumerating.
+                    if (writes || _transaction.Value != 0 || client.InStatement && !CoordinatorProtocol.OnlyLocal(collection, query))
+                        return client.QueryOverIpc(collection, query);
                     return client.TryQueryDirect(collection, query) ?? client.QueryOverIpc(collection, query);
                 }, retrySafe: !writes);
         }
@@ -250,7 +267,9 @@ namespace LiteDB.Engine
 
         public int Delete(string collection, IEnumerable<BsonValue> ids)
         {
-            var list = ids.ToList();
+            if (ids == null) throw new ArgumentNullException(nameof(ids));
+            var list = new List<BsonValue>();
+            ids.Consume(SecondaryFailure.InputRelease, list.Add);
             return this.Execute(e => e.Delete(collection, list),
                 c => c.Call(new BsonDocument { ["op"] = "delete", ["c"] = collection, ["ids"] = new BsonArray(list) }).AsInt32, false);
         }

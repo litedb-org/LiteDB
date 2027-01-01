@@ -41,6 +41,7 @@ namespace LiteDB
             Exception pinError = null;
             if (fingerprint != null && this.TryPark(fingerprint, out pinError)) return true;
             try { this.DisposeAfterIdleStep(); }
+            catch (Exception cleanup) when (pinError != null) { pinError.Attach(SecondaryFailure.SharedRelease, cleanup); }
             finally { GC.SuppressFinalize(this); }
             // The close error of a tenure this release ended, as Dispose reports the one it ends.
             if (pinError != null) ExceptionDispatchInfo.Capture(pinError).Throw();
@@ -136,6 +137,8 @@ namespace LiteDB
             _recoveryReport = null;
             // A transaction the previous database lost on some thread is not the adopter's to report (r-linger-s6 F2).
             using (UninterruptedLock.Enter(_transactionEnd)) _lost = null;
+            // Results and handles of the previous database keep its record of failed calls (#2803).
+            _callFailure = new SharedCallFailure();
             this.ResetConnectionCounters();
             using (UninterruptedLock.Enter(_useLock)) _parked = false;
         }

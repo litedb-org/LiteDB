@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using static LiteDB.Constants;
@@ -23,6 +24,7 @@ namespace LiteDB
         private byte[] _currentChunkData = null;
         private int _positionInChunk = 0;
         private MemoryStream _buffer;
+        private Exception _failure;
 
         internal LiteFileStream(ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, LiteFileInfo<TFileId> file, BsonValue fileId, FileAccess mode, bool preserveExisting = false)
         {
@@ -52,10 +54,30 @@ namespace LiteDB
 
                 // Replacement also repairs missing or orphaned chunks. Metadata may
                 // describe an interrupted upload, so its count is not an oracle.
-                if (!_staged) _chunks.DeleteMany(CHUNK_RANGE, _fileId, 0, int.MaxValue);
+                if (!_staged)
+                {
+                    var removed = false;
+                    _files.Update(this.RemoveOldContent(() => removed = true));
+                    // Without a file collection the update does nothing, but chunks can be left of one that was dropped.
+                    if (!removed) _chunks.DeleteMany(CHUNK_RANGE, _fileId, 0, int.MaxValue);
+                }
                 _file.Length = 0;
                 _file.Chunks = 0;
             }
+        }
+
+        /// <summary>Runs in the transaction of the update that enumerates it: the file is locked, and all of it is done or nothing.</summary>
+        private IEnumerable<LiteFileInfo<TFileId>> RemoveOldContent(Action removing)
+        {
+            removing();
+            _chunks.DeleteMany(CHUNK_RANGE, _fileId, 0, int.MaxValue);
+            // When the new content is never completed, the record must not describe the chunks that did arrive: a
+            // length without chunks makes every read refuse the file. Its name and metadata stay for the next
+            // attempt. An empty file has no content to lose, and its record stays true. The stored record decides:
+            // the info object can be older, or changed by an attempt that was rolled back. A count that a converter
+            // of the caller stores as something else is left alone: the zero would not go through that converter.
+            _files.UpdateMany("{ chunks: 0 }", BsonExpression.Create("_id = @0 AND length > 0 AND IS_INT32(chunks) = true", _fileId));
+            yield break;
         }
 
         /// <summary>

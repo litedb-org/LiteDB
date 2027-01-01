@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Linq.Expressions;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -112,6 +113,9 @@ namespace LiteDB
 
         /// <summary>
         /// Open/Create new file storage and returns linked Stream to write operations.
+        /// The content of an existing file is removed at once, and the new one is complete when the stream is disposed.
+        /// If a write fails outside a transaction, a file that had content cannot be read beyond the last Flush, and
+        /// not at all without one, until it is written again. Upload keeps the old file then.
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata = null)
         {
@@ -234,13 +238,31 @@ namespace LiteDB
             }
             catch (Exception rollbackError)
             {
-                // An engine closed by the upload error reports that same error again.
-                if (rollbackError == uploadError || rollbackError.InnerException == uploadError) return;
+                if (Reported(uploadError, rollbackError)) return;
 
                 throw new LiteException(0, new AggregateException(uploadError, rollbackError),
                     "Upload failed ({0}) and its transaction could not be rolled back ({1}).", uploadError.Message, rollbackError.Message);
             }
         }
+
+        /// <summary>
+        /// An engine that stopped during the upload throws the failure that stopped it again, itself or as the
+        /// inner exception. The upload error can be that failure, wrap it, or carry it as the one of its own rollback.
+        /// </summary>
+        private static bool Reported(Exception uploadError, Exception rollbackError)
+        {
+            if (rollbackError == uploadError.InnerException) return true;
+            // A close ended the transaction: the upload error says so and names what failed before it.
+            if (IsClosed(uploadError) && IsClosed(rollbackError)) return true;
+            foreach (var stopped in new[] { rollbackError, rollbackError.InnerException })
+            {
+                if (stopped == null) continue;
+                if (stopped == uploadError || uploadError.Carries(SecondaryFailure.StatementRollback, stopped)) return true;
+            }
+            return false;
+        }
+
+        private static bool IsClosed(Exception error) => error is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED };
 
         /// <summary>
         /// Upload a file based on file system data
