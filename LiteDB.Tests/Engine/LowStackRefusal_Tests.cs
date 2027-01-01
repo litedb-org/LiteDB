@@ -97,11 +97,11 @@ namespace LiteDB.Tests.Engine
             }
         }
 
-        // The first writable open of a file with the old order rebuilds its indexes.
+        // The first writable open of a file with the old order rebuilds its indexes. It compares their keys before it writes.
         [Theory]
         [InlineData("direct")]
         [InlineData("shared")]
-        public void Refused_index_migration_keeps_every_document(string connection)
+        public void Refused_check_before_an_index_migration_keeps_every_document(string connection)
         {
             using var file = new TempFile();
             using (var db = Open(file, "direct"))

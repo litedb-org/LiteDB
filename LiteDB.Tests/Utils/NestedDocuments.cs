@@ -72,10 +72,13 @@ namespace LiteDB.Tests
             finally { NestingGuard.Exit(); }
         }
 
+        private static void UseReserve(Action action) => UseStack(IntPtr.Size == 8 ? 36 : 18, action);
+
+        /// <summary>Run with this much less stack.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void UseReserve(Action action)
+        public static void UseStack(int kilobytes, Action action)
         {
-            Span<byte> used = stackalloc byte[IntPtr.Size == 8 ? 36 * 1024 : 18 * 1024];
+            Span<byte> used = stackalloc byte[kilobytes * 1024 + 1];
             used[0] = 0;
             action();
         }
