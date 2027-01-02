@@ -33,14 +33,25 @@ internal static class GeneratorDiagnostics
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    // It needs the output of all generators. Editors do not compute it while the user types, when that output is old.
+    private static readonly DiagnosticDescriptor IncompleteMapping = new(
+        id: "LDBSG004",
+        title: "Incomplete source-generated mapping",
+        messageFormat: "The generated mapping of type '{0}' is incomplete: {1}",
+        category: "LiteDB.SourceGenerator",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.CompilationEnd, WellKnownDiagnosticTags.NotConfigurable]);
+
     public static ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        ImmutableArray.Create(InvalidModel, InvalidProperty, MappingConflict);
+        ImmutableArray.Create(InvalidModel, InvalidProperty, MappingConflict, IncompleteMapping);
 
     public static DiagnosticDescriptor GetDescriptor(DiagnosticKind kind) => kind switch
     {
         DiagnosticKind.InvalidModel => InvalidModel,
         DiagnosticKind.InvalidProperty => InvalidProperty,
         DiagnosticKind.MappingConflict => MappingConflict,
+        DiagnosticKind.IncompleteMapping => IncompleteMapping,
         _ => throw new InvalidOperationException($"Unsupported diagnostic kind '{kind}'.")
     };
 }

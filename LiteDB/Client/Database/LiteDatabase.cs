@@ -146,25 +146,7 @@ namespace LiteDB
         public ILiteCollection<T> GetGeneratedCollection<T>(string name, BsonAutoId autoId = BsonAutoId.ObjectId)
         {
             if (name.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(name));
-
-            if (Mapper.HasGeneratedEntityMapper(typeof(T)) == false)
-            {
-                throw new InvalidOperationException($"No source-generated entity mapper is registered for '{typeof(T).FullName}'.");
-            }
-
-            if (Mapper.TryGetGeneratedExecutionMap<T>(out var generatedMap) == false)
-            {
-                throw new InvalidOperationException($"No source-generated execution map is registered for '{typeof(T).FullName}'.");
-            }
-
-            Mapper.ValidateGeneratedExecutionConfiguration(generatedMap);
-            return new GeneratedLiteCollection<T>(
-                name,
-                autoId,
-                _context,
-                Mapper.GetGeneratedEntityMapper(typeof(T)),
-                generatedMap,
-                () => Mapper.ValidateGeneratedExecutionConfiguration(generatedMap));
+            return GeneratedLiteCollection<T>.Create(name, autoId, _context);
         }
 
         /// <summary>

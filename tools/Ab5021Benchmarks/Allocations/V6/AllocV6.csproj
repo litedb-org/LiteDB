@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+  Allocation report against a v6 library checkout. CandidateRoot selects the checkout so that the library and
+  its source generator always come from the same revision (the generated maps call internal-contract APIs).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>AllocV6</AssemblyName>
+    <RootNamespace>AllocationReport</RootNamespace>
+    <DefineConstants>$(DefineConstants);DEV</DefineConstants>
+    <NoWarn>$(NoWarn);CS0618;IL2026;IL3050</NoWarn>
+    <CandidateRoot Condition="'$(CandidateRoot)' == ''">$(MSBuildThisFileDirectory)../../../../</CandidateRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/*.cs" />
+    <ProjectReference Include="$(CandidateRoot)LiteDB/LiteDB.csproj" />
+    <ProjectReference Include="$(CandidateRoot)LiteDB.SourceGenerator/LiteDB.SourceGenerator.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="TargetFrameworks" />
+    <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.661903" />
+  </ItemGroup>
+</Project>

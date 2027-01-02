@@ -66,7 +66,7 @@ namespace LiteDB.Engine
                     !Enum.IsDefined(typeof(VectorDistanceMetric), metadata.Metric) ? $"stores undefined metric {(byte)metadata.Metric}" :
                     null;
 
-                if (fault == null) _vectorIndexes[index.Name] = metadata;
+                if (fault == null) this.SetVectorIndexMetadata(index.Name, metadata);
                 else damaged.Add((index.Name, fault));
             }
 

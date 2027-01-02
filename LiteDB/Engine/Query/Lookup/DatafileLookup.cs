@@ -6,7 +6,7 @@ namespace LiteDB.Engine
     /// <summary>
     /// Implement basic document loader based on data service/bson reader
     /// </summary>
-    internal class DatafileLookup : IDocumentLookup
+    internal partial class DatafileLookup : IDocumentLookup
     {
         protected readonly DataService _data;
         protected readonly bool _utcDate;
@@ -31,11 +31,7 @@ namespace LiteDB.Engine
         {
             BorrowedQueryDiagnostics.Materialized();
 
-            // A lookup belongs to one query and reads synchronously. Reuse its
-            // cursor, clearing the borrowed page reference after every document.
-            var reader = _materializer;
-            if (reader == null) _materializer = reader = new BufferReader(_data, _utcDate);
-            else reader.FieldNames ??= new BsonFieldNameCache();
+            var reader = this.GetMaterializer();
             try
             {
                 reader.Reset(rawId);
@@ -46,6 +42,15 @@ namespace LiteDB.Engine
                 return doc;
             }
             finally { reader.Dispose(); }
+        }
+
+        private BufferReader GetMaterializer()
+        {
+            // A lookup belongs to one query and reads synchronously. Reuse its
+            // cursor, clearing the borrowed page reference after every document.
+            if (_materializer == null) _materializer = new BufferReader(_data, _utcDate);
+            else _materializer.FieldNames ??= new BsonFieldNameCache();
+            return _materializer;
         }
 
         public virtual RemovedAddresses TrackRemovals() => _data.TrackRemovals();

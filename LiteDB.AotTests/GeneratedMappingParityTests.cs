@@ -20,8 +20,9 @@ namespace LiteDB.AotTests;
 /// that the generator accepts; what it refuses is in <see cref="GeneratedModelRuleTests"/>.
 /// </summary>
 /// <remarks>
-/// Differences that are left: the generated mapping does not store a property without a setter, stores the fields of a base
-/// class first, and keeps the initial value of a number whose stored value is null.
+/// Differences that are left, all of them only for the annotated class itself and not for the ones it holds: the generated
+/// mapping does not store a property without a setter that no constructor takes, stores the fields of a base class first,
+/// and keeps the initial value of a number whose stored value is null.
 /// </remarks>
 [TestClass]
 public sealed class GeneratedMappingParityTests
@@ -39,6 +40,8 @@ public sealed class GeneratedMappingParityTests
 
     public static IEnumerable<object[]> Models => typeof(GeneratedMappingParityTests).Assembly.GetTypes()
         .Where(static type => type.GetCustomAttribute<BsonSourceGeneratedAttribute>() is not null)
+        // Probes for differences: which method reads, which setters run, and what an accessor that throws does.
+        .Where(static type => type != typeof(ReadMethodRecord) && type != typeof(LoggedRecord) && type != typeof(ThrowingSetterRecord))
         .OrderBy(static type => type.FullName, StringComparer.Ordinal)
         .Select(static type => new object[] { type.FullName! });
 
@@ -182,7 +185,9 @@ public sealed class GeneratedMappingParityTests
         return reflected.Length;
     }
 
-    private static IEnumerable<PropertyInfo> Computed<T>() => typeof(T).GetProperties().Where(static property => property.SetMethod is null);
+    private static IEnumerable<PropertyInfo> Computed<T>() => typeof(T).GetProperties().Where(static property => property.SetMethod is null &&
+        !typeof(T).GetConstructors().Any(constructor => constructor.GetParameters().Any(parameter =>
+            parameter.ParameterType == property.PropertyType && string.Equals(parameter.Name, property.Name, StringComparison.OrdinalIgnoreCase))));
 
     private static bool IsUnique(BsonValue id) => id.IsObjectId && id.AsObjectId != ObjectId.Empty || id.IsGuid && id.AsGuid != Guid.Empty;
 
@@ -202,7 +207,7 @@ public sealed class GeneratedMappingParityTests
 
     /// <summary>All properties with a setter, also hidden and ignored ones.</summary>
     private static string Describe(object entity) => string.Join("; ", DeclaredProperties(entity.GetType())
-        .Where(static property => property.SetMethod is not null)
+        .Where(static property => property.SetMethod is not null && !property.SetMethod.IsStatic)
         .Select(property => property.DeclaringType!.Name + "." + property.Name + " = " + DescribeValue(property.GetValue(entity))));
 
     private static string DescribeValue(object? value) => value switch
@@ -216,26 +221,73 @@ public sealed class GeneratedMappingParityTests
         IEnumerable items => items.GetType().Name + " [" + string.Join(", ", items.Cast<object?>().Select(DescribeValue)) + "]",
         DateTime date => date.ToString("O", CultureInfo.InvariantCulture) + " " + date.Kind,
         DateTimeOffset date => date.ToString("O", CultureInfo.InvariantCulture),
+        Enum => value.GetType().Name + " " + value,
+        _ when IsModel(value.GetType()) => value.GetType().Name + "(" + Describe(value) + ")",
         _ => value.GetType().Name + " " + string.Format(CultureInfo.InvariantCulture, "{0}", value)
     };
 
     private static T Create<T>(int variant)
     {
-        var entity = (T)Activator.CreateInstance(typeof(T), nonPublic: true)!;
+        return (T)CreateEntity(typeof(T), variant, 0);
+    }
+
+    private static bool IsModel(Type type) => type.IsClass && !type.IsArray && type.Namespace?.StartsWith("LiteDB.AotTests", StringComparison.Ordinal) == true;
+
+    private static object CreateEntity(Type type, int variant, int depth)
+    {
+        object? CreateMember(string name, Type memberType)
+        {
+            var isId = name.EndsWith("id", StringComparison.OrdinalIgnoreCase) || name == "Key";
+            if (variant > 0 && (variant < 5 || !isId)) return CreateValue(memberType, variant, depth + 1);
+            return memberType.IsValueType ? Activator.CreateInstance(memberType) : null;
+        }
+
+        object entity;
+        if (type.GetConstructor(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, Type.EmptyTypes) is not null)
+        {
+            entity = Activator.CreateInstance(type, nonPublic: true)!;
+        }
+        else
+        {
+            var constructor = type.GetConstructors().MaxBy(static constructor => constructor.GetParameters().Length)!;
+            entity = constructor.Invoke(constructor.GetParameters().Select(parameter => CreateMember(parameter.Name!, parameter.ParameterType)).ToArray());
+        }
+
         if (variant == 0) return entity;
 
-        foreach (var property in DeclaredProperties(typeof(T)).Where(static property => property.SetMethod is { IsPublic: true }))
+        foreach (var property in DeclaredProperties(type).Where(static property => property.SetMethod is { IsPublic: true, IsStatic: false }))
         {
             var isId = property.Name.EndsWith("id", StringComparison.OrdinalIgnoreCase) || property.Name == "Key";
-            if (variant < 5 || !isId) property.SetValue(entity, CreateValue(property.PropertyType, variant));
+            if (variant < 5 || !isId) property.SetValue(entity, CreateValue(property.PropertyType, variant, depth + 1));
         }
 
         return entity;
     }
 
-    private static object? CreateValue(Type type, int variant)
+    /// <summary>A list, set, array or dictionary with other values than strings, or an interface of one.</summary>
+    private static object? CreateCollection(Type type, int variant, int depth)
     {
-        if (Nullable.GetUnderlyingType(type) is { } underlying) return variant == 4 ? null : CreateValue(underlying, variant);
+        if (variant == 4) return null;
+        var isMap = type.IsGenericType && type.GetGenericArguments().Length == 2;
+        var item = type.IsArray ? type.GetElementType()! : type.GetGenericArguments().Last();
+        var values = variant == 3 ? [] : new[] { CreateValue(item, variant, depth), CreateValue(item, 5, depth) };
+        if (isMap)
+        {
+            var map = (IDictionary)Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(typeof(string), item))!;
+            foreach (var value in values) map.Add("key " + map.Count, value);
+            return map;
+        }
+
+        var array = Array.CreateInstance(item, values.Length);
+        for (var i = 0; i < values.Length; i++) array.SetValue(values[i], i);
+        if (type.IsAssignableFrom(array.GetType())) return array;
+        var collection = type.IsInterface ? typeof(HashSet<>).MakeGenericType(item) : type;
+        return Activator.CreateInstance(collection, array);
+    }
+
+    private static object? CreateValue(Type type, int variant, int depth)
+    {
+        if (Nullable.GetUnderlyingType(type) is { } underlying) return variant == 4 ? null : CreateValue(underlying, variant, depth);
         if (type.IsEnum) return variant == 4 ? Enum.ToObject(type, 3) : Enum.GetValues(type).GetValue(variant % Enum.GetValues(type).Length);
         if (type.IsPrimitive || type == typeof(decimal) || type == typeof(DateTime) || type == typeof(DateTimeOffset))
         {
@@ -253,7 +305,7 @@ public sealed class GeneratedMappingParityTests
         if (type == typeof(string)) return variant switch { 1 => "text", 2 => " padded\t", 3 => "", 4 => null, _ => "   " };
         if (type == typeof(byte[])) return variant switch { 3 => Array.Empty<byte>(), 4 => null, _ => new byte[] { 0, 255, (byte)variant } };
         if (type == typeof(List<string>)) return variant switch { 3 => new List<string>(), 4 => null, _ => new List<string> { "a", " b ", "", null! } };
-        if (type == typeof(string[])) return ((List<string>?)CreateValue(typeof(List<string>), variant))?.ToArray();
+        if (type == typeof(string[])) return ((List<string>?)CreateValue(typeof(List<string>), variant, depth))?.ToArray();
         if (type == typeof(Dictionary<string, object>))
         {
             return variant switch
@@ -271,7 +323,10 @@ public sealed class GeneratedMappingParityTests
             };
         }
 
-        return type.IsValueType || type.GetConstructor(Type.EmptyTypes) is null ? null : Activator.CreateInstance(type);
+        // Some classes contain themselves.
+        if (IsModel(type)) return variant == 4 || depth > 3 ? null : CreateEntity(type, variant, depth);
+        if (type.IsArray || type.IsGenericType) return CreateCollection(type, variant, depth);
+        throw new NotSupportedException("There is no sample of " + type);
     }
 
     private static Exception? Catch(Action action)

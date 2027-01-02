@@ -15,7 +15,7 @@ namespace LiteDB.Engine
             // Only member names can differ here: every access is a MEMBER_PATH
             // over the document. Computed literals and array selectors need their
             // exact identities even when the expression is scalar and path-shaped.
-            return expression.IsScalar && expression.Fields.Count == 1 &&
+            return expression.IsScalar && expression.UsedFields.Count == 1 &&
                 string.Equals(indexSource, expression.Source, StringComparison.OrdinalIgnoreCase) &&
                 IsMemberPath(expression);
         }

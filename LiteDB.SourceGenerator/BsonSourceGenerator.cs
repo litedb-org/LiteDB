@@ -23,6 +23,7 @@ public sealed class BsonSourceGenerator : IIncrementalGenerator
                 predicate: static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
                 transform: static (attributeContext, cancellationToken) => BsonModelAnalyzer.TryDescribe(
                     (INamedTypeSymbol)attributeContext.TargetSymbol,
+                    attributeContext.SemanticModel.Compilation,
                     cancellationToken))
             .Where(static model => model is not null)
             .Select(static (model, _) => model!)

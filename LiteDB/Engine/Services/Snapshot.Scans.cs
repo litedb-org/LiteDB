@@ -5,9 +5,10 @@ namespace LiteDB.Engine
 {
     internal partial class Snapshot
     {
-        private readonly List<IndexScanPosition> _scans = new List<IndexScanPosition>();
-        private readonly List<RemovedAddresses> _removals = new List<RemovedAddresses>();
-        private readonly List<AddedDocuments> _additions = new List<AddedDocuments>();
+        // Created by the first use: a snapshot that only reads needs none of them.
+        private List<IndexScanPosition> _scans;
+        private List<RemovedAddresses> _removals;
+        private List<AddedDocuments> _additions;
 
         /// <summary>
         /// Keep the place of an index scan while its consumer has a row. In a write snapshot the consumer can delete or
@@ -15,7 +16,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal IndexScanPosition OpenScan(CollectionIndex index, int order, PageAddress next)
         {
-            var scan = new IndexScanPosition(_mode == LockMode.Write ? _scans : null, index, order) { Next = next };
+            var scan = new IndexScanPosition(_mode == LockMode.Write ? _scans ??= new List<IndexScanPosition>() : null, index, order) { Next = next };
 
             if (_mode == LockMode.Write) _scans.Add(scan);
 
@@ -27,7 +28,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal RemovedAddresses TrackRemovals()
         {
-            var removed = new RemovedAddresses(_mode == LockMode.Write ? _removals : null);
+            var removed = new RemovedAddresses(_mode == LockMode.Write ? _removals ??= new List<RemovedAddresses>() : null);
 
             if (_mode == LockMode.Write) _removals.Add(removed);
 
@@ -40,7 +41,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal AddedDocuments TrackAdditions()
         {
-            var added = new AddedDocuments(_additions);
+            var added = new AddedDocuments(_additions ??= new List<AddedDocuments>());
 
             _additions.Add(added);
 
@@ -49,6 +50,7 @@ namespace LiteDB.Engine
 
         internal void OnAddedDocument(PageAddress dataBlock)
         {
+            if (_additions == null) return;
             foreach (var added in _additions) added.Add(dataBlock);
         }
 
@@ -57,11 +59,13 @@ namespace LiteDB.Engine
         /// </summary>
         internal void OnRemovingNode(IndexNode node)
         {
+            if (_scans == null) return;
             foreach (var scan in _scans) scan.OnRemovingNode(node);
         }
 
         internal void OnRemovingDocument(PageAddress dataBlock)
         {
+            if (_removals == null) return;
             foreach (var removed in _removals) removed.Add(dataBlock);
         }
 
@@ -70,6 +74,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal void OnDroppingIndex(CollectionIndex index)
         {
+            if (_scans == null) return;
             foreach (var scan in _scans) scan.OnDroppingIndex(index);
         }
     }

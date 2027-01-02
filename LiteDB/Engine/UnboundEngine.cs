@@ -27,18 +27,20 @@ namespace LiteDB
         private T Call<T>(Func<T> action)
         {
             // A transaction handle whose end fails has to know whether an error is on its way (#2803).
-            if (_handles?.IsClosed == true)
-            {
-                // The connection does not see this one.
-                var closed = LiteException.EngineDisposed();
-                _inner.Report(closed);
-                throw closed;
-            }
+            this.ThrowIfClosed();
             T result;
             try { result = TransactionContext.Unbound(action); }
             catch (Exception error) { _failures?.Failed(error); throw; }
             _failures?.Succeeded();
             return result;
+        }
+        private void ThrowIfClosed()
+        {
+            if (_handles?.IsClosed != true) return;
+            // The connection does not see this one.
+            var closed = LiteException.EngineDisposed();
+            _inner.Report(closed);
+            throw closed;
         }
         public int Checkpoint()
         { return Call(() => _inner.Checkpoint()); }
@@ -55,8 +57,35 @@ namespace LiteDB
             try { return TransactionContext.Unbound(() => _inner.Rollback()); }
             catch (Exception error) { _failures?.Failed(error); throw; }
         }
-        public IBsonDataReader Query(string collection, Query query)
-        { return new Reader(Call(() => _inner.Query(collection, query)), _failures); }
+        public IBsonDataReader Query(string collection, Query query) => this.Query(collection, query, null);
+
+        /// <summary>
+        /// Run a query for a generated collection, which maps each <see cref="MappedRow"/> it gets instead of a
+        /// document. Only LiteDB's own local engine returns them; every other engine sees an ordinary query.
+        /// </summary>
+        internal static IBsonDataReader Query(ILiteEngine engine, string collection, Query query, MappedFields mappedFields) =>
+            engine is UnboundEngine unbound ? unbound.Query(collection, query, mappedFields) :
+            engine is TransactionEngine bound ? bound.Query(collection, query, mappedFields) : engine.Query(collection, query);
+
+        private IBsonDataReader Query(string collection, Query query, MappedFields mappedFields)
+        {
+            // What Call does, without a closure for every query.
+            this.ThrowIfClosed();
+            IBsonDataReader reader;
+            try
+            {
+                using (TransactionContext.MaskBinding())
+                {
+                    reader = mappedFields != null && _inner.GetType() == typeof(LiteEngine)
+                        ? ((LiteEngine)_inner).Query(collection, query, mappedFields)
+                        : _inner.Query(collection, query);
+                }
+            }
+            catch (Exception error) { _failures?.Failed(error); throw; }
+            _failures?.Succeeded();
+            return new Reader(reader, _failures);
+        }
+
         public int Insert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId)
         { return Call(() => _inner.Insert(collection, docs, autoId)); }
         public int Update(string collection, IEnumerable<BsonDocument> docs)

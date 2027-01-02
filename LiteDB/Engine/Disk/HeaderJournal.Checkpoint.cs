@@ -22,7 +22,7 @@ namespace LiteDB.Engine
             // Hash the same physical bytes from which the logical witnesses and
             // surviving payloads are verified, including abandoned reused slots.
             var frames = WalRetirementReader.Read(stream, checksums, length / WalChecksum.FrameSize * PAGE_SIZE,
-                bytes => crc = Crc32C.Update(crc, bytes, 0, bytes.Length));
+                bytes => crc = Crc32C.Update(crc, bytes, 0, bytes.Length), reusePage: true);
 
             var recovery = new WalRecovery();
             var confirmed = expectedTransactions == null ? null : new HashSet<uint>();

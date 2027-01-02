@@ -84,7 +84,34 @@ namespace LiteDB.AotSmokeTests
                 () => people.Include(x => x.Name),
                 "Include did not reject the generated collection.");
 
+            Console.WriteLine("  [3.21] Repeat queries with new captured values, which reuse one translation.");
+            RepeatQueries(people);
+
             Console.WriteLine("        Passed: generated LINQ translation and fallback rejection.");
+        }
+
+        private static void RepeatQueries(ILiteCollection<AotLinqRecord> people)
+        {
+            var ages = new System.Collections.Generic.List<int> { 0 };
+            var captured = new object[1];
+            foreach (var (age, name) in new[] { (36, "Ada"), (41, "Alan"), (36, "Ada"), (85, "Grace") })
+            {
+                ages[0] = age;
+                captured[0] = name;
+                var byAge = Names(people.Find(x => x.Age == age));
+                var byRange = Names(people.Find(x => x.Age >= age && x.Age < age + 1));
+                var byCall = Names(people.Find(x => x.Age == ages.First()));
+                var byName = Names(people.Find(x => x.Name == name));
+                var byList = Names(people.Find(x => captured.Contains(x.Name)));
+                Report($"repeated for {age}", byAge.Concat(byRange).Concat(byCall).Concat(byName).Concat(byList).ToArray());
+                Require(new[] { byAge, byRange, byCall, byName, byList }.All(x => x.SequenceEqual(new[] { name })),
+                    "A repeated query did not use its current captured value.");
+            }
+
+            captured[0] = new UnmappedCapturedValue { Threshold = 36 };
+            RequireThrows<NotSupportedException>(
+                () => people.Find(x => captured.Contains(x.Name)).ToArray(),
+                "A repeated query serialized a captured application object through runtime model mapping.");
         }
 
         private static string[] Names(System.Collections.Generic.IEnumerable<AotLinqRecord> records) =>

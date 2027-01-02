@@ -22,7 +22,7 @@ namespace LiteDB.Engine
                 }
                 sorter.Add(key, doc.RawId);
             }
-            foreach (var doc in this.LoadSorted(sorter.GetAddresses(offset))) yield return doc;
+            foreach (var doc in this.LoadSorted(sorter.GetAddresses(offset), _lookup.Load)) yield return doc;
         }
     }
 }

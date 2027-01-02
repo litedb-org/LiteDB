@@ -76,7 +76,7 @@ namespace LiteDB
 
         [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
             Justification = "Runtime metadata is accessed only outside generated mode, through the annotated BsonMapper LINQ APIs.")]
-        private string ResolveMember(MemberInfo member, Type mappedType, out MemberMapper memberMapper)
+        private string ResolveMember(MemberInfo member, Type mappedType, bool isNested, out MemberMapper memberMapper)
         {
             var name = member.Name;
 
@@ -84,7 +84,7 @@ namespace LiteDB
             var isParentDbRef = _dbRefType != null && member.DeclaringType.IsAssignableFrom(_dbRefType);
 
             // get class entity from mapper
-            var entity = _useGeneratedMappers ? _mapper.GetGeneratedEntityMapper(mappedType) : _mapper.GetEntityMapper(mappedType);
+            var entity = _useGeneratedMappers ? _mapper.GetGeneratedEntityMapper(mappedType, isNested) : _mapper.GetEntityMapper(mappedType);
             entity.WaitForInitialization();
 
             // get mapped field from entity
@@ -96,8 +96,33 @@ namespace LiteDB
 
             // if parent call is DbRef and are calling _id field, rename to $id
             var fieldName = _useGeneratedMappers ? field.FieldName : _mapper.ResolveAbstractIdField(entity, field);
-            MemberGuards?.Add(new LinqMemberGuard(_mapper, entity, field, member, fieldName));
+            MemberGuards?.Add(new LinqMemberGuard(_useGeneratedMappers ? null : _mapper, entity, field, member, fieldName));
             return isParentDbRef && fieldName == "_id" ? "$id" : fieldName;
+        }
+
+        /// <summary>
+        /// Whether an expression gives an entity that another one holds. Such a document can have members that the
+        /// documents of the collection do not have, although the type is the same.
+        /// </summary>
+        private bool IsHeld(Expression node)
+        {
+            var entity = _root.Type.IsConstructedGenericType && _root.Type.GetGenericTypeDefinition() == typeof(IGrouping<,>) ?
+                _root.Type.GetGenericArguments()[1] : _root.Type;
+            return node.Type != entity || IsReachedThroughMember(node);
+        }
+
+        private bool IsReachedThroughMember(Expression node)
+        {
+            switch (node)
+            {
+                case MemberExpression member: return !TryGetResolver(member.Member.DeclaringType, out _);
+                case UnaryExpression unary: return IsReachedThroughMember(unary.Operand);
+                case BinaryExpression { NodeType: ExpressionType.ArrayIndex } item: return IsReachedThroughMember(item.Left);
+                case MethodCallExpression call:
+                    var source = call.Object ?? call.Arguments.FirstOrDefault();
+                    return source != null && IsReachedThroughMember(source);
+                default: return false;
+            }
         }
 
         /// <summary>

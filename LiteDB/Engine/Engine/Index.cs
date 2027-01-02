@@ -109,7 +109,7 @@ namespace LiteDB.Engine
                 {
                     using (var reader = new BufferReader(data.Read(pkNode.DataBlock)))
                     {
-                        var doc = data.ReadDocument(reader, expression.Fields, false, pkNode.DataBlock).GetValue();
+                        var doc = data.ReadDocument(reader, expression.UsedFields, false, pkNode.DataBlock).GetValue();
 
                         // first/last node in this document that will be added
                         IndexNode last = null;
@@ -158,7 +158,7 @@ namespace LiteDB.Engine
             if (name.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(name));
             if (expression == null) throw new ArgumentNullException(nameof(expression));
             if (options == null) throw new ArgumentNullException(nameof(options));
-            if (expression.Fields.Count == 0) throw new ArgumentException("Vector index expressions must reference a document field.", nameof(expression));
+            if (expression.UsedFields.Count == 0) throw new ArgumentException("Vector index expressions must reference a document field.", nameof(expression));
 
             if (name.Length > INDEX_NAME_MAX_LENGTH) throw LiteException.InvalidIndexName(name, collection, "MaxLength = " + INDEX_NAME_MAX_LENGTH);
             if (!name.IsWord()) throw LiteException.InvalidIndexName(name, collection, "Use only [a-Z$_]");
@@ -209,7 +209,7 @@ namespace LiteDB.Engine
 
                     using (var reader = new BufferReader(data.Read(pkNode.DataBlock)))
                     {
-                        var doc = data.ReadDocument(reader, expression.Fields, false, pkNode.DataBlock).GetValue();
+                        var doc = data.ReadDocument(reader, expression.UsedFields, false, pkNode.DataBlock).GetValue();
                         vectorService.Upsert(tuple.Index, tuple.Metadata, doc, pkNode.DataBlock);
                     }
 

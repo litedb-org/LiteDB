@@ -297,21 +297,7 @@ namespace LiteDB.Engine
         /// </summary>
         public BufferSlice Get(byte index)
         {
-            this.EnsurePageOwnership();
-            ENSURE(this.ItemsCount > 0, "should have items in this page");
-            ENSURE(this.HighestIndex != byte.MaxValue, "should have at least 1 index in this page");
-            ENSURE(index <= this.HighestIndex, "get only index below highest index");
-
-            // read slot address
-            var positionAddr = CalcPositionAddr(index);
-            var lengthAddr = CalcLengthAddr(index);
-
-            // read segment position/length
-            var position = _buffer.ReadUInt16(positionAddr);
-            var length = _buffer.ReadUInt16(lengthAddr);
-
-            ENSURE(this.IsValidPos(position), "invalid segment position in index footer: {0}/{1}", this, index);
-            ENSURE(this.IsValidLen(length), "invalid segment length in index footer: {0}/{1}", this, index);
+            this.Locate(index, out var position, out var length);
 
             // return buffer slice with content only data
             return this.OwnedSlice(position, length);
@@ -740,7 +726,7 @@ namespace LiteDB.Engine
 #endif
         }
 
-        private BufferSlice OwnedSlice(int position, int length)
+        protected BufferSlice OwnedSlice(int position, int length)
         {
             this.EnsurePageOwnership();
             var slice = _buffer.Slice(position, length);

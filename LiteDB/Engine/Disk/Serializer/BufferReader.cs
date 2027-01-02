@@ -248,14 +248,8 @@ namespace LiteDB.Engine
             var b = this.ReadInt32();
             var c = this.ReadInt32();
             var d = this.ReadInt32();
-            var scale = (byte)((d >> 16) & 0xFF);
 
-            if ((d & 0x7F00FFFF) != 0 || scale > 28)
-            {
-                throw new ArgumentException("Invalid decimal flags in BSON value.");
-            }
-
-            return new Decimal(a, b, c, (d & unchecked((int)0x80000000)) != 0, scale);
+            return ToDecimal(a, b, c, d);
         }
 
         #endregion

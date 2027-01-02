@@ -42,13 +42,15 @@ var records = database.GetGeneratedCollection<GeneratedRecord>("records");
 
 The generated registration class is internal. Reusable model libraries expose their own public wrapper around `LiteDbGeneratedMappings.Register` so an application can register each library without ambiguous generated type names.
 
+Classes that an annotated model holds, directly or in collections, need no annotation: the generator maps them as part of that model, also when they come from another assembly. Several assemblies can hold the same class.
+
 The generated mapping subset, Native AOT application configuration, diagnostics, and dynamic-dictionary contract are documented in the [Native AOT and Source-Generated Entity Mapping guide](https://github.com/litedb-org/LiteDB/blob/master/docs/AOT.md).
 
 For repository development, continue to use the analyzer-only project reference documented in that guide. External consumers should use the package references above; they must not attach analyzer DLLs manually or use local project references to simulate package discovery.
 
 ## Contributor validation
 
-The following command builds matching local packages, verifies their archive contract, restores a package-only consumer from a clean local feed, confirms generated source discovery and automatic execution-map registration, and publishes/runs the same consumer first as a trimmed non-AOT executable and then with self-contained Linux x64 Native AOT:
+The following command builds matching local packages, verifies their archive contract, restores a package-only consumer from a clean local feed, confirms generated source discovery and automatic execution-map registration, requires the packaged analyzer to report a property that another source generator adds, and publishes/runs the same consumer first as a trimmed non-AOT executable and then with self-contained Linux x64 Native AOT:
 
 ```bash
 ./scripts/validate-source-generator-package-consumer.sh

@@ -37,6 +37,8 @@ namespace LiteDB.Engine
         internal Action BeforeWritableCopy { get; set; }
         internal Action LoadingWaiterWaiting { get; set; }
         internal Action<Action> LoadingWaiterResuming { get; set; }
+        // Throws in place of a request for a new page that finds no memory.
+        internal Action SimulateNewPageFail;
 #endif
 
         public MemoryCache(int[] memorySegmentSizes, long cacheSize, int evictScanBudget = DEFAULT_EVICT_SCAN_BUDGET)
@@ -155,6 +157,10 @@ namespace LiteDB.Engine
 
         public PageBuffer NewPage()
         {
+#if TESTING
+            Reachability.FaultPoint("SimulateNewPageFail");
+            SimulateNewPageFail?.Invoke();
+#endif
             PageBuffer page;
             using (UninterruptedLock.Enter(_sync))
             {

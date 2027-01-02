@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using static LiteDB.Constants;
@@ -12,15 +11,13 @@ namespace LiteDB.Engine
     /// </summary>
     internal class OrderBy
     {
-        private readonly List<OrderByItem> _segments;
+        private readonly OrderByItem[] _segments;
 
-        public OrderBy(IEnumerable<OrderByItem> segments)
+        public OrderBy(OrderByItem[] segments)
         {
-            if (segments == null) throw new ArgumentNullException(nameof(segments));
+            _segments = segments ?? throw new ArgumentNullException(nameof(segments));
 
-            _segments = segments.ToList();
-
-            if (_segments.Count == 0)
+            if (_segments.Length == 0)
             {
                 throw new ArgumentException("OrderBy requires at least one segment", nameof(segments));
             }
@@ -32,7 +29,12 @@ namespace LiteDB.Engine
 
         public int PrimaryOrder => _segments[0].Order;
 
-        public bool ContainsField(string field) => _segments.Any(x => x.Expression.Fields.Contains(field));
+        public bool ContainsField(string field)
+        {
+            foreach (var segment in _segments)
+                if (segment.Expression.UsedFields.Contains(field)) return true;
+            return false;
+        }
     }
 
     internal class OrderByItem

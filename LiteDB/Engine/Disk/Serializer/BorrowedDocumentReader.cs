@@ -4,10 +4,10 @@ using static LiteDB.Constants;
 namespace LiteDB.Engine
 {
     /// <summary>
-    /// Traverses a segmented BSON document and decodes only registered scalar paths.
+    /// Traverses a segmented BSON or compact document and decodes only registered scalar paths.
     /// The reader and returned values are scoped to one synchronous evaluation.
     /// </summary>
-    internal sealed class BorrowedDocumentReader : IDisposable
+    internal sealed partial class BorrowedDocumentReader : IDisposable
     {
         private readonly BorrowedFieldPath[] _paths;
         private readonly bool _utcDate;
@@ -18,6 +18,7 @@ namespace LiteDB.Engine
         {
             _paths = paths;
             _utcDate = utcDate;
+            _data = data;
             _reader = new BufferReader(data, utcDate);
         }
 
@@ -29,9 +30,12 @@ namespace LiteDB.Engine
             var found = 0UL;
             var discriminator = _reader.ReadInt32();
 
-            // Compact payloads have a negative magic discriminator. This reader
-            // is BSON-only, so let the owning codec path materialize them.
-            if (discriminator < 5) return false;
+            // Compact payloads have a negative magic discriminator; no BSON length is below 5.
+            if (discriminator < 5)
+            {
+                this.ReadCompact(discriminator, address, active, values);
+                return true;
+            }
 
             this.ReadDocument(_reader, active, 0, values, ref found, discriminator);
             return !_requiresFallback;
@@ -51,12 +55,20 @@ namespace LiteDB.Engine
             var end = (long)reader.Position + length - 5;
             ENSURE(end <= int.MaxValue, "BSON document length exceeds the supported buffer range");
 
+            var seen = 0UL;
+
             while (reader.Position < end)
             {
                 var type = reader.ReadByte();
                 ENSURE(type != 0, "unexpected BSON terminator");
 
                 var matches = this.ReadFieldMask(reader, active, depth);
+
+                // Only damage or another program can store a field twice. The last value counts in a document, so let
+                // the document decide.
+                if ((seen & matches) != 0) _requiresFallback = true;
+                seen |= matches;
+
                 var terminal = 0UL;
                 var children = 0UL;
 
@@ -223,8 +235,8 @@ namespace LiteDB.Engine
 
         private DateTime ReadDateTime(long timestamp)
         {
-            if (timestamp == 253402300800000) return DateTime.MaxValue;
-            if (timestamp == -62135596800000) return DateTime.MinValue;
+            if (timestamp >= 253402300800000) return DateTime.MaxValue;
+            if (timestamp <= -62135596800000) return DateTime.MinValue;
 
             var date = BsonValue.UnixEpoch.AddMilliseconds(timestamp);
             return _utcDate ? date : date.ToLocalTime();
