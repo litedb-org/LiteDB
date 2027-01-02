@@ -228,6 +228,37 @@ namespace LiteDB.Tests.Regressions
             files.Values("direct").Should().Equal(Enumerable.Repeat(1, Documents));
         }
 
+        [Fact]
+        public void Rebuild_accepts_a_log_stream_that_cannot_be_synced()
+        {
+            using var files = new Pair(null);
+            using var logFile = new TempFile();
+            using (var log = new NoSync(logFile.Filename))
+            using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { Filename = files.Filename, LogStream = log })))
+            {
+                db.CheckpointSize = 0;
+                Write(db, 1);
+                db.Rebuild();
+                log.Length.Should().Be(0);
+                log.Refused.Should().BeGreaterThan(0);
+                db.GetCollection("docs").Count().Should().Be(Documents);
+            }
+        }
+
+        /// <summary>A share that answers every sync with "access denied" (#2242).</summary>
+        private sealed class NoSync : FileStream
+        {
+            internal int Refused;
+            internal NoSync(string path) : base(path, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite) { }
+            public override void Flush(bool flushToDisk)
+            {
+                base.Flush(false);
+                if (!flushToDisk) return;
+                Refused++;
+                throw new UnauthorizedAccessException("Access to the path is denied.");
+            }
+        }
+
         private sealed class FixedLength : MemoryStream
         {
             internal bool Fixed;

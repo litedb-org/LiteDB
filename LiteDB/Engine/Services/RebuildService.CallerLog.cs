@@ -23,7 +23,8 @@ namespace LiteDB.Engine
                 // Storage that cannot sync at all keeps the order of writes only (#2242).
                 catch (FileSyncException ex) when (ex.IsUnsupported) { }
                 log.SetLength(0);
-                log.FlushToDisk();
+                try { log.FlushToDisk(); }
+                catch (Exception ex) when (DiskService.IsDurableFlushUnsupported(ex)) { }
             }
             catch (Exception ex)
             {
