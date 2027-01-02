@@ -7,12 +7,13 @@ using static LiteDB.Constants;
 namespace LiteDB.Internals
 {
     /// <summary>
-    /// A damaged node in the last page of a buffer array can claim links or key bytes after the end of the array. It
-    /// must fail with the error of a full decode (<see cref="IndexWalkModel"/>), and not only when the key is compared.
+    /// A damaged node can claim links or key bytes after the end of its segment, which is the end of the bytes that it may
+    /// read. It must fail where a full decode (<see cref="IndexWalkModel"/>) fails, and not only when the key is compared.
     /// </summary>
     public class IndexNodeBufferEnd_Tests
     {
         private const int PageStart = PAGE_SIZE; // a page before it, so page offsets differ from array offsets
+        private const int SegmentEnd = PAGE_SIZE / 2; // other bytes of the page follow it
 
         private static readonly Collation _collation = new Collation("en-US/IgnoreCase");
 
@@ -22,7 +23,7 @@ namespace LiteDB.Internals
         };
 
         /// <summary>
-        /// An index page at the end of its array with one node, whose segment length is always valid
+        /// An index page with one node that ends at <see cref="SegmentEnd"/>
         /// </summary>
         private static byte[] PageBytes(int position, byte levels)
         {
@@ -32,7 +33,7 @@ namespace LiteDB.Internals
             bytes[PageStart + BasePage.P_ITEMS_COUNT] = 1;
             bytes[PageStart + BasePage.P_HIGHEST_INDEX] = 0;
             BitConverter.GetBytes((ushort)position).CopyTo(bytes, PageStart + BasePage.CalcPositionAddr(0));
-            BitConverter.GetBytes((ushort)100).CopyTo(bytes, PageStart + BasePage.CalcLengthAddr(0));
+            BitConverter.GetBytes((ushort)(SegmentEnd - position)).CopyTo(bytes, PageStart + BasePage.CalcLengthAddr(0));
             bytes[PageStart + position + IndexNode.P_LEVELS] = levels;
 
             return bytes;
@@ -50,19 +51,19 @@ namespace LiteDB.Internals
 
             var decoded = IndexWalkModel.Outcome(() => Decode().ToString());
 
-            IndexWalkModel.Outcome(() => IndexWalkModel.Describe(page.GetIndexNode(0))).Should().Be(decoded, because);
+            IndexWalkModel.ShouldAgree(IndexWalkModel.Outcome(() => IndexWalkModel.Describe(page.GetIndexNode(0))), decoded, because);
 
             // a neighbour is checked before it is linked, without a compare
             var valid = IndexWalkModel.Outcome(() => { Decode(); return "valid"; });
 
-            IndexWalkModel.Outcome(() => { new IndexNodeCursor(page, 0).CheckKey(); return "valid"; }).Should().Be(valid, because);
+            IndexWalkModel.ShouldAgree(IndexWalkModel.Outcome(() => { new IndexNodeCursor(page, 0).CheckKey(); return "valid"; }), valid, because);
 
             foreach (var value in _values)
             {
                 var expected = IndexWalkModel.Outcome(() => Decode().Key.CompareTo(value, _collation).ToString());
 
-                IndexWalkModel.Outcome(() => new IndexNodeCursor(page, 0).CompareKey(value, _collation).ToString())
-                    .Should().Be(expected, "{0}, compared with {1}", because, value.Type);
+                IndexWalkModel.ShouldAgree(IndexWalkModel.Outcome(() => new IndexNodeCursor(page, 0).CompareKey(value, _collation).ToString()),
+                    expected, $"{because}, compared with {value.Type}");
             }
 
             return decoded;
@@ -71,20 +72,20 @@ namespace LiteDB.Internals
         [Fact]
         public void Links_after_the_end_of_the_buffer_fail_like_a_full_decode()
         {
-            // the links of 18 levels end exactly at the end of the page
-            const int position = PAGE_SIZE - 12 - 18 * 10;
+            // the links of 18 levels end exactly at the end of the segment
+            const int position = SegmentEnd - 12 - 18 * 10;
 
             for (var shift = 0; shift < 10; shift++)
             {
                 for (var levels = 0; levels <= byte.MaxValue; levels++)
                 {
-                    var outcome = Check(PageBytes(position + shift, (byte)levels), $"position +{shift}, {levels} levels");
+                    var bytes = PageBytes(position + shift, (byte)levels);
+                    Check(bytes, $"position +{shift}, {levels} levels");
 
-                    if (levels > 18 || (levels == 18 && shift > 0)) outcome.Should().StartWith("System.");
-
-                    // a link that starts at the end fails with another error than the key after it
-                    if (levels > 18 && shift == 0) outcome.Should().StartWith("System.Argument");
-                    if (levels == 18 && shift == 0) outcome.Should().StartWith("System.IndexOutOfRangeException");
+                    // the key needs its type byte after the links
+                    var page = new IndexPage(new PageBuffer(bytes, PageStart, 1));
+                    IndexWalkModel.IsError(IndexWalkModel.Outcome(() => new IndexNodeCursor(page, 0).Levels.ToString()))
+                        .Should().Be(levels == 0 || levels >= 18, "position +{0}, {1} levels", shift, levels);
                 }
             }
         }
@@ -113,7 +114,7 @@ namespace LiteDB.Internals
         [InlineData(BsonType.Binary, 6, 4)]
         public void Key_that_ends_inside_the_buffer_is_read(BsonType type, int available, int second)
         {
-            Check(KeyBytes(type, available, second), type.ToString()).Should().NotStartWith("System.");
+            IndexWalkModel.IsError(Check(KeyBytes(type, available, second), type.ToString())).Should().BeFalse();
         }
 
         [Theory]
@@ -128,7 +129,7 @@ namespace LiteDB.Internals
         [InlineData(BsonType.Binary, 6, 5)]
         public void Key_that_ends_after_the_buffer_is_reported(BsonType type, int available, int second)
         {
-            Check(KeyBytes(type, available, second), type.ToString()).Should().StartWith("System.");
+            IndexWalkModel.IsError(Check(KeyBytes(type, available, second), type.ToString())).Should().BeTrue();
         }
 
         /// <summary>
@@ -137,7 +138,7 @@ namespace LiteDB.Internals
         /// </summary>
         private static byte[] KeyBytes(BsonType type, int available, int second)
         {
-            var keyStart = PAGE_SIZE - available;
+            var keyStart = SegmentEnd - available;
             var bytes = PageBytes(keyStart - IndexNode.KeyOffset(1), 1);
 
             bytes[PageStart + keyStart] = (byte)type;

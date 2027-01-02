@@ -99,7 +99,7 @@ namespace LiteDB.Internals
                 if (previous != walk.Index.Head) walk.Indexer.GetNode(walk.Index.Tail).Prev[level].Should().Be(previous);
             }
             Action beyond = () => _ = remaining.First(x => x.Levels == 1).Next[1];
-            beyond.Should().Throw<IndexOutOfRangeException>();
+            beyond.Should().Throw<LiteException>().WithMessage("*fewer levels*");
         }
 
         [Theory]
