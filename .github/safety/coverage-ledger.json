@@ -3012,6 +3012,15 @@
       ]
     },
     {
+      "id": "v6-dev-join-index-walk-damage",
+      "kind": "assertions-reduced",
+      "subjects": ["LiteDB.Tests/Internals/IndexNodeBufferEnd_Tests.cs", "LiteDB.Tests/Internals/IndexWalkCorruption_Tests.cs"],
+      "disposition": "strengthened",
+      "invariant": "The index walk refuses every damaged node that a full decode refuses, and otherwise returns the same node.",
+      "reason": "Since #2953 every damage is reported as an invalid state of the file, so helpers for other error types are gone. The same cases now require that error, the comparison with the full decode moved into IndexWalkModel.ShouldAgree, and the damaged node ends at its segment instead of the page footer, where it is refused earlier.",
+      "coveredBy": ["LiteDB.Tests/Internals/IndexNodeBufferEnd_Tests.cs", "LiteDB.Tests/Internals/IndexWalkCorruption_Tests.cs", "LiteDB.Tests/Internals/IndexWalkModel_Tests.cs"]
+    },
+    {
       "id": "v6-dev-join-dropped-index",
       "kind": "test-removed",
       "subjects": [
