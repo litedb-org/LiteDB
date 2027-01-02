@@ -121,6 +121,7 @@ namespace LiteDB.Tests.Engine
             db.GetCollection("docs").DeleteMany("_id <= 5").Should().Be(5);
             calls.Should().Be(0);
             db.GetCollection("docs").Count().Should().Be(5);
+            calls = 0;
             db.GetCollection("docs").FindAll().Count().Should().Be(5);
             calls.Should().Be(5);
         }

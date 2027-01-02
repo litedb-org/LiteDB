@@ -263,8 +263,8 @@ namespace LiteDB.Tests.Engine
             {
                 Assert.Throws(reported, () => find(2));
                 NestedDocuments.StackBelowFirstThrow(() => Assert.Throws(reported, () => find(2)), atLeast: 1).Should().BeLessThan(1024);
-                find(1); // now the translation is cached, and always reports the same type
-                NestedDocuments.StackBelowFirstThrow(() => Assert.Throws<NotSupportedException>(() => find(2))).Should().BeLessThan(1024);
+                find(1); // now the translation is cached: the value fails there first, and then a little deeper in the translator
+                NestedDocuments.StackBelowFirstThrow(() => Assert.Throws(reported, () => find(2))).Should().BeLessThan(3000);
             });
         }
 

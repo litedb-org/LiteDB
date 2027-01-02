@@ -86,6 +86,7 @@ namespace LiteDB
                 throw new PlatformNotSupportedException("Shared mode is not supported in platforms that do not implement named mutex.", ex);
             }
             _owner = new SharedMutexOwner(_mutex, _turnstile, this.OnOwnerExited, this.IsDisposed);
+            ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
             try
             {
 #if NET8_0_OR_GREATER
@@ -139,8 +140,9 @@ namespace LiteDB
                     try { part?.Dispose(); }
                     catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
                 }
-                throw;
+                failure = ExceptionDispatchInfo.Capture(error);
             }
+            failure?.Throw();
         }
 
         /// <summary>

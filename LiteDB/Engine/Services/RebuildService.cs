@@ -85,7 +85,7 @@ namespace LiteDB.Engine
             var maintenance = _settings.SharedMaintenance?.Invoke();
             Exception failure = null;
             try { return this.RebuildFile(options, currentCollation); }
-            catch (Exception error) { failure = error; throw; }
+            catch (Exception error) when (error.Note(out failure)) { throw; }
             finally
             {
                 // The caller needs the rebuild's own error: it also says which file is live now (#2803).

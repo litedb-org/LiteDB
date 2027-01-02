@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.ExceptionServices;
 using LiteDB.Engine;
 using LiteDB.Utils;
 
@@ -26,6 +27,7 @@ namespace LiteDB
                     }
                     _handles?.CloseIdle();
                     var opened = _engine.State;
+                    ExceptionDispatchInfo thrown; // thrown after the catch block, see NestingGuard
                     try
                     {
                         long result;
@@ -37,15 +39,17 @@ namespace LiteDB
 #endif
                         return result;
                     }
-                    catch
+                    catch (Exception error)
                     {
                         // Rebuild can have closed the core before failing. Drain it
                         // before this facade can reuse a disposed or replaced state, also one that
                         // Rebuild opened again. A rebuild refused before that leaves the core, and an
                         // open transaction in it, alone.
                         if (opened.Closing || _engine?.IsOpen != true) _pin?.RequestRelease(force: true);
-                        throw;
+                        thrown = ExceptionDispatchInfo.Capture(error);
                     }
+                    thrown.Throw();
+                    return 0;
                 }
                 catch (Exception error) when (error.Note(out failure)) { throw; }
                 finally

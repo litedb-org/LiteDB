@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Engine;
 using LiteDB.Utils;
@@ -268,10 +269,6 @@ namespace LiteDB
 
         #endregion
 
-        #region Shortcut
-
-        #endregion
-
         #region Execute SQL
 
         /// <summary>
@@ -283,9 +280,12 @@ namespace LiteDB
 
             var tokenizer = new Tokenizer(commandReader);
             var sql = new SqlParser(_context.Engine, tokenizer, parameters);
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try { return sql.Execute(); }
             // Also one that cannot be parsed (#2803).
-            catch (Exception error) { _context.Engine.Report(error); throw; }
+            catch (Exception error) { _context.Engine.Report(error); failure = ExceptionDispatchInfo.Capture(error); }
+            failure.Throw();
+            return null;
         }
 
         /// <summary>
@@ -295,8 +295,11 @@ namespace LiteDB
         {
             if (command == null) throw new ArgumentNullException(nameof(command));
 
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try { return this.ExecuteSql(command, parameters); }
-            catch (Exception error) { _context.Engine.Report(error); throw; }
+            catch (Exception error) { _context.Engine.Report(error); failure = ExceptionDispatchInfo.Capture(error); }
+            failure.Throw();
+            return null;
         }
 
         /// <summary>

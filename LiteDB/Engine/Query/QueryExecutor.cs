@@ -71,6 +71,7 @@ namespace LiteDB.Engine
             // get current transaction (if contains a explicit transaction) or a query-only transaction
             TransactionService transaction = null;
             Exception failure = null;
+            ExceptionDispatchInfo thrown; // thrown after the catch block, see NestingGuard
 
             try
             {
@@ -89,13 +90,15 @@ namespace LiteDB.Engine
             catch (Exception ex)
             {
                 failure = _state.ClosedCallError(ex) ?? ex;
-                if (!ReferenceEquals(failure, ex)) throw failure;
-                throw;
+                thrown = ExceptionDispatchInfo.Capture(failure);
             }
             finally
             {
                 transaction?.ExitCall(failure);
             }
+
+            thrown.Throw();
+            return null;
         }
 
         /// <summary>

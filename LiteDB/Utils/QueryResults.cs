@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 
 namespace LiteDB.Utils
 {
@@ -45,7 +46,8 @@ namespace LiteDB.Utils
             public bool MoveNext()
             {
                 if (_ended) return false;
-                bool read;
+                var read = false;
+                ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
                 try
                 {
                     if (_reader == null) _reader = _results._open();
@@ -54,8 +56,9 @@ namespace LiteDB.Utils
                 catch (Exception error)
                 {
                     this.End(error);
-                    throw;
+                    failure = ExceptionDispatchInfo.Capture(error);
                 }
+                failure?.Throw();
                 if (!read)
                 {
                     this.End(null);

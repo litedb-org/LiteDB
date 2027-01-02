@@ -151,6 +151,7 @@ namespace LiteDB.Engine
                 _host.RequireOpen();
                 this.CopyHostServices();
             }
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 var result = core.Rebuild(options, () => { rebuilt = true; _host.RequireAdmittedFile(); });
@@ -160,8 +161,10 @@ namespace LiteDB.Engine
             catch (Exception error)
             {
                 core.ReopenAfterFailedRebuild(state, rebuilt, error, _host.RequireAdmittedFile, Publish);
-                throw;
+                failure = ExceptionDispatchInfo.Capture(error);
             }
+            failure.Throw();
+            return 0;
         }
 
         /// <summary>

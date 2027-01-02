@@ -298,6 +298,8 @@ namespace LiteDB.Engine
         {
             // Last look before anything is confirmed. From here the commit wins over a Dispose, which
             // leaves the transaction to this call: it completes, and its success is reported.
+            // A failure that the documents of the caller hid, and that stopped the engine, is the reason.
+            if (transaction.IsCutOff) _state.ThrowIfStopped();
             transaction.ThrowIfCutOff();
             var changed = transaction.HasChanges;
             var pages = transaction.Pages;

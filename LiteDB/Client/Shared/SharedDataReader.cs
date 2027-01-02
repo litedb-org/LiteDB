@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Utils;
@@ -66,6 +67,7 @@ namespace LiteDB
 
         public bool Read()
         {
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 var read = this.ReadNext();
@@ -79,8 +81,10 @@ namespace LiteDB
                 _failure = error;
                 _failedOn = Thread.CurrentThread;
                 _calls?.Failed(error);
-                throw;
+                failure = ExceptionDispatchInfo.Capture(error);
             }
+            failure.Throw();
+            return false;
         }
 
         void ICallReports.Failed(Exception error) => _calls?.Failed(error);
