@@ -1,0 +1,30 @@
+{
+  "id": "Issue_3292_StreamCloseCheckpoint",
+  "title": "A stream database with CHECKPOINT = 0 loses its commits at Dispose",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3292"
+  ],
+  "failingSince": "5.0.21",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "stream",
+    "checkpoint"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: a clean Dispose lost the commits"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 1,
+      "logContains": "FIXED: a clean Dispose kept the commits"
+    }
+  }
+}

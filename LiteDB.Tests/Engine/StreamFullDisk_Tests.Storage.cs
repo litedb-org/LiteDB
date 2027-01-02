@@ -106,6 +106,7 @@ namespace LiteDB.Tests.Engine
             private readonly int _block;
             internal long Space = long.MaxValue;
             internal bool Late;
+            internal bool CannotShrink;
 
             internal LimitedStream(byte[] bytes, int block = Step)
             {
@@ -143,6 +144,7 @@ namespace LiteDB.Tests.Engine
 
             public override void SetLength(long value)
             {
+                if (CannotShrink) throw new NotSupportedException();
                 _bytes.SetLength(value);
                 _blocks.RemoveWhere(x => x * _block >= value);
             }

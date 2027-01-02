@@ -58,6 +58,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// When LOG file gets larger than checkpoint size (in pages), do a soft checkpoint (and also do a checkpoint at shutdown)
         /// Checkpoint = 0 means there's no auto-checkpoint nor shutdown checkpoint
+        /// (a stream database without a log stream still gets the latter, see DiskService.CommitsEndWithEngine)
         /// </summary>
         public int Checkpoint { get; private set; } = 1000;
 

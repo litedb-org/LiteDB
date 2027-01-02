@@ -52,6 +52,12 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// The caller keeps the data and nobody keeps the log, so a close has to checkpoint, also with
+        /// CHECKPOINT = 0: a commit that only the log has is gone with this engine.
+        /// </summary>
+        internal bool CommitsEndWithEngine => LogIsVolatile && _callerData && !_readOnly && !_readOnlyStorage;
+
+        /// <summary>
         /// Without a log that outlives the engine nothing can repeat an interrupted copy: a disk that fills up
         /// after some pages were overwritten would leave a mix of old and new pages. Get the space for all
         /// pages first, so that a full disk fails the checkpoint while the data is still untouched.
@@ -59,7 +65,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal void ReserveCheckpointSpace(IReadOnlyList<PagePosition> pages)
         {
-            if (!LogIsVolatile || !_callerData) return;
+            if (!this.CommitsEndWithEngine) return;
             // The header, at 0, is written by every checkpoint, whether it is among the pages or not.
             var positions = new long[pages.Count + 1];
             for (var i = 0; i < pages.Count; i++) positions[i] = BasePage.GetPagePosition(pages[i].PageID);
