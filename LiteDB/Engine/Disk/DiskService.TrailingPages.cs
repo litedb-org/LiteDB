@@ -41,7 +41,12 @@ namespace LiteDB.Engine
                 trailingLength = 0;
                 return;
             }
-            try { stream.FlushToDisk(); }
+            try
+            {
+                // A log that cannot sync at all is still usable (#2242).
+                if (pool == _logPool) this.SyncLogBarrier(stream);
+                else stream.FlushToDisk();
+            }
             catch (Exception)
             {
                 // What an engine that ended without a sync left in the file can be in the cache only

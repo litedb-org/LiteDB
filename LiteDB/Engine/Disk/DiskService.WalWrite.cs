@@ -53,6 +53,7 @@ namespace LiteDB.Engine
             using (UninterruptedLock.Enter(stream))
             {
                 _state.Validate();
+                this.RequireOwnEmptyLog(stream);
                 // Track plain-file extents for internal cache-only transactions.
                 // Wrappers and arbitrary producers keep their per-frame I/O probes.
                 // The first query stays inside WriteLogPage's uncertain preparation;
@@ -64,6 +65,17 @@ namespace LiteDB.Engine
                 var uncertain = false;
                 try
                 {
+                    // A power loss must not keep these frames without the header of their database.
+                    if (_dataHeaderUnproven)
+                    {
+                        try { this.SyncCreatedHeader(); }
+                        catch (Exception ex)
+                        {
+                            this.RecordWriteFailure("A device sync", ex);
+                            uncertain = true;
+                            throw;
+                        }
+                    }
                     using (var iterator = pages.GetEnumerator())
                     {
                         if (!iterator.MoveNext()) return 0;

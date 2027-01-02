@@ -55,6 +55,8 @@ namespace LiteDB.Engine
             using (UninterruptedLock.Enter(writer))
             {
                 _state.ThrowIfStopped();
+                // The header is saved in the log first.
+                this.RequireOwnEmptyLog(writer);
                 var stream = _dataPool.Writer.Value;
                 using (UninterruptedLock.Enter(stream))
                 {

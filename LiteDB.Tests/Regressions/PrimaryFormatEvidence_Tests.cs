@@ -78,7 +78,7 @@ namespace LiteDB.Tests.Regressions
                 });
                 var plain = ConvertedWalFiles.Plaintext(data, password);
                 using (var stream = new MemoryStream(plain))
-                    LegacyPrimaryLayout.IsIdentified(stream, new BufferSlice(plain, 0, PAGE_SIZE)).Should().BeFalse();
+                    LegacyPrimaryLayout.IsIdentified(stream, new BufferSlice(plain, 0, PAGE_SIZE), plain).Should().BeFalse();
                 foreach (var readOnly in new[] { true, false })
                 {
                     File.WriteAllBytes(file.Filename, data);
@@ -190,27 +190,36 @@ namespace LiteDB.Tests.Regressions
         [Theory]
         [InlineData(null)]
         [InlineData("wal-secret")]
-        public void Legacy_layout_identification_requires_all_three_page_kinds_and_restores_position(string password)
+        public void Legacy_layout_identification_requires_that_no_page_is_modern_and_restores_position(string password)
         {
             var data = ConvertedWalFiles.Plaintext(ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip",
                 password == null ? "plain.db" : "encrypted.db"), password);
             var header = new BufferSlice(data, 0, PAGE_SIZE);
             using var stream = new MemoryStream(data);
             stream.Position = 37;
-            LegacyPrimaryLayout.IsIdentified(stream, header).Should().BeTrue();
+            LegacyPrimaryLayout.IsIdentified(stream, header, data).Should().BeTrue();
             stream.Position.Should().Be(37);
             for (var page = 1; page <= 3; page++)
             {
                 var offset = page * PAGE_SIZE + BasePage.P_PAGE_FORMAT;
                 data[offset] = PageChecksum.Checksummed;
-                LegacyPrimaryLayout.IsIdentified(stream, header).Should().BeFalse();
+                LegacyPrimaryLayout.IsIdentified(stream, header, data).Should().BeFalse();
                 stream.Position.Should().Be(37);
                 data[offset] = 0;
             }
-            // One legacy-looking page alone never identifies the whole primary.
+            // A 5.x file can have blank pages, free pages, and no page besides the header.
             Array.Clear(data, 2 * PAGE_SIZE, 2 * PAGE_SIZE);
-            LegacyPrimaryLayout.IsIdentified(stream, header).Should().BeFalse();
+            LegacyPrimaryLayout.IsIdentified(stream, header, data).Should().BeTrue();
             stream.Position.Should().Be(37);
+            // A rebuild by 5.0.9 to 5.0.17 leaves the confirmation of its last commit in the header.
+            header.Write(1u, BasePage.P_TRANSACTION_ID);
+            header.Write(true, BasePage.P_IS_CONFIRMED);
+            LegacyPrimaryLayout.IsIdentified(stream, header, data).Should().BeTrue();
+            // Another database is told by its creation time, whatever its pages are.
+            var journal = data.Take(PAGE_SIZE).ToArray();
+            journal[HeaderPage.P_CREATION_TIME] ^= 1;
+            data[PAGE_SIZE + BasePage.P_PAGE_FORMAT] = PageChecksum.Checksummed;
+            LegacyPrimaryLayout.IsIdentified(stream, header, journal).Should().BeTrue();
         }
 
         [Theory]
@@ -222,7 +231,7 @@ namespace LiteDB.Tests.Regressions
             var before = (byte[])data.Clone();
             using var stream = new FailingPageRead(data, failureOffset);
             stream.Position = 37;
-            Action identify = () => LegacyPrimaryLayout.IsIdentified(stream, new BufferSlice(data, 0, PAGE_SIZE));
+            Action identify = () => LegacyPrimaryLayout.IsIdentified(stream, new BufferSlice(data, 0, PAGE_SIZE), data);
             identify.Should().Throw<IOException>().WithMessage("independent page read failed");
             stream.Position.Should().Be(37);
             stream.ToArray().Should().Equal(before);

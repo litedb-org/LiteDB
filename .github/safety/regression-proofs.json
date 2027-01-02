@@ -576,6 +576,18 @@
       ]
     },
     {
+      "repro": "Issue_2785_ForeignLogDeleted",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/ForeignWal_Tests.cs#Log_of_another_database_is_kept_and_refused",
+        "LiteDB.Tests/Regressions/ForeignWal_Tests.cs#Log_beside_an_older_copy_of_its_data_file_is_kept_and_refused",
+        "LiteDB.Tests/Regressions/ForeignWal_Tests.Missing.cs#Encrypted_data_file_that_ends_in_its_first_page_does_not_cost_the_log"
+      ]
+    },
+    {
       "repro": "Issue_2821_FailedCheckpointAfterCommit",
       "knownBad": {
         "kind": "package",

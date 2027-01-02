@@ -33,7 +33,8 @@ namespace LiteDB.Engine
                     return result;
                 }, _lifetime);
             }
-            if (_settings.ReadOnly) throw new IOException("Cannot rebuild a read-only database.");
+            // Also storage that turned out to be read-only when it was opened, such as a LogStream that cannot be written.
+            if (_settings.ReadOnly || _settings.ReadOnlyStorage) throw new IOException("Cannot rebuild a read-only database.");
             this.RequireAdmittedFile();
 
             // Every omitted option keeps its current value; conflicting options fail before the engine closes.
@@ -47,7 +48,13 @@ namespace LiteDB.Engine
             // admitted between that wait and Close(). Close disposes the old lock,
             // so this exclusive lease intentionally is not released here.
             if (_locker.IsInTransaction) throw LiteException.AlreadyExistsTransaction();
-            _locker.EnterExclusive();
+            var entered = _locker.EnterExclusive();
+            try { _disk.RefuseForeignLogFile(); }
+            catch
+            {
+                if (entered) _locker.ExitExclusive();
+                throw;
+            }
 
             var closeErrors = this.Close();
             if (_settings.SharedOneFile && (this.StorageUncertain || closeErrors.Count != 0))

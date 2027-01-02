@@ -14,6 +14,9 @@ namespace LiteDB.Engine
     {
         internal const uint Magic = 0x31544552; // RET1
         internal const int RootPosition = 168;
+        internal const int RootSize = 20;
+        internal const int RecordMarkerPosition = 52; // In the frame's trailer.
+        internal const int PageMarkerPosition = 32;
         internal const int EntrySize = 56;
         internal const int EntriesPosition = 64;
         internal const int Capacity = (PAGE_SIZE - EntriesPosition) / EntrySize;
@@ -85,7 +88,7 @@ namespace LiteDB.Engine
                 if (Crc(bytes) != expected) throw new PageChecksumException(FileOrigin.Log, position);
                 var page = new BufferSlice(bytes, 0, PAGE_SIZE);
                 var frame = checksum.Validate(page, new BufferSlice(bytes, PAGE_SIZE, WalChecksum.MetadataSize), position);
-                if (!frame.RetirementRecord || page.ReadUInt32(32) != Magic ||
+                if (!frame.RetirementRecord || page.ReadUInt32(PageMarkerPosition) != Magic ||
                     page.ReadInt64(52) < 1 || page.ReadInt64(52) > maximumSequence ||
                     (next == result.Root && page.ReadInt64(52) != result.Sequence))
                     throw new PageChecksumException(FileOrigin.Log, position);

@@ -14,7 +14,7 @@ namespace LiteDB.Engine
     /// <summary>
     /// [ThreadSafe]
     /// </summary>
-    internal class RebuildService
+    internal partial class RebuildService
     {
         /// <summary>
         /// Exception.Data key on a failed installation: which database the rollback left at the live path.
@@ -94,7 +94,9 @@ namespace LiteDB.Engine
                 throw;
             }
 
-            return this.Install(backupFilename, backupLogFilename, tempFilename);
+            var difference = this.Install(backupFilename, backupLogFilename, tempFilename);
+            this.EmptyCallerLog();
+            return difference;
         }
 
         /// <summary>

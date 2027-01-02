@@ -349,6 +349,21 @@ namespace LiteDB.Engine
         private const string KEEP_BOTH_FILES =
             "Nothing was changed. Keep both files: the log can hold committed transactions that the data file does not have. ";
 
+        /// <summary>
+        /// A rebuild reads every committed page of a 5.x log. Before an automatic one, refuse a log that commits the header
+        /// of another database. The other pages that <see cref="RestoreIndex"/> refuses can also be damage of the own
+        /// log, for which a rebuild is; it keeps both files as a backup.
+        /// </summary>
+        internal static void RefuseForeignLegacyLog(DiskService disk, HeaderPage header)
+        {
+            if (disk.ChecksumsEnabled) return;
+            var created = header.Buffer.ReadInt64(HeaderPage.P_CREATION_TIME);
+            foreach (var page in disk.ReadFull(FileOrigin.Log))
+                if (!page.IsBlank() && !HeaderJournal.IsDrainDescriptor(page, page.Position) && page.ReadUInt32(BasePage.P_PAGE_ID) == 0 &&
+                    page.ReadByte(BasePage.P_PAGE_TYPE) == (byte)PageType.Header && page.ReadBool(BasePage.P_IS_CONFIRMED) &&
+                    page.ReadInt64(HeaderPage.P_CREATION_TIME) != created) throw LegacyForeignLog();
+        }
+
         private static LiteException LegacyForeignLog() => new LiteException(LiteException.INVALID_DATABASE,
             "Cannot open this database: its log file commits the header of another database (created at another " +
             "time), so the log belongs to another data file. Replaying it would overwrite the data file with that " +

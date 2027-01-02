@@ -15,7 +15,7 @@ namespace LiteDB.Engine
         internal uint LegacyLastPageID => _dataChecksums.LegacyLastPageID;
         internal WalRecoveryReport RecoveryReport { get; private set; }
 
-        private void LoadChecksums(BufferSlice header)
+        private void LoadChecksums(BufferSlice header, Stream data)
         {
             FileVersion = header[HeaderPage.P_FILE_VERSION];
             if ((FileVersion < HeaderPage.CHECKSUM_FILE_VERSION || FileVersion > HeaderPage.CURRENT_FILE_VERSION) && header.ReadUInt32(WalChecksum.MarkerPosition) != WalChecksum.HeaderMarker) return;
@@ -25,10 +25,18 @@ namespace LiteDB.Engine
             var salt = WalGeneration.HeaderSalt(header);
             _checksums.Reset(salt);
             this.SelectWalGeneration(header, salt);
+            this.RefuseForeignWal(header, data);
+            _openedSalts = ForeignWal.AcceptedSalts(header);
+            _openedRoot = ForeignWal.RetirementRoot(header);
             if (FileVersion >= HeaderPage.MVCC_FILE_VERSION && header.ReadInt64(WalRetirement.RootPosition) != 0)
             {
-                var reader = (ChecksummedWalStream)_logPool.Rent();
+                var reader = this.RentLogToCheck();
                 try { _checksums.Retirement = WalRetirement.Load(header, reader.RawStream, _checksums); }
+                catch (PageChecksumException)
+                {
+                    this.RefuseContinuedWal(reader.RawStream, _openedSalts, _openedRoot);
+                    throw;
+                }
                 finally { _logPool.Return(reader); }
             }
             else _checksums.Retirement = WalRetirement.Load(header, null, _checksums);
@@ -121,6 +129,7 @@ namespace LiteDB.Engine
             SyncPublishedHeader(stream);
             SetLength(0, FileOrigin.Log);
             SyncLogBarrier(log);
+            _logPool.DropReaders();
             _recoveredHeader = null;
             FileVersion = HeaderPage.CHECKSUM_FILE_VERSION;
             header = new HeaderPage(buffer);
@@ -214,6 +223,7 @@ namespace LiteDB.Engine
                 using var structural = new StructuralScope(_signals);
                 SetLength(end, FileOrigin.Log);
                 SyncLogBarrier(this.WalWriter);
+                _logPool.DropReaders();
             }
             else _logLength = end - PAGE_SIZE;
             _logTrailingLength = 0;
@@ -221,11 +231,17 @@ namespace LiteDB.Engine
 
         internal void FinishWalRecovery(WalRecovery recovery)
         {
+            // Neither file is changed yet.
+            if (recovery.Sequence < _checksums.Retirement.Sequence || this.EndsInTail(recovery)) this.RefuseContinuedWal();
+            _openedSalts = null;
             recovery.RequireRetirement(_checksums.Retirement);
-            if (recovery.InvalidTail || recovery.ConfirmedEnd < GetFileLength(FileOrigin.Log) || _logTrailingLength != 0)
+            if (this.EndsInTail(recovery))
                 DiscardWalTail(recovery.ConfirmedEnd, recovery.InvalidTail || _logTrailingLength != 0);
             _checksums.Recovered(recovery.Sequence, recovery.ConfirmedEnd);
         }
+
+        private bool EndsInTail(WalRecovery recovery) =>
+            recovery.InvalidTail || recovery.ConfirmedEnd < GetFileLength(FileOrigin.Log) || _logTrailingLength != 0;
 
         internal void ForgetWalTransaction(uint transactionID)
         {

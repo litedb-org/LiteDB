@@ -206,6 +206,11 @@ namespace LiteDB.Engine
                     using var structural = new StructuralScope(_settings.CoordinationSignals);
                     if (_settings.AutoRebuildAllowed?.Invoke() ?? true)
                     {
+                        WalIndexService.RefuseForeignLegacyLog(_disk, _header);
+                        _disk.RefuseContinuedWal();
+                        // The rebuild keeps the log as a backup.
+                        _disk.NarrowLogRights();
+
                         // dispose disk access to rebuild process
                         _disk.Dispose();
                         _disk = null;
@@ -254,6 +259,7 @@ namespace LiteDB.Engine
                 {
                     _walIndex.RestoreIndex(ref _header, this.ValidateCollationStamp);
                 }
+                _disk.NarrowLogRights();
 
                 this.ValidateCollationStamp();
 
