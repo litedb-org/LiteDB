@@ -36,6 +36,8 @@ namespace LiteDB.Engine
         internal SharedDurabilityState SharedDurability { get; set; }
         // Shared mode on Windows: data/log file handles kept open between operations.
         internal SharedFileHandles SharedFileHandles { get; set; }
+        // Shared mode without cached handles (non-Windows): match cached handle sharing on writers.
+        internal bool SharedConnection { get; set; }
         // Shared mode: an operation's engine close checkpoints only once the WAL holds this
         // many pages (at most the CHECKPOINT pragma); the connection's final close always does.
         internal int CloseCheckpointPages { get; set; }
@@ -216,7 +218,7 @@ namespace LiteDB.Engine
             else if (!string.IsNullOrEmpty(this.Filename))
             {
                 return new FileStreamFactory(this.Filename, this.Password, this.ReadOnly, false, useAesStream,
-                    handles: this.SharedFileHandles);
+                    handles: this.SharedFileHandles, sharedConnection: this.SharedConnection);
             }
 
             throw new ArgumentException("EngineSettings must have Filename or DataStream as data source");
@@ -253,7 +255,7 @@ namespace LiteDB.Engine
                 var logName = FileHelper.GetLogFile(this.Filename);
 
                 var factory = new FileStreamFactory(logName, this.Password, this.ReadOnly, false, isLog: true,
-                    handles: this.SharedFileHandles, database: this.Filename);
+                    handles: this.SharedFileHandles, database: this.Filename, sharedConnection: this.SharedConnection);
 #if DEBUG || TESTING
                 factory.BeforeValidationOpen = this.BeforeLogValidationOpen;
 #endif
