@@ -10,7 +10,8 @@ namespace LiteDB.Engine
 {
     // Immutable, checksummed extension of the rebuild guard, used only by ABI-2.
     // Until marker removal, recovery selects the original exact data/WAL pair.
-    // No phase bit can tear or disagree with a rename: inode identities and the
+    // One byte after the record says that the rebuild has finished: see MarkFinished.
+    // No other phase bit can tear or disagree with a rename: inode identities and the
     // presence of each name describe every forward/rollback/recovery boundary.
     internal static class MappedRebuildRecovery
     {
@@ -70,6 +71,34 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// Every rename is durable, and the replacement is live. Say so in the record before its deletion, which a power
+        /// loss can undo: that must not bring the original back over later commits. An undo takes the mark back.
+        /// </summary>
+        internal static void MarkFinished(string marker, bool finished, int timeoutSeconds) => FileHelper.Exec(timeoutSeconds, () =>
+        {
+            using var file = new FileStream(marker, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            var length = RecordLength(file, out _);
+            if (length < 0) throw new IOException($"The recovery record '{marker}' has changed.");
+            file.SetLength(length + (finished ? 1 : 0));
+            file.FlushToDisk();
+        }, RebuildService.DeniedTimeoutSeconds);
+
+        /// <summary>The length of a complete record without the mark of <see cref="MarkFinished"/>, or -1.</summary>
+        private static int RecordLength(FileStream file, out byte[] bytes)
+        {
+            bytes = null;
+            // Bound allocation before reading untrusted recovery metadata.
+            if (file.Length < 32 || file.Length > 65536) return -1;
+            var content = bytes = new byte[(int)file.Length];
+            file.ReadFully(content, 0, content.Length);
+            using var sha = SHA256.Create();
+            bool Ends(int length) => length >= 32 &&
+                sha.ComputeHash(content, 0, length - 32).SequenceEqual(content.Skip(length - 32).Take(32));
+            // Any value of the last byte counts: a power loss can keep the new length without it.
+            return Ends(content.Length) ? content.Length : Ends(content.Length - 1) ? content.Length - 1 : -1;
+        }
+
         internal static bool TryRecover(EngineSettings settings)
         {
             // An explicit legacy upgrade does not authorize recovery of an
@@ -104,9 +133,10 @@ namespace LiteDB.Engine
                     Stage("recovery-exclusive");
                     var marker = RebuildRecovery.GetMarkerFilename(settings.Filename);
                     if (!FileHelper.ExistsOrThrow(marker)) return true;
-                    var fields = Read(marker, settings.Filename);
+                    var fields = Read(marker, settings.Filename, out var finished);
                     if (fields == null) return false; // unknown/partial marker stays guarded
-                    Restore(fields);
+                    // The names were durable before the record said so, and the replacement can have commits since then.
+                    if (!finished || ExistingIdentity(settings.Filename) != fields[7]) Restore(fields);
                     Stage("recovery-verified");
                     RebuildRecovery.Complete(settings.Filename, required: true);
                     Stage("recovery-complete");
@@ -124,16 +154,13 @@ namespace LiteDB.Engine
 #endif
         }
 
-        private static string[] Read(string marker, string filename)
+        private static string[] Read(string marker, string filename, out bool finished)
         {
-            // Bound allocation before reading untrusted recovery metadata.
+            finished = false;
             using var file = new FileStream(marker, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (file.Length < 32 || file.Length > 65536) return null;
-            var bytes = new byte[(int)file.Length];
-            file.ReadFully(bytes, 0, bytes.Length);
-            var length = bytes.Length - 32;
-            using var sha = SHA256.Create();
-            if (!sha.ComputeHash(bytes, 0, length).SequenceEqual(bytes.Skip(length))) return null;
+            var length = RecordLength(file, out var bytes) - 32;
+            if (length < 0) return null;
+            finished = bytes.Length != length + 32;
             try
             {
                 using var memory = new MemoryStream(bytes, 0, length);

@@ -300,7 +300,7 @@ namespace LiteDB.Engine
                 Reachability.FaultPoint("after-temp-install");
                 SimulateInstallFailure?.Invoke("after-temp-install");
 #endif
-                RebuildRecovery.Complete(_settings.Filename, syncs);
+                RebuildRecovery.Complete(_settings.Filename, syncs, finished: _settings.SharedOneFile);
             }
             catch (Exception installException)
             {
@@ -429,7 +429,8 @@ namespace LiteDB.Engine
                 // An incomplete rollback keeps the recovery marker: neither stale source
                 // data nor a missing file may be opened as a database.
                 if (liveState != LiveStateIncomplete)
-                    TryRollback(() => RebuildRecovery.Complete(_settings.Filename, syncs, Math.Max(MoveTimeoutSeconds, Left())), rollbackErrors);
+                    TryRollback(() => RebuildRecovery.Complete(_settings.Filename, syncs, Math.Max(MoveTimeoutSeconds, Left()),
+                        finished: _settings.SharedOneFile && liveState == LiveStateReplacement), rollbackErrors);
 
                 if (rollbackErrors.Count > 0)
                     installException.Attach(RollbackErrorsDataKey, new AggregateException(rollbackErrors));

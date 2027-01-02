@@ -200,7 +200,8 @@ namespace LiteDB.Engine
             }
         }
 
-        internal static void Complete(string filename, bool required, int timeoutSeconds = MarkerDeleteTimeoutSeconds)
+        /// <summary><paramref name="finished"/>: the replacement is live, and the marker is a one-file recovery record.</summary>
+        internal static void Complete(string filename, bool required, int timeoutSeconds = MarkerDeleteTimeoutSeconds, bool finished = false)
         {
 #if DEBUG || TESTING
             Reachability.FaultPoint("before-recovery-marker-delete");
@@ -211,7 +212,19 @@ namespace LiteDB.Engine
             // Closing the new marker invites virus scanners and sync clients to open it, and on
             // Windows their handle fails the delete. Wait that out like the source rename does;
             // a marker that stays locked still fails here and keeps the database guarded.
-            Delete(GetMarkerFilename(filename), timeoutSeconds);
+            var marker = GetMarkerFilename(filename);
+            try
+            {
+                if (finished) MappedRebuildRecovery.MarkFinished(marker, true, timeoutSeconds);
+                Delete(marker, timeoutSeconds);
+            }
+            catch when (finished)
+            {
+                // The caller undoes the rebuild, or leaves the record to a recovery that restores the original.
+                try { MappedRebuildRecovery.MarkFinished(marker, false, 0); }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
+                throw;
+            }
             try { Sync(filename, required); }
             catch (Exception error)
             {

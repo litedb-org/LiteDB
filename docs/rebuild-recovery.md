@@ -68,10 +68,10 @@ power loss cannot undo the renames. In Direct and two-file Shared mode the datab
 one-file open restores the original pair, also when the failed rebuild had reported `replacement-published`; the old
 password and collation apply then. A sync waits up to 5 s for a free file descriptor before it counts as failed.
 If only the last sync fails, after the marker is gone, `Rebuild` throws as well, but the replacement is live
-(`replacement-published`) and the requested password and collation apply. In one-file Shared mode a power loss can
-then still bring the marker back, and the next open restores the original without what was committed after the rebuild:
-after such an I/O error, stop and check the disk before you go on. A caller's `LogStream` is not emptied then, because the
-original needs it, and the connection stays closed. Keep the stream until the disk is checked.
+(`replacement-published`) and the requested password and collation apply. A power loss can then still bring the
+marker back. In one-file Shared mode the marker says that the rebuild has finished, so the next open only removes it
+and keeps the replacement with everything committed since. In the other modes the database is then guarded, although
+the file at the live name is complete. Check the disk after such an error.
 
 On storage that cannot sync a directory at all, which the first sync shows, Direct and two-file Shared still rebuild, without this guarantee.
 One-file Shared, the default Shared mode, refuses the rebuild there and changes nothing: use a Direct connection for
@@ -134,7 +134,7 @@ own exception, and the same `LiteDatabase` or `LiteEngine` goes on:
   Shared also could not delete the marker (the connection then stays closed), the next one-file open restores the
   original, with its old password and collation. Right after the last connection closed that open can still throw
   error 139: retry for a moment. The other exception: a caller's `LogStream` that could not be emptied, or was kept after
-  a failed sync, keeps the connection closed. The data file has every commit: open it with an empty stream.
+  a failed sync in the undo, keeps the connection closed. The data file has every commit: open it with an empty stream.
 - Anything else: the engine stays closed. The recovery marker is still there, the file at the path is missing,
   empty or not the one this process holds its locks on, in Direct mode the device failed to sync the data file or the
   log when the engine closed (unless the replacement is live, which has syncs of its own), or the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an

@@ -113,11 +113,12 @@ namespace LiteDB.Tests.Engine
         }
 
         [OneFileTheory]
-        [InlineData(null, null)]
-        [InlineData("old", "new")]
-        public void A_marker_that_comes_back_in_one_file_mode_finds_the_callers_log(string before, string after)
+        [InlineData(null, null, true)]
+        [InlineData("old", "new", true)]
+        [InlineData("old", "new", false)]
+        public void A_marker_that_comes_back_in_one_file_mode_keeps_the_finished_rebuild(string before, string after, bool withLogStream)
         {
-            using var log = new MemoryStream();
+            using var log = withLogStream ? new MemoryStream() : null;
             EngineSettings OneFile(string password) => new EngineSettings { Filename = _live, Password = password, LogStream = log, SharedOneFile = true };
             byte[] marker = null;
             using (var db = new LiteDatabase(new SharedEngine(OneFile(before))))
@@ -126,27 +127,68 @@ namespace LiteDB.Tests.Engine
                 db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
                 db.Checkpoint();
                 db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
-                NativeFileSync.SimulateDirectoryErrno = _ =>
+                RebuildService.SimulateMoveFailure = (source, target) =>
                 {
-                    if (!File.Exists(_marker)) return marker == null ? 0 : EIO;
-                    marker = File.ReadAllBytes(_marker);
-                    return 0;
+                    if (source == _marker && target == null) marker = File.ReadAllBytes(_marker);
                 };
+                NativeFileSync.SimulateDirectoryErrno = _ => marker == null ? 0 : EIO;
                 Record.Exception(() => db.Rebuild(new RebuildOptions { Password = after }))
                     .Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateReplacement);
                 NativeFileSync.SimulateDirectoryErrno = null;
+                RebuildService.SimulateMoveFailure = null;
                 File.Exists(_marker).Should().BeFalse();
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 3 });
             }
             LiteDatabase.ReleaseAllIdle();
-            // Without a power loss the data file alone is complete.
-            var alone = Path.Combine(_directory, "alone.db");
-            File.Copy(_live, alone);
-            Rows(alone, after).Should().Equal(1, 2);
+            using (var db = new LiteDatabase(new SharedEngine(OneFile(after))))
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 4 });
+            LiteDatabase.ReleaseAllIdle();
 
-            File.WriteAllBytes(_marker, marker); // the power loss undoes the deletion that was not synced
-            for (var i = 0; i < 2; i++)
-                using (var db = new LiteDatabase(new SharedEngine(OneFile(before))))
-                    db.GetCollection("rows").FindAll().Select(row => row["_id"].AsInt32).Should().Equal(1, 2);
+            // The power loss undoes the deletion that was not synced. The last byte can be lost, its place is not.
+            foreach (var last in new byte[] { marker[marker.Length - 1], 255 })
+            {
+                marker[marker.Length - 1] = last;
+                File.WriteAllBytes(_marker, marker);
+                using (var db = new LiteDatabase(new SharedEngine(OneFile(after))))
+                    db.GetCollection("rows").FindAll().Select(row => row["_id"].AsInt32).Should().Equal(1, 2, 3, 4);
+                LiteDatabase.ReleaseAllIdle();
+                File.Exists(_marker).Should().BeFalse();
+            }
+        }
+
+        [OneFileTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_marker_that_cannot_be_deleted_does_not_say_that_the_rebuild_has_finished(bool undone)
+        {
+            using var log = new MemoryStream();
+            EngineSettings OneFile() => new EngineSettings { Filename = _live, LogStream = log, SharedOneFile = true };
+            using (var db = new LiteDatabase(new SharedEngine(OneFile())))
+            {
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                db.Checkpoint();
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
+                RebuildService.SimulateMoveFailure = (source, target) =>
+                {
+                    if (source == _marker && target == null) throw new IOException("held");
+                };
+                RebuildService.SimulateInstallFailure = stage =>
+                {
+                    if (!undone && (stage == "before-candidate-rollback" || stage == "before-source-rollback")) throw new IOException(stage);
+                };
+                Record.Exception(() => db.Rebuild()).Data[RebuildService.LiveStateDataKey].Should()
+                    .Be(undone ? RebuildService.LiveStateOriginal : RebuildService.LiveStateReplacement);
+                RebuildService.SimulateInstallFailure = null;
+                RebuildService.SimulateMoveFailure = null;
+                Record.Exception(() => db.Dispose());
+            }
+            LiteDatabase.ReleaseAllIdle();
+            File.Exists(_marker).Should().BeTrue();
+
+            using (var db = new LiteDatabase(new SharedEngine(OneFile())))
+                db.GetCollection("rows").FindAll().Select(row => row["_id"].AsInt32).Should().Equal(1, 2);
+            File.Exists(_marker).Should().BeFalse();
         }
 
         [Theory]

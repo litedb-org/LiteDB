@@ -70,11 +70,8 @@ namespace LiteDB.Engine
                 // After a failed undo step, such as its last sync, the marker can come back.
                 if (copy != null && !undo) RebuildRecovery.Discard(copy);
             }
-            // After a failed sync a power loss can undo renames or bring the marker back. One-file Shared then restores the
-            // original by itself, and it knows nothing of the copy: the stream has to keep the commits. Elsewhere the
-            // marker of a rebuild whose renames were synced blocks every open and names the copy.
+            // After a failed sync in the undo a power loss can still undo renames: keep both.
             else if (undo && !(error.Data[RollbackErrorsDataKey] is Exception errors && !NativeFileSync.IsFailedSync(errors))) return;
-            else if (_settings.SharedOneFile && (error.Data.Contains(MappedRebuildRecovery.RemovedMarkerKey) || NativeFileSync.IsFailedSync(error))) return;
             else if (live == LiveStateReplacement)
             {
                 try { this.EmptyCallerLog(); }
