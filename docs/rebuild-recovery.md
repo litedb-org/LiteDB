@@ -178,7 +178,9 @@ a structure is read. Every reader of stored bytes reports it as
 mark in the file header (byte 191) when the engine closes; the next open with
 `AutoRebuild` replaces the file by its readable contents and keeps the original as
 `-backup`. A read-only open changes nothing at all, unless it asks for
-`AutoRebuild` and the file has the mark already. A writable open that finds the
+`AutoRebuild` and the file has the mark already. While other connections or processes
+use a one-file Shared database, a marked file is opened as it is; the next open that
+has the file alone rebuilds it. A writable open that finds the
 damage while it reads changes only the mark. The first writable open of a 5.x file
 also rebuilds its indexes: damage that shows only then (a free list, a page
 counter) can leave the file in the new format, with every document and the mark.

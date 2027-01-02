@@ -85,7 +85,7 @@ namespace LiteDB.Internals
             }
         }
         [OneFileFact]
-        public async Task AutoRebuild_with_remote_peer_refuses_before_replacement_and_keeps_bytes()
+        public async Task AutoRebuild_with_remote_peer_opens_the_file_as_it_is_and_rebuilds_it_later()
         {
             using var files = new SharedOneFilePublicationFixture();
             using var peer = new MvccProcess("one-file-maintenance-peer", files.Filename, null);
@@ -95,19 +95,22 @@ namespace LiteDB.Internals
             var log = File.Exists(files.Log) ? MappedPlatformTestNative.ReadAllBytes(files.Log) : Array.Empty<byte>();
             var settings = files.Settings;
             settings.AutoRebuild = true;
-            Action open = () => { using var engine = new SharedEngine(settings); };
-            open.Should().Throw<InvalidOperationException>().WithMessage("*only participant*");
+            var backup = FileHelper.GetSuffixFile(files.Filename, "-backup", false);
+            using (var engine = new SharedEngine(settings))
+            using (var joined = new LiteDatabase(engine, disposeOnClose: false)) Verify(joined, 0);
+            File.Exists(backup).Should().BeFalse("the peer still uses the file");
             MappedPlatformTestNative.ReadAllBytes(files.Filename).Should().Equal(data);
             (File.Exists(files.Log) ? MappedPlatformTestNative.ReadAllBytes(files.Log) : Array.Empty<byte>()).Should().Equal(log);
             await peer.Finish(release: true);
             using var recovered = new SharedEngine(settings);
+            File.Exists(backup).Should().BeTrue("the next connection that has the file alone rebuilds it");
             using var db = new LiteDatabase(recovered, disposeOnClose: false);
             Verify(db, 0);
         }
         // Review of #3132, finding 8: another AutoRebuild value does not refuse a second connection of the process.
         // The rebuild it asks for still needs the only connection.
         [OneFileFact]
-        public void AutoRebuild_with_a_sibling_connection_refuses_before_replacement_and_keeps_bytes()
+        public void AutoRebuild_with_a_sibling_connection_uses_the_file_as_it_is_and_rebuilds_it_later()
         {
             using var files = new SharedOneFilePublicationFixture();
             var settings = files.Settings;
@@ -118,16 +121,16 @@ namespace LiteDB.Internals
             {
                 sibling.MappedReaderTable.Should().BeSameAs(engine.MappedReaderTable);
                 MarkInvalid(files);
-                var data = MappedPlatformTestNative.ReadAllBytes(files.Filename);
-                Action write = () => db.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1 });
-                write.Should().Throw<InvalidOperationException>().WithMessage("*only participant*");
-                MappedPlatformTestNative.ReadAllBytes(files.Filename).Should().Equal(data);
+                db.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1 });
+                Verify(db, 0);
+                File.Exists(FileHelper.GetSuffixFile(files.Filename, "-backup", false)).Should().BeFalse("the sibling still uses the file");
             }
             // The mark stays in the file: the next connection that opens it alone rebuilds it.
             using var next = new SharedEngine(settings);
             File.Exists(FileHelper.GetSuffixFile(files.Filename, "-backup", false)).Should().BeTrue();
             using var rebuilt = new LiteDatabase(next, disposeOnClose: false);
             Verify(rebuilt, 0);
+            rebuilt.GetCollection("other").Count().Should().Be(1, "the write beside the sibling is kept");
         }
         [OneFileTheory]
         [InlineData("v4.db", null)]
