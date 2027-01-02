@@ -170,10 +170,21 @@ namespace LiteDB.Tests.Engine
                     }
                     clean.Should().OnlyContain(x => x.OwnsBuffer);
 
-                    engine.Rollback();
-                    cache.WritablePages.Should().Be(0);
-                    cache.PinnedPages.Should().Be(0);
-                    engine.Update("col1", new[] { Doc(6, 1200) }).Should().Be(1);
+                    Action rollback = () => transaction.Rollback();
+                    if (newPages)
+                    {
+                        // Giving new pages back is a write, which the stopped engine refuses; its cache goes with it.
+                        rollback.Should().Throw<LiteException>();
+                    }
+                    else
+                    {
+                        rollback();
+                        cache.WritablePages.Should().Be(0);
+                        cache.PinnedPages.Should().Be(0);
+                    }
+                    // The failed commit stopped the engine, so nothing it left behind can be written.
+                    Action update = () => engine.Update("col1", new[] { Doc(6, 1200) });
+                    update.Should().Throw<LiteException>();
                 }
 
                 using var again = Open(data, log);
@@ -182,7 +193,7 @@ namespace LiteDB.Tests.Engine
                     using var reader = again.Query("col" + c, new Query());
                     var lengths = new List<int>();
                     while (reader.Read()) lengths.Add(reader.Current["p"].AsString.Length);
-                    lengths.Should().Equal(Enumerable.Range(1, 40).Select(id => c == 1 && id == 6 ? 1200 : 400));
+                    lengths.Should().Equal(Enumerable.Repeat(400, 40));
                 }
             }
             writes.Should().BeGreaterOrEqualTo(6);
