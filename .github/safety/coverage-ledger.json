@@ -2990,6 +2990,7 @@
       "disposition": "intentional-change",
       "invariant": "A delete by a key range removes exactly the documents that the same query returns.",
       "reason": "ReadTransform is for documents that a query returns. Since #3254 a delete does not run it, so an error of the callback cannot stop a delete half way.",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3254",
       "coveredBy": [
         "LiteDB.Tests/Engine/PrimaryKeyDeleteRange_Tests.cs#Read_transform_is_for_returned_documents_and_not_for_a_delete"
       ]
@@ -3004,6 +3005,7 @@
       "disposition": "intentional-change",
       "invariant": "AutoRebuild never replaces a file that another connection or process uses, and the next open that has the file alone rebuilds it.",
       "reason": "With the damage reports of dev a file can be marked while it is used. Refusing every call until all others had closed made the database unusable, so the marked file is opened as it is until one connection has it alone. Both tests still require that nothing is replaced beside a peer and that the later open rebuilds.",
+      "decision": "docs/rebuild-recovery.md",
       "coveredBy": [
         "LiteDB.Tests/Internals/SharedOneFileMaintenanceOpening_Tests.cs#AutoRebuild_with_a_sibling_connection_uses_the_file_as_it_is_and_rebuilds_it_later",
         "LiteDB.Tests/Internals/SharedOneFileMaintenanceOpening_Tests.cs#AutoRebuild_with_remote_peer_opens_the_file_as_it_is_and_rebuilds_it_later"
@@ -3018,6 +3020,7 @@
       "disposition": "intentional-change",
       "invariant": "A loop whose index is dropped returns every document once and never reads a reused page.",
       "reason": "With the loop rules of #3195 the rows of the loop are chosen from its own state, so a dropped index no longer ends it with an error. The same queries now have to return all rows.",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3248",
       "coveredBy": [
         "LiteDB.Tests/Engine/ScanChangesAhead_Tests.cs#A_query_goes_on_when_its_index_is_dropped"
       ]
@@ -3033,6 +3036,7 @@
       "disposition": "intentional-change",
       "invariant": "Damage of the database stops the engine, the first error is the one that the caller sees, and an error of the caller stops nothing.",
       "reason": "Since #3254 an exception that the documents or the transform of the caller throw does not stop the engine. The tests now use damage that the engine itself finds, and check that the error of the caller is reported first.",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3254",
       "coveredBy": [
         "LiteDB.Tests/Issues/Issue2803_Tests.HandleInput.cs#Damage_read_by_an_input_query_of_a_handle_stops_the_engine",
         "LiteDB.Tests/Issues/Issue2803_Tests.Reads.cs#Damage_reported_at_the_end_of_the_input_is_attached_to_the_first_error",
