@@ -161,13 +161,14 @@ namespace LiteDB.Engine
             const string REOPEN = "Dispose every connection of this process to the database, then open it again. ";
             const string REBUILT = "The database was rebuilt, but could not be opened again. " + REOPEN + "It has the password and collation of the rebuild. ";
             LiteException failure;
-            if (rebuilt)
+            var callerLog = error.Data[RebuildService.CallerLogErrorDataKey] as string;
+            if (rebuilt || callerLog != null)
             {
-                // The rebuild itself succeeded, and opening its result is what failed.
+                // The rebuild itself succeeded, and opening its result is what failed, or emptying the caller's log before that.
                 this.Close(error);
                 error.Data[RebuildService.LiveStateDataKey] = RebuildService.LiveStateReplacement;
                 failure = new LiteException(CodeOf(error), error,
-                    REBUILT + "{0}", error.Message);
+                    REBUILT + "{0}", callerLog == null || callerLog == error.Message ? error.Message : error.Message + " " + callerLog);
             }
             else
             {

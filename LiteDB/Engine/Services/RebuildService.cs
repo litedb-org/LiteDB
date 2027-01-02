@@ -113,7 +113,13 @@ namespace LiteDB.Engine
                 throw;
             }
 
-            var difference = this.Install(backupFilename, backupLogFilename, tempFilename);
+            long difference;
+            try { difference = this.Install(backupFilename, backupLogFilename, tempFilename); }
+            catch (Exception error) when (_settings.LogStream != null)
+            {
+                this.SettleCallerLog(error);
+                throw;
+            }
             this.EmptyCallerLog();
             return difference;
         }
