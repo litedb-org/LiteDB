@@ -15,6 +15,7 @@ namespace LiteDB
             [typeof(BsonValue)] = new BsonValueResolver(),
             [typeof(BsonArray)] = new BsonValueResolver(),
             [typeof(BsonDocument)] = new BsonValueResolver(),
+            [typeof(BsonVector)] = new BsonValueResolver(),
             [typeof(Convert)] = new ConvertResolver(),
             [typeof(DateTime)] = new DateTimeResolver(),
             [typeof(Int32)] = new NumberResolver("INT32"),
@@ -32,6 +33,17 @@ namespace LiteDB
             [typeof(String)] = new StringResolver(),
             [typeof(Nullable)] = new NullableResolver()
         };
+
+        /// <summary>
+        /// Members of a captured vector are ordinary CLR values; those of a stored vector have no translation.
+        /// </summary>
+        private static bool TryGetResolver(Expression node, Type declaringType, out ITypeResolver typeResolver)
+        {
+            typeResolver = null;
+
+            return (declaringType != typeof(BsonVector) || ParameterExpressionVisitor.Test(node)) &&
+                TryGetResolver(declaringType, out typeResolver);
+        }
 
         private static bool TryGetResolver(Type declaringType, out ITypeResolver typeResolver)
         {

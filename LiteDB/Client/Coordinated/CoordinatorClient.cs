@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -12,13 +11,6 @@ using static LiteDB.Client.Coordinated.CoordinatorProtocol;
 
 namespace LiteDB.Client.Coordinated
 {
-    /// <summary>The documents of a statement, which make calls of their own.</summary>
-    internal interface IStatementDocuments
-    {
-        /// <summary>The statement failed: refuse the calls that the end of its documents makes.</summary>
-        void Refuse();
-    }
-
     /// <summary>
     /// A process that is not the coordinator. Each thread uses its own pipe session,
     /// matching the engine's thread-bound transactions. Reads outside a transaction
@@ -37,9 +29,13 @@ namespace LiteDB.Client.Coordinated
         private Stream _lease;
         private int _disposed;
 
-        internal long DirectReads;
-        internal long IpcReads;
-        internal long SnapshotOpens;
+        /// <summary>The connection failed in a call that reported another error.</summary>
+        internal volatile bool IsLost;
+
+        // Only tests read these counts. A 32-bit process does not align a long, which can make counting slow.
+        internal int DirectReads;
+        internal int IpcReads;
+        internal int SnapshotOpens;
 
         private CoordinatorClient(string pipeName, EngineSettings settings)
         {
@@ -73,44 +69,62 @@ namespace LiteDB.Client.Coordinated
         internal BsonValue Call(BsonDocument request, TimeSpan? connectTimeout = null)
         {
             var session = this.GetSession(connectTimeout);
+            if (session.Streaming > 0) session.HasNestedWrites = true;
+            return Result(this.Receive(session, Frame(request)));
+        }
+
+        /// <summary>Send a frame, if there is one, and read the next message.</summary>
+        private BsonDocument Receive(Session session, byte[] frame)
+        {
+            var received = false;
             try
             {
-                Write(session.Stream, request);
-                return Result(Read(session.Stream));
+                if (frame != null) Write(session.Stream, frame);
+                var message = Read(session.Stream);
+                received = true;
+                return message;
             }
             catch (Exception ex) when (IsPipeFailure(ex))
             {
-                session.Dispose();
                 throw new CoordinatorLostException(ex);
             }
-            // The answer still comes: the next request on this session would take it for its own.
-            catch (ThreadInterruptedException) { session.Dispose(); throw; }
-        }
-
-        /// <summary>Send documents one at a time; see <c>CoordinatorHost.Pull</c>.</summary>
-        internal int Stream(BsonDocument header, IEnumerable<BsonDocument> documents)
-        {
-            var e = documents.GetEnumerator();
-            Exception failure = null;
-            try { return this.Stream(header, e); }
-            catch (Exception error) { failure = (error as CoordinatorLostException)?.Statement ?? error; throw; }
+            catch (ThreadInterruptedException)
+            {
+                session.CutOff = true;
+                throw;
+            }
             finally
             {
-                if (failure != null) (e as IStatementDocuments)?.Refuse();
-                try { e.Dispose(); }
-                catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.InputRelease, cleanup); }
+                // Also when the thread was interrupted: the next call must not read this answer.
+                if (!received) this.GiveUp(session);
             }
         }
 
-        private int Stream(BsonDocument header, IEnumerator<BsonDocument> e)
+        /// <summary>
+        /// A new session would run the next call outside the transaction that this one takes along, so the
+        /// whole client is lost. An interrupt ends only this session: the coordinator is healthy, and it rolls back
+        /// what belongs to the session. The engine refuses the rest of the thread's transaction.
+        /// </summary>
+        private void GiveUp(Session session)
+        {
+            if (!session.CutOff) this.IsLost = true;
+            session.Dispose();
+        }
+
+        /// <summary>
+        /// Send documents one at a time; see <c>CoordinatorHost.Pull</c>. <paramref name="ended"/> runs when the
+        /// operation is over and its source is still to be disposed.
+        /// </summary>
+        internal int Stream(BsonDocument header, IEnumerable<BsonDocument> documents, Action ended)
         {
             var opening = Frame(header);
             var session = this.GetSession(null);
             var stream = session.Stream;
-            Exception failure = null;
-            // Until the last answer was read, the coordinator takes the next request for a part of this statement.
             var answered = false;
-            session.Statements++;
+            Exception callerError = null;
+            Exception failure = null;
+            IEnumerator<BsonDocument> source = null;
+            session.Streaming++;
             try
             {
                 Write(stream, opening);
@@ -124,88 +138,133 @@ namespace LiteDB.Client.Coordinated
                         return Result(message).AsInt32;
                     }
                     if (previous != null && !message["id"].IsNull) previous["_id"] = message["id"];
-                    byte[] next;
+                    byte[] frame = null;
                     try
                     {
-                        previous = null;
-                        if (e.MoveNext()) previous = e.Current ?? throw new ArgumentNullException(nameof(e), "A document of the statement is null.");
-                        // The documents went on after a call of theirs was cut off, and the pipe of this statement with it.
-                        if (session.Broken) throw new LiteException(0, "A call made by the documents of this statement was cut off, which ended the statement.");
-                        next = Frame(previous != null ? new BsonDocument { ["doc"] = previous } : new BsonDocument { ["end"] = true });
+                        source ??= documents.GetEnumerator();
+                        if (source.MoveNext())
+                        {
+                            previous = source.Current;
+                            frame = Frame(new BsonDocument { ["doc"] = previous });
+                        }
+                        else
+                        {
+                            // Before the operation completes: as in direct mode, an error of it fails the operation.
+                            var completed = source;
+                            source = null;
+                            completed.Dispose();
+                        }
                     }
                     catch (Exception ex)
                     {
                         // Let the engine roll the operation back, then report the caller's error.
-                        failure = ex;
-                        // A call from the documents was cut off: the pipe is closed, and the statement ends with it.
-                        if (session.Broken) break;
+                        // It can be an I/O error too, which says nothing about the pipe.
+                        callerError = ex;
                         try
                         {
-                            Write(stream, new BsonDocument { ["abort"] = ex.GetType().Name });
+                            Write(stream, new BsonDocument { ["abort"] = ex.GetType().FullName });
                             Read(stream);
                             answered = true;
                         }
-                        // Not waited for: the coordinator rolls back when the pipe closes, too.
-                        catch (ThreadInterruptedException interrupt)
+                        // The coordinator is gone, or a nested call found that out: it rolls back as well.
+                        // Not waited for after an interrupt: the coordinator rolls back when the pipe closes, too.
+                        catch (Exception lost) when (IsPipeFailure(lost) || lost is ThreadInterruptedException)
                         {
-                            session.Dispose();
-                            ex.Attach(SecondaryFailure.StatementRollback, interrupt);
+                            if (lost is ThreadInterruptedException) session.CutOff = true;
+                            ex.Attach(SecondaryFailure.StatementRollback, lost);
                         }
-                        break;
+                        throw;
                     }
-                    Write(stream, next);
+                    if (frame == null)
+                    {
+                        Write(stream, new BsonDocument { ["end"] = true });
+                        var result = Read(stream);
+                        answered = true;
+                        return Result(result).AsInt32;
+                    }
+                    session.HasNestedWrites = true;
+                    Write(stream, frame);
                 }
             }
-            catch (Exception ex) when (IsPipeFailure(ex))
+            catch (Exception ex) when ((failure = ex) != callerError && IsPipeFailure(ex))
             {
-                throw new CoordinatorLostException(ex) { Statement = failure };
+                throw failure = session.CutOff ? CallCutOff() : (Exception)new CoordinatorLostException(ex);
+            }
+            catch (ThreadInterruptedException ex) when (ex != callerError)
+            {
+                session.CutOff = true;
+                throw;
             }
             finally
             {
-                session.Statements--;
-                if (!answered) session.Dispose();
+                // The coordinator still waits for the source: the next call must not answer it.
+                if (!answered) this.GiveUp(session);
+                if (--session.Streaming == 0) session.HasNestedWrites = false;
+                if (source != null)
+                {
+                    ended();
+                    // The operation failed; its own error is the one to report.
+                    try { source.Dispose(); }
+                    catch (Exception cleanup) { failure?.Attach(SecondaryFailure.InputRelease, cleanup); }
+                }
             }
-            ExceptionDispatchInfo.Capture(failure).Throw();
-            return 0;
         }
-
-        /// <summary>Whether this thread is in the documents of a statement, so that its reads belong to that.</summary>
-        internal bool InStatement => _sessions.Value is Session session && !session.Broken && session.Statements > 0;
 
         internal IBsonDataReader QueryOverIpc(string collection, Query query)
         {
             Interlocked.Increment(ref IpcReads);
             var session = this.GetSession(null);
+            if (session.Streaming > 0) session.HasNestedWrites = true;
             var rows = new List<BsonValue>();
+            var frame = Frame(new BsonDocument { ["op"] = "query", ["c"] = collection, ["q"] = QueryToBson(query) });
             BsonDocument result;
-            try
+            // Large results arrive as several frames; see CoordinatorProtocol.Chunk.
+            do
             {
-                Write(session.Stream, new BsonDocument { ["op"] = "query", ["c"] = collection, ["q"] = QueryToBson(query) });
-                // Large results arrive as several frames; see CoordinatorProtocol.Chunk.
-                while (true)
-                {
-                    result = Result(Read(session.Stream)).AsDocument;
-                    rows.AddRange(result["rows"].AsArray);
-                    if (!result["more"].AsBoolean) break;
-                }
-            }
-            catch (Exception ex) when (IsPipeFailure(ex))
-            {
-                session.Dispose();
-                throw new CoordinatorLostException(ex);
-            }
-            // The answer still comes: the next request on this session would take it for its own.
-            catch (ThreadInterruptedException) { session.Dispose(); throw; }
-            return new BufferedDataReader(rows, result["c"].IsNull ? collection : result["c"].AsString);
+                result = Result(this.Receive(session, frame)).AsDocument;
+                rows.AddRange(RowsOf(result));
+                frame = null;
+            } while (result["more"].AsBoolean);
+            var reader = new BufferedDataReader(rows, result["c"].IsNull ? null : result["c"].AsString);
+            // Of an INTO only the count arrives here, which is no document to transform.
+            return _settings.ReadTransform == null || query.SkipReadTransform || query.Into != null
+                ? reader
+                : new TransformingDataReader(reader, _settings.ReadTransform);
+        }
+
+        /// <summary>An interrupt has ended the session of this thread.</summary>
+        internal bool IsCutOff => Volatile.Read(ref _disposed) == 0 && this.ThreadSession()?.CutOff == true;
+
+        /// <summary>The session of this thread, or null. Another thread that notices a lost coordinator disposes this client.</summary>
+        private Session ThreadSession()
+        {
+            try { return _sessions.Value; }
+            catch (ObjectDisposedException ex) { throw new CoordinatorLostException(ex); }
         }
 
         private Session GetSession(TimeSpan? connectTimeout)
         {
-            var session = _sessions.Value;
+            if (this.IsLost) throw new CoordinatorLostException(null);
+            var session = this.ThreadSession();
             if (session != null && !session.Broken) return session;
+            // A new session would run a nested call outside the operation it belongs to.
+            if (session?.Streaming > 0) throw session.CutOff ? CallCutOff() : (Exception)new CoordinatorLostException(null);
             session?.Dispose();
             session = new Session(this.OpenPipe(connectTimeout ?? TimeSpan.FromSeconds(5)));
-            _sessions.Value = session;
+            try { _sessions.Value = session; }
+            catch (ObjectDisposedException ex)
+            {
+                session.Dispose();
+                throw new CoordinatorLostException(ex);
+            }
+            // Dispose marks the client before it closes the sessions that it finds. This one can be too late for
+            // it, and it replaced a session whose transaction is gone: the call would be stored by itself.
+            Interlocked.MemoryBarrier();
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                session.Dispose();
+                throw new CoordinatorLostException(null);
+            }
             return session;
         }
 
@@ -233,6 +292,9 @@ namespace LiteDB.Client.Coordinated
             }
         }
 
+        private static LiteException CallCutOff() => new LiteException(0,
+            "An interrupt cut off a call of this operation's document source. The operation was rolled back, so the source can no longer use the database.");
+
         private static bool IsPipeFailure(Exception ex) =>
             ex is IOException && !(ex is CoordinatorLostException) || ex is ObjectDisposedException ||
             ex is TimeoutException || ex is InvalidOperationException && ex.Message.Contains("pipe", StringComparison.OrdinalIgnoreCase);
@@ -252,14 +314,27 @@ namespace LiteDB.Client.Coordinated
             _sessions.Dispose();
         }
 
+#if DEBUG || TESTING
+        internal IDisposable SessionForTests => _sessions.Value;
+#endif
+
         private sealed class Session : IDisposable
         {
             internal Session(Stream stream) => this.Stream = stream;
             internal Stream Stream { get; }
             internal bool Broken { get; private set; }
 
-            /// <summary>Statements that wait for the next document of this thread.</summary>
-            internal int Statements { get; set; }
+            /// <summary>An interrupt ended a call before its answer. Only this thread's work is lost with the session.</summary>
+            internal bool CutOff { get; set; }
+
+            /// <summary>Operations on this thread that are streaming the documents of a caller's enumerator.</summary>
+            internal int Streaming { get; set; }
+
+            /// <summary>
+            /// The streaming operation may have written something that only the coordinator sees: it has
+            /// received a document, or a call of the enumerator went to the coordinator.
+            /// </summary>
+            internal bool HasNestedWrites { get; set; }
 
             public void Dispose()
             {

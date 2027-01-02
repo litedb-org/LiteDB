@@ -63,7 +63,7 @@ namespace LiteDB
                 if (!_engine.HasActiveTransaction) this.ObserveHandleTimeout(_engine.HandleTimeout);
                 return result;
             }
-            catch (Exception error) { failure = error; throw; }
+            catch (Exception error) when (error.Note(out failure)) { throw; }
             finally { this.EndCall(use, failure); }
         });
 
@@ -176,18 +176,13 @@ namespace LiteDB
                     if (!readers.Next())
                     {
                         failure = error;
-                        _callFailure.Failed(error);
                         throw;
                     }
                 }
-                catch (Exception error)
-                {
-                    failure = error;
-                    _callFailure.Failed(error);
-                    throw;
-                }
+                catch (Exception error) when (error.Note(out failure)) { throw; }
                 finally
                 {
+                    if (failure != null) _callFailure.Failed(failure);
                     frame.Dispose();
                     this.EndAdmissions(depth);
                     if (depth == 0 && ReferenceEquals(Volatile.Read(ref _disposeAfterCall), Thread.CurrentThread))

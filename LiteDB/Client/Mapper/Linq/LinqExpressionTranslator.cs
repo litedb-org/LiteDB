@@ -42,6 +42,7 @@ namespace LiteDB
 
         internal BsonExpression Resolve(bool predicate)
         {
+            Exception failure;
             try
             {
                 ValidateCapturedRuntimeBranches(_expression);
@@ -54,19 +55,18 @@ namespace LiteDB
                 BsonExpression.Compile(result, _context);
                 return result;
             }
-            catch (InvalidOperationException)
+            catch (Exception exception) when (!KeepsItsType(exception))
             {
-                throw;
+                failure = exception;
             }
-            catch (NotSupportedException exception) when (exception.Message.StartsWith("Empty row dictionary keys", StringComparison.Ordinal))
-            {
-                throw;
-            }
-            catch (Exception exception)
-            {
-                throw new NotSupportedException($"Invalid BsonExpression when converted from Linq expression: {_expression} - {exception.Message}", exception);
-            }
+
+            // not in the catch block, see NestingGuard
+            throw new NotSupportedException($"Invalid BsonExpression when converted from Linq expression: {_expression} - {failure.Message}", failure);
         }
+
+        private static bool KeepsItsType(Exception exception) =>
+            exception is InvalidOperationException || exception is LiteException { StackExhausted: true } ||
+            exception is NotSupportedException && exception.Message.StartsWith("Empty row dictionary keys", StringComparison.Ordinal);
 
         internal BsonExpression Translate(Expression expression)
         {
@@ -104,15 +104,16 @@ namespace LiteDB
 
         private BsonExpression TranslateMember(MemberExpression node)
         {
+            var hasResolver = TryGetResolver(node, node.Member.DeclaringType, out var resolver);
             if (!ParameterExpressionVisitor.Test(node) && ContainsServerRuntime(node) &&
-                !TryGetResolver(node.Member.DeclaringType, out _) && ContainsClosedElement(node))
+                !hasResolver && ContainsClosedElement(node))
                 throw new NotSupportedException("Captured element members containing server runtime expressions are not supported.");
             // Date constructs a new server-local value from components. Reduce a
             // closed chain first so its original DateTime kind is not discarded.
             if (node.Member.DeclaringType == typeof(DateTime) && node.Member.Name == nameof(DateTime.Date) &&
                 !ParameterExpressionVisitor.Test(node) && !ContainsServerRuntime(node))
                 return BindCaptured(node);
-            if (TryGetResolver(node.Member.DeclaringType, out var resolver))
+            if (hasResolver)
             {
                 if (resolver is GroupingResolver && !ParameterExpressionVisitor.Test(node))
                     return Bind(Evaluate(node), node);
@@ -178,7 +179,7 @@ namespace LiteDB
             }
             if (TryTranslateScalarSequence(node, out var sequence)) return sequence;
             if (IsUnsupportedConvert(node)) return EvaluateOrRefuse(node, Reflection.MethodName(node.Method));
-            var hasResolver = TryGetResolver(node.Method.DeclaringType, out var resolver);
+            var hasResolver = TryGetResolver(node, node.Method.DeclaringType, out var resolver);
             if (node.Method.DeclaringType == typeof(Enumerable) && node.Arguments.Count > 0 &&
                 node.Arguments[0].Type.IsGenericType && node.Arguments[0].Type.GetGenericTypeDefinition() == typeof(IGrouping<,>))
             {

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Engine;
 using LiteDB.Utils;
@@ -199,6 +200,17 @@ namespace LiteDB
         }
 
         /// <summary>
+        /// Whether a write that failed has always ended its transaction. Another engine can fail before its write begins.
+        /// </summary>
+        internal bool EndsFailedTransactions => _engine.GetType() == typeof(LiteEngine) || _engine.GetType() == typeof(SharedEngine)
+#if NET8_0_OR_GREATER
+#pragma warning disable LITEDB_EXPERIMENTAL_COORDINATOR
+            || _engine.GetType() == typeof(CoordinatedEngine)
+#pragma warning restore LITEDB_EXPERIMENTAL_COORDINATOR
+#endif
+            ;
+
+        /// <summary>
         /// Commit the current thread transaction; throws if only other threads have explicit transactions.
         /// </summary>
         [Obsolete("Use BeginTransaction() and Commit/Rollback on the returned transaction. This legacy API is thread-bound and must not cross await.", false)]
@@ -239,57 +251,6 @@ namespace LiteDB
 
         #endregion
 
-        #region Shortcut
-
-        /// <summary>
-        /// Get all collections name inside this database.
-        /// </summary>
-        public IEnumerable<string> GetCollectionNames()
-        {
-            // use $cols system collection with type = user only
-            var cols = this.GetCollection("$cols")
-                .Query()
-                .Where("type = 'user'")
-                .ToDocuments()
-                .Select(x => x["name"].AsString)
-                .ToArray();
-
-            return cols;
-        }
-
-        /// <summary>
-        /// Checks if a collection exists on database. Collection name is case insensitive
-        /// </summary>
-        public bool CollectionExists(string name)
-        {
-            if (name.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(name));
-
-            return this.GetCollectionNames().Contains(name, StringComparer.OrdinalIgnoreCase);
-        }
-
-        /// <summary>
-        /// Drop a collection and all data + indexes
-        /// </summary>
-        public bool DropCollection(string name)
-        {
-            if (name.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(name));
-
-            return _context.Engine.DropCollection(name);
-        }
-
-        /// <summary>
-        /// Rename a collection. Returns false if oldName does not exists or newName already exists
-        /// </summary>
-        public bool RenameCollection(string oldName, string newName)
-        {
-            if (oldName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(oldName));
-            if (newName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(newName));
-
-            return _context.Engine.RenameCollection(oldName, newName);
-        }
-
-        #endregion
-
         #region Execute SQL
 
         /// <summary>
@@ -301,9 +262,12 @@ namespace LiteDB
 
             var tokenizer = new Tokenizer(commandReader);
             var sql = new SqlParser(_context.Engine, tokenizer, parameters);
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try { return sql.Execute(); }
             // Also one that cannot be parsed (#2803).
-            catch (Exception error) { _context.Engine.Report(error); throw; }
+            catch (Exception error) { _context.Engine.Report(error); failure = ExceptionDispatchInfo.Capture(error); }
+            failure.Throw();
+            return null;
         }
 
         /// <summary>
@@ -313,8 +277,11 @@ namespace LiteDB
         {
             if (command == null) throw new ArgumentNullException(nameof(command));
 
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try { return this.ExecuteSql(command, parameters); }
-            catch (Exception error) { _context.Engine.Report(error); throw; }
+            catch (Exception error) { _context.Engine.Report(error); failure = ExceptionDispatchInfo.Capture(error); }
+            failure.Throw();
+            return null;
         }
 
         /// <summary>

@@ -18,7 +18,7 @@
       "LiteDB.Tests/Engine/PrimaryKeyDeleteRange_Tests.cs#Unproven_shapes_use_existing_path",
       "LiteDB.Tests/Engine/PrimaryKeyDeleteFault_Tests.cs#Every_delete_wal_write_failure_recovers_atomic_rows_and_indexes",
       "LiteDB.Tests/Engine/PrimaryKeyDeleteFault_Tests.cs#Interrupted_confirmation_recovers_whole_delete_on_repeated_reopen",
-      "LiteDB.Tests/Engine/PrimaryKeyDeleteRange_Tests.cs#Read_transform_retains_query_callback_semantics",
+      "LiteDB.Tests/Engine/PrimaryKeyDeleteRange_Tests.cs#Read_transform_is_for_returned_documents_and_not_for_a_delete",
       "LiteDB.Tests/Engine/PrimaryKeyDeleteRange_Tests.cs#Same_thread_reader_retains_pre_write_snapshot",
       "LiteDB.Tests/Engine/TransactionHandleProcessHost_Tests.cs#Separate_handle_and_facade_slots_preserve_legacy_and_ordinary_commits",
       "LiteDB.Tests/Engine/TransactionHandleInterleaving_Tests.cs#Forced_histories_preserve_independent_handles_and_reopen"
@@ -160,6 +160,14 @@
     "reason": "Fixed read-snapshot page reuse is covered by the reused-page tests, plain and encrypted; the regression proof runs the historical comparison.",
     "tests": [
       "LiteDB.Tests/Engine/ReadSnapshotReusedPage_Tests.cs#Legacy_read_snapshot_ignores_its_own_writes_to_a_reused_page"
+    ]
+  },
+  "Issue_3195_DeleteAheadInLoop": {
+    "reason": "Fixed loops that change rows ahead of them are covered by the normal test suite; the Regression proof workflow runs the historical comparison.",
+    "tests": [
+      "LiteDB.Tests/Issues/Issue3195_Tests.cs#Removing_duplicates_in_a_loop_keeps_one_of_each",
+      "LiteDB.Tests/Issues/Issue3195_Tests.cs#Row_that_takes_the_place_of_the_next_one_does_not_end_the_loop",
+      "LiteDB.Tests/Issues/Issue3195_Model_Tests.cs#Loop_returns_the_rows_of_its_start"
     ]
   },
   "Issue_3027_LegacyDroppedIndex": {

@@ -73,7 +73,9 @@ namespace LiteDB.Engine
                 case BsonType.Guid: return reader.ReadGuid();
                 case BsonType.ObjectId: return reader.ReadObjectId();
                 case BsonType.Boolean: return reader.ReadBoolean();
-                case BsonType.DateTime: return reader.ReadDateTime();
+                case BsonType.DateTime:
+                    var date = reader.ReadDateTime(out var storedLocal);
+                    return storedLocal ? BsonValue.FromStoredDate(date) : date;
                 case BsonType.Vector: return new BsonVector(reader.ReadVector());
                 case BsonType.Null: return BsonValue.Null;
                 case BsonType.MinValue: return BsonValue.MinValue;

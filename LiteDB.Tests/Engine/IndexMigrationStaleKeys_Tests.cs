@@ -139,7 +139,7 @@ namespace LiteDB.Tests.Engine
                         .Should().Contain(document["_id"], "{0} must be reachable through index {1}", document["_id"], field);
         }
 
-        private static void RewriteDocument(LiteEngine engine, string collection, BsonValue id, BsonDocument document)
+        internal static void RewriteDocument(LiteEngine engine, string collection, BsonValue id, BsonDocument document)
         {
             Func<TransactionService, bool> rewrite = transaction =>
             {

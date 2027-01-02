@@ -44,7 +44,7 @@ namespace LiteDB.Tests.Database
                 var indexes = db.GetCollection("$indexes").FindAll().ToArray();
 
                 indexes[1]["expression"].AsString.Should().Be("$.Phones[*]");
-                indexes[2]["expression"].AsString.Should().Be("MAP($.Addresses[*]=>@.Street)");
+                indexes[2]["expression"].AsString.Should().Be("MAP($.Addresses=>@.Street)");
 
                 // doing Phone query
                 var queryPhone = col.Query()
@@ -64,7 +64,7 @@ namespace LiteDB.Tests.Database
 
                 var planAddress = queryAddress.GetPlan();
 
-                planAddress["index"]["expr"].AsString.Should().Be("MAP($.Addresses[*]=>@.Street)");
+                planAddress["index"]["expr"].AsString.Should().Be("MAP($.Addresses=>@.Street)");
 
                 var docsAddress = queryAddress.ToArray();
 

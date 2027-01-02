@@ -148,7 +148,7 @@ namespace LiteDB.Tests.Engine
             using var db = new LiteDatabase(Connect(file.Filename, null, CompactStorageMode.Legacy));
             db.GetCollection("docs").Count("$.CustomerIdentifier = 3").Should().Be(2);
             Action read = () => db.GetCollection("docs").FindById(13);
-            read.Should().Throw<DecoderFallbackException>("reading the damaged field itself is refused");
+            read.Should().Throw<LiteException>("reading the damaged field itself is refused").WithInnerException<DecoderFallbackException>();
         }
 
         // Break the UTF-8 of one unread string in document 13, or the format version in its compact header,

@@ -33,13 +33,15 @@ namespace LiteDB.Tests.Issues
             using (engine)
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
-                // The replaced file has as many chunks as arrive before the failure: its record must not describe them.
+                // The replaced file has as many chunks as arrive before the failure: they must not pass as its content.
                 if (replaces) db.FileStorage.Upload("b", "old.bin", new MemoryStream(new byte[LiteFileStream<string>.MAX_CHUNK_SIZE]), new BsonDocument { ["k"] = 1 });
                 BlockChunks(db, replaces ? 1 : 0);
                 Exception written = null, again = null, flushed = null;
+                // OpenWrite stores a record of its own, which must not fail.
+                var armed = false;
                 SharedOwnershipEvents.CoreStage = (connection, opened, stage) =>
                 {
-                    if (rollbackFails && fault.Hits == 0 && ReferenceEquals(connection, engine) && stage == SharedOwnershipEvents.Opened)
+                    if (armed && fault.Hits == 0 && ReferenceEquals(connection, engine) && stage == SharedOwnershipEvents.Opened)
                         opened.SimulateDiskWriteFail = fault.Hit;
                 };
                 Exception failure;
@@ -48,10 +50,13 @@ namespace LiteDB.Tests.Issues
                     failure = Record.Exception(() =>
                     {
                         using var stream = db.FileStorage.OpenWrite("b", "b.bin");
-                        if (rollbackFails && Core(engine) != null) Core(engine).SimulateDiskWriteFail = fault.Hit;
+                        armed = rollbackFails;
+                        if (armed && Core(engine) != null) Core(engine).SimulateDiskWriteFail = fault.Hit;
                         written = Record.Exception(() => stream.Write(Content, 0, Content.Length));
                         again = Record.Exception(() => stream.Write(Content, 0, 10));
                         flushed = Record.Exception(() => stream.Flush());
+                        // The content of a replaced file gets its numbers when it is complete.
+                        if (replaces) (written, again) = (flushed, Record.Exception(() => stream.Write(Content, 0, 10)));
                         if (written != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(written).Throw();
                     });
                 }
@@ -69,8 +74,11 @@ namespace LiteDB.Tests.Issues
                 if (replaces)
                 {
                     db.FileStorage.FindById("b").Filename.Should().Be("old.bin", "the new name comes with the new content");
-                    Record.Exception(() => db.FileStorage.Download("b", new MemoryStream()))
-                        .Should().BeOfType<LiteException>("a part of the new content must not pass as the old file").Which.ErrorCode.Should().Be(LiteException.INVALID_FORMAT);
+                    using (var old = new MemoryStream())
+                    {
+                        db.FileStorage.Download("b", old);
+                        old.ToArray().Should().Equal(new byte[LiteFileStream<string>.MAX_CHUNK_SIZE]);
+                    }
                     // The documented way on, without naming the metadata again.
                     db.GetCollection("_chunks").DropIndex("n");
                     using (var stream = db.FileStorage.OpenWrite("b", "new.bin")) stream.Write(Content, 0, Content.Length);

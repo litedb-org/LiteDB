@@ -1,0 +1,28 @@
+{
+  "id": "Issue_3193_OversizedVector",
+  "title": "A refused oversized vector stops all later writes",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3193"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: the refused vector stopped the engine"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED: the vector is refused and the database stays usable"
+    }
+  }
+}

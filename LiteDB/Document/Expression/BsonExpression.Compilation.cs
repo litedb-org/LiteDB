@@ -161,17 +161,17 @@ namespace LiteDB
             else
             {
 #if DEBUG || TESTING
-                var cached = UseCache ? _compiledCache.Get<BsonExpressionEnumerableDelegate>(expr.Source) : null;
+                var cached = UseCache ? _compiledCache.Get<BsonExpressionEnumerableDelegate>(expr.ExactSource) : null;
 #else
-                var cached = _compiledCache.Get<BsonExpressionEnumerableDelegate>(expr.Source);
+                var cached = _compiledCache.Get<BsonExpressionEnumerableDelegate>(expr.ExactSource);
 #endif
                 if (cached == null)
                 {
                     cached = BsonExpressionCompiler.CompileEnumerable(expr.Expression, context);
 #if DEBUG || TESTING
-                    if (UseCache) _compiledCache.Add(expr.Source, cached);
+                    if (UseCache) _compiledCache.Add(expr.ExactSource, cached);
 #else
-                    _compiledCache.Add(expr.Source, cached);
+                    _compiledCache.Add(expr.ExactSource, cached);
 #endif
                 }
 

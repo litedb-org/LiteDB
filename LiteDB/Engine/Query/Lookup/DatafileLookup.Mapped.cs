@@ -30,6 +30,7 @@ namespace LiteDB.Engine
 
                 return _row;
             }
+            catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
             finally { reader.Dispose(); }
         }
 

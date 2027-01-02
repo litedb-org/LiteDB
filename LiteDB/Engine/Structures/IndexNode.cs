@@ -18,6 +18,11 @@ namespace LiteDB.Engine
                                                   PageAddress.SIZE + // DataBlock (5 bytes)
                                                   PageAddress.SIZE; // NextNode (5 bytes)
 
+        /// <summary>
+        /// The shortest node: one level, and a key that is only its type
+        /// </summary>
+        internal const int MIN_LENGTH = INDEX_NODE_FIXED_SIZE + (PageAddress.SIZE * 2) + 1;
+
         internal const int P_SLOT = 0; // 00-00 [byte]
         internal const int P_LEVELS = 1; // 01-01 [byte]
         internal const int P_DATA_BLOCK = 2; // 02-06 [PageAddress]
@@ -50,7 +55,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Index slot reference in CollectionIndex [1 byte]
         /// </summary>
-        public byte Slot { get; }
+        public byte Slot { get; private set; }
 
         /// <summary>
         /// Skip-list levels (array-size) (1-32) - [1 byte]
@@ -60,7 +65,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// The object value that was indexed (max 255 bytes value)
         /// </summary>
-        public BsonValue Key { get; }
+        public BsonValue Key { get; private set; }
 
         /// <summary>
         /// Reference for a datablock address
@@ -117,6 +122,12 @@ namespace LiteDB.Engine
                 key.GetBytesCount(recalc);
         }
 
+        /// <summary>Whether an index can hold this key.</summary>
+        public static bool IsValidKey(BsonValue key) => IsPossibleKey(key) && GetKeyLength(key, true) <= MAX_INDEX_KEY_LENGTH;
+
+        /// <summary>Whether a document can have this key. Released engines left out a key that is too long, but never had these.</summary>
+        public static bool IsPossibleKey(BsonValue key) => !(key is null) && !key.IsMinValue && !key.IsMaxValue;
+
         /// <summary>
         /// Read index node from its page. The node owns a copy of its key, its data block, its next node and its level
         /// zero links
@@ -136,6 +147,17 @@ namespace LiteDB.Engine
             }
 
             this.Key = cursor.ReadKey();
+        }
+
+        /// <summary>
+        /// A node fills its segment. With a damaged level count, its key is read from the wrong place.
+        /// </summary>
+        public void EnsureLength()
+        {
+            if (GetNodeLength(this.Levels, this.Key, out _) != _cursor.Length)
+            {
+                ENSURE(false, "index node {0} with {1} levels does not fill its {2} bytes", this.Position, this.Levels, _cursor.Length);
+            }
         }
 
         /// <summary>
@@ -180,6 +202,13 @@ namespace LiteDB.Engine
             this.Key = doc;
         }
 
+        internal void SetSlot(byte slot)
+        {
+            this.Slot = slot;
+
+            _cursor.SetSlot(slot);
+        }
+
         /// <summary>
         /// Update NextNode pointer (update in buffer too). Also, set page as dirty
         /// </summary>
@@ -188,6 +217,19 @@ namespace LiteDB.Engine
             this.NextNode = value;
 
             _cursor.SetNextNode(value);
+        }
+
+        /// <summary>
+        /// Replace the key by another one of the same size, so the node keeps its place in the page. The caller must put
+        /// the node in the right order again
+        /// </summary>
+        public void SetKeyOfSameLength(BsonValue key)
+        {
+            ENSURE(GetKeyLength(this.Key, true) == GetKeyLength(key, true), "the new key must fit exactly");
+
+            this.Key = key;
+
+            _cursor.SetKey(key);
         }
 
         /// <summary>
@@ -216,7 +258,8 @@ namespace LiteDB.Engine
         /// </summary>
         public PageAddress GetNextPrev(int level, int order)
         {
-            if (level >= this.Levels) throw new IndexOutOfRangeException();
+            ENSURE(level < this.Levels, "index node has fewer levels than the link to it");
+
             if (level > 0) return _cursor.ReadLink(level, order);
 
             return order == Query.Ascending ? _next0 : _prev0;

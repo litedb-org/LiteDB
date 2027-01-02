@@ -57,7 +57,7 @@ namespace LiteDB.Engine
             }
             if (!TryGetUnionConstraint(expression, out var current, out var value, out _) ||
                 !IndexExpressionIdentity.IsMemberPath(current) || !IsRangeValue(value, ref budget)) return false;
-            if (field != null && !IndexExpressionIdentity.Matches(field.Source, current)) return false;
+            if (field != null && !IndexExpressionIdentity.Matches(field.ExactSource, current)) return false;
             field = current;
             membership |= expression.Type == BsonExpressionType.In || expression.IsANY;
             return true;

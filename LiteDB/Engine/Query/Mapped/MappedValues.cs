@@ -159,20 +159,32 @@ namespace LiteDB.Engine
                 case BsonType.Double: return value.Bits.Double;
                 case BsonType.Decimal: return value.Bits.Decimal;
                 case BsonType.Boolean: return value.Bits.Int64 != 0;
-                case BsonType.DateTime: return value.Bits.DateTime;
+                case BsonType.DateTime: return value.Bits.StoredLocal ? BsonValue.FromStoredDate(value.Bits.DateTime) : value.Bits.DateTime;
                 case BsonType.Guid: return value.Bits.Guid;
                 case BsonType.String: return (string)value.Reference;
                 case BsonType.Binary: return (byte[])value.Reference;
                 case BsonType.ObjectId: return (ObjectId)value.Reference;
-                case BsonType.Array:
-                    var items = new List<BsonValue>(value.Bits.Count);
-                    for (int i = 0, item = value.Bits.First; i < value.Bits.Count; i++, item = this.NextItem(item)) items.Add(this.ToBson(_values[item]));
-                    return new BsonArray(items, true);
+                case BsonType.Array: return this.ToArray(value);
                 case BsonType.Document when value.Reference == null:
                     // Fields the entity does not have were not kept, so the document cannot be given back.
                     throw new InvalidOperationException("This field holds a nested entity, which can only be read field by field.");
                 default: return (BsonValue)value.Reference;
             }
+        }
+
+        private BsonArray ToArray(in MappedValue value)
+        {
+            var items = new List<BsonValue>(value.Bits.Count);
+            var lowStack = NestingGuard.Enter();
+            try
+            {
+                for (int i = 0, item = value.Bits.First; i < value.Bits.Count; i++, item = this.NextItem(item)) items.Add(this.ToBson(_values[item]));
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
+            return new BsonArray(items, true);
         }
     }
 }

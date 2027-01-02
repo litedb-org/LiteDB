@@ -19,25 +19,11 @@ namespace LiteDB.Client.Coordinated
     /// </summary>
     internal static class CoordinatorProtocol
     {
-        /// <summary>Largest message a peer accepts. Settable only by tests.</summary>
-        internal static int MaxMessageBytes { get; set; } = 64 * 1024 * 1024;
-
         /// <summary>
-        /// Containers of a message around a document of the caller, with room to spare: the deepest document that a database
-        /// can read passes.
+        /// Largest message a peer sends or accepts: a message is one BSON document, and a larger one cannot be decoded.
+        /// Settable only by tests.
         /// </summary>
-        private const int EnvelopeDepth = 8;
-
-        private const int MaxDepth = BufferReader.MAX_BSON_NESTING_DEPTH + EnvelopeDepth;
-
-        /// <summary>Whether a value has more than <paramref name="left"/> nested containers.</summary>
-        private static bool IsDeeper(BsonValue value, int left)
-        {
-            if (!value.IsDocument && !value.IsArray) return false;
-            if (left == 0) return true;
-            if (value.IsArray) return value.AsArray.Any(item => IsDeeper(item, left - 1));
-            return value.AsDocument.Values.Any(item => IsDeeper(item, left - 1));
-        }
+        internal static int MaxMessageBytes { get; set; } = Constants.MAX_DOCUMENT_SIZE;
 
         /// <summary>
         /// Longest Unix domain socket path, excluding the terminating NUL: sun_path is
@@ -88,27 +74,26 @@ namespace LiteDB.Client.Coordinated
             stream.Flush();
         }
 
-        /// <summary>Send an answer, or why it cannot be sent: a session never ends its process.</summary>
-        internal static void Reply(Stream stream, BsonDocument reply)
-        {
-            byte[] frame;
-            try { frame = Frame(reply); }
-            catch (Exception ex) { frame = Frame(Error(new LiteException(0, $"The coordinator's answer could not be sent ({ex.GetType().Name})."))); }
-            Write(stream, frame);
-        }
-
-        /// <summary>The bytes of a message. Fails before anything is sent, for example on text that is not valid UTF-16.</summary>
+        /// <summary>
+        /// Encode one message. One that cannot be encoded, or that is larger than the peer accepts, fails here
+        /// before a byte is sent, so both sides stay in step.
+        /// </summary>
         internal static byte[] Frame(BsonDocument message)
         {
-            // The other side reads no deeper and no larger document. What is not sent fails alone.
-            if (IsDeeper(message, MaxDepth))
-                throw new LiteException(0, $"A message to or from the coordinator is nested more than {MaxDepth} levels deep.");
+            if (message.GetBytesCount(true) > MaxMessageBytes) throw LiteException.DocumentSizeExceeded(MaxMessageBytes);
             var body = BsonSerializer.Serialize(message);
-            if (body.Length > Constants.MAX_DOCUMENT_SIZE)
-                throw new LiteException(0, $"A message to or from the coordinator has {body.Length} bytes, more than the limit of {Constants.MAX_DOCUMENT_SIZE}.");
-            var frame = new byte[4 + body.Length];
-            BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length);
+            var kinds = DateKindsElement(message);
+            if (body.Length + kinds.Length > MaxMessageBytes) throw LiteException.DocumentSizeExceeded(MaxMessageBytes);
+            var frame = new byte[4 + body.Length + kinds.Length];
+            BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length + kinds.Length);
             Buffer.BlockCopy(body, 0, frame, 4, body.Length);
+            if (kinds.Length > 0)
+            {
+                // append the element to the document, which starts with its length and ends with a zero
+                BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(4), body.Length + kinds.Length);
+                kinds.CopyTo(frame, 4 + body.Length - 1);
+                frame[frame.Length - 1] = 0;
+            }
             return frame;
         }
 
@@ -127,10 +112,76 @@ namespace LiteDB.Client.Coordinated
             // As a lost connection: it is out of step, and the code of this error could stop the coordinator's engine.
             try
             {
-                using var reader = new BufferReader(body);
-                return reader.ReadDocument(containerDepth: 1 - EnvelopeDepth).GetValue();
+                // The message wraps documents, which adds levels; the engine checks what it is asked to write.
+                var message = BsonSerializer.DeserializeStored(body);
+                ReadDateKinds(message);
+                return message;
             }
-            catch (Exception ex) { throw new IOException("A message to or from the coordinator could not be read: " + ex.Message, ex); }
+            catch (Exception ex) when (!(ex is IOException)) { throw new IOException("A message to or from the coordinator could not be read: " + ex.Message, ex); }
+        }
+
+        /// <summary>
+        /// BSON stores only the instant of a date, but HOUR(@0), an index on HOUR($.t) and the caller of a query with
+        /// UtcDate also need to know whether it is UTC. "utc" says it: true for every date, or one byte per date
+        /// in the order of the message. Without it, all dates are local.
+        /// </summary>
+        private const string DateKinds = "utc";
+
+        /// <summary>The element with the kinds as BSON, or nothing if all dates are local.</summary>
+        private static byte[] DateKindsElement(BsonDocument message)
+        {
+            var kinds = new List<byte>();
+            VisitDates(message, date => { kinds.Add(date.AsDateTime.Kind == DateTimeKind.Utc ? (byte)1 : (byte)0); return false; });
+            if (!kinds.Contains(1)) return Array.Empty<byte>();
+            var element = BsonSerializer.Serialize(new BsonDocument
+            {
+                [DateKinds] = kinds.Contains(0) ? new BsonValue(kinds.ToArray()) : new BsonValue(true)
+            });
+            return element.AsSpan(4, element.Length - 5).ToArray();
+        }
+
+        /// <summary>Min/max values have no kind in a document. All others count, in the order in which they are written.</summary>
+        private static bool HasKind(BsonValue value) =>
+            value.IsDateTime && value.StoredUtc != DateTime.MinValue && value.StoredUtc != DateTime.MaxValue;
+
+        /// <summary>
+        /// Visits every date that has a kind in the order of the message, which can hold documents of any depth. A date
+        /// for which <paramref name="toUtc"/> returns true becomes a UTC date.
+        /// </summary>
+        private static void VisitDates(BsonDocument message, Func<BsonValue, bool> toUtc)
+        {
+            var changes = new List<(BsonValue Container, string Key, int Index, BsonValue Date)>();
+            var walk = new ContainerWalk(message);
+            do
+            {
+                while (walk.Next(out var key, out var value))
+                {
+                    if (value.IsDocument || value.IsArray) walk.Enter(value);
+                    else if (HasKind(value) && toUtc(value)) changes.Add((walk.Container, key, walk.ArrayIndex, value.UtcInstant));
+                }
+            }
+            while (walk.Leave());
+
+            foreach (var change in changes)
+            {
+                if (change.Key == null) change.Container.AsArray[change.Index] = change.Date;
+                else change.Container.AsDocument[change.Key] = change.Date;
+            }
+        }
+
+        private static void ReadDateKinds(BsonDocument message)
+        {
+            if (!message.TryGetValue(DateKinds, out var value)) return;
+            message.Remove(DateKinds);
+            var kinds = value.IsBinary ? value.AsBinary : null;
+            var next = 0;
+            VisitDates(message, date =>
+            {
+                if (kinds == null) return true;
+                // a session ends on an IOException; any other exception would end the coordinator's process
+                if (next == kinds.Length) throw new IOException("Invalid coordinator message: it has more dates than date kinds.");
+                return kinds[next++] == 1;
+            });
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, CancellationToken token)
@@ -172,13 +223,28 @@ namespace LiteDB.Client.Coordinated
             throw new LiteException(0, $"{type}: {message}");
         }
 
-        internal static BsonValue Expression(BsonExpression expression) => expression == null
-            ? BsonValue.Null
-            : new BsonDocument { ["s"] = expression.Source, ["p"] = expression.Parameters ?? new BsonDocument() };
+        internal static BsonValue Expression(BsonExpression expression)
+        {
+            if (expression == null) return BsonValue.Null;
 
-        internal static BsonExpression Expression(BsonValue value) => value.IsNull
-            ? null
-            : BsonExpression.Create(value["s"].AsString, value["p"].AsDocument);
+            var result = new BsonDocument { ["s"] = expression.ExactSource, ["p"] = expression.Parameters ?? new BsonDocument() };
+
+            // the names that Query.And and Query.Or gave to @key
+            if (expression.GroupKeyAliases?.Count > 0) result["k"] = new BsonArray(expression.GroupKeyAliases.Select(x => new BsonValue(x)));
+
+            return result;
+        }
+
+        internal static BsonExpression Expression(BsonValue value)
+        {
+            if (value.IsNull) return null;
+
+            var expression = BsonExpression.Create(value["s"].AsString, value["p"].AsDocument);
+
+            if (value["k"].IsArray) expression.GroupKeyAliases = new HashSet<string>(value["k"].AsArray.Select(x => x.AsString), StringComparer.OrdinalIgnoreCase);
+
+            return expression;
+        }
 
         private static bool IsVector(Query query) => query.HasVectorFilter || query.VectorFilter != null || query.VectorScore != null;
 
@@ -206,7 +272,10 @@ namespace LiteDB.Client.Coordinated
                 ["forUpdate"] = query.ForUpdate,
                 ["into"] = query.Into == null ? BsonValue.Null : query.Into,
                 ["intoAutoId"] = (int)query.IntoAutoId,
-                ["explain"] = query.ExplainPlan
+                ["explain"] = query.ExplainPlan,
+                // The client applies its own ReadTransform, as it does for a snapshot. It never sees what INTO copies.
+                ["stored"] = query.Into == null,
+                ["inStateOf"] = query.InStateOf == null ? BsonValue.Null : query.InStateOf
             };
         }
 
@@ -222,7 +291,10 @@ namespace LiteDB.Client.Coordinated
                 ForUpdate = value["forUpdate"].AsBoolean,
                 Into = value["into"].IsNull ? null : value["into"].AsString,
                 IntoAutoId = (BsonAutoId)value["intoAutoId"].AsInt32,
-                ExplainPlan = value["explain"].AsBoolean
+                ExplainPlan = value["explain"].AsBoolean,
+                // Not left to the client: a copy keeps the transform of the coordinator.
+                SkipReadTransform = value["stored"] == true && value["into"].IsNull,
+                InStateOf = value["inStateOf"].IsNull ? null : value["inStateOf"].AsString
             };
             query.Includes.AddRange(value["includes"].AsArray.Select(Expression));
             query.Where.AddRange(value["where"].AsArray.Select(Expression));
@@ -240,6 +312,27 @@ namespace LiteDB.Client.Coordinated
             return rows;
         }
 
+        /// <summary>One frame of a query reply.</summary>
+        internal static BsonDocument RowsFrame(BsonArray rows, bool more)
+        {
+            var frame = new BsonDocument { ["rows"] = rows, ["more"] = more };
+            // The mapper unwraps a projected value by a flag that the document format does not have.
+            var values = rows.Select(row => (byte)(row is BsonDocument document && document.IsProjectionValue ? 1 : 0)).ToArray();
+            if (values.Any(flag => flag != 0)) frame["values"] = values;
+            return frame;
+        }
+
+        internal static IEnumerable<BsonValue> RowsOf(BsonDocument frame)
+        {
+            var rows = frame["rows"].AsArray;
+            var values = frame["values"].AsBinary;
+            for (var i = 0; values != null && i < rows.Count; i++)
+            {
+                if (values[i] != 0) rows[i].AsDocument.IsProjectionValue = true;
+            }
+            return rows;
+        }
+
         internal static List<BsonValue> Values(BsonValue array) => array.AsArray.ToList();
 
         /// <summary>
@@ -249,15 +342,18 @@ namespace LiteDB.Client.Coordinated
         /// </summary>
         internal static int MaxRowChunkBytes { get; set; } = 8 * 1024 * 1024;
 
+        /// <summary>What an array adds to each row at most: the type, an index of up to ten digits and its terminator.</summary>
+        private const int RowOverhead = 12;
+
         /// <summary>Split rows into consecutive chunks of at most <see cref="MaxRowChunkBytes"/> (one oversized row per chunk).</summary>
         internal static List<BsonArray> Chunk(BsonArray rows)
         {
             var chunks = new List<BsonArray>();
             var current = new BsonArray();
-            var bytes = 0;
+            var bytes = 0L;
             foreach (var row in rows)
             {
-                var size = row.GetBytesCount(true);
+                var size = (long)row.GetBytesCount(true) + RowOverhead;
                 if (current.Count > 0 && bytes + size > MaxRowChunkBytes)
                 {
                     chunks.Add(current);

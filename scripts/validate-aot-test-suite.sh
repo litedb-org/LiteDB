@@ -106,6 +106,19 @@ printf '[AOT-TESTS] Listing the tests the regular build discovers.\n'
 AOT_TEST_LIST=1 "$output_root/regular/$executable" "$output_root/regular.list" > "$output_root/regular.list.log" 2>&1 ||
     { tail -n 20 "$output_root/regular.list.log" >&2; exit 1; }
 publish native-aot
+
+# The compact unwind table of a macOS binary has 24 bits for the place of a method in __eh_frame. The .NET 8 runtime
+# searches that section from its start for every method behind 16 MB, also in the signal handler that stops a thread
+# for the garbage collector: such a run takes hours or hangs (docs/AOT.md). Say so instead.
+if [[ "$target_framework" == net8.0 && "$runtime_identifier" == osx-* ]]; then
+    unwind_bytes=$(($(otool -l "$output_root/native-aot/$executable" |
+        awk '$1 == "sectname" { found = $2 == "__eh_frame" } found && $1 == "size" { print $2; exit }')))
+    printf '[AOT-TESTS] Unwind data: %s of 16777216 bytes.\n' "$unwind_bytes"
+    if [ "$unwind_bytes" -gt 16777216 ]; then
+        printf '[AOT-TESTS] FAILED: too much unwind data for the .NET 8 runtime on macOS. Use SelectPlain (LiteDB.Tests/Utils/PlainSelect.cs).\n' >&2
+        exit 1
+    fi
+fi
 run native-aot
 
 tr -d '\r' < "$output_root/regular.list" | sort -u > "$output_root/regular.names"

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
@@ -10,8 +11,11 @@ namespace LiteDB
     {
         public override void Write(byte[] buffer, int offset, int count)
         {
-            this.ThrowIfClosed();
+            if (_mode != FileAccess.Write) throw new NotSupportedException();
+            this.ThrowIfEnded();
+
             _buffer.Write(buffer, offset, count);
+
             _streamPosition += count;
 
             if (_buffer.Length >= MAX_CHUNK_SIZE)
@@ -20,87 +24,67 @@ namespace LiteDB
             }
         }
 
+        /// <summary>
+        /// Store everything written so far as the content of the file.
+        /// </summary>
         public override void Flush()
         {
-            // Nothing of a read stream is buffered.
-            if (this.CanRead) return;
-            this.ThrowIfClosed();
+            if (_mode != FileAccess.Write) return;
+            this.ThrowIfEnded();
+
             // write last unsaved chunks
             this.WriteChunks(true);
         }
 
-        private void ThrowIfClosed()
+        private void ThrowIfEnded()
         {
-            if (!this.CanWrite) throw new NotSupportedException();
             // The same error again: a StreamWriter around this stream flushes it in its Dispose, on the way out of a using block.
-            if (_failure != null) ExceptionDispatchInfo.Capture(_failure).Throw();
+            _failure?.Throw();
             if (_disposed) throw new ObjectDisposedException(nameof(LiteFileStream<TFileId>));
         }
 
         /// <summary>
-        /// Consume all _buffer bytes and write to chunk collection
+        /// Consume all _buffer bytes and write to chunk collection. A flush also makes them the content of the file.
         /// </summary>
         private void WriteChunks(bool flush)
         {
-            try { this.InsertChunks(flush); }
-            catch (Exception error)
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
+            try
             {
-                // A chunk is missing now, and trying again would leave it out. The Dispose of a using block must
-                // neither save the file without it nor replace this error with one of its own (#2803).
-                this.Abort();
-                _failure = error;
-                throw;
+                if (flush) this.Publish();
+                else this.Append();
+
+                _buffer = new MemoryStream();
+                return;
+            }
+            catch (Exception ex)
+            {
+                failure = ExceptionDispatchInfo.Capture(ex);
+                _failure = failure; // here, so that an aborted thread cannot publish the content on its way out
+                if (ex is not LiteException { StackExhausted: true }) this.Fail(ex);
+            }
+
+            // This runs queries, which need the stack that a refused document has used up.
+            if (failure.SourceException is LiteException { StackExhausted: true }) this.Fail(failure.SourceException);
+            failure.Throw();
+        }
+
+        private IEnumerable<byte[]> TakeBuffer()
+        {
+            _buffer.Seek(0, SeekOrigin.Begin);
+
+            while (_buffer.Position < _buffer.Length)
+            {
+                var data = new byte[Math.Min(MAX_CHUNK_SIZE, _buffer.Length - _buffer.Position)];
+                _buffer.Read(data, 0, data.Length);
+                yield return data;
             }
         }
 
-        private void InsertChunks(bool flush)
+        private void InsertChunk(BsonValue id, byte[] data)
         {
-            // A stream can be older than the transaction that its first chunk is written in, which then has no lock yet:
-            // the file comes before the chunks, as everywhere, or this writer and another one wait for each other.
-            if (_file.Chunks == 0) _files.Update(Enumerable.Empty<LiteFileInfo<TFileId>>());
-
-            var buffer = new byte[MAX_CHUNK_SIZE];
-            var read = 0;
-
-            _buffer.Seek(0, SeekOrigin.Begin);
-
-            while ((read = _buffer.Read(buffer, 0, MAX_CHUNK_SIZE)) > 0)
-            {
-                var chunk = new BsonDocument
-                {
-                    ["_id"] = this.ChunkId(this.ChunkIndex(_file.Chunks++)) // zero-based index
-                };
-
-                // get chunk byte array part
-                if (read != MAX_CHUNK_SIZE)
-                {
-                    var bytes = new byte[read];
-                    Buffer.BlockCopy(buffer, 0, bytes, 0, read);
-                    chunk["data"] = bytes;
-                }
-                else
-                {
-                    chunk["data"] = buffer;
-                }
-
-                // insert chunk part
-                _chunks.Insert(chunk);
-            }
-
-            // if stream was closed/flush, update file too
-            if (flush)
-            {
-                this.PublishStagedChunks();
-
-                var uploadDate = DateTime.Now;
-                if (uploadDate <= _file.UploadDate) uploadDate = _file.UploadDate.AddMilliseconds(1);
-                _file.UploadDate = uploadDate;
-                _file.Length = _streamPosition;
-
-                _files.Upsert(_file);
-            }
-
-            _buffer = new MemoryStream();
+            _guard.Write(() => _chunks.Insert(new[] { new BsonDocument { ["_id"] = id, ["data"] = data } }));
+            _chunkCount++;
         }
     }
 }

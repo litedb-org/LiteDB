@@ -23,6 +23,8 @@ namespace LiteDB.Tests.Issues
     {
         private const int Batch = 20;
         private static readonly TimeSpan Duration = TimeSpan.FromSeconds(3);
+        // A slow machine can need longer until every situation that the test is about has occurred (#3301).
+        private static readonly TimeSpan Longest = TimeSpan.FromSeconds(90);
         // Far below the lock timeout of a minute: nobody waits for a transaction that nobody can complete.
         private static readonly TimeSpan Quick = TimeSpan.FromSeconds(30);
 
@@ -36,7 +38,10 @@ namespace LiteDB.Tests.Issues
         // The last database closes again and again, and only the documented errors are accepted.
         private bool _lastCloses;
 
-        private bool Running => _clock.Elapsed < Duration && _wrong.IsEmpty;
+        // Whether every count that the test asserts at its end is positive.
+        private Func<bool> _allMet;
+
+        private bool Running => _wrong.IsEmpty && (_clock.Elapsed < Duration || _clock.Elapsed < Longest && !_allMet());
 
         [Theory]
         [InlineData(false, true)]
@@ -46,6 +51,8 @@ namespace LiteDB.Tests.Issues
         public void Disposals_end_only_their_own_calls(bool shared, bool survivor)
         {
             using var file = _file;
+            _allMet = () => Volatile.Read(ref _disposals) > 0 && Volatile.Read(ref _cutOff) > 0 &&
+                (!survivor || shared || Volatile.Read(ref _exclusive) > 0);
             // Test builds count a page that is collected while in use, instead of ending the process.
             var leaked = 0;
 #if DEBUG || TESTING
@@ -99,6 +106,7 @@ namespace LiteDB.Tests.Issues
         {
             using var file = _file;
             _lastCloses = true;
+            _allMet = () => Volatile.Read(ref _cutOff) > 0;
             using (var seed = this.Open(false))
             {
                 seed.CheckpointSize = 20;

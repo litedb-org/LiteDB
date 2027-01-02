@@ -45,6 +45,7 @@ namespace LiteDB.Engine
                 ["checkpointPowerLossSafe"] = _disk.CheckpointSyncs != 1,
                 ["checksums"] = _disk.ChecksumsEnabled,
                 ["checksumCoverage"] = _disk.ChecksumCoverage,
+                ["indexRebuildPending"] = this.ComputedIndexesOutdated,
                 ["legacyLastPageID"] = (long)_disk.LegacyLastPageID,
                 ["recoveryDiscardedWalBytes"] = RecoveryReport?.DiscardedBytes ?? 0,
                 ["recoveryInvalidWalTail"] = RecoveryReport?.InvalidTail ?? false,

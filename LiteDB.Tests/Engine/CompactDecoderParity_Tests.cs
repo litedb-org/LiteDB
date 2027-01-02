@@ -110,6 +110,7 @@ namespace LiteDB.Tests.Engine
                 byte[] payload;
                 try { payload = CompactCodec_Tests.Encode(document, catalog); }
                 catch (Exception ex) when (ex is NotSupportedException || ex is ArgumentException || ex is LiteException) { continue; }
+                if (payload == null) continue; // stored as BSON
                 var paths = document.Keys.Where(name => name.Length > 0 && name.All(c => c < 128 && c != '.')).Take(60).DefaultIfEmpty("none").ToArray();
                 var utcDate = read++ % 2 == 0;
                 var blockSize = Math.Min(DataService.MAX_DATA_BYTES_PER_PAGE, Math.Max(payload.Length / 60, 1 + random.Next(200)));
@@ -188,10 +189,12 @@ namespace LiteDB.Tests.Engine
                     if (expected == null)
                     {
                         refused++;
-                        Refused(() => stored.Decode(null), because);
-                        Refused(() => stored.Decode(one), because);
-                        Refused(() => stored.Decode(nothing), because);
-                        Refused(() => stored.Borrow(), because);
+                        // The first bytes say which codec wrote the document, so damage there is not that of a compact one.
+                        var refuse = position < 4 ? (Action<Action, string>)RefusedCodec : Refused;
+                        refuse(() => stored.Decode(null), because);
+                        refuse(() => stored.Decode(one), because);
+                        refuse(() => stored.Decode(nothing), because);
+                        refuse(() => stored.Borrow(), because);
                     }
                     else
                     {
@@ -206,6 +209,9 @@ namespace LiteDB.Tests.Engine
             refused.Should().BeGreaterThan(200);
             accepted.Should().BeGreaterThan(200);
         }
+
+        private static void RefusedCodec(Action read, string because) =>
+            read.Should().Throw<LiteException>(because).Which.ErrorCode.Should().Be(LiteException.INVALID_DATAFILE_STATE, because);
 
         private static void Refused(Action read, string because)
         {

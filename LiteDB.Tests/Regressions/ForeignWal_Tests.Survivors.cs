@@ -176,9 +176,15 @@ namespace LiteDB.Tests.Regressions
             // Bytes behind the list of the collections: released engines copy them as they are.
             var data = ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain.db");
             var wal = ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain-log.db");
+            void Mark(byte[] bytes, int header)
+            {
+                // An unused list is all zero, so a byte behind it needs a list, if only an empty one.
+                if (bytes[header + HeaderPage.P_COLLECTIONS] == 0) bytes[header + HeaderPage.P_COLLECTIONS] = 5;
+                bytes[header + 1000] = 7;
+            }
             for (var i = 0; i < wal.Length; i += PAGE_SIZE)
-                if (wal[i + BasePage.P_PAGE_TYPE] == (byte)PageType.Header && BitConverter.ToUInt32(wal, i) == 0) wal[i + 1000] = 7;
-            data[1000] = 7;
+                if (wal[i + BasePage.P_PAGE_TYPE] == (byte)PageType.Header && BitConverter.ToUInt32(wal, i) == 0) Mark(wal, i);
+            Mark(data, 0);
             var images = LegacyRecords(data, wal, null, confirmed: false);
             var copied = images.First(x => !x.Data.Take(PAGE_SIZE).SequenceEqual(images[0].Data.Take(PAGE_SIZE)));
             copied.Data[1000].Should().Be(7);

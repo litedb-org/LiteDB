@@ -39,6 +39,23 @@ namespace LiteDB.Engine
         /// </summary>
         internal static BsonValue ReadValue(BufferReader reader, byte type, bool utcDate, int containerDepth, long containerEnd)
         {
+            if (type == 0x03) // Document
+            {
+                return reader.ReadDocument(null, containerDepth + 1).GetValue();
+            }
+            else if (type == 0x04) // Array
+            {
+                return reader.ReadArray(containerDepth + 1).GetValue();
+            }
+
+            return ReadScalar(reader, type, utcDate, containerEnd);
+        }
+
+        /// <summary>
+        /// Read the value of an element that is neither a document nor an array
+        /// </summary>
+        internal static BsonValue ReadScalar(BufferReader reader, byte type, bool utcDate, long containerEnd)
+        {
             if (type == 0x01) // Double
             {
                 return reader.ReadDouble();
@@ -46,14 +63,6 @@ namespace LiteDB.Engine
             else if (type == 0x02) // String
             {
                 return ReadString(reader, containerEnd);
-            }
-            else if (type == 0x03) // Document
-            {
-                return reader.ReadDocument(null, containerDepth + 1).GetValue();
-            }
-            else if (type == 0x04) // Array
-            {
-                return reader.ReadArray(containerDepth + 1).GetValue();
             }
             else if (type == 0x05) // Binary
             {
@@ -77,7 +86,9 @@ namespace LiteDB.Engine
             }
             else if (type == 0x09) // DateTime
             {
-                return ReadDateTime(reader, utcDate);
+                var date = ReadInstant(reader);
+
+                return utcDate || date.Kind != DateTimeKind.Utc ? date : BsonValue.FromStoredDate(date);
             }
             else if (type == 0x0A) // Null
             {
@@ -121,7 +132,7 @@ namespace LiteDB.Engine
             return value;
         }
 
-        internal static DateTime ReadDateTime(BufferReader reader, bool utcDate)
+        internal static DateTime ReadInstant(BufferReader reader)
         {
             var ts = reader.ReadInt64();
 
@@ -129,9 +140,7 @@ namespace LiteDB.Engine
             if (ts >= 253402300800000) return DateTime.MaxValue;
             if (ts <= -62135596800000) return DateTime.MinValue;
 
-            var date = BsonValue.UnixEpoch.AddMilliseconds(ts);
-
-            return utcDate ? date : date.ToLocalTime();
+            return BsonValue.UnixEpoch.AddMilliseconds(ts);
         }
 
         internal static void SkipValue(BufferReader reader, byte type, int containerDepth, long containerEnd)

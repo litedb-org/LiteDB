@@ -48,6 +48,8 @@ namespace LiteDB.Engine
 
             this.Position = new PageAddress(page.PageID, index);
 
+            if (segment.Count < P_BUFFER) ENSURE(false, "data block {0} has only {1} bytes", this.Position, segment.Count);
+
             // byte 00: Extend
             this.Extend = segment.ReadBool(P_EXTEND);
 

@@ -100,6 +100,16 @@ namespace LiteDB.Engine
         internal bool UseIndexAggregate { get; set; }
 
         /// <summary>
+        /// Conditions of a query on a write snapshot that its index answers, so that <see cref="Filters"/> does not have them
+        /// </summary>
+        internal IReadOnlyList<BsonExpression> IndexConditions { get; set; } = Array.Empty<BsonExpression>();
+
+        /// <summary>
+        /// True if the result combines documents. The source alone, as in Query().Select("*"), returns them one by one.
+        /// </summary>
+        internal bool IsComputed => this.GroupBy != null || (this.Select.All && this.Select.Expression.Type != BsonExpressionType.Source);
+
+        /// <summary>
         /// Get fields name that will be deserialize from disk
         /// </summary>
         public HashSet<string> Fields { get; set; }
@@ -156,9 +166,7 @@ namespace LiteDB.Engine
             // if index are VirtualIndex - it's also lookup document
             if (!(this.Index is IDocumentLookup lookup))
             {
-                // A result that is sorted or grouped first loads its documents by address later. In a transaction's own
-                // changes an update meanwhile replaces the index node, but never the address of the document.
-                if (this.IsIndexKeyOnly && !(snapshot.Mode == LockMode.Write && (this.OrderBy != null || this.GroupBy != null)))
+                if (this.IsIndexKeyOnly)
                 {
                     lookup = new IndexLookup(indexer, this.Fields.OnlyItem(), new DatafileLookup(data, true, this.Fields), pragmas.UtcDate);
                 }
@@ -214,19 +222,19 @@ namespace LiteDB.Engine
 
             if (this.IncludeBefore.Count > 0)
             {
-                doc["includeBefore"] = new BsonArray(this.IncludeBefore.Select(x => new BsonValue(x.Source)));
+                doc["includeBefore"] = new BsonArray(this.IncludeBefore.Select(x => new BsonValue(x.ExactSource)));
             }
 
             if (this.Filters.Count > 0)
             {
-                doc["filters"] = new BsonArray(this.Filters.Select(x => new BsonValue(x.Source)));
+                doc["filters"] = new BsonArray(this.Filters.Select(x => new BsonValue(x.ExactSource)));
             }
 
             if (this.OrderBy != null)
             {
                 doc["orderBy"] = new BsonArray(this.OrderBy.Segments.Select(x => new BsonDocument
                 {
-                    ["expr"] = x.Expression.Source,
+                    ["expr"] = x.Expression.ExactSource,
                     ["order"] = x.Order,
                 }));
             }
@@ -243,23 +251,23 @@ namespace LiteDB.Engine
 
             if (this.IncludeAfter.Count > 0)
             {
-                doc["includeAfter"] = new BsonArray(this.IncludeAfter.Select(x => new BsonValue(x.Source)));
+                doc["includeAfter"] = new BsonArray(this.IncludeAfter.Select(x => new BsonValue(x.ExactSource)));
             }
 
             if (this.GroupBy != null)
             {
                 var group = new BsonDocument
                 {
-                    ["expr"] = this.GroupBy.Expression.Source,
-                    ["having"] = this.GroupBy.Having?.Source,
-                    ["select"] = this.GroupBy.Select?.Source
+                    ["expr"] = this.GroupBy.Expression.ExactSource,
+                    ["having"] = this.GroupBy.Having?.ExactSource,
+                    ["select"] = this.GroupBy.Select?.ExactSource
                 };
 
                 if (this.GroupBy.OrderBy != null)
                 {
                     group["orderBy"] = new BsonArray(this.GroupBy.OrderBy.Segments.Select(x => new BsonDocument
                     {
-                        ["expr"] = x.Expression.Source,
+                        ["expr"] = x.Expression.ExactSource,
                         ["order"] = x.Order
                     }));
                 }
@@ -270,7 +278,7 @@ namespace LiteDB.Engine
             {
                 doc["select"] = new BsonDocument
                 {
-                    ["expr"] = this.Select.Expression.Source,
+                    ["expr"] = this.Select.Expression.ExactSource,
                     ["all"] = this.Select.All
                 };
             }

@@ -1,4 +1,5 @@
 using System;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -24,6 +25,26 @@ namespace LiteDB.Engine
 
             this.TrimTrailingPage(_dataPool, _dataLength + PAGE_SIZE, ref _dataTrailingLength);
             if (!ChecksumsEnabled) this.TrimTrailingPage(_logPool, _logLength + PAGE_SIZE, ref _logTrailingLength);
+        }
+
+        /// <summary>Whether the data file ends before this page or holds only zeros there.</summary>
+        internal bool IsBlankDataPage(uint pageID)
+        {
+            var stream = _dataPool.Rent();
+            try
+            {
+                var position = BasePage.GetPagePosition(pageID);
+                if (stream.Length < position + PAGE_SIZE) return true;
+
+                var page = new byte[PAGE_SIZE];
+                stream.Position = position;
+
+                return stream.ReadFully(page, 0, PAGE_SIZE) != PAGE_SIZE || new BufferSlice(page, 0, PAGE_SIZE).All(0);
+            }
+            finally
+            {
+                _dataPool.Return(stream);
+            }
         }
 
         private void TrimTrailingPage(StreamPool pool, long length, ref long trailingLength)

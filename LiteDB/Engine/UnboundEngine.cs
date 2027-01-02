@@ -1,6 +1,7 @@
 using LiteDB.Utils;
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
 using LiteDB.Vector;
@@ -28,9 +29,11 @@ namespace LiteDB
         {
             // A transaction handle whose end fails has to know whether an error is on its way (#2803).
             this.ThrowIfClosed();
-            T result;
+            T result = default;
+            ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
             try { result = TransactionContext.Unbound(action); }
-            catch (Exception error) { _failures?.Failed(error); throw; }
+            catch (Exception error) { _failures?.Failed(error); failure = ExceptionDispatchInfo.Capture(error); }
+            failure?.Throw();
             _failures?.Succeeded();
             return result;
         }
@@ -71,7 +74,8 @@ namespace LiteDB
         {
             // What Call does, without a closure for every query.
             this.ThrowIfClosed();
-            IBsonDataReader reader;
+            IBsonDataReader reader = null;
+            ExceptionDispatchInfo failure = null;
             try
             {
                 using (TransactionContext.MaskBinding())
@@ -81,7 +85,8 @@ namespace LiteDB
                         : _inner.Query(collection, query);
                 }
             }
-            catch (Exception error) { _failures?.Failed(error); throw; }
+            catch (Exception error) { _failures?.Failed(error); failure = ExceptionDispatchInfo.Capture(error); }
+            failure?.Throw();
             _failures?.Succeeded();
             return new Reader(reader, _failures);
         }
@@ -127,9 +132,11 @@ namespace LiteDB
             {
                 using (TransactionContext.MaskBinding())
                 {
-                    bool read;
+                    var read = false;
+                    ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
                     try { read = _inner.Read(); }
-                    catch (Exception error) { _failures?.Failed(error); throw; }
+                    catch (Exception error) { _failures?.Failed(error); failure = ExceptionDispatchInfo.Capture(error); }
+                    failure?.Throw();
                     _failures?.Succeeded();
                     return read;
                 }

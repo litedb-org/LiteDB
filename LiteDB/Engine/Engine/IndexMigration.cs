@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using LiteDB.Vector;
 using LiteDB.Utils;
 using static LiteDB.Constants;
@@ -19,7 +20,7 @@ namespace LiteDB.Engine
         /// A Shared call gives this open only a part of its wait and opens again after a pause without
         /// any lock (<see cref="ConversionWait"/>). Nothing found here outlives the open.
         /// </summary>
-        private void PrepareMigration(bool sole)
+        private IndexMigrationPlan PrepareMigration(bool sole)
         {
             var signals = _settings.CoordinationSignals;
             using var fence = new StructuralScope(_disk.ChecksumsEnabled || signals is IWriteAdmissionSignals ? null : signals);
@@ -34,68 +35,15 @@ namespace LiteDB.Engine
             // Traverse links, never seek using the new comparer in an old skip list.
             // Inspect all structures and unique keys before any persistent mutation.
             this.ValidateLegacyCollation(migrating: true);
-            var capacity = new IndexMigrationCapacity(_header, _settings.IndexMigrationLimitSize);
-            var validation = _monitor.GetTransaction(true, true, out _);
-            try
-            {
-                foreach (var collection in _header.GetCollections())
-                {
-                    var snapshot = validation.CreateSnapshot(LockMode.Read, collection.Key, false);
-                    var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
-                    foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
-                    {
-                        if (index.IndexType != 0)
-                        {
-                            this.ValidateVectorMigration(snapshot, indexer, index, capacity);
-                            continue;
-                        }
-                        var memberPath = IndexExpressionIdentity.IsMemberPath(index.BsonExpr);
-                        if (memberPath && !index.Unique) continue;
-                        using (var sort = index.Unique ? new SortService(_sortDisk,
-                            new[] { LiteDB.Query.Ascending }, _header.Pragmas) : null)
-                        {
-                            var keys = this.GetMigrationKeys(snapshot, indexer, index);
-                            if (sort != null)
-                            {
-                                sort.Insert(keys);
-                                keys = sort.Sort();
-                            }
-                            BsonValue previous = null;
-                            long maximumNodeBytes = 0;
-                            foreach (var item in keys)
-                            {
-                                if (index.Unique && previous != null &&
-                                    previous.CompareTo(item.Key, _header.Pragmas.Collation) == 0)
-                                {
-                                    Reachability.Sometimes("refusal:index-migration-duplicate-key");
-                                    throw LiteException.IndexDuplicateKey(index.Name, item.Key);
-                                }
-                                maximumNodeBytes += IndexNode.GetNodeLength(MAX_LEVEL_LENGTH, item.Key, out _) + BasePage.SLOT_SIZE;
-                                previous = item.Key;
-                            }
-                            if (!memberPath)
-                            {
-                                var pages = new HashSet<uint> { index.Head.PageID, index.Tail.PageID };
-                                foreach (var node in indexer.FindAll(index, LiteDB.Query.Ascending))
-                                {
-                                    pages.Add(node.Position.PageID);
-                                    snapshot.Safepoint();
-                                }
-                                capacity.AddOrdinaryIndex(maximumNodeBytes, pages.Count);
-                            }
-                        }
-                    }
-                    this.FindStaleMemberPathDocuments(snapshot, indexer, capacity);
-                }
-                capacity.Validate(validation.CreateSnapshot(LockMode.Read, "$migration_capacity", false), _header);
-            }
-            finally { _monitor.ReleaseTransaction(validation); }
+            if (!_disk.ChecksumsEnabled) IndexMigrationCapacity.ValidateLastPageID(_header, _disk.GetFileLength(FileOrigin.Data));
+            var plan = this.PreflightIndexMigration(_settings.IndexMigrationLimitSize, computedOnly: false);
 
             // Conversion replaces the legacy WAL, so it must be drained completely first.
             // A lease-aware checkpoint skips or limits its work while other connections may
             // read the WAL; discarding what it left would lose committed transactions. A
             // refused conversion changes neither file; a drain trims partial pages first.
             if (!_disk.ChecksumsEnabled && !_walIndex.TryDrain(sole)) throw ReaderOpen();
+            return plan;
 
             LiteException ReaderOpen()
             {
@@ -121,6 +69,11 @@ namespace LiteDB.Engine
                 this.ValidateLegacyCollation();
                 return;
             }
+            if (_header.Pragmas.IndexesOrdered)
+            {
+                this.RebuildComputedIndexes();
+                return;
+            }
 
             if (_settings.ReadOnlyStorage && !_settings.ReadOnly) throw new ReadOnlyOpenRequiredException();
             if (_settings.ReadOnly)
@@ -144,7 +97,7 @@ namespace LiteDB.Engine
             // for the readers of this process instead; one that stays open refuses the conversion.
             var sole = conversion != null;
 
-            this.PrepareMigration(sole);
+            var plan = this.PrepareMigration(sole);
             _disk.TrimTrailingPages();
             if (!_disk.ChecksumsEnabled)
             {
@@ -158,24 +111,155 @@ namespace LiteDB.Engine
             _disk.PromoteFileFormat(HeaderPage.INDEX_FILE_VERSION);
             _header.EnsureVersion(HeaderPage.INDEX_FILE_VERSION);
 
+            this.CommitIndexMigration(_settings.IndexMigrationLimitSize, plan);
+        }
+
+        private sealed class IndexMigrationPlan
+        {
+            /// <summary>The collections that have an index to rebuild.</summary>
+            public readonly List<string> Collections = new List<string>();
+            public readonly HashSet<string> IncompleteNodeLists = new HashSet<string>();
+            public readonly HashSet<string> Vectors = new HashSet<string>();
+        }
+
+        /// <summary>
+        /// Checks the structures, unique keys, key sizes and LIMIT_SIZE before anything is written, and returns
+        /// what there is to rebuild.
+        /// </summary>
+        private IndexMigrationPlan PreflightIndexMigration(long? limitSize, bool computedOnly)
+        {
+            var plan = new IndexMigrationPlan();
+            var capacity = new IndexMigrationCapacity(_header, limitSize);
+            var validation = _monitor.GetTransaction(true, true, out _);
+            try
+            {
+                foreach (var collection in _header.GetCollections())
+                {
+                    var snapshot = validation.CreateSnapshot(LockMode.Read, collection.Key, false);
+                    var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
+                    // indexes on member paths need this only if they hold outdated dates
+                    var outdated = computedOnly ? this.FindStaleMemberPathKeys(snapshot, indexer, capacity, true, out _).Indexes : null;
+                    // all keys of these are built again: nothing else can tell their nodes from those of the primary key
+                    var shared = snapshot.CollectionPage.GetIndexesInPrimarySlot().Select(x => x.Name).ToArray();
+                    var isShared = shared.Length > 0;
+                    outdated?.UnionWith(shared);
+                    if (computedOnly)
+                    {
+                        if (outdated.Count == 0 && snapshot.CollectionPage.GetCollectionIndexes()
+                            .All(x => IndexExpressionIdentity.IsMemberPath(x.BsonExpr))) continue;
+                        this.PreflightComputedCollection(snapshot, indexer);
+                    }
+                    plan.Collections.Add(collection.Key);
+                    var indexNodes = 0L;
+                    foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
+                    {
+                        ENSURE(index.HasValidUnique, "index '{0}' has an invalid unique flag", index.Name);
+
+                        if (computedOnly && IndexExpressionIdentity.IsMemberPath(index.BsonExpr) && !outdated.Contains(index.Name)) continue;
+                        if (index.IndexType != 0)
+                        {
+                            if (computedOnly) this.ValidateVectorMigration(snapshot, indexer, index, capacity);
+                            continue;
+                        }
+                        var memberPath = IndexExpressionIdentity.IsMemberPath(index.BsonExpr);
+                        if (memberPath)
+                        {
+                            // Its nodes are reused: reach each one now, not after the file was converted
+                            foreach (var node in indexer.FindAll(index, LiteDB.Query.Ascending))
+                            {
+                                if (node.Slot != index.Slot) ENSURE(false, "index node {0} is in index '{1}', but belongs to slot {2}", node.Position, index.Name, node.Slot);
+                                indexNodes++;
+                                snapshot.Safepoint();
+                            }
+                            if (!index.Unique) continue;
+                        }
+                        using (var sort = index.Unique ? new SortService(_sortDisk,
+                            new[] { LiteDB.Query.Ascending }, _header.Pragmas) : null)
+                        {
+                            var keys = this.GetMigrationKeys(snapshot, indexer, index);
+                            if (sort != null)
+                            {
+                                sort.Insert(keys);
+                                keys = sort.Sort();
+                            }
+                            BsonValue previous = null;
+                            var previousNode = PageAddress.Empty;
+                            long maximumNodeBytes = 0;
+                            foreach (var item in keys)
+                            {
+                                if (index.Unique && previous != null &&
+                                    previous.CompareTo(item.Key, _header.Pragmas.Collation) == 0)
+                                {
+                                    if (index.Name == "_id")
+                                    {
+                                        // Also when a damaged slot leads to the bytes of the other document
+                                        snapshot.GetPage<DataPage>(indexer.GetNode(previousNode).DataBlock.PageID).EnsureSeparateSegments();
+                                    }
+
+                                    // Two primary keys never share a document: one of them has a damaged address
+                                    if (indexer.GetNode(previousNode).DataBlock == indexer.GetNode(item.Value).DataBlock)
+                                    {
+                                        ENSURE(false, "index nodes {0} and {1} lead to the same document", previousNode, item.Value);
+                                    }
+
+                                    Reachability.Sometimes("refusal:index-migration-duplicate-key");
+                                    // The key of a postponed rebuild ends up in the trace log: do not show contents there.
+                                    if (computedOnly) throw new LiteException(LiteException.INDEX_DUPLICATE_KEY,
+                                        "Several keys of the unique index '{0}' of collection '{1}' are now equal.", index.Name, collection.Key);
+                                    throw LiteException.IndexDuplicateKey(index.Name, item.Key);
+                                }
+                                maximumNodeBytes += IndexNode.GetNodeLength(MAX_LEVEL_LENGTH, item.Key, out _) + BasePage.SLOT_SIZE;
+                                previous = item.Key;
+                                previousNode = item.Value;
+                            }
+                            if (!memberPath)
+                            {
+                                var pages = new HashSet<uint> { index.Head.PageID, index.Tail.PageID };
+                                foreach (var node in indexer.FindAll(index, LiteDB.Query.Ascending))
+                                {
+                                    if (node.Slot != index.Slot) ENSURE(false, "index node {0} is in index '{1}', but belongs to slot {2}", node.Position, index.Name, node.Slot);
+                                    indexNodes++;
+                                    pages.Add(node.Position.PageID);
+                                    snapshot.Safepoint();
+                                }
+                                capacity.AddOrdinaryIndex(maximumNodeBytes, pages.Count);
+                            }
+                        }
+                    }
+                    if (computedOnly)
+                    {
+                        if (isShared && this.HasIncompleteNodeLists(snapshot, indexer, capacity, 0, 0)) plan.IncompleteNodeLists.Add(collection.Key);
+                        continue;
+                    }
+                    if (this.HasToRebuildVectorIndexes(snapshot, indexer, capacity)) plan.Vectors.Add(collection.Key);
+                    this.FindStaleMemberPathKeys(snapshot, indexer, capacity, false, out var listedNodes);
+                    if (this.HasIncompleteNodeLists(snapshot, indexer, capacity, indexNodes, listedNodes)) plan.IncompleteNodeLists.Add(collection.Key);
+                }
+                capacity.Validate(validation.CreateSnapshot(LockMode.Read, "$migration_capacity", false), _header);
+                if (computedOnly && plan.Collections.Count != 0) this.RequireRepeatableCheckpoint(capacity.MaximumLength);
+                return plan;
+            }
+            finally { _monitor.ReleaseTransaction(validation); }
+        }
+
+        /// <summary>Rebuilds the indexes and publishes the new revision in one transaction.</summary>
+        private void CommitIndexMigration(long? limitSize, IndexMigrationPlan plan)
+        {
+            var computedOnly = _header.Pragmas.IndexesOrdered;
             this.BeginTrans();
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 var transaction = _monitor.GetTransaction(true, false, out _);
-                transaction.Pages.IndexMigrationLimitSize = _settings.IndexMigrationLimitSize;
-                foreach (var collection in _header.GetCollections())
+                transaction.Pages.IndexMigrationLimitSize = limitSize;
+                foreach (var collection in plan.Collections)
                 {
-                    var snapshot = transaction.CreateSnapshot(LockMode.Write, collection.Key, false);
+                    var snapshot = transaction.CreateSnapshot(LockMode.Write, collection, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
-                    this.RepairStaleMemberPathDocuments(snapshot, indexer,
-                        this.FindStaleMemberPathDocuments(snapshot, indexer, null));
-                    foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
-                    {
-                        if (index.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(index.BsonExpr))
-                            this.ReorderIndex(snapshot, indexer, index);
-                    }
+                    if (plan.IncompleteNodeLists.Contains(collection)) this.RebuildNodeLists(snapshot, indexer);
+                    this.ReorderMemberPathIndexes(snapshot, indexer, computedOnly);
                     var indexes = snapshot.CollectionPage.GetCollectionIndexes()
-                        .Where(x => !IndexExpressionIdentity.IsMemberPath(x.BsonExpr))
+                        .Where(x => (computedOnly || x.IndexType == 0) && !IndexExpressionIdentity.IsMemberPath(x.BsonExpr))
                         .Select(x => new
                         {
                             x.Name, x.Expression, x.Unique,
@@ -191,22 +275,26 @@ namespace LiteDB.Engine
                                 snapshot.CollectionPage.GetCollectionIndex(index.Name));
                         else
                         {
-                            this.DropIndex(collection.Key, index.Name);
-                            this.EnsureVectorIndex(collection.Key, index.Name, index.Expression,
+                            this.DropIndex(collection, index.Name);
+                            this.EnsureVectorIndex(collection, index.Name, index.Expression,
                                 new VectorIndexOptions(index.Vector.Dimensions, index.Vector.Metric));
                         }
                     }
+                    if (plan.Vectors.Contains(collection)) this.RebuildVectorIndexes(collection, snapshot);
                 }
                 transaction.Pages.Commit += header =>
                 {
-                    if (_settings.IndexMigrationLimitSize.HasValue)
-                        header.Pragmas.Set(Pragmas.LIMIT_SIZE, _settings.IndexMigrationLimitSize.Value, true);
+                    if (limitSize.HasValue)
+                        header.Pragmas.Set(Pragmas.LIMIT_SIZE, limitSize.Value, true);
                     header.Pragmas.CompleteIndexMigration();
                 };
                 this.Commit();
+                return;
             }
             catch (Exception ex)
             {
+                failure = ExceptionDispatchInfo.Capture(ex);
+
                 // Never append rollback pages after a failed/torn migration write.
                 // Fatal I/O closes the engine; the next open restores committed WAL.
                 if (_state.Handle(ex) && !_state.Disposed)
@@ -214,8 +302,9 @@ namespace LiteDB.Engine
                     try { this.Rollback(); }
                     catch (Exception cleanup) { ex.Attach(SecondaryFailure.StatementRollback, cleanup); }
                 }
-                throw;
             }
+
+            failure.Throw();
         }
 
         private void RebuildOrdinaryIndex(Snapshot snapshot, IndexService indexer, CollectionIndex index)
@@ -231,13 +320,14 @@ namespace LiteDB.Engine
                 snapshot.Safepoint();
             }
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
+            var utcDate = IndexDateKind.IsIrrelevant(index.BsonExpr);
             foreach (var primary in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
                 var position = primary.Position;
                 var dataBlock = primary.DataBlock;
-                using (var reader = new BufferReader(data.Read(dataBlock)))
+                using (var reader = data.OpenReader(dataBlock, utcDate))
                 {
-                    var document = reader.ReadDocument().GetValue();
+                    var document = data.ReadDocument(reader, null, utcDate, dataBlock).GetValue();
                     var last = indexer.GetNodeList(position).Last();
                     foreach (var key in index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation))
                         last = indexer.AddNode(index, key, dataBlock, last);
@@ -270,9 +360,10 @@ namespace LiteDB.Engine
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
             foreach (var node in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
-                using (var reader = new BufferReader(data.Read(node.DataBlock)))
-                    index.BsonExpr.ExecuteScalar(reader.ReadDocument().GetValue(), _header.Pragmas.Collation);
-                capacity.AddVectorDocument(metadata.Dimensions);
+                var dataBlock = node.DataBlock;
+                using (var reader = data.OpenReader(dataBlock))
+                    index.BsonExpr.ExecuteScalar(data.ReadDocument(reader, null, false, dataBlock).GetValue(), _header.Pragmas.Collation);
+                capacity.AddVectorDocuments(1, metadata.Dimensions);
                 snapshot.Safepoint();
             }
         }
@@ -281,25 +372,41 @@ namespace LiteDB.Engine
             Snapshot snapshot, IndexService indexer, CollectionIndex index)
         {
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
+            var utcDate = IndexDateKind.IsIrrelevant(index.BsonExpr);
             foreach (var node in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
                 // Capture addresses before any safepoint can release this node.
                 var position = node.Position;
-                using (var reader = new BufferReader(data.Read(node.DataBlock)))
+                var dataBlock = node.DataBlock;
+                using (var reader = data.OpenReader(dataBlock, utcDate))
                 {
-                    var document = reader.ReadDocument().GetValue();
-                    foreach (var key in index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation))
+                    var document = data.ReadDocument(reader, null, utcDate, dataBlock).GetValue();
+                    foreach (var key in this.EvaluateStored(index, dataBlock, () => index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation).ToArray()))
                     {
-                        if (key.IsMinValue || key.IsMaxValue ||
-                            IndexNode.GetKeyLength(key, true) > MAX_INDEX_KEY_LENGTH)
+                        if (!IndexNode.IsPossibleKey(key)) ENSURE(false, "document at {0} has {1} as key of index '{2}'", dataBlock, key, index.Name);
+
+                        if (!IndexNode.IsValidKey(key))
                         {
                             Reachability.Sometimes("refusal:index-migration-invalid-key");
-                            throw LiteException.InvalidIndexKey("Invalid key while migrating index " + index.Name);
+                            throw LiteException.InvalidIndexKey("Invalid key while migrating index " + index.Name + " of collection " + snapshot.CollectionName);
                         }
                         yield return new KeyValuePair<BsonValue, PageAddress>(key, position);
                     }
                 }
                 snapshot.Safepoint();
+            }
+        }
+
+        /// <summary>No document was stored that its index could not evaluate: a value of it is damaged.</summary>
+        private T EvaluateStored<T>(CollectionIndex index, PageAddress dataBlock, Func<T> evaluate)
+        {
+            try
+            {
+                return evaluate();
+            }
+            catch (Exception ex) when (StorageDamage.IsEvaluationFailure(ex))
+            {
+                throw StorageDamage.Report(ex, $"document at {dataBlock}, which index '{index.Name}' cannot evaluate,");
             }
         }
 

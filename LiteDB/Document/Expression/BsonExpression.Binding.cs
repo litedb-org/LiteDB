@@ -25,7 +25,9 @@ namespace LiteDB
         {
             return new BsonExpression
             {
-                Source = Source, Type = Type, IsImmutable = IsImmutable, IsVolatile = IsVolatile,
+                Source = Source, _exactSource = _exactSource, _operandText = _operandText, RangeText = RangeText,
+                OperatorPrecedence = OperatorPrecedence,
+                ConvertsOnlyInput = ConvertsOnlyInput, Type = Type, IsImmutable = IsImmutable, IsVolatile = IsVolatile,
                 Parameters = parameters, Left = Left?.BindCore(parameters), Right = Right?.BindCore(parameters),
                 UseSource = UseSource, Expression = Expression, IsScalar = IsScalar, IsANY = IsANY,
                 RequiresExactSort = RequiresExactSort,
@@ -35,6 +37,16 @@ namespace LiteDB
                 _function = _function
             };
         }
+
+        // A copy of an expression must run the original function. Compiling a copy
+        // with the same Source would publish a wrapper under the text that it itself calls.
+        // Copies of a deferred function share it, so one of them compiles for all.
+        internal void ShareFunction(BsonExpression original) => _function = original._function;
+
+#if DEBUG || TESTING
+        internal bool HasFunctionOf(BsonExpression other) =>
+            _function != null && ReferenceEquals(_function, other._function);
+#endif
 
         // Compose already compiled expressions in a new construction context. The
         // delegate accepts parameter values at execution time, including nested lambdas.

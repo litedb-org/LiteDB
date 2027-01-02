@@ -14,8 +14,12 @@ namespace LiteDB
             if (this.CanScope && _settings.SharedOneFile && _settings.SharedLinger > 0)
             {
                 var snapshot = (_readers as SharedMemoryReaders)?.Table.ProtectedSnapshot.Take(abandoned);
+                if (snapshot == null) return null;
                 // A connection that may scan an unmigrated file parked it. One that refuses such a file opens its own, which throws.
-                if (snapshot == null || snapshot.IndexesOrdered || !_settings.ReadOnly || _settings.LegacyIndexScan) return snapshot;
+                // One that may rebuild outdated computed indexes does that first, as in TryOpenSnapshot. A 5.x file waits for
+                // the first write: a read must not fail because another process keeps its conversion from starting.
+                if (!snapshot.IndexesOrdered ? !_settings.ReadOnly || _settings.LegacyIndexScan
+                    : _settings.ReadOnly || !snapshot.ComputedIndexesOutdated || _settings.ComputedIndexRebuildPostponed) return snapshot;
                 snapshot.Dispose();
             }
 #endif

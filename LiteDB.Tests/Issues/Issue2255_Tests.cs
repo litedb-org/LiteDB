@@ -250,7 +250,7 @@ public class Issue2255_Tests
             // Not Assert.Equal: it has no native code for a sequence of these types (Native AOT).
             Assert.True(keys.SequenceEqual(values.Keys));
             Assert.All(values, pair => Assert.Equal(pair.Key.Day, pair.Value));
-            Assert.True(keys.Select(key => key.Offset).SequenceEqual(values.Keys.Select(key => key.Offset)));
+            Assert.True(keys.SelectPlain(key => key.Offset).SequenceEqual(values.Keys.SelectPlain(key => key.Offset)));
         });
     }
 

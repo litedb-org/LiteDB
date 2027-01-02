@@ -92,7 +92,7 @@ namespace LiteDB.Tests.Issues
 
 #if NET8_0_OR_GREATER
         [Fact]
-        public void Changing_scans_read_each_entry_once()
+        public void Only_changing_scans_of_multikey_indexes_read_the_following_entry()
         {
             const int documents = 10000;
             const long entry = 100 * documents; // per document an address set allocates about 72 bytes, reading one more entry at least 140
@@ -111,7 +111,8 @@ namespace LiteDB.Tests.Issues
             db.Rollback();
 
             read[0].Should().BeLessThan(read[1] + entry, "a read snapshot does not change");
-            for (var i = 0; i < predicates.Length; i++) write[i].Should().BeLessThan(read[i] + entry, predicates[i] + " does not look ahead");
+            write[0].Should().BeGreaterThan(read[0] + entry);
+            for (var i = 1; i < predicates.Length; i++) write[i].Should().BeLessThan(read[i] + entry, predicates[i] + " finds one entry per document");
 
             // the first runs warm the page cache and the compiled expressions
             long Scan(string predicate) => Enumerable.Range(0, 4).Min(_ => ThreadAllocation.Measure(() =>
@@ -192,7 +193,7 @@ namespace LiteDB.Tests.Issues
             var plain = db.GetCollection("plain");
             var rows = Enumerable.Range(1, documents).Select(i => Document(random, i, keys, padding)).ToArray();
 
-            foreach (var index in _queries.Values.Select(x => (x.Index, x.Expression)).Distinct()) indexed.EnsureIndex(index.Index, index.Expression);
+            foreach (var index in _queries.Values.SelectPlain(x => (x.Index, x.Expression)).Distinct()) indexed.EnsureIndex(index.Index, index.Expression);
             indexed.EnsureIndex("code", "$.code", true);
             indexed.EnsureIndex("group", "$.group");
             indexed.Insert(rows);
@@ -273,7 +274,7 @@ namespace LiteDB.Tests.Issues
             var numbers = new[] { -20, -13, 0, 1, 2, 3, 7, 8, 20, 21, 23, 28 }.Select(i => "ANY = " + i).Concat(new[] { "ANY >= -100", "ANY != 1" }).ToArray();
             var words = new[] { "ANY LIKE '%'", "ANY >= ''", "ANY = 'ax'", "ANY = 'AX1'", "ANY = 'axx'", "ANY = 'b'" };
 
-            foreach (var (_, _, expression) in _queries.Values.Distinct().GroupBy(x => x.Expression).Select(x => x.First()))
+            foreach (var (_, _, expression) in _queries.Values.Distinct().GroupBy(x => x.Expression).SelectPlain(x => x.First()))
             {
                 foreach (var predicate in expression == "$.words[*]" ? words : numbers)
                 {

@@ -40,6 +40,26 @@ and mixed-type equality/order/hash laws. Legacy ID compatibility must cover look
 LINQ, delete, update/upsert, and index paths, including raw `BsonDocument` APIs.
 One successful `FindById` does not establish compatibility.
 
+A stored document may nest at most `BufferReader.MAX_BSON_NESTING_DEPTH` documents and
+arrays, itself included. `DocumentWriteCheck` refuses more before `Insert`, `Update` or
+`Upsert` changes anything. It also refuses vectors of more than 65,535 values; add other
+rules about unstorable values there, and throw an ordinary `LiteException`, never `ENSURE`,
+which stops the engine. Released versions had no nesting limit, so readers of stored
+documents set `AllowDeeperNesting` and rebuild copies such documents unchecked. Decoding,
+and encoding to BSON and compact JSON, continue without recursion where nesting or a small
+stack requires it. Comparison, hash codes, pretty JSON, JSON parsing and the mapper recurse
+and refuse with `DOCUMENT_MAX_DEPTH` when the stack runs low; on a thread with less than
+about 450 KB of stack that can be below 256 levels. The guard needs about 100 KB left where
+the recursion begins. New recursion over documents, arrays or mapped objects needs
+`NestingGuard`, because a stack overflow ends the process. A mapper, engine or Shared mode
+method that an error of such recursion passes must not throw in a `catch` block, not even
+with a plain `throw;`: a throw takes up to 48 KB of stack on Windows, which stays in use
+until the block ends. Keep the exception (`NestingGuard.Capture`, `ExceptionDispatchInfo`),
+clean up inside the block, and throw after it: an aborted thread runs the block, but nothing
+that follows it. `LowStackRefusal_Tests` and `ThreadAbortCleanup_Tests` check this on the main
+paths, so look for it in review too. Code that
+handles any exception as damaged data or as "no match" must let `StackExhausted` pass.
+
 Preserve byte order and buffer ownership in span/pooling changes. Exercise
 contiguous and segmented reads/writes, short buffers, alignment, and supported
 architectures. Read [compatibility](compatibility.md) before changing serialized

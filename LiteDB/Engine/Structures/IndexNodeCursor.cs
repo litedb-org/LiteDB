@@ -13,22 +13,24 @@ namespace LiteDB.Engine
     {
         private readonly IndexPage _page;
         private readonly ushort _offset;
+        private readonly ushort _length;
 
         public readonly byte Levels;
         public readonly PageAddress Position;
 
         /// <summary>
-        /// Locate an existing node and check its segment
+        /// Locate an existing node. Its links and the first byte of its key are in its segment, or this fails
         /// </summary>
         public IndexNodeCursor(IndexPage page, byte index)
         {
-            page.Locate(index, out _offset, out _);
+            page.Locate(index, out _offset, out _length);
 
             _page = page;
             this.Position = new PageAddress(page.PageID, index);
-            this.Levels = page.SegmentBuffer.ReadByte(_offset + IndexNode.P_LEVELS);
+            this.Levels = _length > IndexNode.P_LEVELS ? page.SegmentBuffer.ReadByte(_offset + IndexNode.P_LEVELS) : (byte)0;
 
-            this.CheckLinks();
+            // The shortest key is its type byte
+            ENSURE(this.Levels > 0 && this.Levels <= MAX_LEVEL_LENGTH && IndexNode.KeyOffset(this.Levels) < _length, "index node has invalid levels");
         }
 
         /// <summary>
@@ -38,6 +40,7 @@ namespace LiteDB.Engine
         {
             _page = page;
             _offset = (ushort)(segment.Offset - page.SegmentBuffer.Offset);
+            _length = (ushort)segment.Count;
             this.Position = new PageAddress(page.PageID, index);
             this.Levels = levels;
         }
@@ -48,6 +51,11 @@ namespace LiteDB.Engine
         public bool IsEmpty => _page == null;
 
         public IndexPage Page => _page;
+
+        /// <summary>
+        /// Bytes of this node in its page
+        /// </summary>
+        public int Length => _length;
 
         // offset of the key in the page
         private int KeyStart => _offset + IndexNode.KeyOffset(this.Levels);
@@ -65,8 +73,7 @@ namespace LiteDB.Engine
         {
             var buffer = _page.SegmentBuffer;
 
-            // a damaged link can reach a node that does not have this level
-            if (level >= this.Levels) throw new IndexOutOfRangeException();
+            ENSURE(level < this.Levels, "index node has fewer levels than the link to it");
 
             return buffer.ReadPageAddress(_offset + IndexNode.LinkOffset(level, order));
         }
@@ -78,9 +85,7 @@ namespace LiteDB.Engine
         {
             var buffer = _page.SegmentBuffer;
 
-            ENSURE(level <= this.Levels, "out of index in level");
-
-            if (level == this.Levels) throw new IndexOutOfRangeException();
+            ENSURE(level < this.Levels, "out of index in level");
 
             buffer.Write(value, _offset + IndexNode.LinkOffset(level, order));
 
@@ -97,27 +102,60 @@ namespace LiteDB.Engine
             _page.IsDirty = true;
         }
 
+        public void SetSlot(byte slot)
+        {
+            _page.SegmentBuffer.Write(slot, _offset + IndexNode.P_SLOT);
+
+            _page.IsDirty = true;
+        }
+
+        /// <summary>
+        /// Write another key, which must have exactly the size of the current one. Also, set page as dirty
+        /// </summary>
+        public void SetKey(BsonValue key)
+        {
+            _page.SegmentBuffer.WriteIndexKey(key, this.KeyStart);
+
+            _page.IsDirty = true;
+        }
+
+        /// <summary>
+        /// Type of the key, without checking its content
+        /// </summary>
+        public BsonType ReadKeyType()
+        {
+            ExtendedLengthHelper.ReadLength(_page.SegmentBuffer[this.KeyStart], 0, out var type, out _);
+
+            return type;
+        }
+
         /// <summary>
         /// Decode the key into a value that owns its content
         /// </summary>
         public BsonValue ReadKey()
         {
-            var buffer = _page.SegmentBuffer;
-
-            ExtendedLengthHelper.ReadLength(buffer[this.KeyStart], 0, out var type, out _);
-
-            // containers are read up to the end of the node segment
-            return type == BsonType.Document || type == BsonType.Array ?
-                _page.Get(this.Position.Index).ReadIndexKey(IndexNode.KeyOffset(this.Levels)) :
-                buffer.ReadIndexKey(this.KeyStart);
+            try
+            {
+                // a key that is known to fit needs no slice of the node that stops its decoder
+                return this.TryGetSimpleKey(out _, out _, out _) ?
+                    _page.SegmentBuffer.ReadIndexKey(this.KeyStart) :
+                    _page.Get(this.Position.Index).ReadIndexKey(IndexNode.KeyOffset(this.Levels));
+            }
+            catch (Exception ex) when (StorageDamage.IsDecodeFailure(ex))
+            {
+                throw this.Damaged(ex);
+            }
         }
+
+        private LiteException Damaged(Exception cause) =>
+            StorageDamage.Report(cause, $"index node {this.Position.Index} on page {this.Position.PageID}");
 
         /// <summary>
         /// Throw what <see cref="ReadKey"/> throws for a damaged key
         /// </summary>
         public void CheckKey()
         {
-            if (this.TryGetSimpleKey(out _, out _, out _) == false) this.ReadKey();
+            if (!this.TryGetSimpleKey(out var type, out _, out _) || type == BsonType.String) this.ReadKey();
         }
 
         /// <summary>
@@ -143,7 +181,8 @@ namespace LiteDB.Engine
                         return BsonNumberComparison.Compare(true, buffer.ReadDouble(start), 0m, value);
                 }
 
-                // other types are ordered by type
+                // other types are ordered by type, with MaxValue above Vector although the number of Vector is higher
+                if (type == BsonType.MaxValue && value.Type != BsonType.MaxValue) return 1;
                 if (type != value.Type) return type < value.Type ? -1 : 1;
 
                 switch (type)
@@ -163,7 +202,7 @@ namespace LiteDB.Engine
 
 #if NET8_0_OR_GREATER
                     case BsonType.String:
-                        return CompareString(new ReadOnlySpan<byte>(buffer.Array, buffer.Offset + start, length), value.AsString, collation);
+                        return this.CompareString(new ReadOnlySpan<byte>(buffer.Array, buffer.Offset + start, length), value.AsString, collation);
 #endif
                 }
             }
@@ -172,30 +211,36 @@ namespace LiteDB.Engine
         }
 
 #if NET8_0_OR_GREATER
-        private static int CompareString(ReadOnlySpan<byte> key, string value, Collation collation)
+        private int CompareString(ReadOnlySpan<byte> key, string value, Collation collation)
         {
-            // a key has at most 1023 bytes, and UTF-8 never decodes to more chars than bytes (even if it is invalid)
+            // a key has at most 1023 bytes, and UTF-8 never decodes to more chars than bytes
             Span<char> chars = stackalloc char[key.Length];
+            int count;
 
-            return collation.Compare(chars.Slice(0, Encoding.UTF8.GetChars(key, chars)), value);
+            try
+            {
+                count = StringEncoding.UTF8.GetChars(key, chars);
+            }
+            catch (Exception ex) when (StorageDamage.IsDecodeFailure(ex))
+            {
+                throw this.Damaged(ex);
+            }
+
+            return collation.Compare(chars.Slice(0, count), value);
         }
 #endif
 
         /// <summary>
-        /// Find the content of a key that always decodes: its type has no invalid content and it fits in the buffer
+        /// Find the content of a key with a simple type that fits in its node. Only a text can still be invalid
         /// </summary>
         private bool TryGetSimpleKey(out BsonType type, out int start, out int length)
         {
             var buffer = _page.SegmentBuffer;
-            var available = buffer.Array.Length - buffer.Offset - this.KeyStart;
-
             type = default;
             start = this.KeyStart + 1;
             length = 0;
 
-            // decoding always reads 2 bytes, even if the type does not use the second one
-            if (available < 2) return false;
-
+            // the footer of the page follows its last node, so there is always a second byte to read
             ExtendedLengthHelper.ReadLength(buffer[this.KeyStart], buffer[start], out type, out var extendedLength);
 
             switch (type)
@@ -226,26 +271,7 @@ namespace LiteDB.Engine
                 default: return false;
             }
 
-            return start + length <= this.KeyStart + available;
-        }
-
-        /// <summary>
-        /// A damaged node can have links after the end of the buffer: fail before any of its links is used
-        /// </summary>
-        private void CheckLinks()
-        {
-            var buffer = _page.SegmentBuffer;
-
-            if (buffer.Offset + this.KeyStart <= buffer.Array.Length) return;
-
-            this.ReadDataBlock();
-            this.ReadNextNode();
-
-            for (var level = 0; level < this.Levels; level++)
-            {
-                this.ReadLink(level, Query.Descending);
-                this.ReadLink(level, Query.Ascending);
-            }
+            return start + length <= _offset + _length;
         }
     }
 }

@@ -70,7 +70,7 @@ namespace LiteDB.Tests.Regressions
             files.Install(ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain.db"),
                 Forge(ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain-log.db"), confirmed));
             // The frame overwrote text, which the index migration behind this check reads.
-            files.Open("direct").Should().BeOfType<System.Text.DecoderFallbackException>();
+            files.Open("direct").Should().BeOfType<LiteException>().Which.InnerException.Should().BeOfType<System.Text.DecoderFallbackException>();
         }
 
         [Fact]

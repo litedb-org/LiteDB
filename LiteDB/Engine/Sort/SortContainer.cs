@@ -86,17 +86,18 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Initialize reader based on Stream (if data was persisted in disk) or Buffer (if all data fit in only 1 container)
+        /// Initialize reader based on Stream (if data was persisted in disk) or Buffer (if all data fit in only 1 container).
+        /// Keys are only compared and never returned to the user, so their dates stay in UTC
         /// </summary>
-        public void InitializeReader(Stream stream, BufferSlice buffer, bool utcDate)
+        public void InitializeReader(Stream stream, BufferSlice buffer)
         {
             if (stream != null)
             {
-                _reader = new BufferReader(this.GetSourceFromStream(stream), utcDate);
+                _reader = new BufferReader(this.GetSourceFromStream(stream), true);
             }
             else
             {
-                _reader = new BufferReader(buffer, utcDate);
+                _reader = new BufferReader(buffer, true);
             }
 
             this.MoveNext();
@@ -110,15 +111,19 @@ namespace LiteDB.Engine
                 return false;
             }
 
-            var key = _reader.ReadIndexKey();
-
-            if (_orders.Length > 1)
+            try
             {
-                key = SortKey.FromBsonValue(key, _orders);
-            }
-            var value = _reader.ReadPageAddress();
+                var key = _reader.ReadIndexKey();
 
-            this.Current = new KeyValuePair<BsonValue, PageAddress>(key, value);
+                if (_orders.Length > 1)
+                {
+                    key = SortKey.FromBsonValue(key, _orders);
+                }
+                var value = _reader.ReadPageAddress();
+
+                this.Current = new KeyValuePair<BsonValue, PageAddress>(key, value);
+            }
+            catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
 
             _remaining--;
 

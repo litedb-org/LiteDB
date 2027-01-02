@@ -147,7 +147,7 @@ namespace LiteDB.Tests.Engine
                 [BsonType.Int32] = c => c.ReadInt32(), [BsonType.Int64] = c => c.ReadInt64(), [BsonType.Double] = c => c.ReadDouble(),
                 [BsonType.Decimal] = c => c.ReadDecimal(), [BsonType.String] = c => c.ReadString(), [BsonType.Binary] = c => c.ReadBinary(),
                 [BsonType.Guid] = c => c.ReadGuid(), [BsonType.ObjectId] = c => c.ReadObjectId(), [BsonType.Boolean] = c => c.ReadBoolean(),
-                [BsonType.DateTime] = c => c.ReadDateTime(), [BsonType.Vector] = c => c.ReadVector(),
+                [BsonType.DateTime] = c => c.ReadDateTime(out _), [BsonType.Vector] = c => c.ReadVector(),
                 [BsonType.Document] = c => c.EnterDocument().MoveNext(), [BsonType.Array] = c => c.EnterArray().MoveNext()
             };
             values.Count.Should().Be(Enum.GetNames(typeof(BsonType)).Length);

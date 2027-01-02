@@ -21,7 +21,7 @@ inserts, updates, deletes, re-creates the index and reopens.
 - Any other outcome exits `2` and fails the proof.
 
 The permanent guard is `LegacyDroppedIndex_Tests`; see
-`.github/safety/regression-proofs.json` and `docs/rules/safety-evidence.md#regression-proofs`.
+`.github/safety/regression-proofs/` and `docs/rules/safety-evidence.md#regression-proofs`.
 
 ```bash
 dotnet run --project LiteDB.ReproRunner/LiteDB.ReproRunner.Cli -- run Issue_3027_LegacyDroppedIndex

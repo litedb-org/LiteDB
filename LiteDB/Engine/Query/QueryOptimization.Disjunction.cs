@@ -41,7 +41,7 @@ namespace LiteDB.Engine
             var value = expression.Right;
             if (field.IsValue) { field = expression.Right; value = expression.Left; }
             if (!field.IsScalar || !field.IsImmutable || field.IsValue || !IsStableValue(value)) return false;
-            if (keyExpression != null && !IndexExpressionIdentity.Matches(keyExpression.Source, field)) return false;
+            if (keyExpression != null && !IndexExpressionIdentity.Matches(keyExpression.ExactSource, field)) return false;
             keyExpression = field;
             return true;
         }

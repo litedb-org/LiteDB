@@ -131,7 +131,9 @@ namespace LiteDB.Tests.Engine
             // whoever was not changed is returned exactly once
             returned.Should().OnlyHaveUniqueItems();
             returned.Should().Contain(untouched.Where(x => x <= 200 || !query.Contains("limited")));
-            if (change.StartsWith("delete")) returned.Count.Should().BeLessThan(Count);
+            // groups are those of the start of the loop
+            if (query == "group") returned.Should().HaveCount(Count);
+            else if (change.StartsWith("delete")) returned.Count.Should().BeLessThan(Count);
 
             reader.Dispose();
             if (handle) transaction.Commit(); else db.Commit().Should().BeTrue();
@@ -251,9 +253,9 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
-        [InlineData("SELECT $ FROM rows WHERE rank >= 1")]
-        [InlineData("SELECT $ FROM rows WHERE code IN [1, 2, 3, 4, 5]")]
-        public void A_query_reports_that_its_index_was_dropped(string query)
+        [InlineData("SELECT $ FROM rows WHERE rank >= 1", Count)]
+        [InlineData("SELECT $ FROM rows WHERE code IN [1, 2, 3, 4, 5]", 5)]
+        public void A_query_goes_on_when_its_index_is_dropped(string query, int expected)
         {
             using var file = new TempFile();
             using var db = Create(file.Filename);
@@ -264,8 +266,9 @@ namespace LiteDB.Tests.Engine
             {
                 reader.Read().Should().BeTrue();
                 db.GetCollection("rows").DropIndex(query.Contains("code") ? "code" : "rank").Should().BeTrue();
-                Action read = () => { while (reader.Read()) { } };
-                read.Should().Throw<LiteException>().Where(x => !(x.Message.Contains("Detected loop") || x.Message.Contains("footer")));
+                var rows = 1;
+                while (reader.Read()) rows++;
+                rows.Should().Be(expected);
             }
 
             db.Commit().Should().BeTrue();

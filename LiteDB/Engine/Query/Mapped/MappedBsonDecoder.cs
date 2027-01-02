@@ -1,3 +1,4 @@
+using System;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -48,7 +49,7 @@ namespace LiteDB.Engine
 
         private static void ReadItems(BufferReader reader, bool utcDate, MappedValues values, int array, MappedFields entity, int containerDepth)
         {
-            ENSURE(containerDepth <= BufferReader.MAX_BSON_NESTING_DEPTH, "BSON nesting depth exceeds the supported limit");
+            reader.EnsureNesting(containerDepth);
             var length = reader.ReadInt32();
             ENSURE(length >= 5 && length <= MAX_DOCUMENT_SIZE,
                 "array length must include its header and terminator and stay within the document limit");
@@ -75,16 +76,19 @@ namespace LiteDB.Engine
         /// </summary>
         private static void ReadValue(BufferReader reader, byte type, bool utcDate, MappedValues values, int position, MappedFields entity, int containerDepth, long containerEnd)
         {
-            if (type == ArrayType)
+            if (type == ArrayType || (type == DocumentType && entity != null))
             {
-                ReadItems(reader, utcDate, values, position, entity, containerDepth + 1);
-                return;
-            }
-
-            if (type == DocumentType && entity != null)
-            {
-                ENSURE(containerDepth < BufferReader.MAX_BSON_NESTING_DEPTH, "BSON nesting depth exceeds the supported limit");
-                ReadFields(reader, reader.ReadInt32(), utcDate, values, entity, values.AddEntity(position, entity), containerDepth + 1);
+                // released versions stored arrays of any depth
+                var lowStack = NestingGuard.Enter();
+                try
+                {
+                    if (type == ArrayType) ReadItems(reader, utcDate, values, position, entity, containerDepth + 1);
+                    else ReadEntity(reader, utcDate, values, position, entity, containerDepth + 1);
+                }
+                finally
+                {
+                    if (lowStack) NestingGuard.Exit();
+                }
                 return;
             }
 
@@ -100,13 +104,22 @@ namespace LiteDB.Engine
                     return;
                 case 0x07: value.SetObject(BsonType.ObjectId, reader.ReadObjectId()); return;
                 case 0x08: value.SetBits(BsonType.Boolean, reader.ReadBoolean() ? 1 : 0); return;
-                case 0x09: value.Set(BsonElementReader.ReadDateTime(reader, utcDate)); return;
+                case 0x09:
+                    var date = BsonElementReader.ReadInstant(reader);
+                    value.Set(date, !utcDate && date.Kind == DateTimeKind.Utc);
+                    return;
                 case 0x0A: value.Set(BsonType.Null); return;
                 case 0x10: value.SetBits(BsonType.Int32, reader.ReadInt32()); return;
                 case 0x12: value.SetBits(BsonType.Int64, reader.ReadInt64()); return;
                 case 0x13: value.Set(reader.ReadDecimal()); return;
                 default: value.SetBson(BsonElementReader.ReadValue(reader, type, utcDate, containerDepth, containerEnd)); return;
             }
+        }
+
+        private static void ReadEntity(BufferReader reader, bool utcDate, MappedValues values, int position, MappedFields entity, int containerDepth)
+        {
+            reader.EnsureNesting(containerDepth);
+            ReadFields(reader, reader.ReadInt32(), utcDate, values, entity, values.AddEntity(position, entity), containerDepth);
         }
 
         /// <summary>Skip a field the entity does not have, refusing what decoding it would refuse.</summary>

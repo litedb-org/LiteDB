@@ -153,7 +153,7 @@ class RunCiTestsTests(unittest.TestCase):
     def test_partition_shards_are_disjoint_and_cover_every_declared_partition(self):
         ran = {}
         declared = None
-        for shard in ("1/2", "2/2"):
+        for shard in ("1/3", "2/3", "3/3"):
             evidence = []
             code, output, calls = self.run_runner([attempt()], partition=True, shard=shard, evidence=evidence)
             self.assertEqual(0, code, output)
@@ -163,15 +163,17 @@ class RunCiTestsTests(unittest.TestCase):
             # Every shard verifies and declares the complete partition set.
             if declared is None: declared = evidence
             self.assertEqual(declared, evidence)
-        self.assertTrue(ran["1/2"] and ran["2/2"])
-        self.assertFalse(set(ran["1/2"]) & set(ran["2/2"]))
-        self.assertEqual(sorted(declared), sorted(ran["1/2"] + ran["2/2"]))
-        self.assertEqual("issues", ran["1/2"][0])
-        self.assertEqual("shared-maintenance-crash-death", ran["2/2"][0])
-        self.assertEqual("remaining", ran["2/2"][-1])
+        self.assertTrue(all(ran.values()))
+        everything = [name for names in ran.values() for name in names]
+        self.assertEqual(len(everything), len(set(everything)))
+        self.assertEqual(sorted(declared), sorted(everything))
+        self.assertEqual("issues", ran["1/3"][0])
+        self.assertEqual("engine-files", ran["2/3"][0])
+        self.assertEqual("shared", ran["3/3"][0])
+        self.assertEqual("remaining", ran["3/3"][-1])
 
     def test_partition_shard_must_match_the_configured_count(self):
-        for shard in ("1/3", "3/2"):
+        for shard in ("1/2", "4/3"):
             with self.subTest(shard=shard):
                 code, output, calls = self.run_runner([attempt()], partition=True, shard=shard)
                 self.assertNotEqual(0, code, output)

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using LiteDB.Utils;
 using static LiteDB.Constants;
 
@@ -84,7 +85,7 @@ namespace LiteDB.Engine
             var maintenance = _settings.SharedMaintenance?.Invoke();
             Exception failure = null;
             try { return this.RebuildFile(options, currentCollation); }
-            catch (Exception error) { failure = error; throw; }
+            catch (Exception error) when (error.Note(out failure)) { throw; }
             finally
             {
                 // The caller needs the rebuild's own error: it also says which file is live now (#2803).
@@ -102,15 +103,30 @@ namespace LiteDB.Engine
             var tempFilename = FileHelper.GetFreeDatabaseFile(_settings.Filename, "-temp");
             string callerLog = null;
 
-            try
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
+            int lostIndexes;
+            do
             {
-                this.BuildReplacement(tempFilename, options, currentCollation);
-                callerLog = this.BackupCallerLog();
+                failure = null;
+                lostIndexes = options.LostIndexes?.Count ?? 0;
+                try
+                {
+                    this.BuildReplacement(tempFilename, options, currentCollation);
+                }
+                catch (Exception buildException)
+                {
+                    DiscardReplacement(tempFilename, buildException);
+                    failure = ExceptionDispatchInfo.Capture(buildException);
+                }
             }
-            catch (Exception buildException)
+            while (failure != null && options.LostIndexes?.Count > lostIndexes);
+
+            failure?.Throw();
+
+            try { callerLog = this.BackupCallerLog(); }
+            catch (Exception backupException)
             {
-                if (callerLog != null) RebuildRecovery.Discard(callerLog);
-                DiscardReplacement(tempFilename, buildException);
+                DiscardReplacement(tempFilename, backupException);
                 throw;
             }
 
@@ -125,68 +141,6 @@ namespace LiteDB.Engine
             }
             this.EmptyCallerLog();
             return difference;
-        }
-
-        /// <summary>
-        /// Read everything the file reader can recover into a new, checkpointed database file.
-        /// </summary>
-        private void BuildReplacement(string tempFilename, RebuildOptions options, Collation currentCollation)
-        {
-            // open file reader
-            // The caller can retry a failed rebuild with the same options.
-            options.Errors.Clear();
-            var compactStorage = options.CompactStorage ?? _settings.CompactStorage;
-
-            using (var reader = _fileVersion == 7 ?
-                new FileReaderV7(_settings) :
-                (IFileReader)new FileReaderV8(_settings, options.Errors))
-            {
-                // open file reader and ready to import to new temp engine instance
-                reader.Open();
-
-                // Unix: the replacement and its log have the rights of the data file before they hold any data.
-                LiteDB.Client.Shared.DatabaseFileRights.Create(tempFilename, _settings.Filename);
-
-                // open new engine to recive all data readed from FileReader
-                using (var engine = new LiteEngine(new EngineSettings
-                {
-                    Filename = tempFilename,
-                    RebuildCandidate = true,
-                    // The candidate is on the database's storage and takes its admission route, also the opt-in (D-23).
-                    Admission = _settings.Admission,
-                    CompactStorage = compactStorage,
-                    Collation = options.Collation ?? currentCollation,
-                    Password = options.ResolvePassword(_settings.Password),
-                }))
-                {
-                    // copy all database to new Log file with NO checkpoint during all rebuild
-                    engine.Pragma(Pragmas.CHECKPOINT, 0);
-
-                    // rebuild all content from reader into new engine
-                    engine.RebuildContent(reader);
-
-                    // insert error report
-                    if (options.IncludeErrorReport && options.Errors.Count > 0)
-                    {
-                        var report = options.GetErrorReport();
-
-                        engine.Insert("_rebuild_errors", report, BsonAutoId.Int32);
-                    }
-
-                    // update pragmas
-                    var pragmas = reader.GetPragmas();
-
-                    engine.Pragma(Pragmas.CHECKPOINT, pragmas[Pragmas.CHECKPOINT]);
-                    engine.Pragma(Pragmas.TIMEOUT, pragmas[Pragmas.TIMEOUT]);
-                    engine.Pragma(Pragmas.LIMIT_SIZE, pragmas[Pragmas.LIMIT_SIZE]);
-                    engine.Pragma(Pragmas.UTC_DATE, pragmas[Pragmas.UTC_DATE]);
-                    engine.Pragma(Pragmas.USER_VERSION, pragmas[Pragmas.USER_VERSION]);
-
-                    // after rebuild, copy log bytes into data file
-                    engine.Checkpoint();
-                }
-            }
-
         }
 
         /// <summary>

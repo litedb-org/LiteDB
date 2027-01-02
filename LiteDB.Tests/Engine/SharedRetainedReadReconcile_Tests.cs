@@ -21,13 +21,7 @@ namespace LiteDB.Tests.Engine
         {
             using var file = new TempFile();
             SharedAbandonedReader_Tests.Seed(file.Filename);
-            Thread stopper = null;
-            Func<string, BsonValue, BsonValue> stopping = (_, row) =>
-            {
-                if (ReferenceEquals(Thread.CurrentThread, Volatile.Read(ref stopper))) throw new IOException("read stopped the core");
-                return row;
-            };
-            var settings = new EngineSettings { Filename = file.Filename, SharedOneFile = true, ReadTransform = stopping };
+            var settings = new EngineSettings { Filename = file.Filename, SharedOneFile = true };
             var engine = new SharedEngine(settings);
             try
             {
@@ -35,9 +29,7 @@ namespace LiteDB.Tests.Engine
                 engine.Insert("other", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
                 var reader = engine.Query("docs", new Query());
                 reader.Read().Should().BeTrue();
-                Volatile.Write(ref stopper, Thread.CurrentThread);
-                Record.Exception(() => reader.Read()).Should().BeOfType<IOException>();
-                Volatile.Write(ref stopper, null);
+                StoppedReads.Stop(engine, reader).Should().BeOfType<IOException>();
 
                 using (var peer = new SharedEngine(settings.Clone()))
                 {

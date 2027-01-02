@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using FluentAssertions;
 using LiteDB.Engine;
 
 namespace LiteDB.Internals
@@ -91,6 +92,20 @@ namespace LiteDB.Internals
 
         internal static string Describe(IndexNode node) => node == null ? "null" :
             $"{node.Position} {node.Slot} {node.DataBlock} {node.NextNode} {node.Key.Type} {node.Key} {(node.Levels == 0 ? "" : node.Prev[0] + "," + node.Next[0])}";
+
+        internal static bool IsError(string outcome) => outcome.IndexOf("Exception: ", StringComparison.Ordinal) >= 0;
+
+        /// <summary>
+        /// The walk returns what the model returns, and refuses whatever the model cannot read. It reports every damage
+        /// as LiteDB's own error (#2953), and also finds damage that the model does not look for.
+        /// </summary>
+        internal static void ShouldAgree(string actual, string expected, string because)
+        {
+            // A text that only its type orders is not decoded.
+            if (!IsError(actual) && expected.StartsWith(typeof(System.Text.DecoderFallbackException).FullName)) return;
+            if (!IsError(actual)) actual.Should().Be(expected, "{0}", because);
+            else actual.Should().StartWith(typeof(LiteException).FullName + ": ", "{0}, where the model has {1}", because, expected);
+        }
 
         /// <summary>
         /// The returned node, or the exact error

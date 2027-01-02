@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
+using System.Threading;
 
 using LiteDB.Generated;
 using static LiteDB.AotSmokeTests.SmokeAssert;
@@ -11,7 +13,22 @@ namespace LiteDB.AotSmokeTests
 {
     internal static class Program
     {
-        private static void Main(string[] args)
+        private static void Main()
+        {
+            // musl reports only 128 KB for the stack of the main thread. LiteDB then takes it for nearly full and stores no
+            // compact documents, so the transcript would differ from the other builds (docs/AOT.md).
+            Exception? failure = null;
+            var thread = new Thread(() =>
+            {
+                try { RunAll(); }
+                catch (Exception ex) { failure = ex; }
+            }, 4 * 1024 * 1024);
+            thread.Start();
+            thread.Join();
+            if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+
+        private static void RunAll()
         {
             // An own directory: the engine creates more files beside the database.
             var directory = Directory.CreateDirectory(

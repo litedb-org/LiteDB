@@ -28,7 +28,11 @@ namespace LiteDB.Engine
         internal void Set(double value) { this.Set(BsonType.Double); Bits.Double = value; }
         internal void Set(decimal value) { this.Set(BsonType.Decimal); Bits.Decimal = value; }
         internal void Set(Guid value) { this.Set(BsonType.Guid); Bits.Guid = value; }
-        internal void Set(DateTime value) { this.Set(BsonType.DateTime); Bits.DateTime = value; }
+        
+        /// <summary>A date as its exact instant, which is read as local time when <paramref name="storedLocal"/> is set.</summary>
+        internal void Set(DateTime value, bool storedLocal) { this.Set(BsonType.DateTime); Bits.DateTime = value; Bits.StoredLocal = storedLocal; }
+
+        internal readonly DateTime AsDateTime => Bits.StoredLocal ? Bits.DateTime.ToLocalTime() : Bits.DateTime;
 
         /// <summary>The value as a complete object, for the types the generated reader has no form for.</summary>
         internal void SetBson(BsonValue value) => this.SetObject(value.Type, value);
@@ -45,8 +49,9 @@ namespace LiteDB.Engine
         [FieldOffset(0)] internal double Double;
         [FieldOffset(0)] internal decimal Decimal;
         [FieldOffset(0)] internal Guid Guid;
-        /// <summary>Kept whole: .NET marks the second pass of a repeated local hour in it, which Ticks and Kind do not show.</summary>
         [FieldOffset(0)] internal DateTime DateTime;
+        /// <summary>The date is a stored instant that is shown as local time. Local time alone cannot name every instant.</summary>
+        [FieldOffset(8)] internal bool StoredLocal;
         [FieldOffset(0)] internal int First;
         [FieldOffset(4)] internal int Count;
         [FieldOffset(8)] internal int Next;

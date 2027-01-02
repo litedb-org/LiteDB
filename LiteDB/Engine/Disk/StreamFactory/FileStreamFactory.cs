@@ -117,6 +117,11 @@ namespace LiteDB.Engine
             // Unix: a log or sort file is created with the rights of its data file.
             if (write && _database != null) LiteDB.Client.Shared.DatabaseFileRights.Create(_filename, _database);
 
+
+            // Readers stay open while the log is emptied and written again, and a buffer would keep the old bytes. Whole
+            // pages never use it, but the first reads of a log are short.
+            var bufferSize = _isLog && !write ? 1 : PAGE_SIZE;
+
             FileStream stream;
             try
             {
@@ -124,7 +129,7 @@ namespace LiteDB.Engine
                 AroundOpen?.Invoke(_filename, fileAccess, cached ? SharedFileHandles.Share : fileShare, null);
 #endif
                 stream = cached
-                    ? _handles.Open(_filename, fileMode, fileAccess, PAGE_SIZE, fileOptions)
+                    ? _handles.Open(_filename, fileMode, fileAccess, bufferSize, fileOptions)
 #if NET8_0_OR_GREATER
                     : overlapped ? new WalFileStream(_filename, fileMode, fileAccess, fileShare, PAGE_SIZE, fileOptions)
 #endif
@@ -132,7 +137,7 @@ namespace LiteDB.Engine
                         fileMode,
                         fileAccess,
                         fileShare,
-                        PAGE_SIZE,
+                        bufferSize,
                         fileOptions);
 #if DEBUG || TESTING
                 AroundOpen?.Invoke(_filename, fileAccess, cached ? SharedFileHandles.Share : fileShare, stream);

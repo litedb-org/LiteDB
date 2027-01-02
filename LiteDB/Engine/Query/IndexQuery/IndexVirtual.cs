@@ -66,8 +66,6 @@ namespace LiteDB.Engine
             return _cache[rawId.PageID];
         }
 
-        public RemovedAddresses TrackRemovals() => null;
-
         public override string ToString()
         {
             return string.Format("FULL COLLECTION SCAN");

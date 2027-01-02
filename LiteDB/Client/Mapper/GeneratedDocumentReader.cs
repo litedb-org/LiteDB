@@ -138,7 +138,7 @@ namespace LiteDB
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadDateTime");
             ref readonly var value = ref this.At(field);
-            return value.Type == BsonType.DateTime ? value.Bits.DateTime : _values.ToBson(value).AsDateTime;
+            return value.Type == BsonType.DateTime ? value.AsDateTime : _values.ToBson(value).AsDateTime;
         }
 
         /// <summary>Reads a field like <see cref="BsonValue.AsGuid"/>.</summary>

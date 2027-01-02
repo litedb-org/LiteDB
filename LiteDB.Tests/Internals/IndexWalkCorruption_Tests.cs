@@ -7,8 +7,8 @@ using Xunit;
 namespace LiteDB.Internals
 {
     /// <summary>
-    /// Every damage the index walk reported when it created a node per visited position is still reported, with the
-    /// same error. These tests also pass on that version.
+    /// Every damage the index walk reported when it created a node per visited position is still reported,
+    /// as an invalid state of the data file.
     /// </summary>
     public class IndexWalkCorruption_Tests
     {
@@ -24,9 +24,6 @@ namespace LiteDB.Internals
         private static byte[] Bytes(PageAddress address) => Bytes(address.PageID, address.Index);
 
         private static int KeyOffset(IndexNode node) => 12 + node.Levels * 10;
-
-        private static void Fails<T>(Action action, string message = "*") where T : Exception =>
-            action.Should().Throw<T>().Which.GetType().Should().Be(typeof(T), message);
 
         private static void FailsState(Action action, string message) =>
             action.Should().Throw<LiteException>().WithMessage(message).Which.ErrorCode.Should().Be(LiteException.INVALID_DATAFILE_STATE);
@@ -98,9 +95,9 @@ namespace LiteDB.Internals
             using var walk = Open();
             for (var level = 0; level < 32; level++) walk.Damage(walk.Index.Head, FirstNext + level * 10, Bytes(uint.MaxValue, 3));
 
-            Fails<NullReferenceException>(() => walk.Find(10));
-            Fails<NullReferenceException>(() => walk.Add(5));
-            Fails<NullReferenceException>(() => walk.All());
+            FailsState(() => walk.Find(10), "*");
+            FailsState(() => walk.Add(5), "*");
+            FailsState(() => walk.All(), "*");
         }
 
         [Fact]
@@ -111,8 +108,8 @@ namespace LiteDB.Internals
             walk.Damage(walk.Index.Head, FirstNext + 31 * 10, Bytes(low.Position));
 
             // The walk passes the low node on level 31 and then needs its missing link.
-            Fails<IndexOutOfRangeException>(() => walk.Find(100000));
-            Fails<IndexOutOfRangeException>(() => walk.Add(100000));
+            FailsState(() => walk.Find(100000), "*");
+            FailsState(() => walk.Add(100000), "*");
         }
 
         [Fact]
@@ -125,9 +122,9 @@ namespace LiteDB.Internals
             walk.Damage(first.Position, 12, key);
             for (var level = 0; level < 32; level++) walk.Damage(walk.Index.Head, FirstNext + level * 10, Bytes(first.Position));
 
-            Fails<IndexOutOfRangeException>(() => walk.Find(10000));
-            Fails<IndexOutOfRangeException>(() => walk.Add(10000));
-            Fails<IndexOutOfRangeException>(() => walk.All());
+            FailsState(() => walk.Find(10000), "*");
+            FailsState(() => walk.Add(10000), "*");
+            FailsState(() => walk.All(), "*");
         }
 
         [Theory]
@@ -140,9 +137,9 @@ namespace LiteDB.Internals
             var first = First(walk);
             walk.Damage(first.Position, KeyOffset(first), type);
 
-            Fails<NotImplementedException>(() => walk.Find(5, sibling: true));
-            Fails<NotImplementedException>(() => walk.Add(5));
-            Fails<NotImplementedException>(() => walk.All());
+            FailsState(() => walk.Find(5, sibling: true), "*");
+            FailsState(() => walk.Add(5), "*");
+            FailsState(() => walk.All(), "*");
         }
 
         [Fact]
@@ -152,9 +149,9 @@ namespace LiteDB.Internals
             var first = First(walk);
             walk.Damage(first.Position, KeyOffset(first) + 13, 255, 255, 255, 255);
 
-            Fails<ArgumentException>(() => walk.Find(1m));
+            FailsState(() => walk.Find(1m), "*");
             // A larger key could pass the damaged node on a higher level without reading it.
-            Fails<ArgumentException>(() => walk.Add(0m));
+            FailsState(() => walk.Add(0m), "*");
         }
 
         [Fact]
@@ -162,14 +159,14 @@ namespace LiteDB.Internals
         {
             using var walk = Open();
             walk.Damage(walk.Index.Head, 12 + 32 * 10, 50);
-            Fails<NotImplementedException>(() => walk.Find(10));
-            Fails<NotImplementedException>(() => walk.Add(5));
+            FailsState(() => walk.Find(10), "*");
+            FailsState(() => walk.Add(5), "*");
 
             walk.Damage(walk.Index.Head, 12 + 32 * 10, (byte)BsonType.MinValue);
             walk.Damage(walk.Index.Tail, 12 + 32 * 10, 50);
             // Adding after every key compares nothing with the tail, but links it.
-            Fails<NotImplementedException>(() => walk.Add(5000));
-            Fails<NotImplementedException>(() => walk.Find(10, order: Query.Descending));
+            FailsState(() => walk.Add(5000), "*");
+            FailsState(() => walk.Find(10, order: Query.Descending), "*");
         }
 
         [Theory]
@@ -182,7 +179,7 @@ namespace LiteDB.Internals
             var neighbour = nodes[next ? 11 : 9];
             walk.Damage(neighbour.Position, KeyOffset(neighbour), 50);
 
-            Fails<NotImplementedException>(() => Delete(walk, nodes[10]));
+            FailsState(() => Delete(walk, nodes[10]), "*");
         }
 
         [Fact]
@@ -196,7 +193,7 @@ namespace LiteDB.Internals
 
             walk.Damage(high.Position, FirstNext + 2 * 10, Bytes(walk.Index.Tail));
             walk.Damage(high.Position, FirstNext + 1 * 10, Bytes(low.Position));
-            Fails<IndexOutOfRangeException>(() => Delete(walk, high));
+            FailsState(() => Delete(walk, high), "*");
         }
 
         [Fact]
@@ -207,7 +204,7 @@ namespace LiteDB.Internals
             for (var level = 0; level < nodes[10].Levels; level++) walk.Damage(nodes[10].Position, FirstNext + level * 10, Bytes(uint.MaxValue, 255));
 
             Delete(walk, nodes[10]);
-            walk.All().Select(x => x.Key.AsInt32).Should().Equal(Enumerable.Range(1, 10).Select(x => x * 10));
+            FailsState(() => walk.All(), "*ends before its last node*");
         }
 
         private static void Delete(IndexWalkFixture walk, IndexNode node)

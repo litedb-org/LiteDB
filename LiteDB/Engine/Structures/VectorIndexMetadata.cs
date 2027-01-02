@@ -11,7 +11,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Slot index [0-255] reserved in the collection page.
         /// </summary>
-        public byte Slot { get; }
+        public byte Slot { get; internal set; }
 
         /// <summary>
         /// Number of components expected in vector payloads.

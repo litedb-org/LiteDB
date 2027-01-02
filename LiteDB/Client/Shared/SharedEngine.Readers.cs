@@ -103,7 +103,7 @@ namespace LiteDB
                 if (!_engine.HasActiveTransaction) this.ObserveHandleTimeout(_engine.HandleTimeout);
                 return result;
             }
-            catch (Exception error) { failure = error; throw; }
+            catch (Exception error) when (error.Note(out failure)) { throw; }
             finally { this.EndCall(use, failure); }
         });
 
@@ -165,6 +165,7 @@ namespace LiteDB
             {
                 this.RemoveMutexWaiter();
             }
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 // The holder owns the mutex on behalf of this thread.
@@ -186,12 +187,15 @@ namespace LiteDB
             }
             catch (Exception error)
             {
+                failure = ExceptionDispatchInfo.Capture(error);
                 pin.Exit(hold: false);
                 using var waiting = pin.BeginRelease(force: false);
                 try { pin.WaitReleased(); }
                 catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
-                throw;
             }
+
+            failure.Throw();
+            return null;
         }
 
         private void ClosePinEngine(SharedMutexPin pin, bool abandoned)
@@ -245,7 +249,7 @@ namespace LiteDB
                     _lastPinClose = close.Elapsed;
                 }
             }
-            catch (Exception error) { failure = error; throw; }
+            catch (Exception error) when (error.Note(out failure)) { throw; }
             finally
             {
                 try
@@ -345,18 +349,19 @@ namespace LiteDB
         /// wait is bounded: this thread may itself keep that owner busy (another
         /// connection's operation on the same thread). A WAL another close removed ends it.
         /// </summary>
-        private void CheckpointOnDispose()
+        private void CheckpointOnDispose(Stopwatch waited)
         {
             // Mapped final checkpoint belongs to the last table reference under
             // exclusive DMS. A facade's cleanup must not reopen and bless a core
             // whose holder just failed its close and left an uncertain fence.
             if (_settings.SharedOneFile) return;
             if (_settings.ReadOnly || !this.LogHasContent()) return;
-            if (!this.TryEnterForDispose(out var abandoned, out var refusal))
+            if (!this.TryEnterForDispose(waited, out var abandoned, out var refusal))
             {
                 if (refusal != null) CloseReports.Add(_settings, new[] { refusal });
                 return;
             }
+            waited.Stop(); // The checkpoint is work, not waiting
             try
             {
                 if (abandoned)
@@ -383,12 +388,12 @@ namespace LiteDB
             finally
             {
                 _owner.Exit();
+                waited.Start();
             }
         }
 
-        private bool TryEnterForDispose(out bool abandoned, out Exception refusal)
+        private bool TryEnterForDispose(Stopwatch waited, out bool abandoned, out Exception refusal)
         {
-            var waited = Stopwatch.StartNew();
             while (true)
             {
                 if (this.TryEnterForCleanup(out abandoned, out refusal)) return true;
@@ -431,7 +436,8 @@ namespace LiteDB
             this.OpenEngine(false, final: true, writing: true);
             var engine = _engine;
             _engine = null;
-            var errors = this.CloseRetainedCore(engine, final: true, automatic: !disposing);
+            // A checkpoint would replace the marked header by an unmarked one of the log, and no open would rebuild the file
+            var errors = this.CloseRetainedCore(engine, checkpoint: !engine.InvalidDatafileState, final: true, automatic: !disposing);
             this.NoteFinalCloseErrors(errors);
         }
 

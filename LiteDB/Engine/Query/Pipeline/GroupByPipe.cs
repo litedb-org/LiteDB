@@ -81,20 +81,12 @@ namespace LiteDB.Engine
 
         private IEnumerable<GroupSource> GroupBy(IEnumerable<BsonDocument> source, GroupBy groupBy)
         {
-            using (var removed = _lookup.TrackRemovals())
             using (var enumerator = source.GetEnumerator())
             {
                 var done = new Done { Running = enumerator.MoveNext() };
 
                 while (done.Running)
                 {
-                    // read with the previous group, and removed while the consumer had that group's result
-                    if (removed != null && removed.Contains(enumerator.Current.RawId))
-                    {
-                        done.Running = enumerator.MoveNext();
-                        continue;
-                    }
-
                     var key = groupBy.Expression.ExecuteScalar(enumerator.Current, _pragmas.Collation);
 
                     var group = YieldDocuments(key, enumerator, groupBy, done);
@@ -148,7 +140,7 @@ namespace LiteDB.Engine
             public BsonValue[] OrderValues { get; }
         }
 
-        private static void SetKeyParameter(BsonExpression expression, BsonValue key)
+        internal static void SetKeyParameter(BsonExpression expression, BsonValue key)
         {
             if (expression?.Parameters != null)
             {
@@ -172,6 +164,7 @@ namespace LiteDB.Engine
 
                 BsonDocument document = null;
                 BsonValue[] orderValues = null;
+                var failed = true;
 
                 try
                 {
@@ -181,6 +174,7 @@ namespace LiteDB.Engine
 
                         if (!filter.IsBoolean || !filter.AsBoolean)
                         {
+                            failed = false;
                             continue;
                         }
                     }
@@ -233,6 +227,8 @@ namespace LiteDB.Engine
                             orderValues[i] = expression.ExecuteScalar(cache, document, null, _pragmas.Collation);
                         }
                     }
+
+                    failed = false;
                 }
                 catch (Exception error)
                 {
@@ -241,6 +237,8 @@ namespace LiteDB.Engine
                 }
                 finally
                 {
+                    // reading on after a failure could replace it by another one, and there is no next group to reach
+                    if (failed) cache.DrainOnDispose = false;
                     cache.Dispose();
                 }
 

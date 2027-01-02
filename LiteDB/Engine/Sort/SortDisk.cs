@@ -30,7 +30,9 @@ namespace LiteDB.Engine
         internal Action Progress { private get; set; }
 
         // Containers and their backing file survive query completion until disposal.
-        internal bool HasSpilled => Interlocked.Read(ref _lastContainerPosition) >= 0;
+        // Asked after a Shared read, so not atomic: that can be slow in a 32-bit process. The position only goes up from
+        // -containerSize, and its sign lies in one half of the number, so half of a change gives no wrong answer.
+        internal bool HasSpilled => _lastContainerPosition >= 0;
 
         public SortDisk(IStreamFactory factory, int containerSize, EnginePragmas pragmas)
         {

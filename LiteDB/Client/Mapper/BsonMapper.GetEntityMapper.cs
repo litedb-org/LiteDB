@@ -71,6 +71,7 @@ public partial class BsonMapper
             if (ReferenceEquals(mapper, newMapper))
             {
                 published = true;
+                Exception failure = null;
                 try
                 {
                     this.BuildEntityMapper(mapper);
@@ -80,8 +81,14 @@ public partial class BsonMapper
                 catch (Exception ex)
                 {
                     _entities.TryRemove(type, out _);
-                    throw new LiteException(LiteException.MAPPING_ERROR, ex,
-                        "Error in '{0}' mapping: {1}", type.FullName, ex.Message);
+                    failure = ex;
+                }
+
+                // not in the catch block, see MemberFailure
+                if (failure != null)
+                {
+                    throw new LiteException(LiteException.MAPPING_ERROR, failure,
+                        "Error in '{0}' mapping: {1}", type.FullName, failure.Message);
                 }
             }
         }

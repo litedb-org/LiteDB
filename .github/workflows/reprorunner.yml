@@ -8,7 +8,7 @@ on:
         required: false
         type: string
       ref:
-        description: Git ref (branch, tag, or SHA) to check out
+        description: Git ref (branch, tag, or SHA) to check out. It has to contain .github/actions/pinned-fixtures (since PR 3228)
         required: false
         type: string
       include-regressions:

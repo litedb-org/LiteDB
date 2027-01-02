@@ -98,7 +98,10 @@ namespace LiteDB.Engine
                 case BsonType.ObjectId: value.SetObject(type, cursor.ReadObjectId()); return;
                 case BsonType.Guid: value.Set(cursor.ReadGuid()); return;
                 case BsonType.Boolean: value.SetBits(type, cursor.ReadBoolean() ? 1 : 0); return;
-                case BsonType.DateTime: value.Set(cursor.ReadDateTime()); return;
+                case BsonType.DateTime:
+                    var date = cursor.ReadDateTime(out var storedLocal);
+                    value.Set(date, storedLocal);
+                    return;
                 default: value.SetBson(CompactDocumentDecoder.ReadValue(cursor, type)); return;
             }
         }

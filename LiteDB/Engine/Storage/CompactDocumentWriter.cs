@@ -23,7 +23,10 @@ namespace LiteDB.Engine
         /// <summary>Encode into an exact, caller-owned array; null when the document must stay BSON.</summary>
         internal byte[] Encode(BsonDocument document) => TryEncode(document, out _) ? _buffer.ToArray() : null;
 
-        /// <summary>Encode into the rented buffer; false when the document must stay BSON.</summary>
+        /// <summary>
+        /// Encode into the rented buffer; false when the document must stay BSON. Limits found inside the recursion are
+        /// returned, not thrown: it runs up to 64 levels deep on whatever stack the caller left.
+        /// </summary>
         internal bool TryEncode(BsonDocument document, out int length)
         {
             length = 0;
@@ -47,17 +50,18 @@ namespace LiteDB.Engine
             return buffer;
         }
 
-        private void WriteName(string name)
+        private bool WriteName(string name)
         {
             var bytes = StorageSchema.Utf8.GetByteCount(name);
-            if (bytes > ushort.MaxValue || name.IndexOf('\0') >= 0) throw new NotSupportedException("Compact field name limit.");
+            if (bytes > ushort.MaxValue || name.IndexOf('\0') >= 0) return false;
             _buffer.Write((ushort)bytes);
             _buffer.Write(name, bytes);
+            return true;
         }
 
         private bool WriteDocument(BsonDocument document, int depth)
         {
-            if (depth > CompactDocumentReader.MaxDepth) throw new NotSupportedException("Compact nesting limit.");
+            if (depth > CompactDocumentReader.MaxDepth || !NestingGuard.HasStack()) return false;
             var elements = ArrayPool<KeyValuePair<string, BsonValue>>.Shared.Rent(document.Count);
             try { return WriteElements(elements, CopyElements(document, elements), depth); }
             finally { ArrayPool<KeyValuePair<string, BsonValue>>.Shared.Return(elements, true); }
@@ -78,7 +82,7 @@ namespace LiteDB.Engine
 
         private bool WriteElements(KeyValuePair<string, BsonValue>[] elements, int count, int depth)
         {
-            if (count > ushort.MaxValue) throw new NotSupportedException("Compact field count limit.");
+            if (count > ushort.MaxValue) return false;
             var schema = _catalog.Select(elements, count, Pending, _admit);
             // Dynamic scalar dictionaries cannot save space without a reused shape.
             // Avoid encoding/copying every value merely to reject the result later.
@@ -89,14 +93,16 @@ namespace LiteDB.Engine
                 _buffer.Write((ushort)count);
                 for (var i = 0; i < count; i++)
                 {
-                    WriteName(elements[i].Key);
-                    WriteValue(elements[i].Value, depth + 1);
+                    if (!WriteName(elements[i].Key) || !WriteValue(elements[i].Value, depth + 1)) return false;
                 }
                 return true;
             }
             _buffer.Write(schema.Fingerprint);
             WriteBitmap(schema, elements, count);
-            for (var i = 0; i < count; i++) WriteValue(elements[i].Value, depth + 1);
+            for (var i = 0; i < count; i++)
+            {
+                if (!WriteValue(elements[i].Value, depth + 1)) return false;
+            }
             return true;
         }
 
@@ -120,17 +126,21 @@ namespace LiteDB.Engine
             return false;
         }
 
-        private void WriteValue(BsonValue value, int depth)
+        private bool WriteValue(BsonValue value, int depth)
         {
-            if (depth > CompactDocumentReader.MaxDepth) throw new NotSupportedException("Compact nesting limit.");
+            if (depth > CompactDocumentReader.MaxDepth) return false;
             _buffer.Write((byte)value.Type);
             switch (value.Type)
             {
-                case BsonType.Document: WriteDocument(value.AsDocument, depth); break;
+                case BsonType.Document: return WriteDocument(value.AsDocument, depth);
                 case BsonType.Array:
+                    if (!NestingGuard.HasStack()) return false;
                     var array = value.AsArray;
                     _buffer.Write(array.Count);
-                    for (var i = 0; i < array.Count; i++) WriteValue(array[i], depth + 1);
+                    for (var i = 0; i < array.Count; i++)
+                    {
+                        if (!WriteValue(array[i], depth + 1)) return false;
+                    }
                     break;
                 case BsonType.Int32: _buffer.Write(value.AsInt32); break;
                 case BsonType.Int64: _buffer.Write(value.AsInt64); break;
@@ -150,20 +160,19 @@ namespace LiteDB.Engine
                 case BsonType.ObjectId: value.AsObjectId.WriteBytes(_buffer.Reserve(12)); break;
                 case BsonType.Boolean: _buffer.Write(value.AsBoolean ? (byte)1 : (byte)0); break;
                 case BsonType.DateTime:
-                    var date = value.AsDateTime;
-                    var utc = date == DateTime.MinValue || date == DateTime.MaxValue ? date : date.ToUniversalTime();
-                    _buffer.Write(Convert.ToInt64((utc - BsonValue.UnixEpoch).TotalMilliseconds));
+                    _buffer.Write(Convert.ToInt64((value.StoredUtc - BsonValue.UnixEpoch).TotalMilliseconds));
                     break;
                 case BsonType.Vector:
-                    Constants.ENSURE(value.AsVector.Length <= ushort.MaxValue, "Vector length must fit into UInt16");
+                    DocumentWriteCheck.RequireVectorLength(value.AsVector);
                     _buffer.Write((ushort)value.AsVector.Length);
                     _buffer.Write(value.AsVector);
                     break;
                 case BsonType.Null:
                 case BsonType.MinValue:
                 case BsonType.MaxValue: break;
-                default: throw new NotSupportedException("Unsupported compact value.");
+                default: return false;
             }
+            return true;
         }
 
         private void WriteDecimal(decimal value)

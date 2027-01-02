@@ -29,7 +29,7 @@ namespace LiteDB.Engine
 
             try
             {
-                if (transacion.OpenCursorCount > 0) throw new LiteException(0, "This thread contains an open cursors/query. Close cursors before Begin()");
+                if (transacion.OpenCursorCount > 0) throw new LiteException(LiteException.TRANSACTION_IN_USE, "This thread contains an open cursors/query. Close cursors before Begin()");
 
                 if (isNew) transacion.ExplicitTransaction = true;
 
@@ -39,11 +39,7 @@ namespace LiteDB.Engine
 
                 return isNew;
             }
-            catch (Exception ex)
-            {
-                failure = ex;
-                throw;
-            }
+            catch (Exception ex) when (ex.Note(out failure)) { throw; }
             finally
             {
                 transacion.ExitCall(failure);
@@ -66,8 +62,10 @@ namespace LiteDB.Engine
 
             try
             {
+                if (transaction.RunningOperations > 0)
+                    throw new LiteException(LiteException.TRANSACTION_IN_USE, "Cannot commit from code that a write operation of this transaction runs, such as its document source: the operation is not complete.");
                 // do not accept explicit commit transaction when contains open cursors running
-                if (transaction.OpenCursorCount > 0) throw new LiteException(0, "Current transaction contains open cursors. Close cursors before run Commit()");
+                if (transaction.OpenCursorCount > 0) throw new LiteException(LiteException.TRANSACTION_IN_USE, "Current transaction contains open cursors. Close cursors before run Commit()");
 
                 if (transaction.State == TransactionState.Active)
                 {
@@ -87,11 +85,7 @@ namespace LiteDB.Engine
                     return true;
                 }
             }
-            catch (Exception ex)
-            {
-                failure = ex;
-                throw;
-            }
+            catch (Exception ex) when (ex.Note(out failure)) { throw; }
             finally
             {
                 transaction.ExitCall(failure);
@@ -138,7 +132,7 @@ namespace LiteDB.Engine
         /// </summary>
         private void StopOnDamage(Exception first, Exception cleanup)
         {
-            _state.Handle(first);
+            _state.Handle(first, passesOn: true);
             _state.Handle(cleanup);
         }
 
@@ -162,11 +156,7 @@ namespace LiteDB.Engine
             {
                 return this.ExecuteInTransaction(transaction, isNew, fn);
             }
-            catch (Exception ex)
-            {
-                failure = ex;
-                throw;
-            }
+            catch (Exception ex) when (ex.Note(out failure)) { throw; }
             finally
             {
                 transaction.ExitCall(failure);
@@ -216,9 +206,28 @@ namespace LiteDB.Engine
         {
             // A commit says itself what became of it.
             var committing = false;
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
+
+            // A rebuild inside the operation, possible after a rollback, replaces the state. This one knows its failures.
+            var state = _state;
+
             try
             {
-                var result = fn(transaction);
+                T result;
+                transaction.RunningOperations++;
+                try { result = fn(transaction); }
+                finally { transaction.RunningOperations--; }
+
+                // Caller code that runs inside the operation (a document source) can use this engine too, and
+                // swallow a failure that rolled this transaction back, or roll it back itself: nothing is left to commit.
+                if (transaction.State != TransactionState.Active)
+                {
+                    _state.Validate();
+                    throw new LiteException(0, "The operation was not stored: its transaction was rolled back by an operation of the document source.");
+                }
+
+                // A failed safepoint discarded pages this transaction changed: never publish the rest.
+                if (transaction.WriteFailure != null) throw TransactionService.WriteFailed(transaction.WriteFailure);
 
                 // if this transaction was auto-created for this operation, commit & dispose now
                 if (isNew)
@@ -239,11 +248,15 @@ namespace LiteDB.Engine
                 if (ex is TransactionWaitRefusedException refused && !isNew &&
                     ReferenceEquals(refused.RequestOwner, transaction.Lease.LockOwner)) throw;
 
+                // Now: a rollback that fails below stops the engine too, and only adds to this error.
+                failure = NestingGuard.Capture(ex);
+                if (!committing && _state.CutOffError(ex) is Exception cutOff) failure = ExceptionDispatchInfo.Capture(cutOff);
+
                 var context = TransactionContext.For(this);
                 if (context != null) context.Outcome = LiteTransactionState.Failed;
                 // On a closed engine there is nothing to roll back to: the call that leaves the
                 // transaction last releases what it holds.
-                if (_state.Handle(ex) && transaction.State == TransactionState.Active && !_state.Disposed)
+                if (state.Handle(ex) && transaction.State == TransactionState.Active && !_state.Disposed)
                 {
                     // Constraint errors can also reveal a pending predecessor.
                     // Establish that dependency before returning the original error.
@@ -268,9 +281,12 @@ namespace LiteDB.Engine
                     if (dependency != null) ExceptionDispatchInfo.Capture(dependency).Throw();
                 }
 
-                if (!committing && _state.ClosedUnderCall(ex)) throw LiteException.CallCutOff(ex);
-                throw;
+                // Or closed meanwhile.
+                if (!committing && _state.ClosedUnderCall(failure.SourceException)) failure = ExceptionDispatchInfo.Capture(LiteException.CallCutOff(ex));
             }
+
+            failure.Throw();
+            return default;
         }
 
         /// <summary>
@@ -282,6 +298,8 @@ namespace LiteDB.Engine
         {
             // Last look before anything is confirmed. From here the commit wins over a Dispose, which
             // leaves the transaction to this call: it completes, and its success is reported.
+            // A failure that the documents of the caller hid, and that stopped the engine, is the reason.
+            if (transaction.IsCutOff) _state.ThrowIfStopped();
             transaction.ThrowIfCutOff();
             var changed = transaction.HasChanges;
             var pages = transaction.Pages;
@@ -312,6 +330,7 @@ namespace LiteDB.Engine
                 // already be in the log, but whose sync had not begun. After the sync a commit succeeds.
                 // A failed write or sync says itself, as an IOException, that the outcome is unknown.
                 if (state.ClosedByDispose && !IsStorageFailure(ex)) throw LiteException.CommitCutOff(ex);
+                state.ThrowIfInterrupted(ex);
                 throw;
             }
 
@@ -399,6 +418,7 @@ namespace LiteDB.Engine
                 if (IsStorageFailure(ex)) _state.Disk?.RecordWriteFailure("A rollback", ex);
                 _state.Stop(ex);
                 if (_state.ClosedUnderCall(ex)) throw LiteException.CallCutOff(ex);
+                _state.ThrowIfInterrupted(ex);
                 throw;
             }
         }

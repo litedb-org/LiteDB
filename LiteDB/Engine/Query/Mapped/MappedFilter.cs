@@ -49,7 +49,8 @@ namespace LiteDB.Engine
                 case BsonType.Decimal: return BorrowedBsonValue.FromDecimal(value.Bits.Decimal);
                 case BsonType.String: return BorrowedBsonValue.FromString((string)value.Reference);
                 case BsonType.Boolean: return BorrowedBsonValue.FromBoolean(value.Bits.Int64 != 0);
-                case BsonType.DateTime: return BorrowedBsonValue.FromDateTime(value.Bits.DateTime);
+                case BsonType.DateTime:
+                    return value.Bits.StoredLocal ? BorrowedBsonValue.FromStoredDate(value.Bits.DateTime) : BorrowedBsonValue.FromDateTime(value.Bits.DateTime);
                 case BsonType.Guid: return BorrowedBsonValue.FromGuid(value.Bits.Guid);
                 default: return BorrowedBsonValue.FromType(value.Type);
             }

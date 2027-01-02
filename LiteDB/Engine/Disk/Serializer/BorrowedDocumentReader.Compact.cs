@@ -88,7 +88,9 @@ namespace LiteDB.Engine
                 case BsonType.String: return BorrowedBsonValue.FromString(reader.ReadString());
                 case BsonType.Guid: return BorrowedBsonValue.FromGuid(reader.ReadGuid());
                 case BsonType.Boolean: return BorrowedBsonValue.FromBoolean(reader.ReadBoolean());
-                case BsonType.DateTime: return BorrowedBsonValue.FromDateTime(reader.ReadDateTime());
+                case BsonType.DateTime:
+                    var date = reader.ReadDateTime(out var storedLocal);
+                    return storedLocal ? BorrowedBsonValue.FromStoredDate(date) : BorrowedBsonValue.FromDateTime(date);
                 default:
                     // Containers, binary, object ids and vectors keep only their type, as for BSON.
                     reader.SkipValue();

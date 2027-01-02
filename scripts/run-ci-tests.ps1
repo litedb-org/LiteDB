@@ -72,9 +72,12 @@ if ($PartitionSuite) {
         # Windows x64 .NET 10 aborted issues at the 300 s limit with no failure, and
         # remaining-regressions took 229 s there (docs/ci-partition-capacity.md). Each slice is
         # the old filter AND a list of class prefixes; the complement is the rest.
-        issues = 'FullyQualifiedName~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Issues.Issue2803&FullyQualifiedName!~LiteDB.Tests.Issues.Issue3047&FullyQualifiedName!~LiteDB.Tests.Issues.Issue3208&FullyQualifiedName!~LiteDB.Tests.Issues.Issue3289'
+        issues = 'FullyQualifiedName~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Issues.Issue2803&FullyQualifiedName!~LiteDB.Tests.Issues.Issue3047&FullyQualifiedName!~LiteDB.Tests.Issues.Issue3208&FullyQualifiedName!~LiteDB.Tests.Issues.Issue3289&FullyQualifiedName!~LiteDB.Tests.Issues.Issue2953&FullyQualifiedName!~LiteDB.Tests.Issues.Issue2854'
         'issues-errors' = 'FullyQualifiedName~LiteDB.Tests.Issues.&(FullyQualifiedName~LiteDB.Tests.Issues.Issue2803|FullyQualifiedName~LiteDB.Tests.Issues.Issue3047)'
         'issues-commit' = 'FullyQualifiedName~LiteDB.Tests.Issues.&(FullyQualifiedName~LiteDB.Tests.Issues.Issue3208|FullyQualifiedName~LiteDB.Tests.Issues.Issue3289)'
+        # Damaged 5.x files: about as long as all other issue tests together.
+        'issues-damage-rebuild' = '(FullyQualifiedName~LiteDB.Tests.Issues.Issue2953|FullyQualifiedName~LiteDB.Tests.Issues.Issue2854)&(FullyQualifiedName~LiteDB.Tests.Issues.Issue2953_Rebuild|FullyQualifiedName~LiteDB.Tests.Issues.Issue2953_Reports)'
+        'issues-damage' = '(FullyQualifiedName~LiteDB.Tests.Issues.Issue2953|FullyQualifiedName~LiteDB.Tests.Issues.Issue2854)&FullyQualifiedName!~LiteDB.Tests.Issues.Issue2953_Rebuild&FullyQualifiedName!~LiteDB.Tests.Issues.Issue2953_Reports'
         rebuild = 'FullyQualifiedName~LiteDB.Tests.Engine.Rebuild'
         'engine-compact' = 'FullyQualifiedName~LiteDB.Tests.Engine.Compact'
         'engine-index' = 'FullyQualifiedName~LiteDB.Tests.Engine.Index'
@@ -100,7 +103,11 @@ if ($PartitionSuite) {
         'engine-primary-key-delete-fault' = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation&FullyQualifiedName~LiteDB.Tests.Engine.PrimaryKeyDeleteFault'
         'engine-primary-key-delete' = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation&FullyQualifiedName~LiteDB.Tests.Engine.PrimaryKeyDelete&FullyQualifiedName!~LiteDB.Tests.Engine.PrimaryKeyDeleteFault'
         'engine-handles-coordinator' = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation&(FullyQualifiedName~LiteDB.Tests.Engine.TransactionHandle|FullyQualifiedName~LiteDB.Tests.Engine.Coordinator)'
-        engine = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation&FullyQualifiedName!~LiteDB.Tests.Engine.PrimaryKeyDelete&FullyQualifiedName!~LiteDB.Tests.Engine.TransactionHandle&FullyQualifiedName!~LiteDB.Tests.Engine.Coordinator'
+        'engine-migration' = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation&FullyQualifiedName~LiteDB.Tests.Engine.ComputedIndex'
+        'engine-dates' = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation&FullyQualifiedName~LiteDB.Tests.Engine.RepeatedLocalHour'
+        # Windows x86 needed 287 of the 300 seconds for engine (docs/ci-partition-capacity.md).
+        'engine-files' = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation&FullyQualifiedName!~LiteDB.Tests.Engine.PrimaryKeyDelete&FullyQualifiedName!~LiteDB.Tests.Engine.TransactionHandle&FullyQualifiedName!~LiteDB.Tests.Engine.Coordinator&FullyQualifiedName!~LiteDB.Tests.Engine.ComputedIndex&FullyQualifiedName!~LiteDB.Tests.Engine.RepeatedLocalHour&(FullyQualifiedName~LiteDB.Tests.Engine.StreamFullDisk|FullyQualifiedName~LiteDB.Tests.Engine.LegacyConversionOpenReader|FullyQualifiedName~LiteDB.Tests.Engine.TimeoutAfterWalRestore)'
+        engine = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation&FullyQualifiedName!~LiteDB.Tests.Engine.PrimaryKeyDelete&FullyQualifiedName!~LiteDB.Tests.Engine.TransactionHandle&FullyQualifiedName!~LiteDB.Tests.Engine.Coordinator&FullyQualifiedName!~LiteDB.Tests.Engine.ComputedIndex&FullyQualifiedName!~LiteDB.Tests.Engine.RepeatedLocalHour&FullyQualifiedName!~LiteDB.Tests.Engine.StreamFullDisk&FullyQualifiedName!~LiteDB.Tests.Engine.LegacyConversionOpenReader&FullyQualifiedName!~LiteDB.Tests.Engine.TimeoutAfterWalRestore'
         'query-not-equal' = 'FullyQualifiedName~LiteDB.Tests.QueryTest.NotEqualIndex_Tests'
         # Keep deterministic 5k/20k qualification out of the general query session.
         # The four cases still run on every complete-suite leg, with the same timeout.
@@ -154,17 +161,23 @@ if ($PartitionSuite) {
         # Slices are the old internals filter AND a prefix list; the complement is the rest.
         'internals-handles' = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc&(FullyQualifiedName~LiteDB.Internals.TransactionHandle)'
         'internals-wal' = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc&(FullyQualifiedName~LiteDB.Internals.WalCombined|FullyQualifiedName~LiteDB.Internals.EncryptedWal)'
-        internals = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc&FullyQualifiedName!~LiteDB.Internals.TransactionHandle&FullyQualifiedName!~LiteDB.Internals.WalCombined&FullyQualifiedName!~LiteDB.Internals.EncryptedWal'
+        'internals-failed-sync' = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc&FullyQualifiedName!~LiteDB.Internals.TransactionHandle&FullyQualifiedName!~LiteDB.Internals.WalCombined&FullyQualifiedName!~LiteDB.Internals.EncryptedWal&FullyQualifiedName~LiteDB.Internals.FailedSync'
+        internals = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc&FullyQualifiedName!~LiteDB.Internals.TransactionHandle&FullyQualifiedName!~LiteDB.Internals.WalCombined&FullyQualifiedName!~LiteDB.Internals.EncryptedWal&FullyQualifiedName!~LiteDB.Internals.FailedSync'
         # Windows x64 spent 125-190 s in remaining; regressions are about 60% of it.
         'regressions-foreign-wal' = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.&FullyQualifiedName~LiteDB.Tests.Regressions.&FullyQualifiedName~LiteDB.Tests.Regressions.ForeignWal_Tests'
         'remaining-regressions' = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.&FullyQualifiedName~LiteDB.Tests.Regressions.&FullyQualifiedName!~LiteDB.Tests.Regressions.ForeignWal_Tests'
-        remaining = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Tests.Regressions.'
+        # Windows x64 .NET 10 aborted remaining at the 300 s limit: the FileStorage classes took
+        # 166 s of it, half of that in StorageCallerCode (docs/ci-partition-capacity.md).
+        'storage-caller-code' = 'FullyQualifiedName~LiteDB.Tests.Database.StorageCallerCode_Tests'
+        storage = 'FullyQualifiedName~LiteDB.Tests.Database.Storage&FullyQualifiedName!~LiteDB.Tests.Database.StorageCallerCode_Tests'
+        expressions = 'FullyQualifiedName~LiteDB.Tests.Expressions.'
+        remaining = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Tests.Regressions.&FullyQualifiedName!~LiteDB.Tests.Database.Storage&FullyQualifiedName!~LiteDB.Tests.Expressions.'
     }
-    # Windows and macOS legs run the partitions in two workflow steps, each under its own
-    # unchanged step limit: shard 1 is every partition before this name, shard 2 the rest.
+    # Windows and macOS legs run the partitions in three workflow steps, each under its own
+    # unchanged step limit: each of these names starts the next shard.
     # Every shard verifies and declares the complete set; the Safety evidence job
     # then requires a result for every partition, whichever step ran it.
-    $shardStarts = @('shared-maintenance-crash-death')
+    $shardStarts = @('engine-files', 'shared')
     $selected = @($groups.Keys)
     if ($PartitionShard) {
         $shard, $shardCount = $PartitionShard -split '/' | ForEach-Object { [int]$_ }

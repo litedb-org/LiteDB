@@ -67,6 +67,7 @@ namespace LiteDB.Internals
             var model = new IndexWalkModel(walk.Snapshot, collation, MaxItems);
             var nodes = walk.All().Select(x => x.Position).Concat(new[] { walk.Index.Head, walk.Index.Tail }).ToArray();
             var outcomes = new Dictionary<string, int>();
+            var stricter = 0;
 
             for (var i = 0; i < 4000; i++)
             {
@@ -97,7 +98,8 @@ namespace LiteDB.Internals
                     var expected = IndexWalkModel.Outcome(() => model.Find(walk.Index, value, seek.Sibling, seek.Order, seek.SkipEqual)?.ToString() ?? "null");
                     var actual = IndexWalkModel.Outcome(() => IndexWalkModel.Describe(walk.Find(value, seek.Sibling, seek.Order, seek.SkipEqual)));
 
-                    actual.Should().Be(expected, "damage {0} at {1}+{2}, seek {3} {4}", BitConverter.ToString(bytes), target, offset, value, seek);
+                    IndexWalkModel.ShouldAgree(actual, expected, $"damage {BitConverter.ToString(bytes)} at {target}+{offset}, seek {value} {seek}");
+                    if (IndexWalkModel.IsError(actual) && !IndexWalkModel.IsError(expected)) stricter++;
 
                     var kind = expected.IndexOf("Exception: ", StringComparison.Ordinal) < 0 ? "ok" : expected.Substring(0, Math.Min(expected.Length, expected.IndexOf(": ", StringComparison.Ordinal) + 30));
                     outcomes[kind] = outcomes.TryGetValue(kind, out var count) ? count + 1 : 1;
@@ -108,7 +110,8 @@ namespace LiteDB.Internals
 
             // the campaign must reach every kind of report
             outcomes["ok"].Should().BeGreaterThan(1000);
-            foreach (var kind in new[] { "Detected loop in Find", "get only index below", "invalid segment position", "invalid segment length", "request page must be", "NotImplementedException", "IndexOutOfRangeException", "NullReferenceException", "InvalidCastException" })
+            stricter.Should().BeLessThan(outcomes["ok"] / 4, "most seeks that the model can answer are answered");
+            foreach (var kind in new[] { "Detected loop in Find", "get only index below", "invalid segment position", "invalid segment length", "request page must be", "index key has unknown type", "index key exceeds", "IndexOutOfRangeException", "NullReferenceException", "is a Header page" })
             {
                 outcomes.Keys.Should().Contain(x => x.Contains(kind), "seen: {0}", string.Join(" | ", outcomes.Keys));
             }

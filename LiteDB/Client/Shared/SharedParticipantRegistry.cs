@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Direct;
 using LiteDB.Engine;
@@ -78,6 +79,7 @@ namespace LiteDB.Client.Shared
                         catch { table.Release(); throw; }
                     }
                     entry.Initializer = Thread.CurrentThread;
+                    ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
                     try
                     {
                         table = SharedMemoryReaderTable.Open(settings, admission);
@@ -86,8 +88,9 @@ namespace LiteDB.Client.Shared
                         try { return new SharedMemoryReaders(table, Writable(settings)); }
                         catch { table.Release(); throw; }
                     }
-                    catch { Retire(identity, entry); throw; }
+                    catch (Exception error) { Retire(identity, entry); failure = ExceptionDispatchInfo.Capture(error); }
                     finally { entry.Initializer = null; }
+                    failure.Throw();
                 }
             }
         }

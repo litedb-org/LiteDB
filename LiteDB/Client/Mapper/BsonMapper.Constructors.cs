@@ -86,15 +86,17 @@ namespace LiteDB
         [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(AotCompatibility.RuntimeTypeConstruction)]
         private object DeserializeMember(Type entity, MemberMapper member, BsonValue value, bool isStored = true)
         {
+            Exception failure;
             try
             {
                 // a member deserializer only ever sees a stored field; a missing constructor argument maps from Null
                 return member.Deserialize != null && isStored ? member.Deserialize(value, this) : this.Deserialize(member.DataType, value);
             }
-            catch (Exception error)
+            catch (Exception error) when (!ExtendMemberFailure(DeserializeAction, entity, member, error))
             {
-                throw MemberFailure(DeserializeAction, entity, member, error, value);
+                failure = error;
             }
+            throw MemberFailure(DeserializeAction, entity, member, failure, value);
         }
 
         private sealed class DefaultConstructor

@@ -210,7 +210,9 @@ namespace LiteDB.Engine
         /// The result is used to prevent infinite loops in case of problems with pointers
         /// Each page support max of 255 items. Use 10 pages offset (avoid empty disk)
         /// </summary>
-        public uint MAX_ITEMS_COUNT => (uint)(((_dataLength + _logLength) / PAGE_SIZE) + 10) * byte.MaxValue;
+        public uint MAX_ITEMS_COUNT => GetMaxItemsCount(_dataLength + _logLength);
+
+        internal static uint GetMaxItemsCount(long size) => (uint)Math.Min(uint.MaxValue, (size / PAGE_SIZE + 10) * byte.MaxValue);
 
         /// <summary>
         /// When a page are requested as Writable but not saved in disk, must be discard before release
@@ -272,8 +274,10 @@ namespace LiteDB.Engine
         /// </summary>
         internal void MarkAsInvalidState()
         {
-            // Never ended: after error-close no client may open a direct snapshot.
-            _signals?.StructuralBegin();
+            // Never ended: after error-close no client may open a direct snapshot. The one-file table checks that this
+            // engine still has the write turn and closes itself to new snapshots, then it throws the error of the stop.
+            try { _signals?.StructuralBegin(); }
+            catch (Exception ex) when (ReferenceEquals(ex, _state.Failure)) { }
             FileHelper.TryExec(60, () =>
             {
                 var stream = _dataPool.Writer.Value;

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Engine;
 using LiteDB.Utils;
@@ -125,6 +126,7 @@ namespace LiteDB.Client.Shared
             captured.DurableCommitPublication = null;
             captured.TransactionOwner = null;
             var admission = validatedAdmission?.Retain() ?? NativeAdmission.Open(captured, true);
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 SharedOfflineUpgrade.Run(captured, admission);
@@ -186,6 +188,8 @@ namespace LiteDB.Client.Shared
                             table.HandleTimeout = core.HandleTimeout;
                             if (writable)
                             {
+                                // This open has tried the rebuild; the connection does not try it again.
+                                settings.ComputedIndexRebuildPostponed |= core.ComputedIndexesOutdated;
                                 core.SyncSharedRecovery();
                                 table.Opened(core.ReadVersion);
                             }
@@ -209,7 +213,9 @@ namespace LiteDB.Client.Shared
                 table.PublishReadOnlyAccess();
                 return table;
             }
-            catch { admission.Dispose(); throw; }
+            catch (Exception error) { admission.Dispose(); failure = ExceptionDispatchInfo.Capture(error); }
+            failure.Throw();
+            return null;
         }
 
         // An ordinary last release passes null: the full final close, as before linger.

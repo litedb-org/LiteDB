@@ -191,17 +191,20 @@ internal sealed class BoundaryFuzzer : IFuzzTarget
 
     private static void VerifyNesting(FuzzContext context)
     {
-        // Keep the persisted round trip within the reader's supported nesting contract.
-        // The outer row and Value documents add two more container levels.
-        foreach (var depth in new[] { 64, 200 })
+        // Writer and reader share one nesting limit of 256 containers. The outer row and
+        // Value documents add two more container levels.
+        foreach (var depth in new[] { 64, 200, 254, 255, 300 })
         {
             var file = Path.Combine(context.DirectoryPath, $"nesting-{depth}.db");
             var value = new BsonDocument { ["leaf"] = true };
             for (var level = 0; level < depth; level++) value = new BsonDocument { ["next"] = value };
             using (var db = new LiteDatabase(file))
             {
+                var refused = false;
                 try { db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1, ["Value"] = value }); }
-                catch (Exception error) when (CleanFailure(error)) { }
+                catch (LiteException error) when (error.ErrorCode == LiteException.DOCUMENT_MAX_DEPTH) { refused = true; }
+                context.Check(refused == depth > 254, $"A document with {depth} wrappers was {(refused ? "refused" : "accepted")}.");
+                context.Check(db.GetCollection("rows").FindAll().Count() == (refused ? 0 : 1), $"Nesting depth {depth} left wrong rows.");
                 db.Checkpoint();
             }
             DatabaseIntegrityVerifier.Verify(context, file);

@@ -104,7 +104,7 @@ namespace LiteDB.Internals
                 "", "A", "B", "a", "\ud83d\ude00", new BsonDocument(), new BsonArray(), new byte[] { 1 },
                 new ObjectId("7f0000000000000000000000"), new ObjectId("800000000000000000000000"), new ObjectId("800000000000800000000000"), new ObjectId("800000010000000000000000"),
                 Guid.Empty, new Guid("00000001-0000-0000-0000-000000000000"), new Guid("80000000-0000-0000-0000-000000000000"),
-                false, true, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc), BsonValue.MaxValue
+                false, true, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc), new BsonVector(new[] { 1f }), new BsonVector(new[] { 2f }), BsonValue.MaxValue
             };
             var pages = new KeyPages();
             var nodes = ordered.Select(pages.Add).ToArray();
@@ -145,9 +145,16 @@ namespace LiteDB.Internals
                 if (type == BsonType.String) node.Page.Buffer.Write((byte)bytes.Length, start + 1);
                 node.Page.Buffer.Write(bytes, start + (type == BsonType.String ? 2 : 1));
 
+                if (type == BsonType.String && !IsValidText(bytes))
+                {
+                    invalidText++;
+                    Refused(() => node.Page.GetIndexNode(node.Position.Index).Key);
+                    Refused(() => Compare(node.Cursor, "a", collation));
+                    continue;
+                }
+
                 var key = node.Page.GetIndexNode(node.Position.Index).Key;
                 key.Type.Should().Be(type);
-                if (key.IsString && key.AsString.IndexOf('\ufffd') >= 0) invalidText++;
                 decoded.Add(key);
 
                 foreach (var value in new[] { key, decoded[random.Next(decoded.Count)], decoded[Math.Max(0, decoded.Count - 1 - types.Length)], Numbers[random.Next(Numbers.Length)], Strings[random.Next(Strings.Length)] })
@@ -158,6 +165,16 @@ namespace LiteDB.Internals
 
             invalidText.Should().BeGreaterThan(50, "stored text can be invalid UTF-8");
         }
+
+        private static bool IsValidText(byte[] bytes)
+        {
+            try { new System.Text.UTF8Encoding(false, true).GetCharCount(bytes); }
+            catch (ArgumentException) { return false; }
+            return true;
+        }
+
+        private static void Refused(Func<object> read) =>
+            read.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_DATAFILE_STATE);
 
         [Fact]
         public void Longest_text_keys_order_like_the_decoded_key()
@@ -174,10 +191,10 @@ namespace LiteDB.Internals
                 }
             }
 
-            // 1023 bytes that all decode to one replacement character
+            // 1023 bytes that are no text
             var node = pages.Add(new byte[1023]);
             KeyPages.WriteKey(node, BsonType.String, Enumerable.Repeat((byte)0xff, 1023).ToArray());
-            node.Cursor.CompareKey(new string('\ufffd', 1023), Collation.Binary).Should().Be(0);
+            Refused(() => node.Cursor.CompareKey(new string('\ufffd', 1023), Collation.Binary));
         }
 
         private static int Compare(IndexNodeCursor cursor, BsonValue value, Collation collation) => cursor.CompareKey(value, collation);

@@ -59,6 +59,18 @@ namespace LiteDB.Engine
             (_retained ??= new List<Snapshot>()).Add(snapshot);
         }
 
+        /// <summary>A retained read snapshot of a collection in this state, or null.</summary>
+        public Snapshot FindRetained(string collection, int readVersion)
+        {
+            if (_retained == null) return null;
+            foreach (var snapshot in _retained)
+            {
+                if (snapshot.Mode == LockMode.Read && snapshot.ReadVersion == readVersion &&
+                    string.Equals(snapshot.CollectionName, collection, StringComparison.OrdinalIgnoreCase)) return snapshot;
+            }
+            return null;
+        }
+
         public void Clear()
         {
             // The count goes first: a running enumeration ends instead of returning cleared entries.

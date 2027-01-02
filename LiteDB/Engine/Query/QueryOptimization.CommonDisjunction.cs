@@ -35,7 +35,7 @@ namespace LiteDB.Engine
             {
                 var current = value.ExecuteScalar(_collation);
                 if (ReferenceEquals(current, null)) return false;
-                if (keyExpression != null) return IndexExpressionIdentity.Matches(keyExpression.Source, field) && key.CompareTo(current, _collation) == 0;
+                if (keyExpression != null) return IndexExpressionIdentity.Matches(keyExpression.ExactSource, field) && key.CompareTo(current, _collation) == 0;
                 keyExpression = field;
                 key = current;
                 return true;

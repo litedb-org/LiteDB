@@ -122,6 +122,12 @@ namespace LiteDB.Engine
             return (uint)Interlocked.Increment(ref _lastTransactionID);
         }
 
+        /// <summary>The pages that have any version in the log.</summary>
+        internal uint[] GetPageIDs()
+        {
+            using (UninterruptedLock.EnterRead(_indexLock)) return _index.Keys.ToArray();
+        }
+
         /// <summary>
         /// Checks if a Page/Version are in WAL-index memory. Consider version that are below parameter. Returns PagePosition of this page inside WAL-file or Empty if page doesn't found.
         /// </summary>
@@ -270,6 +276,8 @@ namespace LiteDB.Engine
                 if (!buffer.WalFrame.Retired) _disk.RecordLogPosition(pageID, current);
                 var isConfirmed = buffer.ReadBool(BasePage.P_IS_CONFIRMED);
                 var transactionID = buffer.ReadUInt32(BasePage.P_TRANSACTION_ID);
+                // No engine gets this far, and the conversion needs a free ID after the highest one
+                if (legacy && transactionID == uint.MaxValue) ENSURE(false, "log page {0} has an impossible transaction ID", current / PAGE_SIZE);
                 _disk.RecordLogTransactionID(transactionID);
 
                 var position = new PagePosition(pageID, current);
@@ -304,6 +312,8 @@ namespace LiteDB.Engine
                     {
                         if (!_index.TryGetValue(entry.PageID, out var versions))
                             _index[entry.PageID] = versions = new List<KeyValuePair<int, long>>();
+                        // A damaged or reused transaction ID can put an old page into a later commit
+                        if (legacy && versions.Count > 0 && versions[versions.Count - 1].Value > entry.Position) continue;
                         versions.Add(new KeyValuePair<int, long>(version, entry.Position));
                     }
                     positions.Remove(transactionID);
@@ -373,13 +383,15 @@ namespace LiteDB.Engine
         {
             if (disk.ChecksumsEnabled) return;
             var created = header.Buffer.ReadInt64(HeaderPage.P_CREATION_TIME);
+            // A damaged time proves nothing, as in the reader of the rebuild.
+            if (created <= 0 || created > DateTime.MaxValue.Ticks) return;
             foreach (var page in disk.ReadFull(FileOrigin.Log))
                 if (!page.IsBlank() && !HeaderJournal.IsDrainDescriptor(page, page.Position) && page.ReadUInt32(BasePage.P_PAGE_ID) == 0 &&
                     page.ReadByte(BasePage.P_PAGE_TYPE) == (byte)PageType.Header && page.ReadBool(BasePage.P_IS_CONFIRMED) &&
                     page.ReadInt64(HeaderPage.P_CREATION_TIME) != created) throw LegacyForeignLog();
         }
 
-        private static LiteException LegacyForeignLog() => new LiteException(LiteException.INVALID_DATABASE,
+        internal static LiteException LegacyForeignLog() => new LiteException(LiteException.INVALID_DATABASE,
             "Cannot open this database: its log file commits the header of another database (created at another " +
             "time), so the log belongs to another data file. Replaying it would overwrite the data file with that " +
             "database's pages, and so would LiteDB 5.0.21. " + KEEP_BOTH_FILES + "Put the data file that belongs to this log " +

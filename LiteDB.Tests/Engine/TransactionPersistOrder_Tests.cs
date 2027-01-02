@@ -117,7 +117,7 @@ namespace LiteDB.Tests.Engine
                 var read = transaction.Snapshots.Single();
                 engine.Update("col0", new[] { Doc(5) }).Should().Be(1);
                 engine.Update("col1", new[] { Doc(5) }).Should().Be(1);
-                transaction.Snapshots.Select(x => (x.CollectionName, x.Mode)).Should().Equal(
+                transaction.Snapshots.SelectPlain(x => (x.CollectionName, x.Mode)).Should().Equal(
                     ("col0", LockMode.Write), ("col1", LockMode.Write), ("col0", LockMode.Read));
                 transaction.Snapshots.Last().Should().BeSameAs(read);
                 reader.Read().Should().BeTrue();

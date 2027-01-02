@@ -33,8 +33,7 @@ namespace LiteDB.Engine
             // IN can also reach this path with user-supplied MinValue/MaxValue.
             if (_value.IsMinValue || _value.IsMaxValue) yield break;
 
-            // A unique index holds one node per key: there is nothing to walk while the consumer has it.
-            if (indexer.OnWriteSnapshot && !index.Unique)
+            if (indexer.StepOverDocument)
             {
                 var range = new IndexRange(this.Name, _value, _value, true, true, this.Order);
 
@@ -53,12 +52,14 @@ namespace LiteDB.Engine
             {
                 // navigate in both sides to return all nodes found
                 var first = node;
+                var counter = 0ul;
 
                 // first go forward
                 while (!node.Next[0].IsEmpty && ((node = indexer.GetNode(node.Next[0])).Key.CompareTo(_value, indexer.Collation) == 0))
                 {
                     if (node.Key.IsMinValue || node.Key.IsMaxValue) break;
 
+                    indexer.CountStep(ref counter, index.Name);
                     yield return node;
                 }
 
@@ -69,6 +70,7 @@ namespace LiteDB.Engine
                 {
                     if (node.Key.IsMinValue || node.Key.IsMaxValue) break;
 
+                    indexer.CountStep(ref counter, index.Name);
                     yield return node;
                 }
             }

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -57,7 +58,7 @@ namespace LiteDB.Engine
         /// may give the engine a new state meanwhile, which says nothing about the services that were closed.
         /// </summary>
         internal Exception ClosedCallError(Exception ex) =>
-            ex is ObjectDisposedException && this.Failure is Exception failure ? failure : this.ClosedUnderCall(ex) ? LiteException.CallCutOff(ex) : null;
+            ex is ObjectDisposedException && this.Failure is Exception failure ? failure : this.CutOffError(ex);
 
         /// <summary>A device sync of the data file or the log that failed when a rebuild closed this engine, or null.</summary>
         internal Exception FailedCloseSync { get; set; }
@@ -140,6 +141,9 @@ namespace LiteDB.Engine
             ? code is 4 or 32 or 33 or 39 or 112 or 223 or 1295 // open files, sharing, lock, disk full (2), size, quota
             : code is 11 or 35 or 23 or 24 or 27 or 28 or 69 or 122; // EAGAIN (Linux, macOS), ENFILE, EMFILE, EFBIG, ENOSPC, EDQUOT (macOS, Linux)
 
+        /// <summary>What code and files of the caller threw inside this engine's operations.</summary>
+        internal CallerFailures CallerFailures { get; }
+
         private readonly LiteEngine _engine; // can be null for unit tests
         private readonly EngineSettings _settings;
         private readonly long _sharedWriterTenure;
@@ -185,6 +189,7 @@ namespace LiteDB.Engine
             _settings = settings;
             _sharedWriterTenure = settings?.SharedWriterTenure ?? 0;
             (settings?.CoordinationSignals as IWriteAdmissionSignals)?.BindState(this, _sharedWriterTenure);
+            this.CallerFailures = new CallerFailures(this);
 #if DEBUG || TESTING
             CheckpointStage = settings?.CheckpointStage;
             CheckpointOutcome = settings?.CheckpointOutcome;
@@ -293,17 +298,59 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// A failure in one thread closes the engine under the operations of the others. They fail on what is gone then:
+        /// throw the failure that stopped the engine instead.
+        /// </summary>
+        internal void ThrowIfInterrupted(Exception ex)
+        {
+            if (this.FindInterruption(ex) is Exception failure) throw failure;
+        }
+
+        /// <summary>
+        /// The same for an exception that is thrown after its catch block, see <see cref="NestingGuard"/>.
+        /// </summary>
+        internal ExceptionDispatchInfo ReplaceInterrupted(ExceptionDispatchInfo thrown) =>
+            this.FindInterruption(thrown.SourceException) is Exception failure ? ExceptionDispatchInfo.Capture(failure) : thrown;
+
+        /// <summary>
+        /// What a call that failed with <paramref name="ex"/> reports because another thread closed the engine, by a
+        /// Dispose or a failure, or null for <paramref name="ex"/> itself.
+        /// </summary>
+        internal Exception CutOffError(Exception ex) => this.ClosedUnderCall(ex) ? LiteException.CallCutOff(ex) : this.FindInterruption(ex);
+
+        private Exception FindInterruption(Exception ex)
+        {
+            var failure = Volatile.Read(ref _exception);
+
+            // The thread that found the failure keeps its own error, and a close for a rebuild says so itself (ClosedUnderCall)
+            if (failure == null || _callsRefused || ex == failure || ex == failure.InnerException) return null;
+
+            // The close deletes the file of a sort, and a closed CryptoStream does not support writing
+            if (ex is ObjectDisposedException || ex is AggregateException || ex is FileNotFoundException || ex is NotSupportedException ||
+                (ex is LiteException lite && (lite.ErrorCode == 0 || lite.ErrorCode == LiteException.ENGINE_DISPOSED ||
+                    lite.ErrorCode == LiteException.LOCK_TIMEOUT || lite.ErrorCode == LiteException.INVALID_DATAFILE_STATE ||
+                    lite.ErrorCode == LiteException.CHECKSUM_MISMATCH)))
+            {
+                return failure;
+            }
+
+            return null;
+        }
+
+        /// <summary>
         /// An operation failed: false when the failure stopped the engine, true when the caller rolls its
         /// transaction back and the engine goes on. An I/O failure or a damaged file stops it for good;
-        /// a write or sync failure is recorded first (<see cref="StopAfter"/>).
+        /// a write or sync failure is recorded first (<see cref="StopAfter"/>). The same error from the
+        /// caller's own code or files does not stop it. <paramref name="passesOn"/>: an outer part of the same
+        /// operation asks again.
         /// </summary>
-        public bool Handle(Exception ex)
+        public bool Handle(Exception ex, bool passesOn = false)
         {
             LOG(ex.Message, "ERROR");
 
-            if (ex is IOException ||
-                (ex is LiteException lex && !lex.PreserveStorageOnRefusal &&
-                    (lex.ErrorCode == LiteException.INVALID_DATAFILE_STATE || lex.ErrorCode == LiteException.CHECKSUM_MISMATCH)))
+            if (passesOn ? this.CallerFailures.Contains(ex) : this.CallerFailures.Take(ex)) return true;
+
+            if (IsFatal(ex))
             {
                 this.StopAfter("A write", ex);
 
@@ -312,6 +359,13 @@ namespace LiteDB.Engine
 
             return true;
         }
+
+        /// <summary>
+        /// An I/O failure or a damaged file
+        /// </summary>
+        internal static bool IsFatal(Exception ex) => ex is IOException ||
+            (ex is LiteException lex && !lex.PreserveStorageOnRefusal &&
+                (lex.ErrorCode == LiteException.INVALID_DATAFILE_STATE || lex.ErrorCode == LiteException.CHECKSUM_MISMATCH));
 
         /// <summary>
         /// Stop the engine after <paramref name="ex"/>. An I/O failure of a write or sync (one that names its
@@ -420,10 +474,14 @@ namespace LiteDB.Engine
             // A transform set while a query is running applies to later queries of a generated collection.
             if (_settings?.ReadTransform is null || value is MappedRow) return value;
 
-            var result = _settings.ReadTransform(collection, value);
+            var result = this.RunReadTransform(collection, value);
             if (value is BsonDocument source && result is BsonDocument target)
                 target.IsProjectionValue = source.IsProjectionValue;
             return result;
         }
+
+        // Apart from its caller, which would allocate the closure for every document without a transform.
+        private BsonValue RunReadTransform(string collection, BsonValue value) =>
+            this.CallerFailures.Run(() => _settings.ReadTransform(collection, value));
     }
 }

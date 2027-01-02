@@ -58,9 +58,9 @@ namespace LiteDB.Tests.Expressions
         {
             var copied = new[]
             {
-                "Expression", "GroupKeyAliases", "IsANY", "IsImmutable", "IsScalar",
-                "IsVolatile", "Left", "Parameters", "RequiresExactSort", "Right", "Source", "Type",
-                "UseSource", "_function", "_sharedFields"
+                "ConvertsOnlyInput", "Expression", "GroupKeyAliases", "IsANY", "IsImmutable", "IsScalar",
+                "IsVolatile", "Left", "OperatorPrecedence", "Parameters", "RangeText", "RequiresExactSort", "Right", "Source", "Type",
+                "UseSource", "_exactSource", "_function", "_operandText", "_sharedFields"
             };
             var parseOnly = new[] { "SelectAliases", "SelectContext", "_selectAliasCompiled" };
             // One caller's changes to the public Fields set. A bound copy starts from them, never with them.

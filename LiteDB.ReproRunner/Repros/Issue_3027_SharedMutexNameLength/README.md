@@ -19,7 +19,7 @@ named with 48 Cyrillic letters (324 characters once escaped). Unix only.
 - Candidate (the in-repo source of the S02 branch): exit `1`. The database opens, is written and reopens.
 - Any other outcome exits `2` and fails the proof.
 
-The permanent guard is `SharedMutexNameLength_Tests`; see `.github/safety/regression-proofs.json`
+The permanent guard is `SharedMutexNameLength_Tests`; see `.github/safety/regression-proofs/`
 and `docs/rules/safety-evidence.md#regression-proofs`.
 
 ```bash

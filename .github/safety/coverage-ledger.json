@@ -2700,21 +2700,6 @@
       ]
     },
     {
-      "id": "v6-review-scan-ahead",
-      "kind": "test-removed",
-      "subjects": [
-        "LiteDB.Tests.Issues.Issue3197_Tests.Only_changing_scans_of_multikey_indexes_read_the_following_entry"
-      ],
-      "disposition": "intentional-change",
-      "decision": "Second review of #3232, Shared mode finding H4 (orchestrating agent, 2026-12-25)",
-      "invariant": "A scan of a write snapshot survives every change that its consumer makes, and costs no more than one read per index entry.",
-      "reason": "The test was renamed to Changing_scans_read_each_entry_once. It pinned that a changing scan of a multikey index looks one entry ahead, which only covered changes of the document just returned. The place of a scan now moves when its node is removed, so no scan looks ahead, and the renamed test pins that for all four indexes.",
-      "coveredBy": [
-        "LiteDB.Tests/Issues/Issue3197_Tests.cs#Changing_scans_read_each_entry_once",
-        "LiteDB.Tests/Engine/ScanChangesAhead_Tests.cs#A_query_goes_on_when_the_documents_ahead_of_it_change"
-      ]
-    },
-    {
       "id": "v6-1958-marker-taken-away",
       "kind": "test-removed",
       "subjects": [
@@ -2847,6 +2832,270 @@
       "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
       "reason": "A finished checkpoint cuts its obsolete log in one step, and the readers of a cut log are closed. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With these changes undone the former hashes come back.",
       "decision": "docs/log-of-another-generation-corpus-disposition.md"
+    },
+    {
+      "id": "net481-job-limit-60",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The .NET Framework leg runs the complete test assembly and reports every result; a job cut off by its limit is never accepted as evidence.",
+      "reason": "The suite outgrew the 35-minute job limit: runs 51986452792 and 51989636564 were cancelled with no failed test and part of the suite not run. 60 minutes let it complete again. No test, assertion, CI leg or per-test timeout changes; docs/ci-partition-capacity.md has the measurements."
+    },
+    {
+      "id": "ci-split-engine-migration-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "Windows engine (x64 .NET 10, run 51876141793) aborted at the 300-second session limit with no failed case, after 413 cases with 298 s. Split the new ComputedIndex* and RepeatedLocalHour* classes (163 s there) into engine-migration, the old filter AND two class prefixes; engine is the old filter AND NOT either, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier reports 2,916 methods, each in exactly one partition."
+    },
+    {
+      "id": "ci-split-storage-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "Windows remaining (x64 .NET 10, run 51903711622) aborted at the 300-second session limit after 1,636 of about 2,120 cases with no failed case; the FileStorage classes took 166 s of it. Split remaining into storage-caller-code, storage and a complement: the old filter AND (NOT) the class prefix LiteDB.Tests.Database.Storage, so together they select exactly the old set. No test, assertion, CI leg or timeout is removed or changed; the discovery verifier and per-leg evidence manifest account for every partition."
+    },
+    {
+      "id": "ci-framework-xunit-sessions",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml",
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every Framework test case runs in exactly one xunit.console session on every Framework leg, each session job keeps the job limit and proves its runtime and architecture, and Safety evidence requires a clean result from every framework x session leg.",
+      "reason": "The single xunit.console session did not fit the 35-minute job: net481 was cancelled at the limit after 6,609 cases without a failure (run 51903711622); other dev runs needed up to 1,862 s of 2,100 s. The assembly now runs as three jobs per framework, as on the v6 branches: -namespace LiteDB.Tests.Engine; -namespace LiteDB.Tests.QueryTest/Issues/Regressions; and the complement with -nonamespace for all four, so the sessions are disjoint and their union is the assembly, new namespaces included. The two jobs without the Engine namespace add a guard-only pass of TestHost_Tests. No timeout, test, case or assertion changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        ".github/scripts/check_test_evidence.py",
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
+      "id": "3191-computed-index-revision-probes",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/IndexMigrationRecovery/Program.cs",
+        "tools/PrereleaseCompatibility/Program.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every fault stage of the recovery probe is still reached, and files of every published version are still read, migrated or refused unchanged with complete documents and index results.",
+      "reason": "PrereleaseCompatibility additionally writes an index whose keys the published prereleases computed differently (#3191) and checks its results after opening. IndexMigrationRecovery recognised the committing header by index revision 1; the revision is now 2, so it accepts any nonzero revision. No stage, fixture or assertion is removed."
+    },
+    {
+      "id": "2981-deep-document-fixtures",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all ten existing entries keep their path and SHA-256.",
+      "reason": "Adds DeepDocuments.zip, written by the released 5.0.21, 4.1.4 and 6.0.0-prerelease.114 packages (tools/DeepDocumentFixture), and moves the pin to an artifacts commit that contains the previous pin d2d34f3de.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Regressions/LegacyDeepDocument_Tests.cs#File_opens_with_every_document_whole"
+      ]
+    },
+    {
+      "id": "3235-vector-free-pages-fixture",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all eleven existing entries keep their path and SHA-256.",
+      "reason": "Adds VectorFreePages_6_0_0_prerelease_355.zip, written by the published 6.0.0-prerelease.355 package (tools/VectorFreePagesFixture), and moves the pin to an artifacts commit that contains the previous pin e49e6d5d5.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#File_of_a_prerelease_takes_inserts_again"
+      ]
+    },
+    {
+      "id": "ci-split-engine-dates-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "Windows engine (x64 .NET 10, run 51857441170) aborted at the 300-second session limit with 421 cases passed and none failed; RepeatedLocalHour_Tests took 139 s of its 240 s in the run before. engine-dates takes that class out of engine-migration (ci-split-engine-migration-capacity), which keeps the ComputedIndex classes, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier reports 0 methods outside exactly one partition."
+    },
+    {
+      "id": "vector-keys-fixture",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all existing entries keep their path and SHA-256.",
+      "reason": "Adds VectorKeys_6_0_0_prerelease_355.zip, written by the published 6.0.0-prerelease.355 package (tools/VectorKeysFixture), and moves the pin to an artifacts commit that contains the previous pin ddc261e75.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Issues/Issue3190_Tests.cs#Vector_keys_written_by_a_prerelease_stay_usable"
+      ]
+    },
+    {
+      "id": "early-v5-fixture",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all existing entries keep their path and SHA-256.",
+      "reason": "Adds EarlyV5Files.zip, written by the published 5.0.0, 5.0.4, 5.0.5 and 5.0.21 packages (tools/EarlyV5Fixture), and moves the pin to an artifacts commit that contains the previous pin b344af8a1.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Regressions/EarlyV5Files_Tests.cs#Writable_open_migrates_the_file_with_every_document"
+      ]
+    },
+    {
+      "id": "early-v5-corpus-activated",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/ReleaseCompatibility/pending-activation.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every released database is opened, compared and written by the current engine.",
+      "reason": "The twelve 5.0.0 to 5.0.5 databases were expected to be refused. They now pass the same checks as all others, so no fixture is pending.",
+      "coveredBy": [
+        "scripts/test-release-compatibility.py"
+      ]
+    },
+    {
+      "id": "ci-split-issues-damage-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "The new Issue2953_* and Issue2854_* tests of damaged 5.x files take about as long as all other issue tests together (97 to 131 s and 130 s on Linux x64 .NET 8 with four busy cores). issues-damage is the old issues filter AND these two class prefixes; issues is the old filter AND NOT either, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier accounts for every partition."
+    },
+    {
+      "id": "v6-dev-join-delete-transform",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.PrimaryKeyDeleteRange_Tests.Read_transform_retains_query_callback_semantics"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "A delete by a key range removes exactly the documents that the same query returns.",
+      "reason": "ReadTransform is for documents that a query returns. Since #3254 a delete does not run it, so an error of the callback cannot stop a delete half way.",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3254",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/PrimaryKeyDeleteRange_Tests.cs#Read_transform_is_for_returned_documents_and_not_for_a_delete"
+      ]
+    },
+    {
+      "id": "v6-dev-join-marked-file-in-use",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedOneFileMaintenanceOpening_Tests.AutoRebuild_with_a_sibling_connection_refuses_before_replacement_and_keeps_bytes",
+        "LiteDB.Internals.SharedOneFileMaintenanceOpening_Tests.AutoRebuild_with_remote_peer_refuses_before_replacement_and_keeps_bytes"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "AutoRebuild never replaces a file that another connection or process uses, and the next open that has the file alone rebuilds it.",
+      "reason": "With the damage reports of dev a file can be marked while it is used. Refusing every call until all others had closed made the database unusable, so the marked file is opened as it is until one connection has it alone. Both tests still require that nothing is replaced beside a peer and that the later open rebuilds.",
+      "decision": "docs/rebuild-recovery.md",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedOneFileMaintenanceOpening_Tests.cs#AutoRebuild_with_a_sibling_connection_uses_the_file_as_it_is_and_rebuilds_it_later",
+        "LiteDB.Tests/Internals/SharedOneFileMaintenanceOpening_Tests.cs#AutoRebuild_with_remote_peer_opens_the_file_as_it_is_and_rebuilds_it_later"
+      ]
+    },
+    {
+      "id": "v6-dev-join-index-walk-damage",
+      "kind": "assertions-reduced",
+      "subjects": ["LiteDB.Tests/Internals/IndexNodeBufferEnd_Tests.cs", "LiteDB.Tests/Internals/IndexWalkCorruption_Tests.cs"],
+      "disposition": "strengthened",
+      "invariant": "The index walk refuses every damaged node that a full decode refuses, and otherwise returns the same node.",
+      "reason": "Since #2953 every damage is reported as an invalid state of the file, so helpers for other error types are gone. The same cases now require that error, the comparison with the full decode moved into IndexWalkModel.ShouldAgree, and the damaged node ends at its segment instead of the page footer, where it is refused earlier.",
+      "coveredBy": ["LiteDB.Tests/Internals/IndexNodeBufferEnd_Tests.cs", "LiteDB.Tests/Internals/IndexWalkCorruption_Tests.cs", "LiteDB.Tests/Internals/IndexWalkModel_Tests.cs"]
+    },
+    {
+      "id": "v6-dev-join-dropped-index",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.ScanChangesAhead_Tests.A_query_reports_that_its_index_was_dropped"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "A loop whose index is dropped returns every document once and never reads a reused page.",
+      "reason": "With the loop rules of #3195 the rows of the loop are chosen from its own state, so a dropped index no longer ends it with an error. The same queries now have to return all rows.",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3248",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/ScanChangesAhead_Tests.cs#A_query_goes_on_when_its_index_is_dropped"
+      ]
+    },
+    {
+      "id": "v6-dev-join-caller-errors",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Issues.Issue2803_Tests.Damage_found_at_the_end_of_the_input_of_a_handle_stops_the_engine",
+        "LiteDB.Tests.Issues.Issue2803_Tests.Damage_found_at_the_end_of_the_input_still_stops_the_engine",
+        "LiteDB.Tests.Issues.Issue2803_Tests.Engine_that_a_failed_transform_stopped_names_the_first_error"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Damage of the database stops the engine, the first error is the one that the caller sees, and an error of the caller stops nothing.",
+      "reason": "Since #3254 an exception that the documents or the transform of the caller throw does not stop the engine. The tests now use damage that the engine itself finds, and check that the error of the caller is reported first.",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3254",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue2803_Tests.HandleInput.cs#Damage_read_by_an_input_query_of_a_handle_stops_the_engine",
+        "LiteDB.Tests/Issues/Issue2803_Tests.Reads.cs#Damage_reported_at_the_end_of_the_input_is_attached_to_the_first_error",
+        "LiteDB.Tests/Issues/Issue2803_Tests.Order.cs#Engine_that_a_failed_release_stopped_names_that_and_not_the_transform"
+      ]
+    },
+    {
+      "id": "v6-dev-join-changing-scans",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Issues.Issue3197_Tests.Changing_scans_read_each_entry_once"
+      ],
+      "disposition": "relocated",
+      "invariant": "A scan that changes documents reads each index entry once, except where the next entry is needed to skip repeated documents.",
+      "reason": "The joined scan reads the following entry for multikey indexes only. The test has the version of dev, which counts the reads of both kinds.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue3197_Tests.cs#Only_changing_scans_of_multikey_indexes_read_the_following_entry"
+      ]
+    },
+    {
+      "id": "v6-dev-join-issue2803-assertions",
+      "kind": "assertions-reduced",
+      "subjects": [
+        "LiteDB.Tests/Issues/Issue2803_Tests.Clients.cs",
+        "LiteDB.Tests/Issues/Issue2803_Tests.CoordinatorMessages.cs",
+        "LiteDB.Tests/Issues/Issue2803_Tests.Files.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A failed upload never leaves a mixed file, and a refused message does not stop the coordinator.",
+      "reason": "Since #3254 a failed upload keeps the old file whole. One check of its complete content replaces the checks that the emptied record was refused. Another writer no longer waits for an intermediate record that does not exist any more.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue2803_Tests.Files.cs",
+        "LiteDB.Tests/Issues/Issue2803_Tests.Clients.cs",
+        "LiteDB.Tests/Database/StorageMappedFields_Tests.cs"
+      ]
+    },
+    {
+      "id": "v6-dev-join-partition-shards",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml",
+        ".github/workflows/publish-release.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method still runs in exactly one partition on every leg and in the release workflow; each VSTest session keeps its 300-second limit and each test step its 40-minute limit.",
+      "reason": "With the tests of dev the first of two shard steps reached the 40-minute limit on four Windows legs of CI 53309091578 while its partitions were still passing. The sharded jobs now run -PartitionShard 1/3, 2/3 and 3/3 as three steps with otherwise identical arguments; each later step runs after a failure of the one before. Four sessions that needed 231 to 287 of their 300 seconds are split in two. Every shard verifies and declares all partitions, so Safety evidence still requires each result. No test, case, assertion or timeout changes.",
+      "coveredBy": [
+        ".github/scripts/test_run_ci_tests.py",
+        "docs/ci-partition-capacity.md"
+      ]
     }
   ]
 }

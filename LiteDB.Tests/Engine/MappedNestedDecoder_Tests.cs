@@ -201,7 +201,7 @@ namespace LiteDB.Tests.Engine
                 using var stored = new StoredPayload(payload, new StorageSchema[0], Math.Min(payload.Length, DataService.MAX_DATA_BYTES_PER_PAGE), true);
                 if (Compare(stored, Slots(), $"depth {depth}")) readable++;
             }
-            readable.Should().BeInRange(5, 35);
+            readable.Should().Be(36, "stored documents are read at any depth that the stack allows");
         }
 
         [Fact]

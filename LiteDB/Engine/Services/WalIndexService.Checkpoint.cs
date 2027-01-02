@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using LiteDB.Utils;
+using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
@@ -31,16 +32,21 @@ namespace LiteDB.Engine
             }
         }
 
-        internal int PinSnapshot(TransactionPages write = null)
+        /// <summary>
+        /// Keep a read version in the log until it is unpinned: the current one, or <paramref name="pinned"/>, which a
+        /// snapshot must still have pinned.
+        /// </summary>
+        internal int PinSnapshot(TransactionPages write = null, int? pinned = null)
         {
             using (UninterruptedLock.EnterWrite(_indexLock))
             {
-                var version = write != null ? _currentReadVersion : Math.Min(_currentReadVersion, _disk.CommitReadVersionLimit);
+                var version = pinned ?? (write != null ? _currentReadVersion : Math.Min(_currentReadVersion, _disk.CommitReadVersionLimit));
                 if (write != null) _disk.CaptureCommitDependency(write);
 #if DEBUG || TESTING
                 SnapshotCaptured?.Invoke();
 #endif
                 _snapshots.TryGetValue(version, out var count);
+                ENSURE(pinned == null || count > 0, "only a pinned version can be pinned again");
                 _snapshots[version] = count + 1;
                 return version;
             }

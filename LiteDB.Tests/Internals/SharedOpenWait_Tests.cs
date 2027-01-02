@@ -181,7 +181,7 @@ namespace LiteDB.Internals
             new SharedOpenWait(files.Settings).Limit.Should().Be(TimeSpan.FromSeconds(60));
             SetTimeout(files, 7);
             new SharedOpenWait(files.Settings).Limit.Should().Be(TimeSpan.FromSeconds(7));
-            SetTimeout(files, int.MaxValue);
+            SetTimeout(files, int.MaxValue / 1000); // the most that the pragma takes
             new SharedOpenWait(files.Settings).Limit.Should().Be(TimeSpan.FromDays(20));
             new SharedOpenWait(new EngineSettings { Filename = files.Filename + ".missing" }).Limit.Should().Be(SharedOpenWait.DefaultLimit);
             new SharedOpenWait(new EngineSettings { Filename = files.Filename, Password = "wrong" }).Limit.Should().Be(SharedOpenWait.DefaultLimit);

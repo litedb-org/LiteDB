@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using static LiteDB.Constants;
 
@@ -45,11 +46,15 @@ namespace LiteDB.Engine
             }
         }
 
-        public static byte FreeListSlot(int freeBytes)
+        /// <summary>
+        /// Slot 0 is the list of pages that take another node, slot 1 is no list. All nodes of an index have the same length.
+        /// Pages with less than MAX_INDEX_LENGTH free bytes stay off the list for short nodes as well, as in existing files.
+        /// </summary>
+        public static byte FreeListSlot(int freeBytes, int nodeLength)
         {
             ENSURE(freeBytes >= 0, "freeBytes must be positive");
 
-            return freeBytes >= MAX_INDEX_LENGTH ? (byte)0 : (byte)1;
+            return freeBytes >= Math.Max(MAX_INDEX_LENGTH, nodeLength + SLOT_SIZE) ? (byte)0 : (byte)1;
         }
     }
 }

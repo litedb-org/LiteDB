@@ -49,12 +49,11 @@ namespace LiteDB
                     if (!cached.Matches(shape, mapper.EnumAsInteger, predicate)) continue;
                     if (!cached.Reusable) return Translate(mapper, expression, predicate);
                     try { return cached.Bind(mapper, shape); }
-                    catch (Exception)
-                    {
-                        // A value cannot be computed. The translator decides whether the query fails now or only for
-                        // a document that needs the value.
-                        return Translate(mapper, expression, predicate);
-                    }
+                    // A value cannot be computed. The translator decides whether the query fails now or only for
+                    // a document that needs the value. Not in the catch block, see NestingGuard.
+                    catch (Exception exception) when (!(exception is LiteException { StackExhausted: true })) { }
+
+                    return Translate(mapper, expression, predicate);
                 }
             }
             var translator = new LinqExpressionTranslator(mapper, expression, true, _generated);

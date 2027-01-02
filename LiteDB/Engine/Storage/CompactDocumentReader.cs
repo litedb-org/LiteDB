@@ -193,14 +193,19 @@ namespace LiteDB.Engine
             return value == 1;
         }
 
-        internal DateTime ReadDateTime()
+        /// <summary>
+        /// Read a date as its exact instant. With <paramref name="storedLocal"/> the caller sees it as local time, which
+        /// cannot name every instant: see <see cref="BsonValue.FromStoredDate"/>.
+        /// </summary>
+        internal DateTime ReadDateTime(out bool storedLocal)
         {
             Take(BsonType.DateTime);
+            storedLocal = false;
             var ms = Int64();
             if (ms >= 253402300800000) return DateTime.MaxValue;
             if (ms <= -62135596800000) return DateTime.MinValue;
-            var date = BsonValue.UnixEpoch.AddMilliseconds(ms);
-            return _utcDate ? date : date.ToLocalTime();
+            storedLocal = !_utcDate;
+            return BsonValue.UnixEpoch.AddMilliseconds(ms);
         }
 
         internal float[] ReadVector()

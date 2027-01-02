@@ -28,12 +28,13 @@ namespace LiteDB.Engine
 
                 LOG($"insert `{collection}`", "COMMAND");
 
-                docs.Consume(SecondaryFailure.InputRelease, doc =>
+                _state.CallerFailures.Track(docs).Consume(SecondaryFailure.InputRelease, doc =>
                 {
                     _state.Validate();
 
                     transaction.Safepoint();
 
+                    DocumentWriteCheck.Validate(doc);
                     this.RejectInvalidLocalTime(doc);
 
                     this.InsertDocument(snapshot, doc, autoId, indexer, data, vectorService);
@@ -48,7 +49,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Internal implementation of insert a document
         /// </summary>
-        private void InsertDocument(Snapshot snapshot, BsonDocument doc, BsonAutoId autoId, IndexService indexer, DataService data, VectorIndexService vectorService)
+        private void InsertDocument(Snapshot snapshot, BsonDocument doc, BsonAutoId autoId, IndexService indexer, DataService data, VectorIndexService vectorService, bool isRebuild = false)
         {
             // if no _id, use AutoId
             if (!doc.TryGetValue("_id", out var id))
@@ -58,7 +59,7 @@ namespace LiteDB.Engine
                     autoId == BsonAutoId.Guid ? new BsonValue(Guid.NewGuid()) :
                     this.GetSequence(snapshot, autoId);
             }
-            else if(id.IsNumber)
+            else if (id.IsNumber && !isRebuild)
             {
                 // update memory sequence of numeric _id
                 this.SetSequence(snapshot, id);
@@ -70,9 +71,13 @@ namespace LiteDB.Engine
                 throw LiteException.InvalidDataType("_id", id);
             }
 
+            _header.Pragmas.DateKeys.EnsureNewId(snapshot, indexer, id);
+
+            // the new row does not belong to the result of a query that is already open in this transaction
+            snapshot.BeforeInsertOrDropIndex();
+
             // storage in data pages - returns dataBlock address
             var dataBlock = data.Insert(doc);
-            snapshot.OnAddedDocument(dataBlock);
 
             IndexNode last = null;
 
@@ -81,7 +86,7 @@ namespace LiteDB.Engine
             {
                 if (index.IndexType != 0) continue;
 
-                if (index.BsonExpr.TryGetSingleIndexKey(doc, _header.Pragmas.Collation, out var singleKey))
+                if (index.TryGetSingleKey(doc, _header.Pragmas.Collation, out var singleKey))
                 {
                     last = indexer.AddNode(index, singleKey, dataBlock, last);
                     continue;
@@ -89,7 +94,7 @@ namespace LiteDB.Engine
 
                 // for each index, get all keys (supports multi-key) - gets distinct values only
                 // if index are unique, get single key only
-                var keys = index.BsonExpr.GetIndexKeys(doc, _header.Pragmas.Collation);
+                var keys = index.GetKeys(doc, _header.Pragmas.Collation);
 
                 // do a loop with all keys (multi-key supported)
                 foreach(var key in keys)

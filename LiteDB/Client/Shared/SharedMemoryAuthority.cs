@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using LiteDB.Engine;
@@ -106,6 +107,7 @@ namespace LiteDB.Client.Shared
             // at DMS where that process has its named mutexes in another store.
             var wait = new SharedOpenWait(settings);
             SharedMemoryAuthority result = null;
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 Stage("bootstrap-wait");
@@ -239,8 +241,10 @@ namespace LiteDB.Client.Shared
                 }
                 return result;
             }
-            catch { result?.Dispose(); throw; }
+            catch (Exception error) { result?.Dispose(); failure = ExceptionDispatchInfo.Capture(error); }
             finally { if (held) bootstrap.ReleaseMutex(); }
+            failure.Throw();
+            return null;
         }
 
         private void WaitForDms(string path)

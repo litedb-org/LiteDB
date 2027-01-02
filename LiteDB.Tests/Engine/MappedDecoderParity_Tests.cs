@@ -72,6 +72,33 @@ namespace LiteDB.Tests.Engine
             return true;
         }
 
+        /// <summary>Released versions stored arrays of any depth: the stack must not decide whether the process survives.</summary>
+        [Fact]
+        public void Deep_arrays_are_read_or_refused_without_overflowing_the_stack()
+        {
+            var names = new[] { "x", "after" };
+            (BsonDocument Document, Exception Error) Read(int depth, int stack)
+            {
+                using var stored = new StoredPayload(LiteDB.Tests.Document.DeepNesting_Tests.Encode(depth, array: true), new StorageSchema[0], DataService.MAX_DATA_BYTES_PER_PAGE, true);
+                BsonDocument document = null;
+                Exception error = null;
+                var thread = new System.Threading.Thread(() => error = Record.Exception(() => document = ReadMapped(stored, new MappedValues(new MappedFields(names)), names)), stack);
+                thread.Start();
+                thread.Join();
+                return (document, error);
+            }
+
+            var (read, none) = Read(500, 1024 * 1024);
+            none.Should().BeNull();
+            read["after"].AsInt32.Should().Be(7);
+            var levels = 0;
+            for (var value = read["x"]; value.IsArray && value.AsArray.Count > 0; value = value.AsArray[0]) levels++;
+            levels.Should().Be(499);
+
+            var (_, refused) = Read(100_000, 512 * 1024);
+            refused.Should().BeOfType<LiteException>().Which.StackExhausted.Should().BeTrue();
+        }
+
         [Theory]
         [InlineData(Format.Bson, false)]
         [InlineData(Format.Bson, true)]
@@ -108,6 +135,7 @@ namespace LiteDB.Tests.Engine
                     byte[] payload;
                     try { payload = asBson ? BsonSerializer.Serialize(document) : CompactCodec_Tests.Encode(document, catalog); }
                     catch (Exception ex) when (ex is NotSupportedException || ex is ArgumentException || ex is LiteException) { continue; }
+                    if (payload == null) continue; // stored as BSON
                     var names = document.Keys.Where(_ => random.Next(4) != 0).OrderBy(_ => random.Next()).Concat(new[] { "no such field" }).ToArray();
                     var values = new MappedValues(new MappedFields(names));
                     foreach (var size in new[] { DataService.MAX_DATA_BYTES_PER_PAGE, Math.Min(DataService.MAX_DATA_BYTES_PER_PAGE, Math.Max(payload.Length / 60, 1 + random.Next(200))) })

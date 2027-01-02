@@ -82,8 +82,8 @@ namespace LiteDB
             switch (token.Type)
             {
                 case TokenType.String: return value;
-                case TokenType.OpenBrace: return this.ReadObject();
-                case TokenType.OpenBracket: return this.ReadArray();
+                case TokenType.OpenBrace:
+                case TokenType.OpenBracket: return this.ReadContainer(token.Type == TokenType.OpenBracket);
                 case TokenType.Minus:
                     // read next token (must be a number)
                     var number = _tokenizer.ReadToken(false).Expect(TokenType.Int, TokenType.Double);
@@ -132,6 +132,19 @@ namespace LiteDB
             }
 
             return new BsonValue(dbl);
+        }
+
+        private BsonValue ReadContainer(bool array)
+        {
+            var lowStack = NestingGuard.Enter();
+            try
+            {
+                return array ? this.ReadArray() : this.ReadObject();
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         private BsonValue ReadObject()
@@ -206,7 +219,7 @@ namespace LiteDB
                 case "$binary": val = new BsonValue(Convert.FromBase64String(value)); break;
                 case "$oid": val = new BsonValue(new ObjectId(value)); break;
                 case "$guid": val = new BsonValue(new Guid(value)); break;
-                case "$date": val = new BsonValue(DateTime.Parse(value).ToLocalTime()); break;
+                case "$date": val = DateText.TryParse(value, null, true, out var date) ? date : DateTime.Parse(value); break; // Parse throws the error
                 case "$numberLong": val = new BsonValue(Convert.ToInt64(value, _numberFormat)); break;
                 case "$numberDecimal": val = new BsonValue(Convert.ToDecimal(value, _numberFormat)); break;
                 case "$minValue": val = BsonValue.MinValue; break;

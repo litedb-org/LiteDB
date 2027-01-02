@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using static LiteDB.Constants;
 
@@ -116,30 +117,6 @@ namespace LiteDB.Engine
             }
         }
 
-        private void OpenWithReadOnlyFallback(EngineSettings settings)
-        {
-            // A caller's stream that cannot be written is never repaired, migrated or checkpointed.
-            if (!settings.ReadOnly && !settings.ReadOnlyStorage &&
-                (settings.DataStream?.CanWrite == false || settings.LogStream?.CanWrite == false))
-            {
-                _settings = settings.Clone();
-                _settings.ReadOnlyStorage = true;
-            }
-
-            try
-            {
-                this.Open();
-            }
-            catch (ReadOnlyOpenRequiredException)
-            {
-                // Keep retry flags on an engine-owned copy, including explicit ReadOnlyStorage settings.
-                if (ReferenceEquals(_settings, settings)) _settings = settings.Clone();
-                _settings.ReadOnly = true;
-                _settings.LegacyIndexScan = true;
-                this.Open();
-            }
-        }
-
         #endregion
 
         #region Open & Close
@@ -159,6 +136,7 @@ namespace LiteDB.Engine
 
             _systemCollections = new Lazy<Dictionary<string, SystemCollection>>(this.CreateSystemCollections);
             _sequences = new ConcurrentDictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
 
             try
             {
@@ -184,7 +162,7 @@ namespace LiteDB.Engine
 
                 // initialize disk service (will create database if needed)
                 _admittedFile = _sharedAdmission?.FileKey;
-                _disk = _state.Disk = new DiskService(_settings, _state, MEMORY_SEGMENT_SIZES);
+                _disk = _state.Disk = this.OpenDisk();
 
                 // read page with no cache ref (has a own PageBuffer) - do not Release() support.
                 // An existing file's header was just read and validated by the disk service.
@@ -192,7 +170,7 @@ namespace LiteDB.Engine
                 var buffer = _header.Buffer;
 
                 // if first byte are 1 this datafile are encrypted but has do defined password to open
-                if (buffer[0] == 1) throw new LiteException(LiteException.INVALID_PASSWORD, "This data file is encrypted and needs a password to open");
+                HeaderPage.EnsureNotEncrypted(buffer);
 
                 // read header database page
                 _disk.FileVersion = _header.FileVersion;
@@ -205,8 +183,9 @@ namespace LiteDB.Engine
                     // Announce replacement before checking the external leases: a
                     // later admission must not pass a scan that permitted rebuilding.
                     using var structural = new StructuralScope(_settings.CoordinationSignals);
-                    if (_settings.AutoRebuildAllowed?.Invoke() ?? true)
+                    if ((_settings.AutoRebuildAllowed?.Invoke() ?? true) && this.TryMaintainAlone(out var maintenance))
                     {
+                        using var alone = maintenance;
                         WalIndexService.RefuseForeignLegacyLog(_disk, _header);
                         _disk.RefuseContinuedWal();
                         // The rebuild keeps the log as a backup.
@@ -228,7 +207,7 @@ namespace LiteDB.Engine
                         buffer = _header.Buffer;
 
                         // if first byte are 1 this datafile are encrypted but has do defined password to open
-                        if (buffer[0] == 1) throw new LiteException(LiteException.INVALID_PASSWORD, "This data file is encrypted and needs a password to open");
+                        HeaderPage.EnsureNotEncrypted(buffer);
 
                         // read header database page
                         _disk.FileVersion = _header.FileVersion;
@@ -238,10 +217,7 @@ namespace LiteDB.Engine
                 this.ValidateCollationStamp();
 
                 // test for same collation
-                if (_settings.Collation != null && _settings.Collation.ToString() != _header.Pragmas.Collation.ToString())
-                {
-                    throw new LiteException(0, $"Datafile collation '{_header.Pragmas.Collation}' is different from engine settings. Use Rebuild database to change collation.");
-                }
+                this.EnsureSameCollation(_header.Pragmas.Collation.ToString());
 
                 _settings.OpenValidated?.Invoke();
 
@@ -283,11 +259,15 @@ namespace LiteDB.Engine
             }
             catch (Exception ex)
             {
+                failure = NestingGuard.Capture(ex);
+
                 if (!(ex is ReadOnlyOpenRequiredException)) LOG(ex.Message, "ERROR");
 
                 this.Close(ex);
-                throw;
             }
+
+            failure.Throw();
+            return false;
         }
 
         /// <summary>
@@ -450,6 +430,7 @@ namespace LiteDB.Engine
             {
                 _state.Handle(ex);
                 if (_state.ClosedUnderCall(ex)) throw LiteException.CallCutOff(ex);
+                _state.ThrowIfInterrupted(ex);
                 throw;
             }
         }
@@ -461,6 +442,12 @@ namespace LiteDB.Engine
         /// <summary>The failure that stopped this engine, or null while it runs.</summary>
         internal Exception StopFailure => _state.Failure;
         internal void SyncSharedRecovery() => _disk.SyncSharedRecovery();
+
+        /// <summary>A failure or damage has stopped this engine.</summary>
+        internal bool IsStopped => _state.Stopped;
+
+        /// <summary>Whether a transaction or a write operation of this thread is in progress. False once the engine has closed.</summary>
+        internal bool HasThreadTransaction => !_state.Disposed && !_state.Stopped && _monitor.GetTransaction(false, false, out _) != null;
 
         internal int ReadVersion => _walIndex.CurrentReadVersion;
 

@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.ExceptionServices;
 using LiteDB.Client.Shared;
 using LiteDB.Utils;
 
@@ -15,6 +16,12 @@ namespace LiteDB
 
         private void OpenEngine(bool recoveredAbandonedOwner, bool final = false, bool writing = false)
         {
+            if (!final) this.ConfirmDamage(recoveredAbandonedOwner, writing);
+            this.OpenCore(recoveredAbandonedOwner, final, writing);
+        }
+
+        private void OpenCore(bool recoveredAbandonedOwner, bool final, bool writing, LiteDB.Engine.EngineSettings settings = null)
+        {
             LiteDB.Engine.RebuildRecovery.EnsureAvailable(_settings);
             LiteDB.Engine.LiteEngine opened = null;
 #if NET8_0_OR_GREATER
@@ -23,6 +30,7 @@ namespace LiteDB
             SharedMemoryReaderTable mapped = null;
 #endif
             this.BeginConversionWait(final);
+            ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
             try
             {
 #if NET8_0_OR_GREATER
@@ -42,7 +50,8 @@ namespace LiteDB
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
                 this.CoordinationStage?.Invoke("opening");
 #endif
-                opened = this.CreateEngine(recoveredAbandonedOwner);
+                opened = this.CreateEngine(recoveredAbandonedOwner, settings);
+                _settings.ComputedIndexRebuildPostponed |= opened.ComputedIndexesOutdated;
                 SharedOwnershipEvents.Core(this, opened, SharedOwnershipEvents.Opened);
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
                 this.CoordinationStage?.Invoke("opened");
@@ -60,6 +69,8 @@ namespace LiteDB
             }
             catch (Exception error)
             {
+                failure = ExceptionDispatchInfo.Capture(error);
+
                 // Opening is not complete until publication succeeds. Keep failed
                 // engines out of connection state and preserve the original error.
                 this.EndConversionWait(error, final);
@@ -82,8 +93,9 @@ namespace LiteDB
                 try { if (writableMapped) this.ExitMappedWriter(false); }
                 catch (Exception) { /* Release runs in finally; retain the opening failure. */ }
 #endif
-                throw;
             }
+
+            failure?.Throw();
 #if DEBUG || TESTING
             this.EngineOpens++;
 #endif

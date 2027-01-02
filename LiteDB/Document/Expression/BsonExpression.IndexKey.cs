@@ -9,12 +9,13 @@ namespace LiteDB
         /// </summary>
         internal static BsonExpression CreateShared(string expression)
         {
-            var eligible = expression != null &&
+            // a parameter is null for every key, see IndexParameters
+            var eligible = expression != null && expression.IndexOf('@') < 0 &&
 #if DEBUG || TESTING
                 UseCache &&
 #endif
                 expression.Length <= ParsedExpressionCache.MaximumExpressionLength;
-            return (eligible ? _parsedCache.GetShared(expression) : null) ?? Create(expression);
+            return (eligible ? _parsedCache.GetShared(expression) : null) ?? Create(expression, IndexParameters);
         }
 
         /// <summary>

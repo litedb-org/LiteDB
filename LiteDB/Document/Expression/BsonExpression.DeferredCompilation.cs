@@ -29,7 +29,7 @@ namespace LiteDB
         private static void CompileScalarWhenNeeded(BsonExpression expression, ExpressionContext context)
         {
             var function = BsonExpressionLiteral.TryCreate(expression.Expression) ??
-                _compiledCache.Get<BsonExpressionScalarDelegate>(expression.Source);
+                _compiledCache.Get<BsonExpressionScalarDelegate>(expression.ExactSource);
 
             if (function != null)
             {
@@ -38,19 +38,13 @@ namespace LiteDB
             // The planner answers most comparisons from an index and splits AND, so these are often never executed.
             else if (expression.IsPredicate || expression.Type == BsonExpressionType.And || expression.Type == BsonExpressionType.Or)
             {
-                expression._function = new DeferredScalar(expression.Source, expression.Expression, context);
+                expression._function = new DeferredScalar(expression.ExactSource, expression.Expression, context);
             }
             else
             {
-                expression._function = _compiledCache.Add(expression.Source, BsonExpressionCompiler.CompileScalar(expression.Expression, context));
+                expression._function = _compiledCache.Add(expression.ExactSource, BsonExpressionCompiler.CompileScalar(expression.Expression, context));
             }
         }
-
-        /// <summary>
-        /// Take over the function of an equal expression, compiled or not, instead of compiling another one.
-        /// Copies of a deferred one share it, so one of them compiles for all.
-        /// </summary>
-        internal void ShareFunction(BsonExpression other) => _function = other._function;
 
         /// <summary>
         /// Compiles a scalar expression on its first execution. Until then it owns what it needs, outside the
@@ -77,9 +71,8 @@ namespace LiteDB
             /// The compiled delegate. Only success is remembered: after a failure the next execution tries again.
             /// </summary>
             /// <remarks>
-            /// It is always compiled from this expression. A delegate that was cached under the same Source since
-            /// this object was created may belong to an expression that calls this one, or to one that only looks
-            /// the same ("a ALL = 1" and "a[*] ALL = 1" have one Source).
+            /// It is always compiled from this expression. A delegate that was cached under the same text since
+            /// this object was created may belong to an expression that calls this one.
             /// </remarks>
             public BsonExpressionScalarDelegate GetOrCompile()
             {

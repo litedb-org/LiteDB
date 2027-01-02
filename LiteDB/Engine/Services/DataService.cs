@@ -44,13 +44,19 @@ namespace LiteDB.Engine
 
         internal string CollectionName => _snapshot.CollectionName;
 
-        internal RemovedAddresses TrackRemovals() => _snapshot.TrackRemovals();
-
         internal Result<BsonDocument> ReadDocument(BufferReader reader, HashSet<string> fields, bool utcDate, PageAddress address) =>
             DocumentStorageCodec.Read(reader, fields, this.ReadSchemas, utcDate, this.CollectionName, address);
 
         internal void ReadMapped(BufferReader reader, MappedValues values, bool utcDate, PageAddress address) =>
             DocumentStorageCodec.ReadMapped(reader, values, this.ReadSchemas, utcDate, this.CollectionName, address);
+
+        /// <summary>Read the document at this address. Bytes that no writer produces are reported as damage.</summary>
+        internal BufferReader OpenReader(PageAddress address, bool utcDate = false)
+        {
+            ENSURE(address != PageAddress.Empty, "data block must be a valid block address");
+
+            return new BufferReader(this.Read(address), utcDate) { DocumentAddress = address, AllowDeeperNesting = true };
+        }
 
         /// <summary>
         /// Insert BsonDocument into new data pages
@@ -114,6 +120,7 @@ namespace LiteDB.Engine
 
             DataBlock lastBlock = null;
             var updateAddress = blockAddress;
+            HashSet<PageAddress> extends = null;
 
             IEnumerable <BufferSlice> source()
             {
@@ -126,6 +133,12 @@ namespace LiteDB.Engine
                     {
                         var dataPage = _snapshot.GetPage<DataPage>(updateAddress.PageID);
                         var currentBlock = dataPage.GetBlock(updateAddress.Index);
+
+                        // A circular chain would overwrite the start of the document that is being written
+                        if (currentBlock.Extend != (lastBlock != null) || (lastBlock != null && !(extends ??= new HashSet<PageAddress>()).Add(updateAddress)))
+                        {
+                            ENSURE(false, "data block {0} is not the next block of document {1}", updateAddress, blockAddress);
+                        }
 
                         // try get full page size content (do not add DATA_BLOCK_FIXED_SIZE because will be added in UpdateBlock)
                         bytesToCopy = Math.Min(bytesLeft, dataPage.FreeBytes + currentBlock.Buffer.Count);
@@ -169,7 +182,7 @@ namespace LiteDB.Engine
 
                     lastBlock.SetNextBlock(PageAddress.Empty);
 
-                    this.Delete(nextBlockAddress);
+                    this.DeleteBlocks(nextBlockAddress, false, extends);
                 }
             }
 
@@ -193,11 +206,13 @@ namespace LiteDB.Engine
 
             while (address != PageAddress.Empty)
             {
-                ENSURE(counter++ < maxItemsCount, "Detected loop in data Read({0})", address);
+                if (counter++ >= maxItemsCount) ENSURE(false, "Detected loop in data Read({0})", address);
 
                 var dataPage = _snapshot.GetPage<DataPage>(address.PageID);
 
-                var buffer = dataPage.ReadBlock(address.Index, out var nextBlock);
+                var buffer = dataPage.ReadBlock(address.Index, out var extend, out var nextBlock);
+
+                EnsureChain(dataPage, address, extend, counter == 1);
 
                 yield return buffer;
 
@@ -220,11 +235,12 @@ namespace LiteDB.Engine
 
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
-            ENSURE(counter++ < maxItemsCount, "Detected loop in data Read({0})", address);
+            if (counter++ >= maxItemsCount) ENSURE(false, "Detected loop in data Read({0})", address);
 
             var dataPage = _snapshot.GetPage<DataPage>(address.PageID);
 
-            buffer = dataPage.ReadBlock(address.Index, out var nextBlock);
+            buffer = dataPage.ReadBlock(address.Index, out var extend, out var nextBlock);
+            EnsureChain(dataPage, address, extend, counter == 1);
             address = nextBlock;
 
             this.IsReadingPage = false;
@@ -234,15 +250,35 @@ namespace LiteDB.Engine
         /// <summary>
         /// Delete all datablock that contains a document (can use multiples data blocks)
         /// </summary>
-        public void Delete(PageAddress blockAddress)
+        public void Delete(PageAddress blockAddress) => this.DeleteBlocks(blockAddress, true, null);
+
+        /// <summary>
+        /// A damaged link can lead into another document: only its first block has no extend flag
+        /// </summary>
+        private static void EnsureChain(DataPage page, PageAddress address, bool extend, bool isFirst)
         {
-            _snapshot.OnRemovingDocument(blockAddress);
+            if (extend == isFirst) ENSURE(false, "data block {0} is {1} block of a document", new PageAddress(page.PageID, address.Index), isFirst ? "not the first" : "the first");
+        }
+
+        /// <summary>
+        /// Delete a chain, or the rest of one whose <paramref name="kept"/> blocks were just written with new content.
+        /// </summary>
+        private void DeleteBlocks(PageAddress blockAddress, bool isFirst, HashSet<PageAddress> kept)
+        {
+            var counter = 0ul;
+            var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
             // delete all document blocks
             while(blockAddress != PageAddress.Empty)
             {
+                if (counter++ >= maxItemsCount) ENSURE(false, "Detected loop in data Delete({0})", blockAddress);
+                if (kept != null && kept.Contains(blockAddress)) ENSURE(false, "data block {0} is linked twice in one document", blockAddress);
+
                 var page = _snapshot.GetPage<DataPage>(blockAddress.PageID);
                 var block = page.GetBlock(blockAddress.Index);
+
+                EnsureChain(page, blockAddress, block.Extend, isFirst);
+                isFirst = false;
 
                 // delete block inside page
                 page.DeleteBlock(blockAddress.Index);

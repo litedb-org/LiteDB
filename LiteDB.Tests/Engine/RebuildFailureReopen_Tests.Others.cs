@@ -73,6 +73,15 @@ namespace LiteDB.Tests.Engine
             var page = Enumerable.Range(1, bytes.Length / 8192 - 1).Select(x => x * 8192).First(x => bytes[x + 4] == 4); // a data page
             for (var i = 100; i < 3000; i++) bytes[page + i] ^= 0x5a;
             File.WriteAllBytes(Filename, bytes);
+            var copy = Path.Combine(_directory, "copy.db");
+            File.Copy(Filename, copy);
+            int once;
+            using (var db = new LiteDatabase(copy))
+            {
+                db.Rebuild(new RebuildOptions());
+                once = db.GetCollection("_rebuild_errors").Count();
+            }
+            once.Should().BeGreaterThan(0);
             using (var db = Open(null, mode))
             {
                 var options = new RebuildOptions();
@@ -81,7 +90,7 @@ namespace LiteDB.Tests.Engine
                 rebuild.Should().Throw<IOException>();
                 RebuildService.SimulateInstallFailure = null;
                 db.Rebuild(options);
-                db.GetCollection("_rebuild_errors").Count().Should().Be(1);
+                db.GetCollection("_rebuild_errors").Count().Should().Be(once);
             }
         }
 

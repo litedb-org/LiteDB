@@ -62,12 +62,13 @@ namespace LiteDB.Engine
             var lower = new BsonValue(_startsWith);
             var node = this.FindRangeStart(indexer, index, this.Order == Query.Ascending ? lower : _upper);
 
-            using var scan = indexer.OpenScan(index, this.Order, PageAddress.Empty);
+            var counter = 0ul;
 
             while (node != null && !node.Key.IsMinValue && !node.Key.IsMaxValue)
             {
+                indexer.CountStep(ref counter, index.Name);
                 // read before yielding: a safepoint can release the page backing this node
-                scan.Next = node.GetNextPrev(0, this.Order);
+                var next = node.GetNextPrev(0, this.Order);
                 var isBelow = node.Key.CompareTo(lower, indexer.Collation) < 0;
                 var isAbove = node.Key.CompareTo(_upper, indexer.Collation) >= 0;
 
@@ -76,11 +77,12 @@ namespace LiteDB.Engine
                 if (!isBelow && !isAbove && node.Key.IsString && node.DataBlock.IsEmpty == false &&
                     node.Key.AsString.SqlLike(_pattern, indexer.Collation))
                 {
+                    next = indexer.GetFollowing(node, this.Order);
                     yield return node;
                 }
 
                 indexer.Safepoint();
-                node = indexer.GetNode(scan.Next);
+                node = indexer.GetNode(next);
             }
         }
 
@@ -91,8 +93,11 @@ namespace LiteDB.Engine
         {
             var node = indexer.Find(index, start, true, this.Order);
 
+            var counter = 0ul;
+
             while (node != null)
             {
+                indexer.CountStep(ref counter, index.Name);
                 var previous = indexer.GetNode(node.GetNextPrev(0, -this.Order));
 
                 if (previous == null || previous.Key.IsMinValue || previous.Key.IsMaxValue ||
@@ -115,22 +120,25 @@ namespace LiteDB.Engine
             var start = FindLast(indexer, index, key => key.CompareTo(prefix, indexer.Collation) < 0 ||
                 (this.Order == Query.Descending && this.HasPrefix(key)));
 
-            using var scan = indexer.OpenScan(index, this.Order,
-                this.Order == Query.Ascending ? start.GetNextPrev(0, Query.Ascending) : start.Position);
+            var next = this.Order == Query.Ascending ? start.GetNextPrev(0, Query.Ascending) : start.Position;
 
-            while (!scan.Next.IsEmpty)
+            var counter = 0ul;
+
+            while (!next.IsEmpty)
             {
-                var node = indexer.GetNode(scan.Next);
+                indexer.CountStep(ref counter, index.Name);
+                var node = indexer.GetNode(next);
 
                 // head and tail have no string key
                 if (!this.HasPrefix(node.Key)) yield break;
 
                 // read before yielding: a safepoint can release the page backing this node
-                scan.Next = node.GetNextPrev(0, this.Order);
+                next = node.GetNextPrev(0, this.Order);
 
                 // must still test the rest of the pattern - only if there is more to test (avoid slow SqlLike test)
                 if (!_testSqlLike || node.Key.AsString.SqlLike(_pattern, indexer.Collation))
                 {
+                    next = indexer.GetFollowing(node, this.Order);
                     yield return node;
                 }
 
@@ -144,7 +152,7 @@ namespace LiteDB.Engine
         /// </summary>
         private static IndexNode FindLast(IndexService indexer, CollectionIndex index, Func<BsonValue, bool> match)
         {
-            var node = indexer.GetNode(index.Head);
+            var node = indexer.GetEdge(index, Query.Ascending);
             var counter = 0ul;
 
             for (int level = MAX_LEVEL_LENGTH - 1; level >= 0; level--)

@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Coordinated;
 using LiteDB.Vector;
@@ -21,7 +20,7 @@ namespace LiteDB.Engine
     /// docs/experimental-coordinator.md for the design, limits and failure semantics.
     /// </summary>
     [Experimental(DiagnosticId)]
-    public sealed partial class CoordinatedEngine : ILiteEngine
+    public sealed class CoordinatedEngine : ILiteEngine
     {
         public const string DiagnosticId = "LITEDB_EXPERIMENTAL_COORDINATOR";
 
@@ -31,10 +30,10 @@ namespace LiteDB.Engine
         private readonly string _mutexName;
         private readonly object _roleLock = new object();
         private readonly ThreadLocal<int> _transaction = new ThreadLocal<int>();
-        // The client of the statement whose documents this thread is enumerating.
-        private readonly ThreadLocal<CoordinatorClient> _statement = new ThreadLocal<CoordinatorClient>();
-        // This thread ends the documents of a statement that failed.
-        private readonly ThreadLocal<bool> _refused = new ThreadLocal<bool>();
+        // The error that told a document source of this thread that the transaction is lost.
+        private readonly ThreadLocal<LiteException> _aborted = new ThreadLocal<LiteException>();
+        // Generation of the coordinator that runs an operation reading this thread's document source, else 0.
+        private readonly ThreadLocal<int> _streaming = new ThreadLocal<int>();
         private CoordinatorHost _host;
         private CoordinatorClient _client;
         private int _generation;
@@ -153,39 +152,45 @@ namespace LiteDB.Engine
             }
         }
 
-        private T Execute<T>(Func<LiteEngine, T> local, Func<CoordinatorClient, T> remote, bool retrySafe)
+        private T Execute<T>(Func<LiteEngine, T> local, Func<CoordinatorClient, T> remote, bool retrySafe,
+            bool commits = false, Action<int> runsOn = null)
         {
             using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             while (true)
             {
                 var (host, client, generation) = this.Role();
+                if (client != null && client.IsLost)
+                {
+                    // Another thread is about to give it up. Nothing was sent yet, so the next one can run this.
+                    this.Lost(client);
+                    continue;
+                }
                 if (_transaction.Value != 0 && _transaction.Value != generation)
                 {
-                    _transaction.Value = 0;
-                    Reachability.Sometimes("refusal:coordinator-transaction-aborted");
-                    throw new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
+                    throw this.TransactionAborted();
                 }
-                // The documents went on after their statement failed or was cut off: nothing of theirs may be saved without it.
-                if (_refused.Value || _statement.Value != null && (_statement.Value != client || !client.InStatement))
-                    throw new LiteException(0, "The statement whose documents make this call failed or was cut off.");
+                if (_streaming.Value != 0 && _streaming.Value != generation) throw SourceOperationAborted();
+                runsOn?.Invoke(generation);
                 if (host != null) return host.Run(local);
-                try { return remote(client); }
-                catch (CoordinatorLostException lost)
+                try
+                {
+                    try { return remote(client); }
+                    finally
+                    {
+                        if (client.IsLost) this.Lost(client);
+                        // The coordinator has rolled the transaction back with the session.
+                        else if (_transaction.Value != 0 && client.IsCutOff) _transaction.Value = -1;
+                    }
+                }
+                catch (CoordinatorLostException)
                 {
                     this.Lost(client);
-                    if (lost.Statement != null)
+                    // A Commit can have been stored before the coordinator exited, but never one of a document source.
+                    if (_transaction.Value != 0 && (!commits || _streaming.Value != 0))
                     {
-                        // The statement had failed before. The lost coordinator rolled it back, with its transaction.
-                        _transaction.Value = 0;
-                        lost.Statement.Attach(SecondaryFailure.StatementRollback, lost);
-                        ExceptionDispatchInfo.Capture(lost.Statement).Throw();
+                        throw this.TransactionAborted();
                     }
-                    if (_transaction.Value != 0)
-                    {
-                        _transaction.Value = 0;
-                        Reachability.Sometimes("refusal:coordinator-transaction-aborted");
-                        throw new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
-                    }
+                    if (_streaming.Value != 0) throw SourceOperationAborted();
                     if (retrySafe) continue;
                     Reachability.Sometimes("refusal:coordinator-outcome-unknown");
                     throw new LiteException(0, "The coordinator exited during this operation; its outcome is unknown.");
@@ -193,11 +198,56 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// The coordinator is gone and the explicit transaction of this thread with it. A document source can hide
+        /// this error from the caller, so inside one the thread keeps the lost transaction: the next call of the
+        /// caller is refused as well, instead of being stored by itself.
+        /// </summary>
+        private LiteException TransactionAborted()
+        {
+            Reachability.Sometimes("refusal:coordinator-transaction-aborted");
+            var error = new LiteException(0, "The coordinator exited, or an interrupt cut off a call; this thread's explicit transaction was aborted.");
+            if (_streaming.Value == 0)
+            {
+                _transaction.Value = 0;
+                return error;
+            }
+            // One error for all calls of the source: whichever of them it passes on tells the caller.
+            return _aborted.Value ??= error;
+        }
+
         private int Stream(string op, string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId,
             Func<LiteEngine, int> local)
         {
+            if (docs == null) throw new ArgumentNullException(nameof(docs));
             var header = new BsonDocument { ["op"] = op, ["c"] = collection, ["a"] = (int)autoId };
-            return this.Execute(local, c => c.Stream(header, new StatementInput(this, c, docs)), retrySafe: false);
+            return this.Execute(local, client =>
+            {
+                var outer = _streaming.Value;
+                lock (_roleLock) _streaming.Value = _client == client ? _generation : -1;
+                try { return client.Stream(header, docs, ended: () => _streaming.Value = -1); }
+                catch (LiteException ex) when (outer == 0 && ex == _aborted.Value)
+                {
+                    // The source passed the error on: the caller knows.
+                    _transaction.Value = 0;
+                    throw;
+                }
+                finally
+                {
+                    _streaming.Value = outer;
+                    if (outer == 0) _aborted.Value = null;
+                }
+            }, retrySafe: false);
+        }
+
+        /// <summary>
+        /// A document source used the database after its operation ended, because the coordinator exited or the
+        /// operation failed. The call would be stored by itself, although the operation was rolled back.
+        /// </summary>
+        private static LiteException SourceOperationAborted()
+        {
+            Reachability.Sometimes("refusal:coordinator-transaction-aborted");
+            return new LiteException(0, "The operation that reads this document source was aborted, so the source can no longer use the database.");
         }
 
         #endregion
@@ -206,8 +256,11 @@ namespace LiteDB.Engine
 
         public bool BeginTrans()
         {
-            var begun = this.Execute(e => e.BeginTrans(), c => c.Call(new BsonDocument { ["op"] = "begin" }).AsBoolean, false);
-            if (begun) _transaction.Value = this.Role().Generation;
+            // The coordinator that answered: another thread can have noticed its loss meanwhile and elected the next.
+            var generation = 0;
+            var begun = this.Execute(e => e.BeginTrans(), c => c.Call(new BsonDocument { ["op"] = "begin" }).AsBoolean, false,
+                runsOn: used => generation = used);
+            if (begun) _transaction.Value = generation;
             return begun;
         }
 
@@ -217,8 +270,20 @@ namespace LiteDB.Engine
 
         private bool EndTransaction(string op, Func<LiteEngine, bool> local)
         {
-            try { return this.Execute(local, c => c.Call(new BsonDocument { ["op"] = op }).AsBoolean, false); }
-            finally { _transaction.Value = 0; }
+            // An interrupt can come before anything is sent. Then the transaction is still open.
+            var ended = false;
+            try
+            {
+                return this.Execute(local, c => c.Call(new BsonDocument { ["op"] = op }).AsBoolean, false,
+                    commits: op == "commit", runsOn: _ => ended = true);
+            }
+            catch (Exception ex) when (_streaming.Value != 0 || (ex as LiteException)?.ErrorCode == LiteException.TRANSACTION_IN_USE)
+            {
+                // A document source can hide any error; see TransactionAborted.
+                ended = false;
+                throw;
+            }
+            finally { if (ended) _transaction.Value = 0; }
         }
 
         #endregion
@@ -228,17 +293,18 @@ namespace LiteDB.Engine
         public IBsonDataReader Query(string collection, Query query)
         {
             var writes = query.ForUpdate || query.Into != null;
-            return this.Execute(e => writes
+            return this.Execute(e =>
+                {
+                    var reader = e.Query(collection, query);
                     // A write query performs its writes while reading, so it completes under the gate.
-                    ? new Client.Shared.BufferedDataReader(
-                        CoordinatorProtocol.Values(CoordinatorProtocol.Rows(e.Query(collection, query))), collection)
-                    : e.Query(collection, query),
+                    return writes
+                        ? new Client.Shared.BufferedDataReader(CoordinatorProtocol.Values(CoordinatorProtocol.Rows(reader)), reader.Collection)
+                        : reader;
+                },
                 client =>
                 {
                     // Inside a transaction only the coordinator sees this thread's uncommitted writes.
-                    // The same holds for the statement whose documents this thread is enumerating.
-                    if (writes || _transaction.Value != 0 || client.InStatement && !CoordinatorProtocol.OnlyLocal(collection, query))
-                        return client.QueryOverIpc(collection, query);
+                    if (writes || _transaction.Value != 0) return client.QueryOverIpc(collection, query);
                     return client.TryQueryDirect(collection, query) ?? client.QueryOverIpc(collection, query);
                 }, retrySafe: !writes);
         }

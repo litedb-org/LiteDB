@@ -1,0 +1,33 @@
+{
+  "id": "EarlyV5FileRefused",
+  "title": "Healthy files of LiteDB 5.0.0 to 5.0.5 cannot be opened: their LIMIT_SIZE is read as a collation stamp",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3266"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "legacy-5.0.5",
+    "upgrade"
+  ],
+  "supports": [
+    "linux"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: healthy files of 5.0.0 to 5.0.5 are refused: index ordering/collation differs"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 1,
+      "logContains": "FIXED: healthy files of 5.0.0 to 5.0.5 open with every document and index entry"
+    }
+  }
+}

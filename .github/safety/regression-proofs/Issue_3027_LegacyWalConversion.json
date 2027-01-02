@@ -1,0 +1,13 @@
+{
+  "repro": "Issue_3027_LegacyWalConversion",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.319"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Regressions/LegacyWalSharedMigration_Tests.cs#Blocked_conversion_changes_nothing_and_recovers_once_unblocked",
+    "LiteDB.Tests/Regressions/LegacyWalSharedMigration_Tests.cs#Shared_connection_with_an_unreadable_reader_registry_keeps_the_5_0_21_wal",
+    "scripts/test-5021-regression-compatibility.py",
+    "LiteDB.Tests/Regressions/LegacyWalCallerStream_Tests.cs#Non_writable_legacy_pair_preserves_commits_and_refuses_new_writes"
+  ]
+}

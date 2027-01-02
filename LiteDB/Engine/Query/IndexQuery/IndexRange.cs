@@ -60,7 +60,7 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Walk the range in one direction and keep only the next address, never a node, while the consumer changes the
-        /// collection. The passes of <see cref="Execute"/> return to a node that can be gone then.
+        /// returned document. The passes of <see cref="Execute"/> return to a node that this document can own too.
         /// </summary>
         private IEnumerable<IndexNode> ExecuteForward(IndexService indexer, CollectionIndex index,
             BsonValue start, BsonValue end, bool startEquals, bool endEquals)
@@ -71,7 +71,7 @@ namespace LiteDB.Engine
             {
                 // last node before all keys equal to start, or the head/tail
                 var before = indexer.Find(index, start, true, -this.Order, skipEqual: true) ??
-                    indexer.GetNode(this.Order == Query.Ascending ? index.Head : index.Tail);
+                    indexer.GetEdge(index, this.Order);
 
                 next = before.GetNextPrev(0, this.Order);
             }
@@ -87,15 +87,16 @@ namespace LiteDB.Engine
                 return diff == this.Order || (diff == 0 && !endEquals);
             }
 
-            using var scan = indexer.OpenScan(index, this.Order, next);
+            var counter = 0ul;
 
-            while (!scan.Next.IsEmpty)
+            while (!next.IsEmpty)
             {
-                var node = indexer.GetNode(scan.Next);
+                indexer.CountStep(ref counter, index.Name);
+                var node = indexer.GetNode(next);
 
                 if (node.Key.IsMinValue || node.Key.IsMaxValue || IsPastEnd(node.Key)) yield break;
 
-                scan.Next = node.GetNextPrev(0, this.Order);
+                next = indexer.GetFollowing(node, this.Order, IsPastEnd);
                 yield return node;
                 indexer.Safepoint();
             }
@@ -121,7 +122,7 @@ namespace LiteDB.Engine
 
             if (bounds > 0 || (bounds == 0 && !(_startEquals && _endEquals))) yield break;
 
-            if (indexer.OnWriteSnapshot)
+            if (indexer.StepOverDocument)
             {
                 foreach (var next in this.ExecuteForward(indexer, index, start, end, startEquals, endEquals)) yield return next;
 
@@ -130,11 +131,12 @@ namespace LiteDB.Engine
 
             // find first indexNode (or get from head/tail if Min/Max value)
             var first = 
-                start.Type == BsonType.MinValue ? indexer.GetNode(index.Head) :
-                start.Type == BsonType.MaxValue ? indexer.GetNode(index.Tail) :
+                start.Type == BsonType.MinValue ? indexer.GetEdge(index, Query.Ascending) :
+                start.Type == BsonType.MaxValue ? indexer.GetEdge(index, Query.Descending) :
                 indexer.Find(index, start, true, this.Order, skipEqual: !startEquals);
 
             var node = first;
+            var counter = 0ul;
 
             // if startsEquals, return all equals value from start linked list
             if (startEquals && node != null)
@@ -144,6 +146,7 @@ namespace LiteDB.Engine
                 {
                     if (node.Key.IsMinValue || node.Key.IsMaxValue) break;
 
+                    indexer.CountStep(ref counter, index.Name);
                     yield return node;
                 }
 
@@ -163,6 +166,7 @@ namespace LiteDB.Engine
                     yield return node;
                 }
 
+                indexer.CountStep(ref counter, index.Name);
                 node = indexer.GetNode(node.GetNextPrev(0, this.Order));
             }
 
@@ -184,6 +188,7 @@ namespace LiteDB.Engine
                     break;
                 }
 
+                indexer.CountStep(ref counter, index.Name);
                 node = indexer.GetNode(node.GetNextPrev(0, this.Order));
             }
         }

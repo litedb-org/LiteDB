@@ -152,6 +152,8 @@ namespace LiteDB.Tests.QueryTest
             using (var input = archive.GetEntry("vectors.db").Open())
             using (var output = File.Create(file.Filename)) input.CopyTo(output);
             HnswFixtureRuntime.PrepareFile(file.Filename);
+            // At revision 1 a computed vector index is not used at all; show what its old graph answers.
+            LiteDB.Tests.Engine.OrderedIndexFixtures.SetRevision(file.Filename, null, LiteDB.Engine.EnginePragmas.INDEX_ORDER_VERSION);
             var original = File.ReadAllBytes(file.Filename);
             BsonDocument[] expected;
             var expression = BsonExpression.Create("COALESCE($.Embedding, [0, 0])");

@@ -222,6 +222,11 @@ namespace LiteDB.Tests.Engine
         [Fact]
         public void A_new_coordinator_invalidates_cached_snapshots_while_a_dead_ones_page_stays_usable()
         {
+#if DEBUG || TESTING
+            // The idle timer drops a snapshot that is unused for 500 ms. A stall before or during the
+            // crash would then make the reader open a new one, which is correct but not a page hit.
+            using var timing = CoordinatorTiming.KeepSnapshots();
+#endif
             using var file = new TempFile();
             using var first = new CoordinatedEngine(file.Filename);
             using var second = new CoordinatedEngine(file.Filename);
@@ -235,10 +240,15 @@ namespace LiteDB.Tests.Engine
             var reads = reader.ClientForTests;
 
             first.CrashCoordinator();
+            // The page is trusted for 1 s after the last heartbeat. Renew it, so that the coordinator
+            // died just now, however long its crash took.
+            var renewed = RenewHeartbeat(file.Filename);
             // The dead coordinator's page is stale but accurate: nobody can write yet.
             var hits = reads.PageHits;
+            var before = Counters(reader, reads);
             docs.FindById(1)["v"].AsString.Should().Be("before");
-            reads.PageHits.Should().Be(hits + 1);
+            reads.PageHits.Should().Be(hits + 1, "the dead coordinator's page still matches the cached snapshot " +
+                "(heartbeat: {0}; reader before the read: {1}; after it: {2})", renewed, before, Counters(reader, reads));
 
             // Another participant takes over (a retry-safe call re-elects) and commits;
             // the page now names a new coordinator.
@@ -406,6 +416,28 @@ namespace LiteDB.Tests.Engine
             page.TryRead(out var status).Should().BeTrue();
             return status.ReuseEpoch;
         }
+
+        /// <summary>Beat once for a dead coordinator. The outcome is only for a failure message.</summary>
+        private static string RenewHeartbeat(string filename)
+        {
+            try
+            {
+                using var page = CoordinatorStatusPage.Create(filename);
+                page.Beat();
+                return "renewed";
+            }
+            catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException)
+            {
+                return ex.GetType().Name + ": " + ex.Message;
+            }
+        }
+
+        /// <summary>Which way the reads of a client went: they are only visible in a failure message.</summary>
+        private static string Counters(CoordinatedEngine engine, CoordinatorClient client) =>
+            $"cached={client.HasCachedSnapshot} pageHits={client.PageHits} refreshes={client.Refreshes} " +
+            $"refreshRejects={client.RefreshRejects} handshakeOpens={client.HandshakeOpens} " +
+            $"handshakeRejects={client.HandshakeRejects} grantOpens={client.GrantOpens} ipcReads={client.IpcReads} " +
+            $"elections={engine.Elections} coordinator={engine.IsCoordinator}";
 
         private static BsonDocument Doc(int id, int v) => new BsonDocument { ["_id"] = id, ["v"] = v, ["pad"] = new string('x', 1500) };
 

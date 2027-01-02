@@ -83,7 +83,7 @@ public class Issue2471_Test
         var indexes = db.GetCollection("$indexes").FindAll().ToArray();
 
         indexes[1]["expression"].AsString.Should().Be("$.Phones[*]");
-        indexes[2]["expression"].AsString.Should().Be("MAP($.Addresses[*]=>@.Street)");
+        indexes[2]["expression"].AsString.Should().Be("MAP($.Addresses=>@.Street)");
 
         // doing Phone query
         var queryPhone = col.Query()

@@ -122,6 +122,9 @@ namespace LiteDB.Tests.Engine
                 List<StorageSchema> expectedPending = null, pending;
                 var expectedOutcome = Outcome(() => CompactCodecOracle.Encode(documents[i], oracleCatalog,
                     engineAdmission ? oracleAdmission.Observe : (Func<ulong, bool>)null, out expectedPending), out var expected);
+                // A document over a limit of the compact form is stored as BSON, without an exception.
+                if (expectedOutcome.StartsWith("NotSupportedException: Compact ")) expectedOutcome = "bson";
+                if (expectedOutcome.EndsWith("Vector length must fit into UInt16")) expectedOutcome = "LiteException: Vector has 65536 values, but a stored vector can have at most 65535.";
                 string outcome;
                 byte[] actual;
                 using (var writer = new CompactDocumentWriter(catalog, engineAdmission ? admission.Observe : (Func<ulong, bool>)null, 1))
@@ -138,8 +141,8 @@ namespace LiteDB.Tests.Engine
 
                 // The engine persists tentative schemas only with a compact document.
                 if (expected == null) continue;
-                pending.Select(s => (s.Id, s.Fingerprint, Convert.ToBase64String(s.Definition)))
-                    .Should().Equal(expectedPending.Select(s => (s.Id, s.Fingerprint, Convert.ToBase64String(s.Definition))));
+                pending.SelectPlain(s => (s.Id, s.Fingerprint, Convert.ToBase64String(s.Definition)))
+                    .Should().Equal(expectedPending.SelectPlain(s => (s.Id, s.Fingerprint, Convert.ToBase64String(s.Definition))));
                 foreach (var schema in pending) catalog.Add(schema);
                 oracleCatalog.Schemas.AddRange(expectedPending);
                 outcome += expectedPending.Count > 0 ? "+schema" : expected[10] == 0 ? "+inline" : "+reuse";

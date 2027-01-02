@@ -11,7 +11,7 @@ namespace LiteDB
     /// <summary>
     /// The main exception for LiteDB
     /// </summary>
-    public class LiteException : Exception
+    public partial class LiteException : Exception
     {
         #region Errors code
 
@@ -50,6 +50,11 @@ namespace LiteDB
         public const int SAME_THREAD_TRANSACTION = 141;
         /// <summary>An internal ANN search requires a connected, current vector index.</summary>
         public const int VECTOR_REPAIR_DEFERRED = 142;
+        /// <summary>
+        /// BeginTrans or Commit was refused because an open query or a running operation uses the transaction
+        /// of this thread. The transaction goes on.
+        /// </summary>
+        public const int TRANSACTION_IN_USE = 143;
 
         public const int INVALID_FORMAT = 200;
         public const int DOCUMENT_MAX_DEPTH = 201;
@@ -84,10 +89,15 @@ namespace LiteDB
         public int ErrorCode { get; private set; }
         public long Position { get; private set; }
 
-        // Mapper member failures: an outer entity extends the path instead of wrapping the exception again.
-        internal string MappingAction { get; set; }
-        internal string[] MappingPath { get; set; }
-        internal string MappingSource { get; set; }
+        // Mapper member failure: an outer entity extends the path instead of wrapping the exception again.
+        internal MappingFailure Mapping { get; set; }
+
+        /// <inheritdoc/>
+        // GetObjectData keeps the message the exception was created with; an extended path is not in it.
+        public override string Message => Mapping?.IsExtended == true ? Mapping.Describe(this.InnerException) : base.Message;
+
+        // Refused by NestingGuard: handlers on the way up must not need more stack.
+        internal bool StackExhausted { get; private set; }
 
         // Some detected metadata damage must refuse the operation while preserving
         // the original file for an explicit rebuild or index recreation.
@@ -97,6 +107,13 @@ namespace LiteDB
             : base(message)
         {
             this.ErrorCode = code;
+        }
+
+        internal LiteException(int code, Exception inner, MappingFailure mapping)
+            : base(mapping.CreateMessage(inner), inner)
+        {
+            this.ErrorCode = code;
+            this.Mapping = mapping;
         }
 
         internal LiteException(int code, string message, params object[] args)
@@ -200,6 +217,20 @@ namespace LiteDB
             return new LiteException(INVALID_EXPRESSION_TYPE, "Expression '{0}' must be a {1} type.", expr.Source, type);
         }
 
+        internal static LiteException ParameterWithoutValue(string name, BsonExpression expr = null)
+        {
+            var source = expr == null ? "" : " in the expression '" + expr.ExactSource + "'";
+
+            if (expr?.IsGroupKey(name) == true)
+            {
+                return new LiteException(INVALID_EXPRESSION_TYPE, "Parameter '@key' has no value{0}. Pass a value for it. " +
+                    "Without one it is the key of a group, which only the SELECT, HAVING and ORDER BY of a grouped query have.", source);
+            }
+
+            return new LiteException(INVALID_EXPRESSION_TYPE, "Parameter '@{0}' has no value{1}. Pass a value for it (BsonValue.Null if null is meant). " +
+                "The text of an expression does not contain the values of its parameters.", name, source);
+        }
+
         internal static LiteException InvalidExpressionTypePredicate(BsonExpression expr)
         {
             return new LiteException(INVALID_EXPRESSION_TYPE, "Expression '{0}' are not supported as predicate expression.", expr.Source);
@@ -225,12 +256,12 @@ namespace LiteDB
             return new LiteException(INVALID_UPDATE_FIELD, "'{0}' can't be modified in UPDATE command.", field);
         }
 
-        internal static LiteException IndexDuplicateKey(string field, BsonValue key, TimeZoneInfo zone = null)
+        internal static LiteException IndexDuplicateKey(string field, BsonValue key, TimeZoneInfo zone = null, DateTime? local = null)
         {
             var message = "Cannot insert duplicate key in unique index '{0}'. The duplicate value is '{1}'.";
 
-            // #2357: the duplicate is real, but baffling when the two inputs looked different
-            if (key.IsDateTime && CollapsesAcrossDaylightSaving(key.AsDateTime, zone ?? TimeZoneInfo.Local)) message += DaylightSavingKeyHint;
+            // #2357: the duplicate is real, but baffling when the two inputs looked different. A date that was read is exact
+            if (key.IsDateTime && !key.IsStoredLocalDate && CollapsesAcrossDaylightSaving(local ?? key.AsDateTime, zone ?? TimeZoneInfo.Local)) message += DaylightSavingKeyHint;
 
             return new LiteException(INDEX_DUPLICATE_KEY, message, field, key);
         }
@@ -339,6 +370,26 @@ namespace LiteDB
             return new LiteException(DOCUMENT_MAX_DEPTH, "Document has more than {0} nested documents in '{1}'. Check for circular references (use DbRef).", depth, type == null ? "-" : type.FullName);
         }
 
+        internal static LiteException DocumentNestingLimit(int depth)
+        {
+            return new LiteException(DOCUMENT_MAX_DEPTH, "Document exceeds the maximum nesting depth of {0} documents and arrays, counting the document itself. Check for circular references.", depth);
+        }
+
+        internal static LiteException DocumentSizeExceeded(int limit)
+        {
+            return new LiteException(0, "Document size exceed {0} limit", limit);
+        }
+
+        internal static LiteException VectorTooLong(int length)
+        {
+            return new LiteException(INVALID_DATA_TYPE, "Vector has {0} values, but a stored vector can have at most {1}.", length, ushort.MaxValue);
+        }
+
+        internal static LiteException DocumentNestingStack()
+        {
+            return new LiteException(DOCUMENT_MAX_DEPTH, "Documents and arrays are nested too deeply for the stack of this thread. Check for circular references, or run the operation on a thread with a larger stack.") { StackExhausted = true };
+        }
+
         internal static LiteException InvalidCtor(Type type, Exception inner)
         {
             return new LiteException(INVALID_CTOR, inner, "Failed to create instance for type '{0}' from assembly '{1}'. Checks if the class has a public constructor with no parameters.", type.FullName, type.AssemblyQualifiedName);
@@ -413,59 +464,6 @@ namespace LiteDB
         {
             return new LiteException(ENGINE_DISPOSED, inner,
                 "This engine instance was disposed while a commit was running. Reopen the database to see whether the commit was saved: {0}", inner.Message);
-        }
-
-        internal static LiteException InvalidNullCharInString()
-        {
-            return new LiteException(INVALID_NULL_CHAR_STRING, "Invalid null character (\\0) was found in the string");
-        }
-
-        internal static LiteException InvalidPageType(PageType pageType, BasePage page)
-        {
-            var sb = new StringBuilder($"Invalid {pageType} on {page.PageID}. ");
-
-            sb.Append($"Full zero: {page.Buffer.All(0)}. ");
-            sb.Append($"Page Type: {page.PageType}. ");
-            sb.Append($"Prev/Next: {page.PrevPageID}/{page.NextPageID}. ");
-            sb.Append($"UniqueID: {page.Buffer.UniqueID}. ");
-            sb.Append($"ShareCounter: {page.Buffer.ShareCounter}. ");
-
-            return new LiteException(0, sb.ToString());
-        }
-
-        internal static LiteException InvalidFreeSpacePage(uint pageID, int freeBytes, int length)
-        {
-            return new LiteException(INVALID_FREE_SPACE_PAGE, $"An operation that would corrupt page {pageID} was prevented. The operation required {length} free bytes, but the page had only {freeBytes} available.");
-        }
-
-        internal static LiteException DataTypeNotAssignable(string type1, string type2)
-        {
-            return new LiteException(DATA_TYPE_NOT_ASSIGNABLE, $"Data type {type1} is not assignable from data type {type2}");
-        }
-            
-        internal static LiteException FileNotEncrypted()
-        {
-            return new LiteException(NOT_ENCRYPTED, "File is not encrypted.");
-        }
-
-        internal static LiteException InvalidPassword()
-        {
-            return new LiteException(INVALID_PASSWORD, "Invalid password.");
-        }
-
-        internal static LiteException IllegalDeserializationType(string typeName)
-        {
-            return new LiteException(ILLEGAL_DESERIALIZATION_TYPE, $"Illegal deserialization type: {typeName}");
-        }
-
-        internal static LiteException InvalidDatafileState(string message)
-        {
-            return new LiteException(INVALID_DATAFILE_STATE, message);
-        }
-
-        internal static LiteException InvalidVectorMetadata(string message)
-        {
-            return new LiteException(INVALID_DATAFILE_STATE, message) { PreserveStorageOnRefusal = true };
         }
 
         #endregion

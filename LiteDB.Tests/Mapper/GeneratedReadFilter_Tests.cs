@@ -174,10 +174,14 @@ namespace LiteDB.Tests.Mapper
             }
             Patch(file.Filename, "TextToDamage", "Text\u00ffoDamage");
 
-            using var stored = Open(mode, file.Filename);
-            var expected = Outcomes(stored, "Score >= 0", true, out _);
-            Outcomes(stored, "Score >= 0", false, out var filterReads).Should().Equal(expected);
-            filterReads.Should().Be(Probe + 1);
+            List<string> expected;
+            // Damage in a BSON document stops the engine, so each way of reading opens the file again.
+            using (var stored = Open(mode, file.Filename)) expected = Outcomes(stored, "Score >= 0", true, out _);
+            using (var stored = Open(mode, file.Filename))
+            {
+                Outcomes(stored, "Score >= 0", false, out var filterReads).Should().Equal(expected);
+                filterReads.Should().Be(Probe + 1);
+            }
             expected.Should().HaveCount(reported ? 60 : 89);
             expected.Count(outcome => outcome.IndexOf("Exception/", StringComparison.Ordinal) >= 0).Should().Be(reported ? 1 : 0);
         }

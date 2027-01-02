@@ -183,7 +183,7 @@ namespace LiteDB.Tests.Engine
                         docs.Delete(7).Should().BeTrue();
                         break;
                     case "encoder":
-                        Fails(() => docs.Insert(Document(7, 3000, ushort.MaxValue + 1)), "Vector length must fit into UInt16");
+                        Fails(() => docs.Insert(Document(7, 3000, ushort.MaxValue + 1)), "Vector has 65536 values, but a stored vector can have at most 65535.");
                         break;
                     default: // the write stops between two data blocks, with the encoded bytes partly copied
                         db.LimitSize = data.Length + 3 * Constants.PAGE_SIZE;

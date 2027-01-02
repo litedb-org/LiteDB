@@ -45,11 +45,7 @@ namespace LiteDB.Utils
             {
                 while (items.MoveNext()) each(items.Current);
             }
-            catch (Exception error)
-            {
-                failure = error;
-                throw;
-            }
+            catch (Exception error) when (error.Note(out failure)) { throw; }
             finally
             {
                 try { items.Dispose(); }
@@ -98,6 +94,16 @@ namespace LiteDB.Utils
             if (first == null) return next;
             first.Attach(key, next);
             return first;
+        }
+
+        /// <summary>
+        /// Exception filter that only keeps the error for a finally block. A catch block that throws it again would hold
+        /// the stack of each throw, and a refusal for lack of stack leaves room for one, see NestingGuard.
+        /// </summary>
+        internal static bool Note(this Exception error, out Exception failure)
+        {
+            failure = error;
+            return false;
         }
 
         /// <summary>Throw what a cleanup found, with its own stack trace, unless nothing failed.</summary>

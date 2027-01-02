@@ -326,6 +326,23 @@ namespace LiteDB
         }
 
         /// <summary>
+        /// Return the documents as they are stored: without <see cref="Engine.EngineSettings.ReadTransform"/>, and
+        /// without the deserialization callbacks of the mapper.
+        /// </summary>
+        internal void SkipReadTransform() => _query.SkipReadTransform = true;
+
+        /// <summary>
+        /// Run in the write operation of this thread, if there is one. In shared mode other queries can read a snapshot
+        /// of the committed documents.
+        /// </summary>
+        internal void ReadOwnWrites() => _query.ReadOwnWrites = true;
+
+        /// <summary>
+        /// In a transaction, read in the state in which it reads the other collection.
+        /// </summary>
+        internal void InStateOf(string collection) => _query.InStateOf = collection;
+
+        /// <summary>
         /// Bypasses a specified number of documents in resultset and retun the remaining documents (same as Skip)
         /// </summary>
         public ILiteQueryableResult<T> Offset(int offset)
@@ -394,6 +411,8 @@ namespace LiteDB
             }
             else if (typeof(T) == typeof(BsonDocument))
             {
+                if (_query.SkipReadTransform) return this.ToDocuments().Cast<T>();
+
                 // Raw reads still need deserialization callbacks; ToObject returns documents unchanged.
                 return this.ReadDocuments(x => (T)_mapper.Deserialize(typeof(T), x));
             }

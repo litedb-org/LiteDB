@@ -30,6 +30,7 @@ namespace LiteDB.Engine
         private readonly LockMode _mode;
         private readonly string _collectionName;
         private readonly CollectionPage _collectionPage;
+        private readonly BsonDocument _collections; // the collection map in the state of this snapshot
 
         // local page cache - contains only pages about this collection (but do not contains CollectionPage - use this.CollectionPage)
         private readonly PageTable<BasePage> _localPages = new PageTable<BasePage>();
@@ -69,7 +70,8 @@ namespace LiteDB.Engine
             DiskReader reader, 
             DiskService disk,
             bool addIfNotExists,
-            Action safepoint = null)
+            Action safepoint = null,
+            Snapshot sameStateAs = null)
         {
             _mode = mode;
             _collectionName = collectionName;
@@ -96,9 +98,11 @@ namespace LiteDB.Engine
                 {
                     // Collection identity and WAL visibility must describe the same committed
                     // state. A commit that changes the map holds this lock through confirmation.
-                    _readVersion = _walIndex.PinSnapshot(mode == LockMode.Write ? _transPages : null);
+                    // So does the collection map that another snapshot has kept.
+                    _readVersion = _walIndex.PinSnapshot(mode == LockMode.Write ? _transPages : null, sameStateAs?._readVersion);
                     _pinReleased = 0;
-                    collectionPageID = _header.GetCollectionPageID(_collectionName);
+                    _collections = sameStateAs?._collections ?? _header.ShareCollections();
+                    collectionPageID = HeaderPage.GetCollectionPageID(_collections, _collectionName);
                     // Waited for a commit or checkpoint that failed: neither map nor index can be trusted.
                     _disk.ThrowIfStopped();
                 }
@@ -182,7 +186,7 @@ namespace LiteDB.Engine
                 position = 0;
                 walVersion = 0;
 
-                return (T)(object)_header;
+                return ExpectPage<T>(_header);
             }
 
             // look for this page inside local pages
@@ -192,11 +196,17 @@ namespace LiteDB.Engine
                 position = 0;
                 walVersion = 0;
 
-                return (T)page;
+                // $page_list reads the pages of a collection without their type
+                if (page is T || !this.ForgetUntypedPage(page)) return ExpectPage<T>(page);
             }
 
             // if page is not in local cache, get from disk (log/wal/data)
-            page = this.ReadPage<T>(pageID, out origin, out position, out walVersion, useLatestVersion);
+            try
+            {
+                page = this.ReadPage<T>(pageID, out origin, out position, out walVersion, useLatestVersion);
+            }
+            catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
+
             page.SetSnapshotOwnership(this);
 
             // add into local pages
@@ -234,6 +244,7 @@ namespace LiteDB.Engine
             try
             {
                 var page = BasePage.ReadPage<T>(buffer);
+                this.EnsureOwnPage(page, pageID);
                 if (dirty)
                 {
                     ENSURE(page.TransactionID == _transPages.TransactionID, "this page must came from same transaction");
@@ -246,6 +257,8 @@ namespace LiteDB.Engine
                 else
                 {
                     ENSURE(page.IsConfirmed == false || page.TransactionID != 0, "page are not header-clear in data file");
+                    // It has a meaning only in the log: a damaged flag copied there would confirm half a transaction
+                    page.IsConfirmed = false;
                 }
                 return page;
             }
@@ -326,21 +339,20 @@ namespace LiteDB.Engine
         {
             ENSURE(!_disposed, "the snapshot is disposed");
 
-            VectorIndexPage page;
-
-            if (freeVectorPageList == uint.MaxValue)
+            while (freeVectorPageList != uint.MaxValue)
             {
-                page = this.NewPage<VectorIndexPage>();
-            }
-            else
-            {
-                page = this.GetPage<VectorIndexPage>(freeVectorPageList);
+                var page = this.GetPage<VectorIndexPage>(freeVectorPageList);
 
-                ENSURE(page.FreeBytes > bytesLength, "this page shout be space enouth for this new vector node");
                 ENSURE(page.PageListSlot == 0, "this page should be in slot #0");
+
+                if (VectorIndexPage.FreeListSlot(page.FreeBytes, bytesLength) == 0) return page;
+
+                // 6.0 prereleases also listed pages that are too full for another node
+                this.AddOrRemoveFreeVectorList(page, bytesLength, ref freeVectorPageList);
+                this.Safepoint();
             }
 
-            return page;
+            return this.NewPage<VectorIndexPage>();
         }
 
         /// <summary>
@@ -422,6 +434,8 @@ namespace LiteDB.Engine
             // remove from intial slot
             if (initialSlot != byte.MaxValue)
             {
+                ENSURE(initialSlot < PAGE_FREE_LIST_SLOTS, "data page {0} is on unknown free list {1}", page.PageID, initialSlot);
+
                 this.RemoveFreeList(page, ref _collectionPage.FreeDataPageList[initialSlot]);
             }
 
@@ -481,11 +495,11 @@ namespace LiteDB.Engine
         /// <summary>
         /// Add/Remove a vector index page from single free list
         /// </summary>
-        public void AddOrRemoveFreeVectorList(VectorIndexPage page, ref uint startPageID)
+        public void AddOrRemoveFreeVectorList(VectorIndexPage page, int nodeLength, ref uint startPageID)
         {
             ENSURE(!_disposed, "the snapshot is disposed");
 
-            var newSlot = VectorIndexPage.FreeListSlot(page.FreeBytes);
+            var newSlot = VectorIndexPage.FreeListSlot(page.FreeBytes, nodeLength);
             var isOnList = page.PageListSlot == 0;
             var mustKeep = newSlot == 0;
 
@@ -672,15 +686,7 @@ namespace LiteDB.Engine
             // now, mark all pages as deleted
             foreach (var pageID in indexPages)
             {
-                var page = this.GetPage<IndexPage>(pageID);
-
-                // mark page as delete and fix deleted page list
-                page.MarkAsEmtpy();
-
-                page.NextPageID = _transPages.FirstDeletedPageID;
-                _transPages.FirstDeletedPageID = page.PageID;
-
-                _transPages.DeletedPages++;
+                this.ReclaimPage(this.GetPage<IndexPage>(pageID), PageType.Index);
 
                 safePoint();
             }
@@ -696,13 +702,7 @@ namespace LiteDB.Engine
 
                     next = page.NextPageID;
 
-                    // mark page as delete and fix deleted page list
-                    page.MarkAsEmtpy();
-
-                    page.NextPageID = _transPages.FirstDeletedPageID;
-                    _transPages.FirstDeletedPageID = page.PageID;
-
-                    _transPages.DeletedPages++;
+                    this.ReclaimPage(page, PageType.Data);
 
                     safePoint();
                 }

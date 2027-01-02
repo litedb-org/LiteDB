@@ -27,10 +27,12 @@ namespace LiteDB.Engine
         /// </summary>
         public static void CheckName(string name, HeaderPage header)
         {
-            if (Encoding.UTF8.GetByteCount(name) > header.GetAvailableCollectionSpace()) throw LiteException.InvalidCollectionName(name, "There is no space in header this collection name");
+            if (Encoding.UTF8.GetByteCount(name) > header.GetAvailableCollectionSpace()) throw NoSpace(name);
             if (!name.IsWord()) throw LiteException.InvalidCollectionName(name, "Names cannot start with a digit; use letters, digits, underscores or dollar signs (initial dollar signs are reserved)");
             if (name.StartsWith("$")) throw LiteException.InvalidCollectionName(name, "Collection can't starts with `$` (reserved for system collections)");
         }
+
+        internal static LiteException NoSpace(string name) => LiteException.InvalidCollectionName(name, "There is no space in header this collection name");
 
         /// <summary>
         /// Get collection page instance (or create a new one). Returns true if a new collection was created
@@ -60,6 +62,7 @@ namespace LiteDB.Engine
         {
             // checks for collection name/size
             CheckName(name, _header);
+            if (!_header.TryReserveCollection(_transPages, name)) throw NoSpace(name);
 
             // create new collection page
             collectionPage = _snapshot.NewPage<CollectionPage>();

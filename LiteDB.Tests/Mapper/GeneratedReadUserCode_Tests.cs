@@ -116,7 +116,9 @@ namespace LiteDB.Tests.Mapper
                 catch (Exception ex) { error = ex; }
                 ReadRecord.OnSet = null;
                 created.Should().Be(0, "the document is refused before the entity exists");
-                records.FindById(8).Id.Should().Be(8);
+                // Damage in a BSON document stops the engine; a compact one is refused by itself.
+                if (mode == CompactStorageMode.Compact) records.FindById(8).Id.Should().Be(8);
+                else records.Invoking(x => x.FindById(8)).Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_DATAFILE_STATE);
                 error.Should().NotBeNull();
                 return error.GetType().Name + "/" + (error as LiteException)?.ErrorCode + "/" + error.Message;
             }
