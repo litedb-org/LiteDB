@@ -222,9 +222,9 @@ jobs:
         run: tar -xzf tests-build-linux.tar.gz
 
       # Linux needs 35-40 min for all partitions and hit the 40-min step limit (docs/ci-partition-capacity.md).
-      # As on Windows, two steps with the unchanged limit run disjoint halves; the second runs even after a
-      # failure of the first.
-      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
+      # As on Windows, three steps with the unchanged limit run disjoint parts; each runs even after a
+      # failure of the one before.
+      - name: Run test partitions shard 1 of 3 with verified runtime and architecture
         shell: pwsh
         timeout-minutes: 40
         env:
@@ -233,9 +233,9 @@ jobs:
           ./scripts/run-ci-tests.ps1
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
-          -PartitionSuite -PartitionShard 1/2
+          -PartitionSuite -PartitionShard 1/3
 
-      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+      - name: Run test partitions shard 2 of 3 with verified runtime and architecture
         if: ${{ !cancelled() }}
         shell: pwsh
         timeout-minutes: 40
@@ -245,7 +245,19 @@ jobs:
           ./scripts/run-ci-tests.ps1
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
-          -PartitionSuite -PartitionShard 2/2
+          -PartitionSuite -PartitionShard 2/3
+
+      - name: Run test partitions shard 3 of 3 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        env:
+          LITEDB_EVIDENCE_MATRIX: ${{ toJSON(matrix) }}
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.item.runtimeMajor }}
+          -Framework "${{ matrix.item.framework }}"
+          -PartitionSuite -PartitionShard 3/3
 
       - name: Upload test partition results
         if: always()
@@ -486,9 +498,9 @@ jobs:
         run: tar -xzf tests-build-macos.tar.gz
 
       # macOS needs 31-38 min for all partitions and slow hosts exceeded the 40-min step
-      # limit (docs/ci-partition-capacity.md). As on Windows, two steps with the unchanged
-      # limit run disjoint halves; the second runs even after a failure of the first.
-      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
+      # limit (docs/ci-partition-capacity.md). As on Windows, three steps with the unchanged
+      # limit run disjoint parts; each runs even after a failure of the one before.
+      - name: Run test partitions shard 1 of 3 with verified runtime and architecture
         shell: pwsh
         timeout-minutes: 40
         env:
@@ -497,9 +509,9 @@ jobs:
           ./scripts/run-ci-tests.ps1
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
-          -PartitionSuite -PartitionShard 1/2
+          -PartitionSuite -PartitionShard 1/3
 
-      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+      - name: Run test partitions shard 2 of 3 with verified runtime and architecture
         if: ${{ !cancelled() }}
         shell: pwsh
         timeout-minutes: 40
@@ -509,7 +521,19 @@ jobs:
           ./scripts/run-ci-tests.ps1
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
-          -PartitionSuite -PartitionShard 2/2
+          -PartitionSuite -PartitionShard 2/3
+
+      - name: Run test partitions shard 3 of 3 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        env:
+          LITEDB_EVIDENCE_MATRIX: ${{ toJSON(matrix) }}
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.item.runtimeMajor }}
+          -Framework "${{ matrix.item.framework }}"
+          -PartitionSuite -PartitionShard 3/3
 
       - name: Upload test partition results
         if: always()
@@ -634,10 +658,10 @@ jobs:
           (Get-Item $executable).VersionInfo | Format-List FileVersion, ProductVersion
           "LITEDB_SHARED_PROCDUMP=$executable" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
 
-      # Windows x64 needs about 41 min for all partitions. Two steps, each with the unchanged
-      # 40-min limit, run disjoint halves (docs/ci-partition-capacity.md); the second runs
-      # even after a failure of the first so every partition reports a result.
-      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
+      # Windows x64 needs about 70 min for all partitions. Three steps, each with the unchanged
+      # 40-min limit, run disjoint parts (docs/ci-partition-capacity.md); each runs
+      # even after a failure of the one before so every partition reports a result.
+      - name: Run test partitions shard 1 of 3 with verified runtime and architecture
         shell: pwsh
         timeout-minutes: 40
         env:
@@ -647,9 +671,9 @@ jobs:
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
           -Architecture "${{ matrix.arch }}"
-          -PartitionSuite -PartitionShard 1/2
+          -PartitionSuite -PartitionShard 1/3
 
-      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+      - name: Run test partitions shard 2 of 3 with verified runtime and architecture
         if: ${{ !cancelled() }}
         shell: pwsh
         timeout-minutes: 40
@@ -660,7 +684,20 @@ jobs:
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
           -Architecture "${{ matrix.arch }}"
-          -PartitionSuite -PartitionShard 2/2
+          -PartitionSuite -PartitionShard 2/3
+
+      - name: Run test partitions shard 3 of 3 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        env:
+          LITEDB_EVIDENCE_MATRIX: ${{ toJSON(matrix) }}
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.item.runtimeMajor }}
+          -Framework "${{ matrix.item.framework }}"
+          -Architecture "${{ matrix.arch }}"
+          -PartitionSuite -PartitionShard 3/3
 
       - name: Verify Windows x86 dump and storage-volume contracts
         if: matrix.os == 'windows-latest' && matrix.arch == 'x86' && matrix.item.runtimeMajor == 8
@@ -860,8 +897,8 @@ jobs:
       - name: Extract build artifacts
         run: tar -xzf tests-build-linux.tar.gz
 
-      # Two steps, as in the other jobs that run every partition.
-      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
+      # Three steps, as in the other jobs that run every partition.
+      - name: Run test partitions shard 1 of 3 with verified runtime and architecture
         shell: pwsh
         timeout-minutes: 40
         env:
@@ -871,9 +908,9 @@ jobs:
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
           -Architecture arm64
-          -PartitionSuite -PartitionShard 1/2
+          -PartitionSuite -PartitionShard 1/3
 
-      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+      - name: Run test partitions shard 2 of 3 with verified runtime and architecture
         if: ${{ !cancelled() }}
         shell: pwsh
         timeout-minutes: 40
@@ -884,7 +921,20 @@ jobs:
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
           -Architecture arm64
-          -PartitionSuite -PartitionShard 2/2
+          -PartitionSuite -PartitionShard 2/3
+
+      - name: Run test partitions shard 3 of 3 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        env:
+          LITEDB_EVIDENCE_MATRIX: ${{ toJSON(matrix) }}
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.item.runtimeMajor }}
+          -Framework "${{ matrix.item.framework }}"
+          -Architecture arm64
+          -PartitionSuite -PartitionShard 3/3
 
       # Hosted ARM64 cores have LSE atomics, where the JIT never emits the code that lost a lease (#3206).
       # Without them it emits what a Raspberry Pi 4 and every Native AOT build for Linux and Windows run.

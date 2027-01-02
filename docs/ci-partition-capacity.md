@@ -711,3 +711,26 @@ at the 300-second limit with 421 cases passed and none failed. In the previous r
 the session took 239 s, 139 s of them in `RepeatedLocalHour_Tests`. That class is now the session
 `engine-dates`, split off `engine-migration` above, which keeps `ComputedIndex`. On .NET Framework the same class took 664 s of the
 2,028 s run, mostly in an assertion that compared arrays of bytes; it now compares text.
+
+## Three step shards (v6 with dev)
+
+With the tests of `dev` the partitions need about 70 minutes on windows-latest x64. In Full CI
+[53309091578](https://github.com/litedb-org/LiteDB/actions/runs/53309091578) the first shard reached the
+40-minute step limit on windows-latest x64 .NET 9 and on windows-2022 x64 .NET 8, x64 .NET 9 and x86 .NET 8
+while its last partitions were still passing; the legs that finished needed 37 to 39 minutes. The limit is
+kept. All sharded jobs (Windows, macOS, Linux x64, ARM64 and `publish-release.yml`) now run three steps, and
+every later step runs after a failure of the one before. The shards start at `issues`, `engine-files` and
+`shared`. By the step logs of that run they take about 24, 24 and 18 minutes on windows-latest x64 .NET 9,
+and 25, 16 and 20 on windows-2022 x86 .NET 8. This replaces the boundary described in the sections above.
+
+Four sessions of the same run came close to their 300-second limit on Windows x86. Each is split by class
+prefix; the complement keeps the old filter AND NOT the prefixes, so new classes fall into it:
+
+| Session | Before, longest | New session | Selects | Sum of its cases |
+| --- | ---: | --- | --- | ---: |
+| `engine` | 287 s | `engine-files` | StreamFullDisk*, LegacyConversionOpenReader*, TimeoutAfterWalRestore* | 123-134 s |
+| `remaining` | 263 s | `expressions` | `LiteDB.Tests.Expressions.` | up to about 90 s |
+| `issues-damage` | 250 s | `issues-damage-rebuild` | Issue2953_Rebuild*, Issue2953_Reports* | 60-71 s |
+| `internals` | 231 s | `internals-failed-sync` | FailedSync* | 70-85 s |
+
+No test, case, assertion or time limit changes.
