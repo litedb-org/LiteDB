@@ -71,16 +71,23 @@ namespace LiteDB.Engine
             var backupLogFilename = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_settings.Filename), "-backup", true);
             var tempFilename = FileHelper.GetSuffixFile(_settings.Filename, "-temp", true);
 
-            ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
-            try
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
+            int lostIndexes;
+            do
             {
-                this.BuildReplacement(tempFilename, options, currentCollation);
+                failure = null;
+                lostIndexes = options.LostIndexes?.Count ?? 0;
+                try
+                {
+                    this.BuildReplacement(tempFilename, options, currentCollation);
+                }
+                catch (Exception buildException)
+                {
+                    DiscardReplacement(tempFilename, buildException);
+                    failure = ExceptionDispatchInfo.Capture(buildException);
+                }
             }
-            catch (Exception buildException)
-            {
-                DiscardReplacement(tempFilename, buildException);
-                failure = ExceptionDispatchInfo.Capture(buildException);
-            }
+            while (failure != null && options.LostIndexes?.Count > lostIndexes);
 
             failure?.Throw();
 
@@ -95,9 +102,17 @@ namespace LiteDB.Engine
             // open file reader
             var compactStorage = options.CompactStorage ?? _settings.CompactStorage;
 
+            // Every attempt reports what it finds
+            options.Errors.Clear();
+            foreach (var lost in options.LostIndexes?.Values ?? Enumerable.Empty<FileReaderError>()) options.Errors.Add(lost);
+
             using (var reader = _fileVersion == 7 ?
                 new FileReaderV7(_settings) :
-                (IFileReader)new FileReaderV8(_settings, options.Errors))
+                (IFileReader)new FileReaderV8(_settings, options.Errors)
+                {
+                    Collation = options.Collation ?? currentCollation ?? Collation.Default,
+                    SourceCollation = currentCollation ?? Collation.Default
+                })
             {
                 // open file reader and ready to import to new temp engine instance
                 reader.Open();
@@ -118,19 +133,17 @@ namespace LiteDB.Engine
                     engine.Pragma(Pragmas.CHECKPOINT, 0);
 
                     // rebuild all content from reader into new engine
-                    engine.RebuildContent(reader);
+                    engine.RebuildContent(reader, _fileVersion == 7 ? null : options.Errors, _fileVersion == 7 ? null : options.LostIndexes);
+
+                    var pragmas = reader.GetPragmas();
 
                     // insert error report
                     if (options.IncludeErrorReport && options.Errors.Count > 0)
                     {
-                        var report = options.GetErrorReport();
-
-                        engine.Insert("_rebuild_errors", report, BsonAutoId.Int32);
+                        InsertErrorReport(engine, options);
                     }
 
                     // update pragmas
-                    var pragmas = reader.GetPragmas();
-
                     engine.Pragma(Pragmas.CHECKPOINT, pragmas[Pragmas.CHECKPOINT]);
                     engine.Pragma(Pragmas.TIMEOUT, pragmas[Pragmas.TIMEOUT]);
                     engine.RestoreLimitSize(pragmas[Pragmas.LIMIT_SIZE]);
@@ -142,6 +155,29 @@ namespace LiteDB.Engine
                 }
             }
 
+        }
+
+        /// <summary>
+        /// The report must not cost the documents, for example when the list of collections has no space for one more.
+        /// </summary>
+        private static void InsertErrorReport(LiteEngine engine, RebuildOptions options)
+        {
+            // A collection of this name can have other ids already
+            foreach (var autoId in new[] { BsonAutoId.Int32, BsonAutoId.ObjectId })
+            {
+                try
+                {
+                    engine.Insert("_rebuild_errors", options.GetErrorReport(), autoId);
+                    return;
+                }
+                catch (LiteException ex) when (ex.ErrorCode != LiteException.INVALID_DATAFILE_STATE)
+                {
+                    LOG($"the report of the rebuild was not stored: {ex.Message}", "ERROR");
+                }
+            }
+
+            EngineDiagnostics.Warn($"The rebuild could not store its {options.Errors.Count} reports in the collection _rebuild_errors. " +
+                "The original file is kept as the backup.");
         }
 
         /// <summary>

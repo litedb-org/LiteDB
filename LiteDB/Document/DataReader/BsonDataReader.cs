@@ -74,6 +74,7 @@ namespace LiteDB
                 finally
                 {
                     _state.Handle(ex);
+                    failure = _state.ReplaceInterrupted(failure);
                 }
             }
 
@@ -128,6 +129,7 @@ namespace LiteDB
                     {
                         failure = ExceptionDispatchInfo.Capture(ex);
                         _state.Handle(ex);
+                        failure = _state.ReplaceInterrupted(failure);
                     }
 
                     failure.Throw();

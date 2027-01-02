@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -170,6 +171,40 @@ namespace LiteDB.Engine
         {
             var failure = Volatile.Read(ref _exception);
             if (failure != null) throw failure;
+        }
+
+        /// <summary>
+        /// A failure in one thread closes the engine under the operations of the others. They fail on what is gone then:
+        /// throw the failure that stopped the engine instead.
+        /// </summary>
+        internal void ThrowIfInterrupted(Exception ex)
+        {
+            if (this.FindInterruption(ex) is Exception failure) throw failure;
+        }
+
+        /// <summary>
+        /// The same for an exception that is thrown after its catch block, see <see cref="NestingGuard"/>.
+        /// </summary>
+        internal ExceptionDispatchInfo ReplaceInterrupted(ExceptionDispatchInfo thrown) =>
+            this.FindInterruption(thrown.SourceException) is Exception failure ? ExceptionDispatchInfo.Capture(failure) : thrown;
+
+        private Exception FindInterruption(Exception ex)
+        {
+            var failure = Volatile.Read(ref _exception);
+
+            // The thread that found the failure keeps its own error
+            if (failure == null || ex == failure || ex == failure.InnerException) return null;
+
+            // The close deletes the file of a sort, and a closed CryptoStream does not support writing
+            if (ex is ObjectDisposedException || ex is AggregateException || ex is FileNotFoundException || ex is NotSupportedException ||
+                (ex is LiteException lite && (lite.ErrorCode == 0 || lite.ErrorCode == LiteException.ENGINE_DISPOSED ||
+                    lite.ErrorCode == LiteException.LOCK_TIMEOUT || lite.ErrorCode == LiteException.INVALID_DATAFILE_STATE ||
+                    lite.ErrorCode == LiteException.CHECKSUM_MISMATCH)))
+            {
+                return failure;
+            }
+
+            return null;
         }
 
         /// <summary>

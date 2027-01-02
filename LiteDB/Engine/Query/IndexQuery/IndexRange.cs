@@ -71,7 +71,7 @@ namespace LiteDB.Engine
             {
                 // last node before all keys equal to start, or the head/tail
                 var before = indexer.Find(index, start, true, -this.Order, skipEqual: true) ??
-                    indexer.GetNode(this.Order == Query.Ascending ? index.Head : index.Tail);
+                    indexer.GetEdge(index, this.Order);
 
                 next = before.GetNextPrev(0, this.Order);
             }
@@ -87,8 +87,11 @@ namespace LiteDB.Engine
                 return diff == this.Order || (diff == 0 && !endEquals);
             }
 
+            var counter = 0ul;
+
             while (!next.IsEmpty)
             {
+                indexer.CountStep(ref counter, index.Name);
                 var node = indexer.GetNode(next);
 
                 if (node.Key.IsMinValue || node.Key.IsMaxValue || IsPastEnd(node.Key)) yield break;
@@ -128,11 +131,12 @@ namespace LiteDB.Engine
 
             // find first indexNode (or get from head/tail if Min/Max value)
             var first = 
-                start.Type == BsonType.MinValue ? indexer.GetNode(index.Head) :
-                start.Type == BsonType.MaxValue ? indexer.GetNode(index.Tail) :
+                start.Type == BsonType.MinValue ? indexer.GetEdge(index, Query.Ascending) :
+                start.Type == BsonType.MaxValue ? indexer.GetEdge(index, Query.Descending) :
                 indexer.Find(index, start, true, this.Order, skipEqual: !startEquals);
 
             var node = first;
+            var counter = 0ul;
 
             // if startsEquals, return all equals value from start linked list
             if (startEquals && node != null)
@@ -142,6 +146,7 @@ namespace LiteDB.Engine
                 {
                     if (node.Key.IsMinValue || node.Key.IsMaxValue) break;
 
+                    indexer.CountStep(ref counter, index.Name);
                     yield return node;
                 }
 
@@ -161,6 +166,7 @@ namespace LiteDB.Engine
                     yield return node;
                 }
 
+                indexer.CountStep(ref counter, index.Name);
                 node = indexer.GetNode(node.GetNextPrev(0, this.Order));
             }
 
@@ -182,6 +188,7 @@ namespace LiteDB.Engine
                     break;
                 }
 
+                indexer.CountStep(ref counter, index.Name);
                 node = indexer.GetNode(node.GetNextPrev(0, this.Order));
             }
         }

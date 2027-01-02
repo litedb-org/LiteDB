@@ -62,8 +62,11 @@ namespace LiteDB.Engine
             var lower = new BsonValue(_startsWith);
             var node = this.FindRangeStart(indexer, index, this.Order == Query.Ascending ? lower : _upper);
 
+            var counter = 0ul;
+
             while (node != null && !node.Key.IsMinValue && !node.Key.IsMaxValue)
             {
+                indexer.CountStep(ref counter, index.Name);
                 // read before yielding: a safepoint can release the page backing this node
                 var next = node.GetNextPrev(0, this.Order);
                 var isBelow = node.Key.CompareTo(lower, indexer.Collation) < 0;
@@ -90,8 +93,11 @@ namespace LiteDB.Engine
         {
             var node = indexer.Find(index, start, true, this.Order);
 
+            var counter = 0ul;
+
             while (node != null)
             {
+                indexer.CountStep(ref counter, index.Name);
                 var previous = indexer.GetNode(node.GetNextPrev(0, -this.Order));
 
                 if (previous == null || previous.Key.IsMinValue || previous.Key.IsMaxValue ||
@@ -116,8 +122,11 @@ namespace LiteDB.Engine
 
             var next = this.Order == Query.Ascending ? start.GetNextPrev(0, Query.Ascending) : start.Position;
 
+            var counter = 0ul;
+
             while (!next.IsEmpty)
             {
+                indexer.CountStep(ref counter, index.Name);
                 var node = indexer.GetNode(next);
 
                 // head and tail have no string key
@@ -143,7 +152,7 @@ namespace LiteDB.Engine
         /// </summary>
         private static IndexNode FindLast(IndexService indexer, CollectionIndex index, Func<BsonValue, bool> match)
         {
-            var node = indexer.GetNode(index.Head);
+            var node = indexer.GetEdge(index, Query.Ascending);
             var counter = 0ul;
 
             for (int level = MAX_LEVEL_LENGTH - 1; level >= 0; level--)

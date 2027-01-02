@@ -118,6 +118,21 @@ namespace LiteDB.Engine
             return (uint)Interlocked.Increment(ref _lastTransactionID);
         }
 
+        /// <summary>The pages that have any version in the log.</summary>
+        internal uint[] GetPageIDs()
+        {
+            _indexLock.TryEnterReadLock(-1);
+
+            try
+            {
+                return _index.Keys.ToArray();
+            }
+            finally
+            {
+                _indexLock.ExitReadLock();
+            }
+        }
+
         /// <summary>
         /// Checks if a Page/Version are in WAL-index memory. Consider version that are below parameter. Returns PagePosition of this page inside WAL-file or Empty if page doesn't found.
         /// </summary>
@@ -258,6 +273,8 @@ namespace LiteDB.Engine
                 if (!buffer.WalFrame.Retired) _disk.RecordLogPosition(pageID, current);
                 var isConfirmed = buffer.ReadBool(BasePage.P_IS_CONFIRMED);
                 var transactionID = buffer.ReadUInt32(BasePage.P_TRANSACTION_ID);
+                // No engine gets this far, and the conversion needs a free ID after the highest one
+                if (legacy && transactionID == uint.MaxValue) ENSURE(false, "log page {0} has an impossible transaction ID", current / PAGE_SIZE);
                 _disk.RecordLogTransactionID(transactionID);
 
                 var position = new PagePosition(pageID, current);
@@ -292,6 +309,8 @@ namespace LiteDB.Engine
                     {
                         if (!_index.TryGetValue(entry.PageID, out var versions))
                             _index[entry.PageID] = versions = new List<KeyValuePair<int, long>>();
+                        // A damaged or reused transaction ID can put an old page into a later commit
+                        if (legacy && versions.Count > 0 && versions[versions.Count - 1].Value > entry.Position) continue;
                         versions.Add(new KeyValuePair<int, long>(version, entry.Position));
                     }
                     positions.Remove(transactionID);
@@ -347,7 +366,7 @@ namespace LiteDB.Engine
             "the log is damaged or belongs to another data file. Replaying it would overwrite the data file with it. " +
             "Nothing was changed; move the log file aside to open the database without its uncheckpointed transactions.", pageID);
 
-        private static LiteException LegacyForeignLog() => new LiteException(LiteException.INVALID_DATABASE,
+        internal static LiteException LegacyForeignLog() => new LiteException(LiteException.INVALID_DATABASE,
             "Cannot open this database: its log file commits the header of another database (created at another " +
             "time), so the log belongs to another data file. Replaying it would overwrite the data file with that " +
             "database's pages. Nothing was changed; move the log file aside to open the database without its " +

@@ -188,7 +188,11 @@ namespace LiteDB.Engine
         {
             ENSURE(this.Position % 16 == 0, "AesRead: position must be AES block aligned. Position={0}, File={1}", this.Position, _name);
 
-            var r = _reader.ReadFully(array, offset, count);
+            // At the end of the file the CryptoStream decrypts its last block, and every later read returns nothing
+            // whatever the position. It also refuses a partial block: never let it see the end.
+            count = (int)Math.Max(0, Math.Min(count, (_stream.Length - _stream.Position) & ~15L));
+
+            var r = count == 0 ? 0 : _reader.ReadFully(array, offset, count);
 
             // checks if the first 16 bytes of the page in the original stream are zero
             // this should never happen, but if it does, return a blank page

@@ -147,7 +147,7 @@ namespace LiteDB
                 settings.SharedReadSnapshot = true;
                 settings.CoordinationSignals = null;
                 snapshot = new LiteEngine(settings);
-                var reader = snapshot.Query(collection, query);
+                var reader = this.ReadSnapshot(snapshot, collection, query);
                 var ownedSnapshot = snapshot;
                 var ownedLease = lease;
                 var owner = this.AddLocalReader();
@@ -273,7 +273,7 @@ namespace LiteDB
                         return this.QueryCore(collection, query);
                     }
                 }
-                reader = snapshot.Query(collection, query);
+                reader = this.ReadSnapshot(snapshot, collection, query);
 
                 List<BsonValue> prefix = null;
                 // A stateful user callback must not see a discarded prefix; with one the
@@ -358,6 +358,9 @@ namespace LiteDB
         /// </summary>
         private LiteEngine TryOpenSnapshot(bool recoveredAbandonedOwner)
         {
+            // The writable engine repeats a read that failed on damage before it does anything else
+            if (this.HasDamagedReads) return null;
+
             LiteEngine snapshot;
             try
             {

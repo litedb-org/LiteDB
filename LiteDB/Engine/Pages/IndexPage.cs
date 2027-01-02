@@ -39,9 +39,14 @@ namespace LiteDB.Engine
         {
             var segment = base.Get(index);
 
-            var node = new IndexNode(this, index, segment);
-
-            return node;
+            try
+            {
+                return new IndexNode(this, index, segment);
+            }
+            catch (System.Exception ex) when (StorageDamage.IsDecodeFailure(ex))
+            {
+                throw StorageDamage.Report(ex, $"index node {index} on page {this.PageID}");
+            }
         }
 
         /// <summary>

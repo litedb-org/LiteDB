@@ -177,6 +177,8 @@ namespace LiteDB.Client.Shared
             lock (_writeLock)
             {
                 this.EnsureWritable();
+                // An engine that closed on damage leaves its region open. No other one of this connection is open now.
+                _depth = 0;
                 if ((this.Load(Protocol.SequenceOffset) & 1) == 0 && (this.Load(Protocol.StructuralOffset) & 1) == 0) return false;
                 this.StructuralBegin();
                 return true;

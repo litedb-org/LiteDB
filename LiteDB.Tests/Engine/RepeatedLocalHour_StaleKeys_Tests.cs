@@ -80,7 +80,7 @@ namespace LiteDB.Tests.Engine
             CountByIndex(rows, "t", "$.t = @0", instant).Should().Be(1);
         }
 
-        /// <summary>A stored null key has the size of the MinValue that the document holds now, but MinValue is no valid key.</summary>
+        /// <summary>A stored null key has the size of the MinValue that the document holds now, but no release accepts MinValue as a key: the document is damaged.</summary>
         [Fact]
         public void Opening_an_older_file_refuses_an_invalid_key_of_the_same_size()
         {
@@ -96,7 +96,8 @@ namespace LiteDB.Tests.Engine
 
             Action open = () => new LiteDatabase(file.Filename).Dispose();
 
-            open.Should().Throw<LiteException>().WithMessage("*Invalid key while migrating*");
+            var error = open.Should().Throw<LiteException>().WithMessage("document at * has * in an indexed field").Which;
+            error.ErrorCode.Should().Be(LiteException.INVALID_DATAFILE_STATE);
         }
 
         /// <summary>One document needs a corrected date key, others need new nodes, and one needs both.</summary>

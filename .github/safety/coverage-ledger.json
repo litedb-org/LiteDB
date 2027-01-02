@@ -531,6 +531,16 @@
         "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
         "LiteDB.Tests/Issues/Issue3190_Tests.cs#Vector_keys_written_by_a_prerelease_stay_usable"
       ]
+    },
+    {
+      "id": "ci-split-issues-damage-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "The new Issue2953_* and Issue2854_* tests of damaged 5.x files take about as long as all other issue tests together (97 to 131 s and 130 s on Linux x64 .NET 8 with four busy cores). issues-damage is the old issues filter AND these two class prefixes; issues is the old filter AND NOT either, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier accounts for every partition."
     }
   ]
 }

@@ -24,7 +24,7 @@ namespace LiteDB.Engine
             if (_settings.ReadOnly && !_settings.ReadOnlyStorage)
                 throw new IOException("Cannot start a transaction in a read-only database.");
 
-            var transacion = _monitor.GetTransaction(true, false, out var isNew);
+            var transacion = this.AdmitTransaction(out var isNew);
 
             if (transacion.OpenCursorCount > 0) throw new LiteException(LiteException.TRANSACTION_IN_USE, "This thread contains an open cursors/query. Close cursors before Begin()");
 
@@ -95,6 +95,19 @@ namespace LiteDB.Engine
         /// </summary>
         private T AutoTransaction<T>(Func<TransactionService, T> fn) => this.ExecuteAutoTransaction(fn, true);
 
+        private TransactionService AdmitTransaction(out bool isNew)
+        {
+            try
+            {
+                return _monitor.GetTransaction(true, false, out isNew);
+            }
+            catch (Exception ex)
+            {
+                _state.ThrowIfInterrupted(ex);
+                throw;
+            }
+        }
+
         private T AutoReadTransaction<T>(Func<TransactionService, T> fn) => this.ExecuteAutoTransaction(fn, false);
 
         private T ExecuteAutoTransaction<T>(Func<TransactionService, T> fn, bool write)
@@ -108,7 +121,7 @@ namespace LiteDB.Engine
             if (write && _settings.ReadOnlyStorage && _settings.LogStream == null)
                 throw new IOException("Cannot modify read-only storage without a caller-supplied writable log stream.");
 
-            var transaction = _monitor.GetTransaction(true, false, out var isNew);
+            var transaction = this.AdmitTransaction(out var isNew);
             ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
 
             // A rebuild inside the operation, possible after a rollback, replaces the state. This one knows its failures.
@@ -148,6 +161,8 @@ namespace LiteDB.Engine
 
                     if (transaction.ExplicitTransaction) _monitor.MarkExplicitAbort();
                 }
+
+                failure = _state.ReplaceInterrupted(failure);
             }
 
             failure.Throw();
@@ -177,6 +192,7 @@ namespace LiteDB.Engine
                 // write reuse this transaction and report success without committing.
                 if (IsStorageFailure(ex)) state.Disk?.RecordWriteFailure("A commit", ex);
                 state.Stop(ex);
+                state.ThrowIfInterrupted(ex);
                 throw;
             }
 
@@ -205,6 +221,7 @@ namespace LiteDB.Engine
             {
                 if (IsStorageFailure(ex)) _state.Disk?.RecordWriteFailure("A rollback", ex);
                 _state.Stop(ex);
+                _state.ThrowIfInterrupted(ex);
                 throw;
             }
         }
