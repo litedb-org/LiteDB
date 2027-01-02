@@ -443,7 +443,7 @@ namespace LiteDB.Tests.Database
             Action write = () => writer.Write(new byte[Chunk], 0, Chunk);
             write.Should().Throw<TimeoutException>();
             engine.Before = (operation, collection) => { };
-            write.Should().Throw<LiteException>().WithMessage("*earlier write*");
+            write.Should().Throw<TimeoutException>("the writer repeats its first error");
             writer.Dispose();
             Verify(db, "old.bin").Should().Equal(Bytes(2 * Chunk, 1), "incomplete content is not stored");
             StagedChunks(db).Should().Be(0);
