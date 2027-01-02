@@ -12,5 +12,5 @@ since. They now open and are upgraded like other 5.x files.
   documents and keeps the original as a backup. If such a version stored an `_id` twice, the rebuild keeps one
   of the two and lists the other in `_rebuild_errors`; duplicates in a unique index can make it fail.
 - LiteDB 5.0.0 to 5.0.11 could damage indexes of collections with an array index such as `$.tags[*]` when
-  documents were written. Queries can then fail or return wrong documents, in 5.0.21 as in 6.0. `Rebuild()`
-  repairs the indexes of a file that opens.
+  documents were written. Queries then failed or returned wrong documents, in 5.0.21 too. The first writable
+  open repairs these indexes. If it reports damage instead, open the file with `auto-rebuild=true`.
