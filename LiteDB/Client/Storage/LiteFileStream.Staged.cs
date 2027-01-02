@@ -313,7 +313,7 @@ namespace LiteDB
                 if (!_chunks.ExistsCurrent("_id = @0", this.NewChunkId(number))) throw this.NotReplaced();
             }
 
-            _file.UploadDate = NextUploadDate(current);
+            _file.UploadDate = StorageDates.Shared.Next(current?.UploadDate.ToUniversalTime(), DateTime.UtcNow).ToLocalTime();
             _file.Length = _streamPosition;
             _file.Chunks = _chunkCount + (int)((_buffer.Length + MAX_CHUNK_SIZE - 1) / MAX_CHUNK_SIZE);
 
@@ -406,23 +406,5 @@ namespace LiteDB
 
         // The pragma UTC_DATE decides in which kind the database returns a date.
         private static bool IsSameDate(DateTime first, DateTime second) => first.ToUniversalTime() == second.ToUniversalTime();
-
-        /// <summary>
-        /// Readers and writers recognise the version of a file by its date, so each one is stored with a later
-        /// date than the one before, in the milliseconds that the database keeps.
-        /// </summary>
-        private static DateTime NextUploadDate(LiteFileInfo<TFileId> current)
-        {
-            var next = DateTime.UtcNow;
-            next = next.AddTicks(-(next.Ticks % TimeSpan.TicksPerMillisecond));
-
-            if (current != null)
-            {
-                var previous = current.UploadDate.ToUniversalTime();
-                if (previous >= next && previous < DateTime.MaxValue.AddDays(-2)) next = previous.AddMilliseconds(1);
-            }
-
-            return next.ToLocalTime();
-        }
     }
 }

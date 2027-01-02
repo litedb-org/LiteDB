@@ -1,0 +1,11 @@
+{
+  "repro": "Issue_3299_ReaderMixesRecreatedFile",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Database/StorageRecreatedFile_Tests.cs#Dates_differ_while_the_clock_stands_still_and_follow_a_clock_that_was_set_back",
+    "LiteDB.Tests/Database/StorageRecreatedFile_Tests.cs#A_reader_does_not_mix_a_file_with_the_one_stored_after_its_deletion"
+  ]
+}
