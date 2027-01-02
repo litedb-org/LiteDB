@@ -72,10 +72,10 @@ namespace LiteDB.Tests.Engine
         }
 
         /// <summary>The path holds what the change put there, and the refused connection left it alone.</summary>
-        private void RequireOutcome(string change)
+        private void RequireOutcome(string change, bool leftoverCommits = true)
         {
             File.Exists(this.Database).Should().Be(this.Replaces(change), "the old connection creates nothing");
-            this.MoveLeftoverLog(() => { using var refused = this.Shared(); Count(refused, 1, 100); });
+            if (leftoverCommits) this.MoveLeftoverLog(() => { using var refused = this.Shared(); Count(refused, 1, 100); });
             using var db = this.Shared();
             Count(db, 1, 100).Should().Be(this.Replaces(change) ? 100 : 0);
             Count(db, 5000, 2000).Should().Be(0);
@@ -115,7 +115,9 @@ namespace LiteDB.Tests.Engine
                 FluentActions.Invoking(() => Put(db, 5100, 30)).Should().Throw<IOException>().WithMessage(Refused);
                 FluentActions.Invoking(() => db.Checkpoint()).Should().Throw<IOException>().WithMessage(Refused);
             }
-            this.RequireOutcome(change);
+            var log = new FileInfo(Path.Combine(_directory, "x-log.db"));
+            if (log.Exists) log.Length.Should().Be(0, "the checkpoint emptied the log, and the refused calls wrote nothing");
+            this.RequireOutcome(change, leftoverCommits: false);
         }
 
         [OneFileTheory, MemberData(nameof(Changes))]

@@ -8,6 +8,12 @@ namespace LiteDB.Engine
     internal partial class RebuildService
     {
         /// <summary>
+        /// Exception.Data key, a text: the replacement is live, but the caller's log stream is not known to be empty. The
+        /// engine must stay closed: new commits would go to a stream that failed, and the caller is told to drop it.
+        /// </summary>
+        internal const string CallerLogErrorDataKey = "LiteDB.Rebuild.LogStreamError";
+
+        /// <summary>
         /// A rebuild moves the log file away, or a later open would replay it over the replacement. When the caller's
         /// LogStream is on that file, it follows the moved file on Unix, and the next open misses what is committed to
         /// it from then on. A wrapped stream does not tell its file, so any file at that name refuses the rebuild.
@@ -70,12 +76,20 @@ namespace LiteDB.Engine
                 // After a failed undo step, such as its last sync, the marker can come back.
                 if (copy != null && !undo) RebuildRecovery.Discard(copy);
             }
-            // After a failed sync in the undo a power loss can still undo renames: keep both.
-            else if (undo && !(error.Data[RollbackErrorsDataKey] is Exception errors && !NativeFileSync.IsFailedSync(errors))) return;
             else if (live == LiveStateReplacement)
             {
-                try { this.EmptyCallerLog(); }
-                catch (Exception emptying) { error.Attach(RollbackErrorsDataKey, new AggregateException(emptying)); }
+                try
+                {
+                    // After a failed sync in the undo a power loss can still undo renames: keep both.
+                    if (!undo || (error.Data[RollbackErrorsDataKey] is Exception errors && !NativeFileSync.IsFailedSync(errors))) this.EmptyCallerLog();
+                    else if (!_settings.SharedLogIsEmpty())
+                        error.Data[CallerLogErrorDataKey] = "The LogStream keeps the commits of the original, because a sync failed in the undo.";
+                }
+                catch (Exception emptying)
+                {
+                    error.Attach(RollbackErrorsDataKey, new AggregateException(emptying));
+                    error.Data[CallerLogErrorDataKey] = emptying.Message;
+                }
             }
         }
 
@@ -103,6 +117,7 @@ namespace LiteDB.Engine
                 var error = new IOException("The database was rebuilt, but its LogStream could not be emptied. The data file has every " +
                     "commit that could be read, and the '-log-backup' file keeps the log: open the database with an empty log stream. " + ex.Message, ex);
                 error.Data[LiveStateDataKey] = LiveStateReplacement;
+                error.Data[CallerLogErrorDataKey] = error.Message;
                 throw error;
             }
         }

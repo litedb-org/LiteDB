@@ -392,6 +392,8 @@ namespace LiteDB.Client.Direct
             OwnershipAssertions.RequireNotHeld(Gate, "Maintenance path admission must precede the host registry.");
             OwnershipAssertions.RequireNotHeld(_lifecycle, "Maintenance path admission must precede lifecycle admission.");
 #endif
+            // A Dispose from a callback inside the work leaves the final close to this thread, under these locks.
+            using var reports = CloseReports.Defer();
             using var path = NativeAdmission.EnterPathIfSupported(Settings.Filename);
             lock (_lifecycle)
             {

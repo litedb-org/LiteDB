@@ -152,6 +152,10 @@ A rebuild can also succeed and then fail to open its result. The exception is th
 and collation apply from then on. In Direct mode every later call says that the database was rebuilt but could
 not be opened.
 
+With a log stream of the caller (`EngineSettings.LogStream`), the stream is emptied as soon as the replacement is
+live, also when the rebuild failed and had to leave it there. If that fails, the engine stays closed and every call
+says so: the data file has every commit, so open it with an empty stream.
+
 If the engine closes with a failed checkpoint, for example because the disk is full, the log still has every
 commit. The rebuild goes on, and after its failure the database is opened with that log, as after any reopen.
 One-file Shared refuses the rebuild after a failed checkpoint or sync instead, and so does a database with a
