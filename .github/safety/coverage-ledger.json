@@ -2717,6 +2717,16 @@
       "decision": "docs/log-of-another-generation-corpus-disposition.md"
     },
     {
+      "id": "issue2785-issues-regressions-session-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every issue and regression test still runs exactly once per complete-suite leg, with the same guards and the same 300-second session limit.",
+      "reason": "Run 53232204922 (Windows x64 .NET 10) aborted the issues session at 300 s after 2,391 passed cases and no failure; remaining-regressions took 229 s. The issues filter is split into two lists of class prefixes and their complement, remaining-regressions into ForeignWal_Tests and its complement. -VerifyPartitions reports 4,852 methods, none outside exactly one partition. No test, limit or leg is removed or changed. Measurements: docs/ci-partition-capacity.md."
+    },
+    {
       "id": "issue2785-checksum-crash-3163459",
       "kind": "corpus-repinned",
       "subjects": [
