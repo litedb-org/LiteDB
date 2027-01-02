@@ -158,6 +158,8 @@ namespace LiteDB
         /// </summary>
         public bool BeginTrans() => _engine.BeginTrans();
 
+        internal IDisposable EnterOwnershipFrame() => (_engine as SharedEngine)?.EnterOwnershipFrame();
+
         /// <summary>
         /// Whether a write that failed has always ended its transaction. Another engine can fail before its write begins.
         /// </summary>
