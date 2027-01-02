@@ -291,6 +291,7 @@ namespace LiteDB.Engine
                 var syncs = _disk.CheckpointSyncsFor(reclaim && !drain, retirement);
                 // Retirement appends witness records, invalidating the earlier byte hash.
                 _disk.SyncLogBeforeCheckpoint(retirement == null ? verifiedBody : null, syncs);
+                _disk.ReserveCheckpointSpace(pages);
                 _disk.WriteDataDisk(_disk.ReadCheckpointPages(pages), publishGeneration: syncs != 4);
                 _backfillVersion = target;
 
