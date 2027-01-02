@@ -111,7 +111,7 @@ namespace LiteDB.Tests
         }
 
         /// <summary>
-        /// The limit for <see cref="StackBelowFirstThrow"/>. Native AOT keeps 1.6 to 2.7 KB for each error that is thrown
+        /// The limit for <see cref="StackBelowFirstThrow"/>. Native AOT keeps 1.6 to 3.1 KB for each error that is thrown
         /// again while its catch block runs, other runtimes a few hundred bytes. The methods that the error has already
         /// left take far more, so the larger limit still finds them.
         /// </summary>
@@ -120,7 +120,7 @@ namespace LiteDB.Tests
 #if NETFRAMEWORK
             return bytes;
 #else
-            return RuntimeFeature.IsDynamicCodeSupported ? bytes : bytes + 5 * 1024;
+            return RuntimeFeature.IsDynamicCodeSupported ? bytes : bytes + 8 * 1024;
 #endif
         }
 

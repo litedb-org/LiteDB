@@ -245,7 +245,7 @@ namespace LiteDB.Tests.Engine
             var connection = client.ClientForTests;
             var sessions = typeof(CoordinatorClient).GetField("_sessions", hidden).GetValue(connection);
             typeof(CoordinatorClient).GetField("_disposed", hidden).SetValue(connection, 1);
-            ((IDisposable)sessions.GetType().GetProperty("Value").GetValue(sessions)).Dispose();
+            connection.SessionForTests.Dispose();
             Action delete = () => docs.Delete(1);
             delete.Should().Throw<LiteException>().WithMessage("*transaction was aborted*");
             ((IDisposable)sessions).Dispose();

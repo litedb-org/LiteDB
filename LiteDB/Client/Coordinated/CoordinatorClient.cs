@@ -314,6 +314,10 @@ namespace LiteDB.Client.Coordinated
             _sessions.Dispose();
         }
 
+#if DEBUG || TESTING
+        internal IDisposable SessionForTests => _sessions.Value;
+#endif
+
         private sealed class Session : IDisposable
         {
             internal Session(Stream stream) => this.Stream = stream;
