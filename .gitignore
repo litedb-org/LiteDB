@@ -237,3 +237,5 @@ __pycache__/
 
 # Output of scripts/validate-*.sh
 artifacts/
+# Output of local fuzz and test runs
+artifacts_temp/

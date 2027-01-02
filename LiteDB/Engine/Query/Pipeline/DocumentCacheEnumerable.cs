@@ -20,17 +20,21 @@ namespace LiteDB.Engine
         private readonly List<PageAddress> _cache = new List<PageAddress>();
         private readonly IDocumentLookup _lookup;
         private readonly Action _safepoint;
-        private readonly bool _drainOnDispose;
+
+        /// <summary>
+        /// Read the source to its end when disposed
+        /// </summary>
+        public bool DrainOnDispose { get; set; }
 
         public DocumentCacheEnumerable(IEnumerable<BsonDocument> source, IDocumentLookup lookup, Action safepoint = null, bool drainOnDispose = true)
         {
             _enumerator = source.GetEnumerator();
             _lookup = lookup;
             _safepoint = safepoint ?? (() => { });
-            _drainOnDispose = drainOnDispose;
+            this.DrainOnDispose = drainOnDispose;
         }
 
-        public void Dispose() => this.Dispose(_drainOnDispose);
+        public void Dispose() => this.Dispose(this.DrainOnDispose);
 
         /// <summary>End after <paramref name="failure"/>, which the caller throws: nothing more is read (#2803).</summary>
         public void Abandon(Exception failure)

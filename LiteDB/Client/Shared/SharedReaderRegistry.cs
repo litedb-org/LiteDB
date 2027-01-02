@@ -128,11 +128,16 @@ namespace LiteDB.Client.Shared
             catch (UnauthorizedAccessException) { return null; }
 
             var versions = new List<int>();
+            var holds = false;
             foreach (var path in paths)
             {
                 var name = Path.GetFileName(path);
                 var slots = name.StartsWith(SharedReaderSlots.Prefix, StringComparison.Ordinal);
-                if (TryRemoveDeadLease(path))
+                // Opening our own file or removing its directory must fail, each with several exceptions, and an error
+                // that ends a reader may be on its way.
+                var own = this.HoldsLease(path);
+                holds |= own;
+                if (!own && TryRemoveDeadLease(path))
                 {
                     // A dead or closed slot lease takes its content file with it.
                     if (slots) TryRemoveUnheld(SharedReaderSlots.ContentPath(path));
@@ -156,7 +161,7 @@ namespace LiteDB.Client.Shared
             if (versions.Count == 0)
             {
                 this.TryRemoveOrphanContent();
-                this.TryRemoveDirectory();
+                if (!holds) this.TryRemoveDirectory();
             }
             return versions.ToArray();
         }
@@ -190,6 +195,8 @@ namespace LiteDB.Client.Shared
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+
+        private bool HoldsLease(string path) { lock (_gate) return _slots?.Holds(path) == true; }
 
         private static bool TryRemoveDeadLease(string path)
         {

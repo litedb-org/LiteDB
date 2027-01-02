@@ -72,6 +72,12 @@ namespace LiteDB.Engine
         internal IList<FileReaderError> Errors { get; } = new List<FileReaderError>();
 
         /// <summary>
+        /// Unique indexes that recovered documents contradict, each with its report. Set only for AutoRebuild, which then
+        /// starts again without them: a rebuild that the caller asked for fails instead.
+        /// </summary>
+        internal IDictionary<(string Collection, string Name), FileReaderError> LostIndexes { get; set; }
+
+        /// <summary>
         /// Get a list of errors during rebuild process
         /// </summary>
         public IEnumerable<BsonDocument> GetErrorReport()

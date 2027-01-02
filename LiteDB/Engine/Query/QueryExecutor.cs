@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using LiteDB.Utils;
 
 using static LiteDB.Constants;
@@ -83,7 +84,7 @@ namespace LiteDB.Engine
                 transaction.AddCursor(_cursor);
 
                 // return new BsonDataReader with IEnumerable source; this reads the first document
-                return new BsonDataReader(this.RunQuery(transaction, isNew, executionPlan), _collection, _state);
+                return new BsonDataReader(this.RunQuery(transaction, isNew, executionPlan), _collection, _state, _query.SkipReadTransform);
             }
             catch (Exception ex)
             {
@@ -107,7 +108,7 @@ namespace LiteDB.Engine
 
             try
             {
-                var enumerator = this.Open(transaction, executionPlan, out var single, out var hasSingle)?.GetEnumerator();
+                var enumerator = this.Open(transaction, isNew, executionPlan, out var single, out var hasSingle)?.GetEnumerator();
 
                 if (enumerator == null)
                 {
@@ -119,6 +120,8 @@ namespace LiteDB.Engine
 
                 try
                 {
+                    _openRows?.Open();
+
                     var read = this.MoveNext(enumerator);
 
                     while (read)
@@ -147,7 +150,10 @@ namespace LiteDB.Engine
                         // Also when the caller disposes the reader between two documents: the pipeline gives
                         // back its pages. It reads none any more, so this works in a closed engine too.
                         call.Resume(transaction);
-                        enumerator.Dispose();
+
+                        // before the pipeline is disposed, which a change could still read from
+                        try { _openRows?.Close(); }
+                        finally { enumerator.Dispose(); }
                     }
                     catch (Exception cleanup) when (_failure != null) { this.AttachRelease(cleanup); }
                     finally
@@ -183,7 +189,7 @@ namespace LiteDB.Engine
         /// Take the snapshot and plan the query. Returns its documents, or null when there are none or only the
         /// one in <paramref name="single"/>.
         /// </summary>
-        private IEnumerable<BsonDocument> Open(TransactionService transaction, bool executionPlan, out BsonDocument single, out bool hasSingle)
+        private IEnumerable<BsonDocument> Open(TransactionService transaction, bool isNew, bool executionPlan, out BsonDocument single, out bool hasSingle)
         {
             single = null;
             hasSingle = false;
@@ -192,7 +198,11 @@ namespace LiteDB.Engine
                 // Nothing can be written here, so there is no writer to keep out either. A write snapshot would
                 // make Commit write a commit record to the log of a file that is open for reading only.
                 var forUpdate = _query.ForUpdate && !_disk.IsReadOnly;
-                var snapshot = transaction.CreateSnapshot(forUpdate ? LockMode.Write : LockMode.Read, _collection, false);
+
+                // A transaction of its own has only this one collection to read.
+                var snapshot = _query.InStateOf != null && !isNew && !_query.ForUpdate
+                    ? transaction.CreateSnapshotInStateOf(_collection, _query.InStateOf)
+                    : transaction.CreateSnapshot(forUpdate ? LockMode.Write : LockMode.Read, _collection, false);
 
                 // Standalone FOR UPDATE queries release rather than commit their
                 // transaction. Cover its pending view before exposing any result.
@@ -204,12 +214,19 @@ namespace LiteDB.Engine
                 {
                     // if query use Source (*) need runs with empty data source
                     hasSingle = _query.Select.UseSource;
-                    if (hasSingle) single = _query.Select.ExecuteScalar(_pragmas.Collation).AsDocument;
+                    if (!hasSingle) return null;
+
+                    // there is no group, so its key is null
+                    var select = _query.GroupBy == null ? _query.Select : _query.Select.Bind(new BsonDocument(_query.Select.Parameters ?? new BsonDocument()));
+
+                    if (_query.GroupBy != null) GroupByPipe.SetKeyParameter(select, BsonValue.Null);
+
+                    single = select.ExecuteScalar(_pragmas.Collation).AsDocument;
                     return null;
                 }
 
                 // execute optimization before run query (will fill missing _query properties instance)
-                var optimizer = new QueryOptimization(snapshot, _query, _source?.Invoke(transaction), _pragmas.Collation, _pragmas.IndexesOrdered);
+                var optimizer = new QueryOptimization(snapshot, _query, _source?.Invoke(transaction), _pragmas.Collation, _pragmas.IndexesOrdered, _pragmas.ComputedKeysCurrent, _pragmas.UtcDate, _pragmas.DateKeys);
 
                 var queryPlan = optimizer.ProcessQuery();
 
@@ -230,17 +247,25 @@ namespace LiteDB.Engine
                 // get current query pipe: normal or groupby pipe
                 var pipe = queryPlan.GetPipe(transaction, snapshot, _sortDisk, _pragmas, _disk.MAX_ITEMS_COUNT);
 
+                // only a write snapshot can change before this query ends
+                _openRows = snapshot.Mode == LockMode.Write && _source == null ? new OpenRows(snapshot, transaction, queryPlan.IndexConditions, _pragmas.Collation) : null;
+
+                if (_openRows != null) nodes = ReadFailure.MarkAll(nodes);
+
                 // start cursor elapsed timer which stops on dispose
                 _cursor.Elapsed.Start();
 
+                if (_openRows != null && queryPlan.IsComputed) return _openRows.FollowComputed(pipe.Pipe(nodes, queryPlan));
+
+                pipe.OpenRows = _openRows;
                 return pipe.Pipe(nodes, queryPlan);
             }
-            catch (Exception ex)
-            {
-                _failure = ex;
-                throw;
-            }
+            // A filter: a rethrow needs more stack, see NestingGuard.
+            catch (Exception ex) when ((_failure = ex) == null) { throw; }
         }
+
+        /// <summary>The rows that this query still has to read while its own transaction changes them, or null.</summary>
+        private OpenRows _openRows;
 
         /// <summary>The failure that ended the query: what its release fails with is attached to it (#2803).</summary>
         private Exception _failure;
@@ -249,24 +274,28 @@ namespace LiteDB.Engine
         private void AttachRelease(Exception cleanup)
         {
             // The first error comes first here, too: later calls name what stopped the engine.
-            _state.Handle(_failure);
-            _state.Handle(cleanup);
+            _state.Handle(_failure, passesOn: true);
+            _state.Handle(cleanup, passesOn: true);
             _failure.Attach(SecondaryFailure.QueryRelease, cleanup);
         }
 
         private bool MoveNext(IEnumerator<BsonDocument> enumerator)
         {
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 return enumerator.MoveNext();
             }
             catch (Exception ex)
             {
-                _state.Handle(ex);
-                _failure = _state.ClosedUnderCall(ex) ? LiteException.CallCutOff(ex) : ex;
-                if (!ReferenceEquals(_failure, ex)) throw _failure;
-                throw;
+                failure = NestingGuard.Capture(ex);
+                _state.Handle(ex, passesOn: true);
+                if (_state.CutOffError(ex) is Exception cutOff) failure = ExceptionDispatchInfo.Capture(cutOff);
+                _failure = failure.SourceException;
             }
+
+            failure.Throw();
+            return false;
         }
 
         /// <summary>

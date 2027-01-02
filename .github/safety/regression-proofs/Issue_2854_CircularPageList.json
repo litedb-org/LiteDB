@@ -1,0 +1,11 @@
+{
+  "repro": "Issue_2854_CircularPageList",
+  "knownBad": {
+    "kind": "package",
+    "version": "5.0.21"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Issues/Issue2854_Tests.cs#Dropping_a_collection_with_a_circular_data_page_list_reports_damage",
+    "LiteDB.Tests/Issues/Issue2854_Tests.cs#Changing_a_document_with_a_circular_block_chain_reports_damage"
+  ]
+}

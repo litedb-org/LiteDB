@@ -118,6 +118,7 @@ namespace LiteDB
 
             Exception failure = null;
             var failed = false;
+            var refused = false;
             System.IDisposable waiting = null;
             try
             {
@@ -155,6 +156,12 @@ namespace LiteDB
                     this.ObserveHandleTimeout(engine.HandleTimeout);
                     return result;
                 }
+                catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE)
+                {
+                    // Refused, not ended: the transaction keeps its hold.
+                    refused = true;
+                    throw;
+                }
                 catch (Exception error)
                 {
                     failure = error;
@@ -166,13 +173,13 @@ namespace LiteDB
                 }
                 finally
                 {
-                    try { this.EndTransaction(releaseHold: true); }
+                    try { if (!refused) this.EndTransaction(releaseHold: true); }
                     catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
                     // This completion reports its own failure.
                     this.TakeLostTransaction();
                 }
             }
-            catch (Exception error) { failure = error; throw; }
+            catch (Exception error) when (error.Note(out failure)) { throw; }
             finally
             {
                 try

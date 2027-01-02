@@ -32,7 +32,8 @@ namespace LiteDB.Engine
                     RejectInvalidLocalTime(item, zone);
                 }
             }
-            else if (value.IsDateTime)
+            // a date that was read from a database is written back as the instant it was, not by its local time
+            else if (value.IsDateTime && !value.IsStoredLocalDate)
             {
                 var date = value.AsDateTime;
 

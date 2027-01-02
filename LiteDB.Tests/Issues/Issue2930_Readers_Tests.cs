@@ -34,13 +34,12 @@ namespace LiteDB.Tests.Issues
         {
             var ticks = high ? _maxTicks + offset : offset;
             var expected = high ? DateTime.MaxValue : DateTime.MinValue;
-            var expectedLocal = new DateTime(expected.Ticks, DateTimeKind.Utc).ToLocalTime();
             var key = IndexKey(ticks);
 
             new BufferSlice(key, 0, key.Length).ReadIndexKey(0).AsDateTime.Should().Be(expected);
             new BufferReader(key).ReadIndexKey().AsDateTime.Should().Be(expected);
-            new BufferReader(key, utcDate: true).ReadIndexKey().AsDateTime.Should().Be(expectedLocal);
-            new ByteReader(key).ReadBsonValue(0).AsDateTime.Should().Be(expectedLocal);
+            new BufferReader(key, utcDate: true).ReadIndexKey().AsDateTime.Should().Be(expected);
+            new ByteReader(key).ReadBsonValue(0).AsDateTime.Should().Be(expected);
         }
 
         [Theory]
@@ -56,16 +55,16 @@ namespace LiteDB.Tests.Issues
 
             var fromSlice = new BufferSlice(key, 0, key.Length).ReadIndexKey(0).AsDateTime;
             var fromReader = new BufferReader(key).ReadIndexKey().AsDateTime;
-            var fromLocalReader = new BufferReader(key, utcDate: true).ReadIndexKey().AsDateTime;
+            var fromUtcReader = new BufferReader(key, utcDate: true).ReadIndexKey().AsDateTime;
             var fromLegacy = new ByteReader(key).ReadBsonValue(0).AsDateTime;
 
             fromSlice.Ticks.Should().Be(ticks);
             fromReader.Ticks.Should().Be(ticks);
             fromReader.Kind.Should().Be(DateTimeKind.Utc);
-            fromLocalReader.Should().Be(utc.ToLocalTime());
-            fromLocalReader.Kind.Should().Be(DateTimeKind.Local);
-            fromLegacy.Should().Be(utc.ToLocalTime());
-            fromLegacy.Kind.Should().Be(DateTimeKind.Local);
+            fromUtcReader.Should().Be(utc);
+            fromUtcReader.Kind.Should().Be(DateTimeKind.Utc);
+            fromLegacy.Should().Be(utc);
+            fromLegacy.Kind.Should().Be(DateTimeKind.Utc);
         }
 
         // The BSON sentinels (#19) and the clamped values share one result: exactly DateTime.MinValue / MaxValue, whether

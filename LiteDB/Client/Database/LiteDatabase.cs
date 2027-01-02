@@ -217,6 +217,17 @@ namespace LiteDB
         }
 
         /// <summary>
+        /// Whether a write that failed has always ended its transaction. Another engine can fail before its write begins.
+        /// </summary>
+        internal bool EndsFailedTransactions => _engine.GetType() == typeof(LiteEngine) || _engine.GetType() == typeof(SharedEngine)
+#if NET8_0_OR_GREATER
+#pragma warning disable LITEDB_EXPERIMENTAL_COORDINATOR
+            || _engine.GetType() == typeof(CoordinatedEngine)
+#pragma warning restore LITEDB_EXPERIMENTAL_COORDINATOR
+#endif
+            ;
+
+        /// <summary>
         /// Commit the current thread transaction; throws if only other threads have explicit transactions.
         /// </summary>
         [Obsolete("Use BeginTransaction() and Commit/Rollback on the returned transaction. This legacy API is thread-bound and must not cross await.", false)]

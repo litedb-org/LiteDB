@@ -7,7 +7,12 @@ and differential-test setup: [shared query IR](../shared-query-ir.md).
 
 - LINQ and SQL share `BsonExpressionFactory`. LINQ bindings construct nodes
   directly, without tokenizing templates or parsing generated text. Preserve
-  canonical `Source`: persisted indexes and delegate caches depend on it.
+  canonical `Source` and `ExactSource`: persisted indexes and delegate caches depend on them.
+- Expression functions and operators return `BsonValue.Null` for "no value", never a CLR
+  null: index maintenance and pipelines read the type of every result. The
+  [CLR null sweep](../../LiteDB.Tests/Expressions/ExpressionClrNull_Tests.cs) calls
+  them with sample values. Members that need an expression or a name (`MAP`, `FILTER`,
+  `SORT`, paths, initializers) are listed there as excluded and need a row of their own.
 - Propagate `IsVolatile` through every factory and binding. `IsImmutable` alone
   does not distinguish parameters from volatile functions. Preserve `IsANY`
   when copying predicates; generated delegate text cannot recover it reliably.
@@ -16,6 +21,11 @@ and differential-test setup: [shared query IR](../shared-query-ir.md).
 - Nested evaluators receive the caller's parameter document explicitly. Embed
   unbound nested templates in compiled delegates so caches cannot retain an old
   caller's parameters or large serialized values.
+- A parameter without a value is an error, never null. `LiteEngine` checks all clauses with
+  `BsonExpression.RequireParameters` before a transaction starts; a new entry point that runs a caller's expression
+  must do so too. Only stored index expressions read null (`BsonExpression.IndexParameters`), because
+  released versions wrote such keys: build them through `CollectionIndex.BsonExpr`. The planner must skip such an
+  index (`CollectionIndex.ReadsParameters`), because the same text with a value is another expression.
 - Preserve captured evaluation order, count, short circuits, conversion semantics,
   and reflection exception chains. Do not freeze `NOW()`/`GUID()` inside a closed
   CLR subtree or evaluate an unchosen throwing branch during binding.
@@ -24,7 +34,8 @@ and differential-test setup: [shared query IR](../shared-query-ir.md).
   `Math.Min`, and a hidden `ContainsKey` need not implement the dictionary contract.
   Test user-defined conversions, nullables, lambdas, and nested collection calls.
 - Existing literal query helpers must keep self-contained `Source`/`ToSQL()`
-  round trips. Use the opt-in parameterized helpers when values require separate
+  round trips, except for values with a vector, which has no literal and is passed
+  as a parameter. Use the opt-in parameterized helpers when values require separate
   bindings; composition must not alias mutable operand parameter containers.
 
 ## Cache ownership and keys
@@ -56,6 +67,33 @@ its streaming parser path. Bound root projections preserve GROUP BY behavior
 without relying on singleton identity or overwriting predicate parameters.
 Built-in aggregate templates need separate bindings because GROUP BY writes its
 key into the parameter document.
+
+## Partial document reads
+
+A reader may load only the root fields an expression names. `$` in `Fields` means the whole
+document, not a field of that name: pass `FieldsToRead`, never `Fields`, to a document read.
+
+The delegate cache is keyed by `ExactSource`. A delegate may only call functions of
+expressions whose `ExactSource` is a part of its own, never one with the same text:
+`AND`/`OR` look their text up again on first execution and would find the caller. An
+expression copied from a compiled one, with or without parentheses added, therefore takes
+over its function instead of being compiled again. The text of a rebuilt expression must
+parse back to the same meaning and evaluation order: keep the parentheses of an `OR`
+that moves below an `AND`.
+
+`Source` is the public text and does not identify an expression. An operator or function
+that converts a path into a sequence shows it as `path[*]`: `Tags ALL > 1` and
+`Tags[*] ALL > 1` share a `Source`, but where `Tags` is no array only the first one tests
+anything: the bytes of a binary value, or any other value itself. `ExactSource` keeps the
+form that was written and parses back to the same expression (except for a few LINQ shapes
+that the grammar cannot express, such as an index on a function result), so use it wherever text is a key, is stored or is parsed again (caches,
+index definitions, query composition, vector queries, the coordinator, the conversion of
+an expression to a string). A factory that builds `Source` from children must build
+`ExactSource` too. Text can also depend on the operator around it: `RangeText` holds
+`1 AND 2`, which is a range only inside `BETWEEN` and a logical `AND` on its own. LINQ
+builds operands without the parentheses that a parser would need; `OperatorPrecedence`
+tells the factory to write them into `ExactSource`. Code that joins the texts of whole
+expressions with an operator, as `Query.And` does, must ask `BindsWeaker` for each of them.
 
 ## SQL aliases
 

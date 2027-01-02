@@ -144,8 +144,11 @@ requires an exact match in GitHub's PR commit list, so inherited `dev` history
 cannot qualify. This exception needs online validation and fails closed on API
 errors or a missing match ([GitHub lists at most 250 commits per PR](https://docs.github.com/en/rest/pulls/pulls#list-commits-on-a-pull-request)).
 
-Record the proof in
-[`regression-proofs.json`](../../.github/safety/regression-proofs.json). It
+Record the proof in a file of its own in
+[`regression-proofs/`](../../.github/safety/regression-proofs), named after its
+repro, so PRs that add proofs do not conflict. A branch that still changes the
+former `regression-proofs.json` moves its entries with `python
+.github/scripts/regression_proof.py split` after merging `dev`. The proof
 names a [ReproRunner](../reprorunner.md) repro whose package variant pins the
 known-bad state: the published version, or `0.0.0-knownbad.<first 12 of the
 commit>` for commits. The repro is `green`, its package variant must reproduce and
@@ -166,8 +169,9 @@ The **Regression proof** workflow runs this lifecycle:
 - **After merge.** The push to `dev` repeats the proof on the integrated revision.
   That run is the retirement evidence.
 - **Retired.** The historical comparison runs again only when its proof or repro
-  changes, when the proving harness changes (the workflow, its scripts or the
-  ReproRunner CLI and shared code; this re-proves every entry), or on manual
+  changes, when the proving harness changes (the workflow, its scripts, the
+  `pinned-fixtures` action or the ReproRunner CLI and shared code; this
+  re-proves every entry), or on manual
   dispatch. The permanent guard stays in the ordinary suites, and removing part
   of it is a coverage finding.
 
@@ -201,8 +205,8 @@ passed). After the run, the **PR evidence labels** workflow sets
 the PR controls, so both the check name and the labels are advisory. The labeler
 confirms what it can itself: the PR's labels and changed files come from the API,
 and the run's conclusion from the event. A PR that changes the proving harness
-(the proof or labeler workflows, their scripts, or the ReproRunner CLI and
-shared code) never gets `regression: proven`. The repro itself is written by the
+(the proof or labeler workflows, their scripts, the `pinned-fixtures` action, or
+the ReproRunner CLI and shared code) never gets `regression: proven`. The repro itself is written by the
 PR, so a reviewer still checks that it reproduces the reported bug. The Evidence
 check's name changes with the counts; never make it a required check.
 

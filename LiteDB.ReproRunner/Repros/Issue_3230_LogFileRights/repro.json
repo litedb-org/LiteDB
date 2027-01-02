@@ -1,0 +1,33 @@
+{
+  "id": "Issue_3230_LogFileRights",
+  "title": "The log of a database that only its owner may read is readable for everybody on Unix",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/pull/3230"
+  ],
+  "failingSince": "5.0.21",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "storage",
+    "platform:unix"
+  ],
+  "supports": [
+    "linux"
+  ],
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: others may read"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 2,
+      "logContains": "FIXED: only the owner may read"
+    }
+  },
+  "state": "green"
+}

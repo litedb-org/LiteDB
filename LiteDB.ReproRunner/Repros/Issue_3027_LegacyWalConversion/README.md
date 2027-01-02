@@ -25,7 +25,7 @@ to run offline.
 - Any other outcome exits `2` and fails the proof.
 
 The permanent guard is `LegacyWalSharedMigration_Tests` and the 5.0.21 compatibility script; see
-`.github/safety/regression-proofs.json` and `docs/rules/safety-evidence.md#regression-proofs`.
+`.github/safety/regression-proofs/` and `docs/rules/safety-evidence.md#regression-proofs`.
 
 ```bash
 dotnet run --project LiteDB.ReproRunner/LiteDB.ReproRunner.Cli -- run Issue_3027_LegacyWalConversion

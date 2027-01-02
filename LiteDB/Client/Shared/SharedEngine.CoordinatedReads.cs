@@ -264,9 +264,11 @@ namespace LiteDB
                     try { snapshot.Close(); }
                     catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
                 }
-                throw;
             }
             finally { this.EndSnapshotRead(null, null, null, use, ReadEnd.Release, failure, partial); }
+
+            failure.Rethrow(); // after the catch block, see NestingGuard
+            return null;
         }
 
         private void RecordCachedWork(long ticks)
@@ -279,13 +281,14 @@ namespace LiteDB
             IBsonDataReader reader = null;
             Thread local = null;
             BufferedDataReader buffered = null;
+            Exception failure;
             var released = false;
             try
             {
 #if DEBUG || TESTING
                 CoordinationStage?.Invoke("admitted");
 #endif
-                reader = snapshot.Engine.Query(collection, query);
+                reader = this.ReadSnapshot(snapshot.Engine, collection, query);
                 buffered = this.TryBuffer(reader, out var prefix);
                 if (buffered != null)
                 {
@@ -329,10 +332,13 @@ namespace LiteDB
                 }
                 catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
                 // The rows and what ended them are the result: this is only the end behind it.
-                if (buffered?.TakeEnd(error) != true) throw;
-                return buffered;
+                if (buffered?.TakeEnd(error) == true) return buffered;
+                failure = error;
             }
             finally { if (workStarted != 0) this.RecordCachedWork(Stopwatch.GetTimestamp() - workStarted); }
+
+            failure.Rethrow(); // after the catch block, see NestingGuard
+            return null;
         }
 
         private void ReleaseCached(CachedSharedSnapshot snapshot, Thread local)

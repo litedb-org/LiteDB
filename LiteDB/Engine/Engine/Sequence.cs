@@ -22,7 +22,7 @@ namespace LiteDB.Engine
                 if (lastId.IsMinValue) return 1;
 
                 // if lastId is not number, throw exception
-                if (!lastId.IsNumber)
+                if (!IsInt64(lastId))
                 {
                     throw new LiteException(0, $"It's not possible use AutoId={autoId} because '{snapshot.CollectionName}' collection contains not only numbers in _id index ({lastId}).");
                 }
@@ -52,7 +52,7 @@ namespace LiteDB.Engine
                 var lastId = this.GetLastId(snapshot);
 
                 // create new collection based with max value between last _id index key or new passed _id
-                if (lastId.IsNumber)
+                if (IsInt64(lastId))
                 {
                     return Math.Max(lastId.AsInt64, newId.AsInt64);
                 }
@@ -69,6 +69,14 @@ namespace LiteDB.Engine
                 return Math.Max(value, newId.AsInt64);
             });
         }
+
+        /// <summary>
+        /// Whether the sequence can continue from this _id. Inserts refuse numbers beyond Int64, but a damaged one can be there.
+        /// </summary>
+        private static bool IsInt64(BsonValue id) =>
+            id.IsInt32 || id.IsInt64 ||
+            (id.IsDouble && id.AsDouble >= long.MinValue && id.AsDouble < long.MaxValue) ||
+            (id.IsDecimal && id.AsDecimal >= long.MinValue && id.AsDecimal <= long.MaxValue);
 
         /// <summary>
         /// Get last _id index key from collection. Returns MinValue if collection are empty

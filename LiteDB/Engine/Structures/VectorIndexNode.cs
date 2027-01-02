@@ -18,6 +18,9 @@ namespace LiteDB.Engine
         private const int P_VECTOR = P_LEVELS + (MaxLevels * LEVEL_STRIDE);
         private const int P_VECTOR_POINTER = P_VECTOR + 2;
 
+        /// <summary>The longest vector that is stored inside its node, see <see cref="GetLength"/>.</summary>
+        public const int MaxInlineDimensions = (PAGE_SIZE - PAGE_HEADER_SIZE - BasePage.SLOT_SIZE - P_VECTOR_POINTER) / sizeof(float);
+
         private readonly VectorIndexPage _page;
         private readonly BufferSlice _segment;
 
@@ -35,6 +38,24 @@ namespace LiteDB.Engine
 
         public PageAddress ExternalVector { get; }
 
+        /// <summary>
+        /// Reads where a node keeps a vector that is too long to be stored inside it, and the document of the vector.
+        /// Throws when the segment is too short for the node, because a slice does not check its end.
+        /// </summary>
+        public static bool TryReadExternalVector(BufferSlice segment, out PageAddress address, out PageAddress document)
+        {
+            ENSURE(segment.Count >= P_VECTOR_POINTER, "Vector node has only {0} bytes", segment.Count);
+
+            var dimensions = segment.ReadUInt16(P_VECTOR);
+            var length = P_VECTOR_POINTER + (dimensions == 0 ? PageAddress.SIZE : dimensions * sizeof(float));
+            ENSURE(segment.Count >= length, "Vector node has only {0} of {1} bytes", segment.Count, length);
+
+            document = segment.ReadPageAddress(P_DATA_BLOCK);
+            address = dimensions == 0 ? segment.ReadPageAddress(P_VECTOR_POINTER) : PageAddress.Empty;
+
+            return !address.IsEmpty;
+        }
+
         public VectorIndexNode(VectorIndexPage page, byte index, BufferSlice segment)
         {
             _page = page;
@@ -44,7 +65,18 @@ namespace LiteDB.Engine
             this.DataBlock = segment.ReadPageAddress(P_DATA_BLOCK);
             this.LevelCount = segment.ReadByte(P_LEVEL_COUNT);
 
+            if (this.LevelCount < 1 || this.LevelCount > MaxLevels || segment.Count < P_VECTOR_POINTER)
+            {
+                ENSURE(false, "vector index node {0} is damaged", this.Position);
+            }
+
             var length = segment.ReadUInt16(P_VECTOR);
+
+            // A vector outside of the page has its address in place of the values
+            if (segment.Count < P_VECTOR_POINTER + (length == 0 ? PageAddress.SIZE : length * sizeof(float)))
+            {
+                ENSURE(false, "vector index node {0} is shorter than its vector", this.Position);
+            }
 
             if (length == 0)
             {
@@ -145,7 +177,7 @@ namespace LiteDB.Engine
             }
 
             var offset = GetLevelOffset(level);
-            var count = _segment.ReadByte(offset);
+            var count = this.ReadNeighborCount(offset);
             var neighbors = new List<PageAddress>(count);
             var position = offset + 1;
 
@@ -158,11 +190,20 @@ namespace LiteDB.Engine
             return neighbors;
         }
 
+        private int ReadNeighborCount(int offset)
+        {
+            int count = _segment.ReadByte(offset);
+
+            if (count > MaxNeighborsPerLevel) ENSURE(false, "vector index node {0} counts {1} neighbors", this.Position, count);
+
+            return count;
+        }
+
         internal bool HasNeighbor(int level, PageAddress address)
         {
             if (level < 0 || level >= MaxLevels) throw new ArgumentOutOfRangeException(nameof(level));
             var offset = GetLevelOffset(level);
-            var count = _segment.ReadByte(offset);
+            var count = this.ReadNeighborCount(offset);
             for (var i = 0; i < count; i++)
                 if (_segment.ReadPageAddress(offset + 1 + i * PageAddress.SIZE) == address) return true;
             return false;

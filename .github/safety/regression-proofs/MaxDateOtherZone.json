@@ -1,0 +1,14 @@
+{
+  "repro": "MaxDateOtherZone",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.478"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Engine/RepeatedLocalHour_DateLimits_Tests.cs#A_file_and_its_json_can_move_between_zones",
+    "LiteDB.Tests/Engine/RepeatedLocalHour_DateLimits_Tests.cs#Opening_an_earlier_revision_corrects_the_ends_of_the_range",
+    "LiteDB.Tests/Engine/RepeatedLocalHour_OutdatedDates_Tests.cs#Dates_as_ids_are_found_before_and_after_the_correction",
+    "LiteDB.Tests/Engine/RepeatedLocalHour_OutdatedDates_Tests.cs#Losing_power_during_the_correction_loses_nothing",
+    "LiteDB.Tests/Engine/RepeatedLocalHour_PendingDates_Tests.cs#Wrong_keys_stay_known_after_a_rollback_and_for_older_readers"
+  ]
+}

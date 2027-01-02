@@ -47,7 +47,7 @@ namespace LiteDB
                         throw;
                     }
                 }
-                catch (Exception error) { failure = error; throw; }
+                catch (Exception error) when (error.Note(out failure)) { throw; }
                 finally
                 {
                     try

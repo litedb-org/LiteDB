@@ -1037,6 +1037,14 @@
           "via": [
             "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
           ]
+        },
+        {
+          "test": "LiteDB.Tests/Issues/Issue3195_Limits_Tests.cs#Every_row_that_still_exists_is_returned_once_in_each_view",
+          "proves": "A loop that deletes and inserts ahead returns each remaining row once without a transaction, on a read snapshot kept from before the first write, on the write snapshot, and with FOR UPDATE."
+        },
+        {
+          "test": "LiteDB.Tests/Issues/Issue3195_Storage_Tests.cs#Failure_while_reading_ahead_changes_nothing_and_ends_the_loop",
+          "proves": "A single read failure of any of five exception types that only the read-ahead of an open query meets aborts the change, never lets the loop look complete, and leaves the committed rows after reopen."
         }
       ],
       "gaps": [
@@ -1072,6 +1080,10 @@
         "tools/*Compatibility/**"
       ],
       "evidence": [
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Upgrade_from_v4_keeps_every_instant","proves": "A v4 file with one date patched by the test keeps each of 98 dates (repeated and skipped local hours, both ends of the range) in five local zones, in Vienna also encrypted by the test; the source stays byte-identical as backup and a second open changes nothing."
+        },
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Opening_an_older_file_keeps_every_index_key","proves": "The index migration of a file marked as v8 finds every date through scalar, unique, array, document, multikey and date-passing computed indexes and by _id in five local zones, in Vienna also encrypted and Shared; UTC is the control."
+        },
         {"test": "LiteDB.Tests/Query/VectorIndexOwnership_Tests.cs#Disconnected_fixture_drop_and_rebuild_release_all_allocated_vector_pages", "proves": "The pinned original dev disconnected graph retains documents while index drop/rebuild, rollback and checkpoint/reopen reclaim all allocated vector pages."},
         {"test": "LiteDB.Tests/Regressions/ForeignPrimaryJournal_Tests.cs#Released_legacy_primary_beside_modern_journal_refuses_without_changing_either_file", "model": "corrupt-input", "proves": "Existing released v4 plain/encrypted and 5.0.21 plain/encrypted primaries beside a valid modern journal refuse twice in each writable/read-only mode with explicit error codes and byte-identical primary/WAL, including v4 encryption with and without a supplied password."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenanceUpgradeReview_Tests.cs#Explicit_upgrade_must_still_run_before_read_only_mapped_open", "proves": "Real plaintext/encrypted v7 files match an independent Direct explicit-read-only-upgrade control, retain all documents and forbid writes after upgrade on repeated mapped opens."},
@@ -1231,6 +1243,16 @@
           "test": "LiteDB.Tests/Engine/PrimaryKeyDeleteRange_Tests.cs#Unproven_shapes_use_existing_path",
           "proves": "A predicate with AND, OR, a function on _id, IN or a null bound is not accepted for the primary-key range delete."
         },
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Writes_Tests.cs#Delete_many_removes_only_the_matching_documents","proves": "DeleteMany and SQL DELETE by another field, an unindexed date, a list element, _id with a second condition and an indexed date remove exactly one of 96 documents whose _id is a date in a repeated local hour or near an end of the range, in five local zones, in Vienna also encrypted and Shared, with UtcDate as control."
+        },
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Writes_Tests.cs#Update_many_changes_nothing_but_the_field","proves": "UpdateMany and SQL UPDATE leave the stored bytes of every other field and document unchanged for the same dates and modes."
+        },
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Writes_Tests.cs#Queries_without_an_index_tell_every_instant_apart","proves": "Filters, ORDER BY, GROUP BY, MIN, MAX and DISTINCT without an index agree with the order of the UTC ticks."
+        },
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_DateIndexes_Tests.cs#Date_parts_give_the_same_rows_with_and_without_an_index","proves": "Expressions over every part of a date return the same rows by scan and through an index, for UTC, local and unspecified dates that were inserted or updated, with UtcDate off and on; the plan proves which index was used."
+        },
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Keys_Tests.cs#Computed_index_keeps_local_time","proves": "HOUR over a date returns the same rows by scan, by a new index, after a rebuild and after index migration, so computed keys still use local time."
+        },
         {"test": "LiteDB.Tests/Query/VectorIndexOwnershipIsolation_Tests.cs#Census_read_failure_cannot_publish_a_partial_delete", "model": "exception", "proves": "An injected physical read failure on an unrelated collection page proves the ownership census ran; deletion aborts and reopen preserves the original documents, allocated links, healthy signal and unrelated payload."},
         {"test": "LiteDB.Tests/Query/VectorIndexOwnership_Tests.cs#Incoming_only_links_at_every_level_retain_tombstone_until_reconciliation", "proves": "All four incoming-only edge levels retain referenced tombstones until reconciliation; rollback, checkpoint/reopen and physical page reuse by another collection preserve allocated link ownership and current documents."},
         {"test": "LiteDB.Tests/Query/VectorIndexOwnership_Tests.cs#Disconnected_retry_and_drop_reclaim_pages_and_preserve_sibling_indexes", "proves": "Empty-root/disconnected inline and external vector nodes are reclaimed across retry and drop without orphan nodes, sibling index loss or payload page leaks against an independent document-only control."},
@@ -1335,6 +1357,10 @@
         {
           "test": "LiteDB.Tests/Document/UnsignedKeyMigration_Tests.cs#The_loop_of_the_guide_gives_every_known_id_its_exact_key",
           "proves": "The migration guide's loop, run on documents with the Double keys 5.0.21 wrote for ulong values, gives each known id its exact Int64 key without losing or duplicating a document, also when it runs again."
+        },
+        {
+          "test": "LiteDB.Tests/Issues/Issue3195_Model_Tests.cs#Loop_returns_the_rows_of_its_start",
+          "proves": "Random deletes, inserts and updates inside loops over 29 kinds of query on a write snapshot, with safepoints in between: each row of the start that still exists and matches is returned once. The model decides which rows, for the 4 with a limit only how many and that they match; the order is that of the same query before the loop, except among equal keys of IN. Documents and indexes equal the model after commit and reopen."
         }
       ],
       "gaps": [

@@ -73,18 +73,45 @@ namespace LiteDB
                 {
                     var readOnly = this.TakeLingerSnapshot(recoveredAbandonedOwner) ?? this.TryOpenSnapshot(recoveredAbandonedOwner);
                     if (readOnly != null) return this.QuerySnapshot(collection, query, readOnly);
+                    var admitted = false;
                     // The file needs a writable open first (creation, upgrade, index
                     // migration, format promotion, auto-rebuild): proceed as before.
                     using (UninterruptedLock.Enter(_useLock))
                     {
+                        ExceptionDispatchInfo refusal = null; // thrown after the catch block, see NestingGuard
                         try
                         {
                             this.EnterMappedWriter();
                             this.OpenEngine(recoveredAbandonedOwner, writing: true);
+                            admitted = true;
                         }
-                        catch (Exception error) { this.GiveBack(true, error); throw; }
-                        _databaseUsers++;
+                        catch (Exception ex) when (WriteFailure.IsNotPermitted(ex) && !WriteFailure.IsSync(ex) && !_settings.ReadOnly && !_settings.ComputedIndexRebuildPostponed)
+                        {
+                            // Without write access the computed indexes cannot be rebuilt, but reading works.
+                            _settings.ComputedIndexRebuildPostponed = true;
+                            readOnly = this.TryOpenSnapshot(recoveredAbandonedOwner);
+                            if (readOnly == null)
+                            {
+                                _settings.ComputedIndexRebuildPostponed = false;
+                                refusal = ExceptionDispatchInfo.Capture(ex);
+                                this.GiveBack(true, ex);
+                            }
+                            else
+                            {
+                                this.ExitMappedWriter(false);
+                                this.EndWriterPressure();
+                                LiteDB.Engine.LiteEngine.WarnComputedRebuildPostponed(ex);
+                            }
+                        }
+                        catch (Exception error)
+                        {
+                            refusal = ExceptionDispatchInfo.Capture(error);
+                            this.GiveBack(true, error);
+                        }
+                        refusal?.Throw();
+                        if (admitted) _databaseUsers++;
                     }
+                    if (!admitted) return this.QuerySnapshot(collection, query, readOnly);
                 }
                 use = null;
             }
@@ -103,6 +130,10 @@ namespace LiteDB
             BufferedDataReader partial = null;
             try
             {
+                // No snapshot shows what the running write operation of this thread has stored. The whole result
+                // is read at once: an open reader would keep the ownership beyond that operation.
+                if (query.ReadOwnWrites && _engine.HasThreadTransaction) return this.ReadWhole(collection, query);
+
                 // A direct owner must establish protection before executing the query: a
                 // reader cannot escape its thread if registration subsequently fails.
                 if (_owner.OwnsDirectly || _settings.SharedOneFile)
@@ -150,7 +181,7 @@ namespace LiteDB
                 settings.SharedReadSnapshot = true;
                 settings.CoordinationSignals = null;
                 this.NoteCheckpointPragma(snapshot = new LiteEngine(settings));
-                var reader = snapshot.Query(collection, query);
+                var reader = this.ReadSnapshot(snapshot, collection, query);
                 var ownedSnapshot = snapshot;
                 var ownedLease = lease;
                 var owner = this.AddLocalReader();
@@ -169,7 +200,7 @@ namespace LiteDB
                 lease = null;
                 return result;
             }
-            catch (Exception error) { failure = error; throw; }
+            catch (Exception error) when (error.Note(out failure)) { throw; }
             finally { this.EndSnapshotRead(null, snapshot, lease, use, closeDatabase ? ReadEnd.Close : ReadEnd.Kept, failure, partial); }
         }
 
@@ -179,6 +210,7 @@ namespace LiteDB
         /// </summary>
         private IBsonDataReader QueryUnderMutex(string collection, Query query, SharedMutexPin use)
         {
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 var reader = _engine.Query(collection, query);
@@ -189,9 +221,12 @@ namespace LiteDB
             }
             catch (Exception error)
             {
+                failure = ExceptionDispatchInfo.Capture(error);
                 this.EndCall(use, error);
-                throw;
             }
+
+            failure.Throw();
+            return null;
         }
 
         private IDisposable TryRegisterLease() => this.TryRegisterLease(_engine.ReadVersion);
@@ -267,7 +302,7 @@ namespace LiteDB
                         return this.QueryCore(collection, query);
                     }
                 }
-                reader = snapshot.Query(collection, query);
+                reader = this.ReadSnapshot(snapshot, collection, query);
 
                 List<BsonValue> prefix = null;
                 // A stateful user callback must not see a discarded prefix; with one the
@@ -330,7 +365,7 @@ namespace LiteDB
                 reader = null;
                 return result;
             }
-            catch (Exception error) { failure = error; throw; }
+            catch (Exception error) when (error.Note(out failure)) { throw; }
             finally { this.EndSnapshotRead(reader, snapshot, lease, use, release ? ReadEnd.ReleaseAndForget : ReadEnd.Kept, failure, partial); }
         }
 
@@ -342,6 +377,9 @@ namespace LiteDB
         /// </summary>
         private LiteEngine TryOpenSnapshot(bool recoveredAbandonedOwner)
         {
+            // The writable engine repeats a read that failed on damage before it does anything else
+            if (this.HasDamagedReads) return null;
+
             LiteEngine snapshot;
             try
             {
@@ -359,6 +397,12 @@ namespace LiteDB
             }
             if (_settings.AutoRebuild && snapshot.InvalidDatafileState)
             {
+                snapshot.Dispose();
+                return null;
+            }
+            if (snapshot.ComputedIndexesOutdated && !_settings.ReadOnly && !_settings.ComputedIndexRebuildPostponed)
+            {
+                // Reading works, but let the writable engine rebuild the computed indexes first.
                 snapshot.Dispose();
                 return null;
             }
@@ -434,7 +478,7 @@ namespace LiteDB
         private BufferedDataReader TryBuffer(IBsonDataReader reader, out List<BsonValue> prefix)
         {
             var values = new List<BsonValue>();
-            var bytes = 0;
+            var bytes = 0L;
             prefix = null;
             try
             {
@@ -453,6 +497,25 @@ namespace LiteDB
                 return new BufferedDataReader(values, reader.Collection, ExceptionDispatchInfo.Capture(ex), _callFailure);
             }
             return new BufferedDataReader(values, reader.Collection, calls: _callFailure);
+        }
+
+        /// <summary>Read a result of any size to its end from the open engine.</summary>
+        private IBsonDataReader ReadWhole(string collection, Query query)
+        {
+            var values = new List<BsonValue>();
+            using (var reader = _engine.Query(collection, query))
+            {
+                try
+                {
+                    while (reader.Read()) values.Add(reader.Current);
+                }
+                catch (Exception ex) when (values.Count > 0)
+                {
+                    // As in TryBuffer: the rows before the failure come first.
+                    return new BufferedDataReader(values, reader.Collection, ExceptionDispatchInfo.Capture(ex), _callFailure);
+                }
+                return new BufferedDataReader(values, reader.Collection, calls: _callFailure);
+            }
         }
     }
 }

@@ -1,0 +1,13 @@
+{
+  "repro": "Issue_3146_DefaultSharedConverts5xLog",
+  "knownBad": {
+    "kind": "pr-commit",
+    "commit": "5a4786c65ac599928fdce9220e4a30725f6618d1",
+    "reason": "Introduced and fixed inside the phase-3 stack PR #3146 before reaching dev",
+    "pr": 3146
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Internals/SharedOneFileLegacyConversion_Tests.cs#Genuine_5_0_21_pair_with_a_leftover_log_is_converted_by_the_default_writable_Shared_open",
+    "LiteDB.Tests/Internals/SharedOneFileLegacyConversionProcess_Tests.cs#Killed_conversion_is_recovered_by_the_next_opener_of_any_mode"
+  ]
+}

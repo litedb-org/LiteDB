@@ -2763,6 +2763,154 @@
       "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
       "reason": "A finished checkpoint cuts its obsolete log in one step, and the readers of a cut log are closed. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With these changes undone the former hashes come back.",
       "decision": "docs/log-of-another-generation-corpus-disposition.md"
+    },
+    {
+      "id": "net481-job-limit-60",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The .NET Framework leg runs the complete test assembly and reports every result; a job cut off by its limit is never accepted as evidence.",
+      "reason": "The suite outgrew the 35-minute job limit: runs 51986452792 and 51989636564 were cancelled with no failed test and part of the suite not run. 60 minutes let it complete again. No test, assertion, CI leg or per-test timeout changes; docs/ci-partition-capacity.md has the measurements."
+    },
+    {
+      "id": "ci-split-engine-migration-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "Windows engine (x64 .NET 10, run 51876141793) aborted at the 300-second session limit with no failed case, after 413 cases with 298 s. Split the new ComputedIndex* and RepeatedLocalHour* classes (163 s there) into engine-migration, the old filter AND two class prefixes; engine is the old filter AND NOT either, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier reports 2,916 methods, each in exactly one partition."
+    },
+    {
+      "id": "ci-split-storage-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "Windows remaining (x64 .NET 10, run 51903711622) aborted at the 300-second session limit after 1,636 of about 2,120 cases with no failed case; the FileStorage classes took 166 s of it. Split remaining into storage-caller-code, storage and a complement: the old filter AND (NOT) the class prefix LiteDB.Tests.Database.Storage, so together they select exactly the old set. No test, assertion, CI leg or timeout is removed or changed; the discovery verifier and per-leg evidence manifest account for every partition."
+    },
+    {
+      "id": "ci-framework-xunit-sessions",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml",
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every Framework test case runs in exactly one xunit.console session on every Framework leg, each session job keeps the job limit and proves its runtime and architecture, and Safety evidence requires a clean result from every framework x session leg.",
+      "reason": "The single xunit.console session did not fit the 35-minute job: net481 was cancelled at the limit after 6,609 cases without a failure (run 51903711622); other dev runs needed up to 1,862 s of 2,100 s. The assembly now runs as three jobs per framework, as on the v6 branches: -namespace LiteDB.Tests.Engine; -namespace LiteDB.Tests.QueryTest/Issues/Regressions; and the complement with -nonamespace for all four, so the sessions are disjoint and their union is the assembly, new namespaces included. The two jobs without the Engine namespace add a guard-only pass of TestHost_Tests. No timeout, test, case or assertion changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        ".github/scripts/check_test_evidence.py",
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
+      "id": "3191-computed-index-revision-probes",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/IndexMigrationRecovery/Program.cs",
+        "tools/PrereleaseCompatibility/Program.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every fault stage of the recovery probe is still reached, and files of every published version are still read, migrated or refused unchanged with complete documents and index results.",
+      "reason": "PrereleaseCompatibility additionally writes an index whose keys the published prereleases computed differently (#3191) and checks its results after opening. IndexMigrationRecovery recognised the committing header by index revision 1; the revision is now 2, so it accepts any nonzero revision. No stage, fixture or assertion is removed."
+    },
+    {
+      "id": "2981-deep-document-fixtures",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all ten existing entries keep their path and SHA-256.",
+      "reason": "Adds DeepDocuments.zip, written by the released 5.0.21, 4.1.4 and 6.0.0-prerelease.114 packages (tools/DeepDocumentFixture), and moves the pin to an artifacts commit that contains the previous pin d2d34f3de.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Regressions/LegacyDeepDocument_Tests.cs#File_opens_with_every_document_whole"
+      ]
+    },
+    {
+      "id": "3235-vector-free-pages-fixture",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all eleven existing entries keep their path and SHA-256.",
+      "reason": "Adds VectorFreePages_6_0_0_prerelease_355.zip, written by the published 6.0.0-prerelease.355 package (tools/VectorFreePagesFixture), and moves the pin to an artifacts commit that contains the previous pin e49e6d5d5.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#File_of_a_prerelease_takes_inserts_again"
+      ]
+    },
+    {
+      "id": "ci-split-engine-dates-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "Windows engine (x64 .NET 10, run 51857441170) aborted at the 300-second session limit with 421 cases passed and none failed; RepeatedLocalHour_Tests took 139 s of its 240 s in the run before. engine-dates takes that class out of engine-migration (ci-split-engine-migration-capacity), which keeps the ComputedIndex classes, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier reports 0 methods outside exactly one partition."
+    },
+    {
+      "id": "vector-keys-fixture",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all existing entries keep their path and SHA-256.",
+      "reason": "Adds VectorKeys_6_0_0_prerelease_355.zip, written by the published 6.0.0-prerelease.355 package (tools/VectorKeysFixture), and moves the pin to an artifacts commit that contains the previous pin ddc261e75.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Issues/Issue3190_Tests.cs#Vector_keys_written_by_a_prerelease_stay_usable"
+      ]
+    },
+    {
+      "id": "early-v5-fixture",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all existing entries keep their path and SHA-256.",
+      "reason": "Adds EarlyV5Files.zip, written by the published 5.0.0, 5.0.4, 5.0.5 and 5.0.21 packages (tools/EarlyV5Fixture), and moves the pin to an artifacts commit that contains the previous pin b344af8a1.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Regressions/EarlyV5Files_Tests.cs#Writable_open_migrates_the_file_with_every_document"
+      ]
+    },
+    {
+      "id": "early-v5-corpus-activated",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/ReleaseCompatibility/pending-activation.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every released database is opened, compared and written by the current engine.",
+      "reason": "The twelve 5.0.0 to 5.0.5 databases were expected to be refused. They now pass the same checks as all others, so no fixture is pending.",
+      "coveredBy": [
+        "scripts/test-release-compatibility.py"
+      ]
+    },
+    {
+      "id": "ci-split-issues-damage-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "The new Issue2953_* and Issue2854_* tests of damaged 5.x files take about as long as all other issue tests together (97 to 131 s and 130 s on Linux x64 .NET 8 with four busy cores). issues-damage is the old issues filter AND these two class prefixes; issues is the old filter AND NOT either, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier accounts for every partition."
     }
   ]
 }

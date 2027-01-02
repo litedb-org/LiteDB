@@ -12,6 +12,7 @@ namespace LiteDB.Engine
     internal sealed class PageAllocationService
     {
         private readonly HashSet<TransactionPages> _pending = new HashSet<TransactionPages>();
+        private readonly HashSet<uint> _reserved = new HashSet<uint>();
         private Dictionary<uint, uint> _publishedLinks;
         private List<KeyValuePair<uint, uint>> _publishing;
 
@@ -25,15 +26,20 @@ namespace LiteDB.Engine
             return pages;
         }
 
+        // Caller holds the header monitor.
+        internal bool IsReserved(uint pageID) => _reserved.Contains(pageID);
+
         internal void Reserve(TransactionPages owner, uint pageID)
         {
             if (owner.NewPages.Count == 0) _pending.Add(owner);
             owner.NewPages.Add(pageID);
+            _reserved.Add(pageID);
         }
 
         internal void Complete(TransactionPages owner)
         {
             _pending.Remove(owner);
+            foreach (var pageID in owner.NewPages) _reserved.Remove(pageID);
             if (_publishedLinks == null) return;
             // Cache only confirmed empty images. A failed publication cannot make
             // a later commit rely on a placeholder that never became durable.

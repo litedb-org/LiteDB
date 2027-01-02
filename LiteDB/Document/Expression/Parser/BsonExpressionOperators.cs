@@ -220,7 +220,7 @@ namespace LiteDB
         #region Path Navigation
 
         /// <summary>
-        /// Returns value from root document (used in parameter). Returns same document if name are empty
+        /// Returns the value of a parameter. Returns same document if name are empty. Only an index expression reads a parameter without a value as null
         /// </summary>
         public static BsonValue PARAMETER_PATH(BsonDocument doc, string name)
         {
@@ -229,14 +229,14 @@ namespace LiteDB
                 return doc;
             }
 
-            if (doc.TryGetValue(name, out BsonValue item))
+            if (doc != null && doc.TryGetValue(name, out BsonValue item))
             {
                 return item;
             }
-            else
-            {
-                return BsonValue.Null;
-            }
+
+            if (ReferenceEquals(doc, BsonExpression.IndexParameters)) return BsonValue.Null;
+
+            throw LiteException.ParameterWithoutValue(name);
         }
 
         /// <summary>
@@ -356,7 +356,7 @@ namespace LiteDB
                     case "$binary": return BsonExpressionMethods.BINARY(values[0]);
                     case "$oid": return BsonExpressionMethods.OBJECTID(values[0]);
                     case "$guid": return BsonExpressionMethods.GUID(values[0]);
-                    case "$date": return BsonExpressionMethods.DATE(Collation.Binary, values[0]);
+                    case "$date": return DateText.TryParseLiteral(values[0].AsString, Collation.Binary.Culture.DateTimeFormat, out var date) ? date : BsonValue.Null;
                     case "$numberLong": return BsonExpressionMethods.LONG(values[0]);
                     case "$numberDecimal": return BsonExpressionMethods.DECIMAL(Collation.Binary, values[0]);
                     case "$minValue": return BsonExpressionMethods.MINVALUE();

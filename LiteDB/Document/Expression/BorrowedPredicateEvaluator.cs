@@ -258,9 +258,7 @@ namespace LiteDB.Engine
             public override bool TryGetValue(BorrowedValueBuffer values,
                 out BorrowedBsonValue result)
             {
-                var owned = _parameters.TryGetValue(_name, out var parameter)
-                    ? parameter
-                    : BsonValue.Null;
+                var owned = BsonExpressionOperators.PARAMETER_PATH(_parameters, _name);
 
                 BorrowedBsonValue.TryFromOwned(owned, out result);
                 return true;

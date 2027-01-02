@@ -26,12 +26,12 @@ namespace LiteDB.Client.Coordinated
         private Snapshot _current;
         private Timer _idle;
 
-        internal long PageHits;
-        internal long Refreshes;
-        internal long RefreshRejects;
-        internal long HandshakeOpens;
-        internal long HandshakeRejects;
-        internal long GrantOpens;
+        internal int PageHits;
+        internal int Refreshes;
+        internal int RefreshRejects;
+        internal int HandshakeOpens;
+        internal int HandshakeRejects;
+        internal int GrantOpens;
 
 #if DEBUG || TESTING
         /// <summary>Test hook: runs at each handshake step ("page-read", "lease-registered", "engine-opened", "grant-received").</summary>
@@ -46,7 +46,7 @@ namespace LiteDB.Client.Coordinated
         /// <summary>Debug mode: compare every advanced snapshot with a freshly opened one at the same version.</summary>
         internal bool VerifyRefresh;
 
-        internal long VerifiedRefreshes;
+        internal int VerifiedRefreshes;
 #endif
 
         internal bool HasCachedSnapshot
@@ -60,6 +60,11 @@ namespace LiteDB.Client.Coordinated
         /// </summary>
         internal IBsonDataReader TryQueryDirect(string collection, Query query)
         {
+            // Inside a streamed operation only the coordinator sees what the operation wrote. Before its first
+            // write a snapshot shows the same, and keeps copying a collection from being buffered as a whole.
+            // The coordinator does not run vector queries for a client, so those see committed documents only.
+            if (this.ThreadSession()?.HasNestedWrites == true && !OnlyLocal(collection, query)) return null;
+
             Snapshot snapshot;
             lock (_leaseLock)
             {
@@ -83,8 +88,9 @@ namespace LiteDB.Client.Coordinated
         /// <summary>Caller holds <c>_leaseLock</c>.</summary>
         private Snapshot AcquireSnapshot()
         {
-            // Dispose unmaps the page under the same lock.
-            if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(CoordinatorClient));
+            // Dispose unmaps the page under the same lock. Another thread that notices a lost coordinator disposes
+            // this client too: the read then starts again with the next one.
+            if (Volatile.Read(ref _disposed) != 0) throw new CoordinatorLostException(null);
             if (_page != null && _page.TryRead(out var status) && status.Instance != 0)
             {
                 var current = _current;
@@ -238,18 +244,8 @@ namespace LiteDB.Client.Coordinated
         {
             var stream = this.GetLeaseStream();
             BsonDocument grant;
-            try
-            {
-                Write(stream, new BsonDocument { ["op"] = "snapshot", ["have"] = _current?.Version ?? -1 });
-                grant = Result(Read(stream)).AsDocument;
-            }
-            catch (Exception ex) when (IsPipeFailure(ex))
-            {
-                this.DropLeaseStream();
-                throw new CoordinatorLostException(ex);
-            }
-            // The coordinator keeps its gate closed for this grant until the session ends.
-            catch (ThreadInterruptedException) { this.DropLeaseStream(); throw; }
+            try { grant = this.ExchangeLease(stream, new BsonDocument { ["op"] = "snapshot", ["have"] = _current?.Version ?? -1 }); }
+            catch (Exception ex) when (IsPipeFailure(ex)) { throw new CoordinatorLostException(ex); }
             if (grant.ContainsKey("same"))
             {
                 _current.LastUse = DateTime.UtcNow;
@@ -285,23 +281,40 @@ namespace LiteDB.Client.Coordinated
                 // expired grant ends the session) a checkpoint may already have missed the lease.
                 try
                 {
-                    Write(stream, new BsonDocument { ["op"] = opened ? "opened" : "abort" });
-                    if (opened) confirmed = Result(Read(stream)).AsDocument.ContainsKey("held");
+                    var answer = this.ExchangeLease(stream, new BsonDocument { ["op"] = opened ? "opened" : "abort" }, reply: opened);
+                    if (opened) confirmed = answer.ContainsKey("held");
                 }
-                catch (Exception ex) when (IsPipeFailure(ex) || ex is ThreadInterruptedException)
+                catch (Exception ex) when (IsPipeFailure(ex) || ex is ThreadInterruptedException) { UninterruptedLock.HandBack(ex); }
+                finally
                 {
-                    this.DropLeaseStream();
-                    UninterruptedLock.HandBack(ex);
-                }
-                if (!confirmed)
-                {
-                    engine?.Dispose();
-                    lease?.Dispose();
+                    if (!confirmed)
+                    {
+                        engine?.Dispose();
+                        lease?.Dispose();
+                    }
                 }
             }
             if (!confirmed) return null;
             // Without a matching page the fast path and refresh never apply to it.
             return this.Install(new Snapshot(engine, lease, version, published ? status : default), ref GrantOpens);
+        }
+
+        /// <summary>
+        /// Without a complete exchange, also of an interrupted thread, the connection is closed: the next
+        /// reader must not read this answer, and the coordinator must not wait for this reader.
+        /// </summary>
+        private BsonDocument ExchangeLease(Stream stream, BsonDocument request, bool reply = true)
+        {
+            var completed = false;
+            BsonDocument answer = null;
+            try
+            {
+                Write(stream, request);
+                if (reply) answer = Read(stream);
+                completed = true;
+            }
+            finally { if (!completed) this.DropLeaseStream(); }
+            return reply ? Result(answer).AsDocument : null;
         }
 
         private LiteEngine OpenSnapshotEngine()
@@ -317,7 +330,7 @@ namespace LiteDB.Client.Coordinated
             return new LiteEngine(settings);
         }
 
-        private Snapshot Install(Snapshot snapshot, ref long counter)
+        private Snapshot Install(Snapshot snapshot, ref int counter)
         {
             Retire(_current);
             _current = snapshot;
@@ -354,14 +367,18 @@ namespace LiteDB.Client.Coordinated
 #if DEBUG || TESTING
             if (KeepIdleSnapshots) return;
 #endif
+            // A call that holds the lock can wait for the coordinator. The next tick tries again: ticks that
+            // queue up behind it would use up the threads of the pool.
+            if (!Monitor.TryEnter(_leaseLock)) return;
             using var reports = LiteDB.Client.Shared.CloseReports.Defer();
-            lock (_leaseLock)
+            try
             {
                 var snapshot = _current;
                 if (snapshot == null || snapshot.Readers > 0 || DateTime.UtcNow - snapshot.LastUse < SnapshotIdle) return;
                 _current = null;
                 Retire(snapshot);
             }
+            finally { Monitor.Exit(_leaseLock); }
         }
 
         /// <summary>Caller holds <c>_leaseLock</c>. Open readers close their snapshot when they finish.</summary>

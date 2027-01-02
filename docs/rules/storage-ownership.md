@@ -77,6 +77,13 @@ stop unsafe continuation, and make detected corruption visible.
   snapshot always reads the version it pinned. The one exception is the "$" page
   view behind `$dump` and `$page_list`: it is not a collection snapshot and shows the
   transaction's own pages.
+- A transaction's snapshots are per collection, each from its first use, so a commit that
+  changed two collections can lie between two of them. Code that reads documents which
+  belong together in two collections sets `Query.InStateOf`, as the FileStorage reader does.
+  A `ForUpdate` query ignores it: a write snapshot always has the newest state.
+- Whatever a transaction adds to the header page at its commit needs its space reserved
+  before (`HeaderPage.TryReserveCollection`), counting other open transactions: a commit
+  that fails there stops the engine.
 - `$transactions` and `$snapshots` read transactions of other threads while those run
   and end. Such code must not use a member that checks owner state: its `ENSURE` stops
   the engine and marks the file. Read only plain fields and never a page buffer (#3202).
@@ -116,6 +123,18 @@ Read [explicit transactions](../explicit-transactions.md),
   append, metadata updates, throwing streams, rollback, and explicit transactions.
   Include incremental `OpenWrite` and active cursors. Lock-order analysis must
   include locks already held by the caller, not only the helper's local order.
+  A replacement stages its chunks under negative indexes and publishes them with
+  the file record in one transaction: whatever fails before that keeps the old file.
+  An open writer has a marker in the chunks collection. Every write checks the marker
+  in its own transaction, and every other writer and a deletion remove it: several
+  can have the same file open.
+- Code of the caller that runs inside an engine operation (document sources, read
+  transforms, external `$file` data) goes through `EngineState.CallerFailures`. Its
+  errors roll the operation back and must not stop the engine, not even an
+  `IOException`. A storage failure still stops it, also inside such code. The record
+  of an error ends with the operation that reports it: storage can throw the same
+  exception object later. Such code can also end the transaction it runs in, so
+  check the transaction before reporting success.
 - Do not hide transactional side effects inside an enumerable that assumes a
   decorator will consume it once, lazily, and only after acquiring a lock.
 - For file-ownership changes, test aliases and sidecar identity, read-only sharing,

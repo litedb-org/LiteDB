@@ -109,7 +109,7 @@ namespace LiteDB
 
             if (OnDeserialization is not null)
             {
-                var result = OnDeserialization(this, type, value);
+                var result = this.CallOnDeserialization(type, value);
                 if (result is not null)
                 {
                     value = result;
@@ -128,7 +128,7 @@ namespace LiteDB
             // test if has a custom type implementation
             if (_customDeserializer.TryGetValue(type, out Func<BsonValue, object> custom))
             {
-                return custom(value);
+                return value.IsArray || value.IsDocument ? CallGuarded(custom, value) : custom(value);
             }
 
             var typeInfo = type.GetTypeInfo();
@@ -145,6 +145,13 @@ namespace LiteDB
             else if (type == typeof(BsonArray))
             {
                 return value.AsArray;
+            }
+            else if (type == typeof(BsonVector))
+            {
+                if (!value.IsVector) throw new LiteException(LiteException.MAPPING_ERROR, "A BSON {0} cannot be read as a BsonVector.", value.Type);
+
+                // new BsonValue(object) keeps a vector without being a BsonVector
+                return value as BsonVector ?? new BsonVector(value.AsVector);
             }
             // raw values to native bson values
             else if (_bsonTypes.Contains(type))
@@ -172,8 +179,59 @@ namespace LiteDB
                 if (value.IsNumber) return DeserializeEnumNumber(type, value.AsInt64);
             }
 
+            // containers call back into this method for their values
+            else if (value.IsArray || value.IsDocument)
+            {
+                var lowStack = NestingGuard.Enter();
+                try
+                {
+                    return this.DeserializeContainer(type, value, input);
+                }
+                finally
+                {
+                    if (lowStack) NestingGuard.Exit();
+                }
+            }
+
+            // in last case, return value as-is - can cause "cast error"
+            // it's used for "public object MyInt { get; set; }"
+            return value.RawValue;
+        }
+
+        // Like a registered callback, but without a closure: this runs for every value.
+        private BsonValue CallOnDeserialization(Type type, BsonValue value)
+        {
+            var lowStack = value is not null && (value.IsArray || value.IsDocument) && NestingGuard.Enter();
+            try
+            {
+                return OnDeserialization(this, type, value);
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
+        }
+
+        // A registered callback may call the mapper for the values of its container.
+        private static TResult CallGuarded<T, TResult>(Func<T, TResult> callback, T value)
+        {
+            var lowStack = NestingGuard.Enter();
+            try
+            {
+                return callback(value);
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
+        }
+
+        [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(AotCompatibility.RuntimeModelMapping)]
+        [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(AotCompatibility.RuntimeTypeConstruction)]
+        private object DeserializeContainer(Type type, BsonValue value, BsonValue input)
+        {
             // if value is array, deserialize as array
-            else if (value.IsArray)
+            if (value.IsArray)
             {
                 // when array are from an object (like in Dictionary<string, object> { ["array"] = new string[] { "a", "b" } 
                 if (type == typeof(object))
@@ -191,63 +249,56 @@ namespace LiteDB
             }
 
             // if value is document, deserialize as document
-            else if (value.IsDocument)
+            // if type is anonymous use special handler
+            if (type.IsAnonymousType())
             {
-                // if type is anonymous use special handler
-                if (type.IsAnonymousType())
-                {
-                    return this.DeserializeAnonymousType(type, value.AsDocument);
-                }
-
-                var doc = value.AsDocument;
-                var declaredType = type;
-
-                // A known sealed Expando contract treats field names as data. Untyped
-                // object values retain the mapper's existing _type discriminator convention.
-                if (type != typeof(System.Dynamic.ExpandoObject) &&
-                    doc.TryGetValue("_type", out var typeField) && typeField.IsString)
-                {
-                    var actualType = _typeNameBinder.GetType(typeField.AsString);
-
-                    if (actualType == null) throw LiteException.InvalidTypedName(typeField.AsString);
-
-                    // avoid initialize class that are not assignable 
-                    if (!type.IsAssignableFrom(actualType))
-                    {
-                        throw LiteException.DataTypeNotAssignable(type.FullName, actualType.FullName);
-                    }
-
-                    // The resolved type may have its own registered decoder.
-                    // Validate assignability before allowing that callback to run.
-                    if (!ReferenceEquals(input, _resolvedDecoderValue) && _customDeserializer.TryGetValue(actualType, out custom))
-                    {
-                        return InvokeResolvedDeserializer(custom, value);
-                    }
-
-                    type = actualType;
-                }
-                // when complex type has no definition (== typeof(object)) use Dictionary<string, object> to better set values
-                else if (type == typeof(object))
-                {
-                    type = typeof(Dictionary<string, object>);
-                }
-
-                var entity = this.GetEntityMapper(type);
-                entity.WaitForInitialization();
-
-                if (!entity.PopulateMembers) return entity.CreateInstance(doc);
-
-                using (EnterConstructorScope(entity))
-                {
-                    var instance = CreateMappedInstance(type, entity, doc, out var complete);
-                    if (!complete) PopulateMappedInstance(type, declaredType, instance, doc);
-                    return instance;
-                }
+                return this.DeserializeAnonymousType(type, value.AsDocument);
             }
 
-            // in last case, return value as-is - can cause "cast error"
-            // it's used for "public object MyInt { get; set; }"
-            return value.RawValue;
+            var doc = value.AsDocument;
+            var declaredType = type;
+
+            // A known sealed Expando contract treats field names as data. Untyped
+            // object values retain the mapper's existing _type discriminator convention.
+            if (type != typeof(System.Dynamic.ExpandoObject) &&
+                doc.TryGetValue("_type", out var typeField) && typeField.IsString)
+            {
+                var actualType = _typeNameBinder.GetType(typeField.AsString);
+
+                if (actualType == null) throw LiteException.InvalidTypedName(typeField.AsString);
+
+                // avoid initialize class that are not assignable 
+                if (!type.IsAssignableFrom(actualType))
+                {
+                    throw LiteException.DataTypeNotAssignable(type.FullName, actualType.FullName);
+                }
+
+                // The resolved type may have its own registered decoder.
+                // Validate assignability before allowing that callback to run.
+                if (!ReferenceEquals(input, _resolvedDecoderValue) && _customDeserializer.TryGetValue(actualType, out var custom))
+                {
+                    return InvokeResolvedDeserializer(custom, value);
+                }
+
+                type = actualType;
+            }
+            // when complex type has no definition (== typeof(object)) use Dictionary<string, object> to better set values
+            else if (type == typeof(object))
+            {
+                type = typeof(Dictionary<string, object>);
+            }
+
+            var entity = this.GetEntityMapper(type);
+            entity.WaitForInitialization();
+
+            if (!entity.PopulateMembers) return entity.CreateInstance(doc);
+
+            using (EnterConstructorScope(entity))
+            {
+                var instance = CreateMappedInstance(type, entity, doc, out var complete);
+                if (!complete) PopulateMappedInstance(type, declaredType, instance, doc);
+                return instance;
+            }
         }
 
         internal static object DeserializeEnumNumber(Type type, long number)

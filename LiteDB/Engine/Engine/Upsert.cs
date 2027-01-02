@@ -29,12 +29,15 @@ namespace LiteDB.Engine
 
                 LOG($"upsert `{collection}`", "COMMAND");
 
-                docs.Consume(SecondaryFailure.InputRelease, doc =>
+                _header.Pragmas.DateKeys.Examine(snapshot);
+
+                _state.CallerFailures.Track(docs).Consume(SecondaryFailure.InputRelease, doc =>
                 {
                     _state.Validate();
 
                     transaction.Safepoint();
 
+                    DocumentWriteCheck.Validate(doc);
                     this.RejectInvalidLocalTime(doc);
 
                     // first try update document (if exists _id), if not found, do insert

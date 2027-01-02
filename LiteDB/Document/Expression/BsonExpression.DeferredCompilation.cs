@@ -8,7 +8,7 @@ namespace LiteDB
         private static BsonExpressionScalarDelegate CompileScalarWhenNeeded(BsonExpression expression,
             ExpressionContext context)
         {
-            var sourceText = expression.Source;
+            var sourceText = expression.ExactSource;
             if (expression.Type != BsonExpressionType.And && expression.Type != BsonExpressionType.Or)
                 return _compiledCache.Add(sourceText, BsonExpressionCompiler.CompileScalar(expression.Expression, context));
 

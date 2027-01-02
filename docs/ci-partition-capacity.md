@@ -37,6 +37,16 @@ previous completed `net481` run leaves 1,021 seconds, or 48.6%. This is a timeou
 capacity guard, not a claim that the Framework suite is fast; future growth or
 another cancellation should trigger a dedicated xunit partitioning change.
 
+Two runs on `dev` were then cancelled at 35 minutes with no failed test:
+[51986452792](https://github.com/litedb-org/LiteDB/actions/runs/51986452792) after 7,313 results and
+[51989636564](https://github.com/litedb-org/LiteDB/actions/runs/51989636564) after 7,188. The last complete run,
+[51983341438](https://github.com/litedb-org/LiteDB/actions/runs/51983341438), had 7,460 results in 34:49. The two
+commits after it (#3250, #3253) add tests, and `RepeatedLocalHour_Tests` went from 123 to 255 seconds. With them the
+suite also finished in 32:32 (attempt 2 of 51989636564) and 34:26
+([52143312123](https://github.com/litedb-org/LiteDB/actions/runs/52143312123)), so 35 minutes is enough on some runners
+only. The limit is now **60 minutes**, 42% headroom over the slowest complete run. A cut-off leg blocks the prerelease,
+which needs a complete `net481` leg. The split into sessions, described next, is the real fix.
+
 ### Framework sessions (supersedes the single session above)
 
 That growth came. On phase 3 the single session needed 28.6 min (net462, CI
@@ -45,8 +55,8 @@ That growth came. On phase 3 the single session needed 28.6 min (net462, CI
 of the 35-minute job; on phase 4 the net462 job was cancelled at the limit after
 all 6,383 cases had passed in 1,989 s (CI
 [49041626827](https://github.com/litedb-org/LiteDB/actions/runs/49041626827),
-job 150849158357). The limit stays. Each Framework leg now runs as three jobs
-(matrix `framework` x `session`), each with the unchanged 35-minute job limit:
+job 150849158357). Each Framework leg now runs as three jobs
+(matrix `framework` x `session`), each with the job limit:
 
 | session | xunit.console filter | net462 test time, phase 3 / phase 4 |
 |---|---|---|
@@ -77,6 +87,9 @@ the guard addition: each method, `TestHost_Tests` included, belongs to exactly o
 session, and the guard pass reruns that class on purpose in every other session. No test, case, assertion or timeout changes.
 With about 4-5 minutes of build per job, the largest phase 4 session uses about
 18 of 35 minutes.
+
+On `dev` the same split came with PR #3254, after `net481` had reached the 35-minute limit in run
+[51903711622](https://github.com/litedb-org/LiteDB/actions/runs/51903711622). The job limit there and here is now 60 minutes.
 
 The new filters regroup each TRX result using its TestDefinitions class/method
 name and VSTest's case-insensitive FullyQualifiedName matching. Sum the recorded
@@ -650,3 +663,51 @@ Sums of the TRX durations of that leg (one leg only; `issues` stopped before its
 
 Each new slice is the old filter AND a list of class prefixes, and each complement the old
 filter AND NOT every prefix, so together they select exactly the old set.
+## FileStorage split (Windows 300-second abort)
+
+`remaining` aborted at the 300-second limit with no failed case on windows-latest
+x64 .NET 10, run [51903711622](https://github.com/litedb-org/LiteDB/actions/runs/51903711622):
+1,636 of about 2,120 cases passed in 4 m 59 s. The FileStorage classes, which open
+a new database for every point where code of the caller can interfere, took 166 s of
+it. The same session took 149 s on macOS. Durations from that one Windows leg:
+
+| Session | Selects | Sum |
+| --- | --- | ---: |
+| `storage-caller-code` | StorageCallerCode_Tests | 86 s |
+| `storage` | every other class whose name starts with Storage in LiteDB.Tests.Database | 80 s |
+| `remaining` (complement) | the rest; about 480 cases had not run yet | 133 s |
+
+The slowest cases (20 s of the 30-second limit of a case) are split into one case
+per hook. Every session keeps the 300-second limit.
+
+## engine-migration split (Windows 300-second abort)
+
+`engine` aborted at the 300-second limit on windows-latest x64 .NET 10, run
+[51876141793](https://github.com/litedb-org/LiteDB/actions/runs/51876141793), with no
+failed case: 413 cases had passed in 298 s, and at least five classes had not run. The
+index migration tests of #3191 and the date tests of #1776 took 163 s of it. Without
+the #3191 tests the same leg took 206 s in the run of PR #3240, 86 s of them date tests.
+
+`engine-migration` is the old filter AND the class prefixes `ComputedIndex` and
+`RepeatedLocalHour`; `engine` keeps the old filter AND NOT either, so future classes fall
+into `engine`. The aborted run would have given about 163 s and 135 s plus the classes
+that had not run. `-VerifyPartitions` reports 2,916 methods, 0 outside exactly one
+partition. Tests with `shared` in their name stay in `engine-shared`, as before.
+Every session keeps its 300-second limit.
+
+## Damaged 5.x files (#2953, #2854)
+
+The `Issue2953_*` and `Issue2854_*` tests open and rebuild many damaged files. On
+Linux x64 / .NET 8 with four busy cores they took 97 to 131 s, and the other issue
+tests 130 s. Together they would come close to the 180-second target on Windows, so
+`issues-damage` runs them in a session of its own and `issues` keeps the rest. New
+issue classes fall into `issues`. Windows timings are not measured yet.
+
+## engine-dates split (Windows 300-second abort)
+
+`engine`, windows-latest x64 .NET 10, job
+[160333201940](https://github.com/litedb-org/LiteDB/actions/runs/51857441170/job/160333201940) aborted
+at the 300-second limit with 421 cases passed and none failed. In the previous run of the same pull request
+the session took 239 s, 139 s of them in `RepeatedLocalHour_Tests`. That class is now the session
+`engine-dates`, split off `engine-migration` above, which keeps `ComputedIndex`. On .NET Framework the same class took 664 s of the
+2,028 s run, mostly in an assertion that compared arrays of bytes; it now compares text.

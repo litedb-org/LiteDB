@@ -1,3 +1,4 @@
+using System;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -39,10 +40,36 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Head of the empty-page list as of this snapshot. Writers own the live header; readers
-        /// read the header image at their version.
+        /// Whether pages can change between two reads of this snapshot, through writes of its own transaction.
         /// </summary>
-        internal uint FreeEmptyPageList =>
-            _mode == LockMode.Write ? _header.FreeEmptyPageList : this.ReadHeaderField(HeaderPage.P_FREE_EMPTY_PAGE_ID);
+        internal bool CanChange => _mode == LockMode.Write || _transPages.NewPages.Count > 0 || _transPages.DirtyPages.Count > 0;
+
+        /// <summary>
+        /// Head of the empty-page list as of this snapshot. Writers own the live header, also through the page
+        /// view of a transaction that has added or written pages: it can have taken them from the list. Readers read
+        /// the header image at their version.
+        /// </summary>
+        internal uint FreeEmptyPageList => this.CanChange ?
+            _header.FreeEmptyPageList : this.ReadHeaderField(HeaderPage.P_FREE_EMPTY_PAGE_ID);
+
+        /// <summary>
+        /// Look at a page of any type without keeping it. A page that <see cref="GetPage{T}(uint, bool)"/> read as
+        /// plain BasePage stays in the snapshot, where the next typed read of the transaction fails on it.
+        /// </summary>
+        internal T ViewPage<T>(uint pageID, Func<BasePage, T> view)
+        {
+            ENSURE(!_disposed, "the snapshot is disposed");
+
+            if (pageID == 0) return view(_header);
+            if (_localPages.TryGetValue(pageID, out var local)) return view(local);
+
+            var page = this.ReadPage<BasePage>(pageID, out _, out _, out _);
+            try { return view(page); }
+            finally
+            {
+                if (_mode == LockMode.Write) _disk.Cache.DiscardPage(page.Buffer);
+                else page.Buffer.Release();
+            }
+        }
     }
 }

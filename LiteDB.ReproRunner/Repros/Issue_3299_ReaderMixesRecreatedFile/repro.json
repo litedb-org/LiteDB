@@ -1,0 +1,29 @@
+{
+  "id": "Issue_3299_ReaderMixesRecreatedFile",
+  "title": "FileStorage reader mixes a deleted file with the one stored again in the same clock tick",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3299"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "filestorage"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: a reader mixed two versions"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED: every reader was refused"
+    }
+  }
+}

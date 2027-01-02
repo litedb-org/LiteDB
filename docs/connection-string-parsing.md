@@ -145,10 +145,12 @@ shipped on read-only media, if the connection is Direct; Shared mode needs an em
 - Reading a stored file (`FileStorage`) looks up every chunk that way, so its cost
   grows with the square of the file size: a 40 MB download allocated 3.5 GB, against
   98 MB after the conversion. Convert a database that serves large files.
-- Vector indexes do not depend on key order and remain usable.
+- Vector indexes on a plain field do not depend on key order and remain usable; one on a
+  computed expression is answered by a scan.
 - Rows of a query without an order come in `_id` order. `FindOne`, and `Find` with
   `skip` or `limit`, can therefore return other documents than a converted file does.
-- Files that need no migration are unaffected.
+- Files that need no migration, or only a rebuild of computed indexes and a correction of
+  date keys (6.0 prereleases), are unaffected.
 
 `legacy index scan=false` (`ConnectionString.LegacyIndexScan`,
 `EngineSettings.LegacyIndexScan`) makes a read-only open refuse such a file and ask

@@ -17,14 +17,23 @@ namespace LiteDB
             if (double.IsNaN(maxDistance)) throw new ArgumentOutOfRangeException(nameof(maxDistance), "Similarity threshold must be a valid number.");
         }
 
+        // The search compares the text of the field with that of the indexes, and builds new expressions from it.
+        private static void RefuseParameters(BsonExpression fieldExpr)
+        {
+            if (!BsonExpression.ReadsParameters(fieldExpr)) return;
+
+            throw new ArgumentException($"The vector expression '{fieldExpr.ExactSource}' of WhereNear and TopKNear cannot use parameters, captured variables or constants in a condition.", nameof(fieldExpr));
+        }
+
         private static BsonExpression CreateVectorSimilarityFilter(BsonExpression fieldExpr, float[] target, double maxDistance)
         {
             if (fieldExpr == null) throw new ArgumentNullException(nameof(fieldExpr));
 
             ValidateVectorArguments(target, maxDistance);
+            RefuseParameters(fieldExpr);
 
             var targetArray = new BsonArray(target.Select(v => new BsonValue(v)));
-            return BsonExpression.Create($"{fieldExpr.Source} VECTOR_SIM @0 <= @1", targetArray, new BsonValue(maxDistance));
+            return BsonExpression.Create($"{fieldExpr.ExactSource} VECTOR_SIM @0 <= @1", targetArray, new BsonValue(maxDistance));
         }
 
         internal ILiteQueryable<T> VectorWhereNear(string vectorField, float[] target, double maxDistance)
@@ -49,7 +58,7 @@ namespace LiteDB
             _query.Where.Add(filter);
             _query.VectorFilter = filter;
 
-            _query.VectorField = fieldExpr.Source;
+            _query.VectorField = fieldExpr.ExactSource;
             _query.VectorTarget = target?.ToArray();
             _query.VectorMaxDistance = maxDistance;
 
@@ -81,14 +90,15 @@ namespace LiteDB
             if (fieldExpr == null) throw new ArgumentNullException(nameof(fieldExpr));
             if (target == null || target.Length == 0) throw new ArgumentException("Target vector must be provided.", nameof(target));
             if (k <= 0) throw new ArgumentOutOfRangeException(nameof(k), "Top-K must be greater than zero.");
+            RefuseParameters(fieldExpr);
             if (_query.VectorFilter != null) this.ValidateMatchingVectorSearch(fieldExpr, target);
 
             var targetArray = new BsonArray(target.Select(v => new BsonValue(v)));
 
             // Build VECTOR_SIM as order clause
-            var simExpr = BsonExpression.Create($"VECTOR_SIM({fieldExpr.Source}, @0)", targetArray);
+            var simExpr = BsonExpression.Create($"VECTOR_SIM({fieldExpr.ExactSource}, @0)", targetArray);
 
-            _query.VectorField = fieldExpr.Source;
+            _query.VectorField = fieldExpr.ExactSource;
             _query.VectorTarget = target?.ToArray();
             _query.VectorMaxDistance = double.MaxValue;
 
@@ -99,7 +109,7 @@ namespace LiteDB
 
         private void ValidateMatchingVectorSearch(BsonExpression fieldExpr, float[] target)
         {
-            if (!VectorExpressionIdentity.HasSameSource(_query.VectorField, fieldExpr.Source) ||
+            if (!VectorExpressionIdentity.HasSameSource(_query.VectorField, fieldExpr.ExactSource) ||
                 !_query.VectorTarget.SequenceEqual(target))
             {
                 Reachability.Sometimes("refusal:vector-near-mismatch");

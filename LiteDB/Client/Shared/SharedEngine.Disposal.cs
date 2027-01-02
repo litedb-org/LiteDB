@@ -51,7 +51,7 @@ namespace LiteDB
             }
             System.Exception failure = null;
             try { return reader.Read(); }
-            catch (System.Exception error) { failure = error; throw; }
+            catch (System.Exception error) when (error.Note(out failure)) { throw; }
             finally
             {
                 try
@@ -105,7 +105,11 @@ namespace LiteDB
             ends.Run(() =>
             {
                 _owner.ReleaseAll();
-                if (!closed && ended) this.CheckpointOnDispose();
+                // Both steps share one time limit.
+                var waited = System.Diagnostics.Stopwatch.StartNew();
+                if (!closed && ended) ends.Run(() => this.CheckpointOnDispose(waited));
+                // Last: a checkpoint can replace the marked header by the one of the log
+                if (ended) this.ConfirmDamageOnDispose(waited);
             });
             ends.Run(() => _handles?.Dispose());
             ends.Run(_readers.Dispose);

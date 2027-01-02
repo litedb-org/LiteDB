@@ -1,0 +1,13 @@
+{
+  "repro": "Issue_2821_FailedCheckpointAfterCommit",
+  "knownBad": {
+    "kind": "package",
+    "version": "5.0.21"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Issues/Issue2821SavedCommit_Tests.cs#Full_disk_answers_match_what_a_reopen_finds",
+    "LiteDB.Tests/Issues/Issue2821SavedCommit_Tests.cs#Direct_insert_succeeds_and_the_next_call_reports_the_failed_checkpoint",
+    "LiteDB.Tests/Issues/Issue2821SavedCommit_Tests.cs#Every_kind_of_commit_is_reported_as_saved",
+    "LiteDB.Tests/Internals/GroupCommitFailedCheckpoint_Tests.cs#Waiting_commit_is_saved_only_if_a_sync_covered_it"
+  ]
+}

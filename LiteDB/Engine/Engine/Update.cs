@@ -29,7 +29,9 @@ namespace LiteDB.Engine
 
                 LOG($"update `{collection}`", "COMMAND");
 
-                docs.Consume(SecondaryFailure.InputRelease, doc =>
+                _header.Pragmas.DateKeys.Examine(snapshot);
+
+                _state.CallerFailures.Track(docs).Consume(SecondaryFailure.InputRelease, doc =>
                 {
                     _state.Validate();
 
@@ -53,6 +55,10 @@ namespace LiteDB.Engine
             this.ValidatePublicDispatch();
             if (collection.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(collection));
             if (transform == null) throw new ArgumentNullException(nameof(transform));
+
+            // inside the transaction below, this error would roll back what the caller did before
+            BsonExpression.RequireParameters(transform);
+            BsonExpression.RequireParameters(predicate);
 
             using var dispatch = TransactionContext.Dispatch(this);
             return this.Update(collection, transformDocs());
@@ -100,7 +106,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Implement internal update document
         /// </summary>
-        private bool UpdateDocument(Snapshot snapshot, CollectionPage col, BsonDocument doc, IndexService indexer, DataService data, VectorIndexService vectorService, bool rejectInvalidLocalTime = false)
+        private bool UpdateDocument(Snapshot snapshot, CollectionPage col, BsonDocument doc, IndexService indexer, DataService data, VectorIndexService vectorService, bool validate = false)
         {
             // normalize id before find
             var id = doc["_id"];
@@ -112,13 +118,20 @@ namespace LiteDB.Engine
             }
             
             // find indexNode from pk index
-            var pkNode = indexer.Find(col.PK, id, false, LiteDB.Query.Ascending);
+            var pkNode = _header.Pragmas.DateKeys.FindPrimary(snapshot, indexer, id, single: true);
             
             // if not found document, no updates
             if (pkNode == null) return false;
 
             // Upsert already checked the document; Update only checks what it is about to write
-            if (rejectInvalidLocalTime) this.RejectInvalidLocalTime(doc);
+            if (validate)
+            {
+                DocumentWriteCheck.Validate(doc);
+                this.RejectInvalidLocalTime(doc);
+            }
+
+            // open queries of this transaction may still have to read this row
+            snapshot.BeforeUpdate(pkNode.DataBlock, doc);
 
             // update data storage
             data.Update(col, pkNode.DataBlock, doc);
@@ -139,7 +152,7 @@ namespace LiteDB.Engine
             {
                 if (index.Name == "_id" || index.IndexType != 0) continue;
 
-                foreach (var key in index.BsonExpr.GetIndexKeys(doc, _header.Pragmas.Collation))
+                foreach (var key in index.GetKeys(doc, _header.Pragmas.Collation))
                 {
                     newKeys.Add(index.Slot, key, PageAddress.Empty, index.Name);
                 }

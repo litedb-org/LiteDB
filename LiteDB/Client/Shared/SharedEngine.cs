@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IO;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -200,11 +201,18 @@ namespace LiteDB
                 // Don't create a new engine while a transaction is running.
                 if (!_transactionRunning && _engine == null)
                 {
+                    ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
                     try
                     {
                         this.OpenEngine(recoveredAbandonedOwner, writing: writing);
                     }
-                    catch (Exception error) { this.GiveBack(tookTurn, error); throw; }
+                    catch (Exception error)
+                    {
+                        failure = ExceptionDispatchInfo.Capture(error);
+                        this.GiveBack(tookTurn, error);
+                    }
+
+                    failure?.Throw();
                 }
 #if DEBUG || TESTING
                 this.BeforeCountingUser?.Invoke();
@@ -287,7 +295,7 @@ namespace LiteDB
                     }
                 }
             }
-            catch (Exception error) { failure = error; throw; }
+            catch (Exception error) when (error.Note(out failure)) { throw; }
             finally
             {
                 try

@@ -63,19 +63,19 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// Returns first value from an list of values (scan all source)
+        /// Returns first value from an list of values (scan all source) - returns null if the list is empty
         /// </summary>
         public static BsonValue FIRST(IEnumerable<BsonValue> values)
         {
-            return values.FirstOrDefault();
+            return values.FirstOrDefault() ?? BsonValue.Null;
         }
 
         /// <summary>
-        /// Returns last value from an list of values
+        /// Returns last value from an list of values - returns null if the list is empty
         /// </summary>
         public static BsonValue LAST(IEnumerable<BsonValue> values)
         {
-            return values.LastOrDefault();
+            return values.LastOrDefault() ?? BsonValue.Null;
         }
 
         /// <summary>

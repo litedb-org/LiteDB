@@ -34,7 +34,7 @@ namespace LiteDB.Engine
                         }
                         // This pin protects the source during eviction and copying.
                         this.PinLocked(readable);
-                        Interlocked.Increment(ref _hits);
+                        _hits.Increment();
                     }
                     else _misses++;
                     writable = this.AcquireWritableLocked(position, origin);
@@ -94,7 +94,7 @@ namespace LiteDB.Engine
             page.Referenced = 0;
             page.Generation++;
             page.RefreshOwnerGeneration();
-            Interlocked.Increment(ref _hits);
+            _hits.Increment();
             return page;
         }
     }

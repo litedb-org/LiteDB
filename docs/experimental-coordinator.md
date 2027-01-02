@@ -36,7 +36,9 @@ using var db = new LiteDatabase(new CoordinatedEngine("data.db"));
 
 **Every process opening the file must use `CoordinatedEngine`.** A concurrent direct-mode or
 shared-mode writer is not coordinated. On Unix, file sharing is advisory, so such a writer could
-corrupt the database.
+corrupt the database. All of them should use the same LiteDB build: the messages carry no version, and
+an older client cannot decode every reply of a newer coordinator, such as a document nested deeper
+than its own limit.
 
 ## Writes
 
@@ -49,18 +51,24 @@ thread, so its commits are durable before the reply returns, as in direct mode.
   pulling the next document, the coordinator returns the previous document's final `_id`, so the
   Mapper's generated-ID handoff (the entity's `Id` property) behaves exactly as with a local
   engine. This costs one round trip per document.
-- **Nested calls:** documents that call the engine while they are enumerated, as the file storage does to
-  write a file atomically, send that request where the coordinator waits for a document. It runs inside the statement,
-  under its locks and in its transaction, as with a local engine. Queries go the same way, so the coordinator reads
-  their whole result before the documents go on. Outside an explicit transaction, a vector query and `$file` are read by the client itself when it can open a
-  snapshot: they do not see what the statement has written. In a transaction the coordinator reads `$file`, so use an
-  absolute name, and a vector query is refused. When the statement failed or is cut off, for example because the coordinator is lost, the calls its
-  documents still make, also from their `Dispose` or `finally`, are refused. After a statement that worked, calls from
-  that end run on their own, not in the statement.
+- **Nested calls:** the client's document source may use the database itself, as `FileStorage` does.
+  Such a request runs on the coordinator inside the waiting operation and its transaction. As in
+  direct mode, a source that swallows the error of a nested write, or rolls the transaction back,
+  makes the whole operation fail. A `Commit` in a source is refused, and so is a call that is nested
+  more than 100 sources deep. Nested reads use a direct snapshot until the operation has received
+  its first document or a nested write. After that they run on the coordinator, which buffers each
+  result, because only the coordinator sees what was written. Vector queries always use the snapshot,
+  so they do not see the operation's own writes.
+- **`ReadTransform`:** a read uses the one of the connection that asks. Two cases use the one of the
+  coordinator: `SELECT ... INTO` for the documents it copies, and the inner query of `$query(...)`
+  whenever the read runs on the coordinator, as in a transaction, in a document source or `FOR UPDATE`. Set the same `ReadTransform` everywhere if you use these.
+- **A lost coordinator:** if the coordinator exits while it reads a source, every further call of that
+  source is refused, because a new coordinator would store it outside its operation.
+- **Errors of the source:** an error of the client's source, or a client that disappears during an
+  operation, rolls the operation back. The coordinator's engine goes on.
 - **Failed input:** when the caller's documents fail, that error is what the caller gets, also when the coordinator is
   lost, or the thread interrupted, before it has answered. A null document fails the statement.
-- **Closed sessions:** a client that is lost while it sends documents fails that statement only; the coordinator goes
-  on for the others. A closed session rolls back its transaction on the coordinator.
+- **Closed sessions:** a closed session rolls back its transaction on the coordinator.
 
 ## Reads
 
@@ -104,7 +112,19 @@ A client decides as follows, in order:
 A client still reads **over IPC** when a grant cannot close the gate within 250 ms, the lease
 cannot be registered, the read is inside an explicit transaction, or the query writes (`FOR
 UPDATE`, `INTO`). IPC results are materialized on the coordinator and sent in chunks of at most 8 MiB of rows,
-so no reply frame exceeds the 64 MiB message limit.
+so a result of many rows does not exceed the message limit.
+
+Every message is one BSON document and has the size limit of a stored document (16,683,050 bytes),
+including the fields around its content. A client therefore cannot insert a document that is only
+a few bytes below that limit, and can read one only from a direct snapshot, so not over IPC as in
+the cases above. The parameters of a statement are sent once with each of its expressions, and all
+of them together must fit; a value that cannot be stored, such as a vector of more than 65,535
+values, cannot be sent either. The client reports an error ("Document size exceed" for the size)
+and stays connected. A statement that could not be sent has changed nothing, and an open
+transaction goes on. A refused document of an insert, update or upsert, or an error of the
+document source, rolls the transaction back, as on the coordinator. A client refuses such a
+document while encoding it, so also when an update would not find its `_id`, and a very long
+vector may be reported by its size.
 
 Leases registered by the fast paths skip the registry scan and are deleted when their handle
 closes, so closed leases do not pile up. The coordinator's scan still fails closed if the
@@ -149,9 +169,19 @@ The earlier negative control remains: removing the lease file makes
 - **Coordinator is killed:**
   - Every acknowledged write was committed and survives.
   - A write whose reply was lost fails with *"outcome is unknown"*. It may or may not have
-    committed, and it is **not** retried automatically.
-  - An open explicit transaction fails with *"transaction was aborted"*.
+    committed, and it is **not** retried automatically. The same goes for the `Commit` of an
+    explicit transaction.
+  - An open explicit transaction fails with *"transaction was aborted"*. If a document source hid
+    that error, the next call of the caller reports it again.
   - Reads are retried after re-election.
+- **`Thread.Interrupt` during a call:** if the call was already sent, its outcome is unknown, and the client
+  gives up its connection for all its threads, as if the coordinator had exited. Their open explicit transactions
+  fail with *"transaction was aborted"*, and a write that is running fails with *"outcome is unknown"*.
+  A call that is interrupted before it is sent, or a read that only waits for a snapshot, does not have
+  this effect: an open transaction is then still open.
+- **Calls inside an uploaded stream:** `FileStorage.Upload` reports that the file was not stored if the
+  coordinator exits during a call that the content stream makes. If the stream hid the error of its
+  call, the explicit transaction has ended, and a later call is stored by itself.
 - **Client is killed:** its sessions close, and the coordinator rolls back their transactions.
   Its lease files are released by the OS.
 - **Coordinator hangs without dying** (a deadlocked or suspended process): nothing detects this.
@@ -165,6 +195,8 @@ The earlier negative control remains: removing the lease file makes
 - Mixed participants are unsupported (see above), and so are cross-user and cross-machine access.
 - `Rebuild` is not supported. Vector index creation must run in the coordinator process. Vector
   queries inside a client transaction are not supported.
+- A client does not apply `RejectInvalidLocalTime`: it sends dates as UTC, so a local time that summer
+  time skips is stored as the hour after it. Only the coordinator process refuses its own.
 - Only the IPC grant fallback stalls writers (for one read-only engine open). A cached snapshot
   or a long reader holds back WAL reclamation like any leased reader.
 - The status page carries a heartbeat that the coordinator renews every 100 ms with the
@@ -209,7 +241,8 @@ The earlier negative control remains: removing the lease file makes
 - **Not exercised:**
   - killing at every protocol boundary with several simultaneous takeover contenders;
   - an independent exhaustive Unix socket cleanup fault campaign.
-- **The IPC protocol is not versioned.** It changed within #3003 (the grant acknowledgement).
+- **The IPC protocol is not versioned.** It changed within #3003 (the grant acknowledgement), and messages
+  can now name the dates that are UTC.
   Processes running different LiteDB versions must not be mixed; nothing detects or refuses it
   yet.
 

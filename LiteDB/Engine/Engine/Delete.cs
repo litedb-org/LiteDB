@@ -11,7 +11,9 @@ namespace LiteDB.Engine
         /// <summary>
         /// Implements delete based on IDs enumerable
         /// </summary>
-        public int Delete(string collection, IEnumerable<BsonValue> ids)
+        public int Delete(string collection, IEnumerable<BsonValue> ids) => this.Delete(collection, ids, null);
+
+        private int Delete(string collection, IEnumerable<BsonValue> ids, BsonExpression predicate)
         {
             this.ValidatePublicDispatch();
             if (collection.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(collection));
@@ -30,20 +32,27 @@ namespace LiteDB.Engine
                 LOG($"delete `{collection}`", "COMMAND");
 
                 var count = 0;
-                var pk = collectionPage.PK;
 
-                ids.Consume(SecondaryFailure.InputRelease, id =>
+                _header.Pragmas.DateKeys.Examine(snapshot);
+
+                // With outdated keys an _id can stand for a later row of the query that still produces the ids.
+                var source = _state.CallerFailures.Track(ids);
+                if (this.ComputedIndexesOutdated) source = source.ToList();
+
+                source.Consume(SecondaryFailure.InputRelease, id =>
                 {
-                    var pkNode = indexer.Find(pk, id, false, LiteDB.Query.Ascending);
+                    // The source can have ended the transaction, and with it the snapshot.
+                    transaction.Safepoint();
+
+                    var pkNode = _header.Pragmas.DateKeys.FindPrimary(snapshot, indexer, id, predicate);
 
                     // if pk not found, go on with the next
-                    if (pkNode == null)
-                    {
-                        transaction.Safepoint();
-                        return;
-                    }
+                    if (pkNode == null) return;
 
                     _state.Validate();
+
+                    // open queries of this transaction may still have to read this row or a neighbour
+                    snapshot.BeforeDelete(pkNode.DataBlock);
 
                     foreach (var (_, metadata) in collectionPage.GetVectorIndexes())
                     {
@@ -55,8 +64,6 @@ namespace LiteDB.Engine
 
                     // delete all nodes (start in pk node)
                     indexer.DeleteAll(pkNode.Position);
-
-                    transaction.Safepoint();
 
                     count++;
                 }, this.StopOnDamage);
@@ -73,8 +80,11 @@ namespace LiteDB.Engine
             this.ValidatePublicDispatch();
             if (collection.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(collection));
 
+            // inside the transaction below, this error would roll back what the caller did before
+            BsonExpression.RequireParameters(predicate);
+
             // Shared coordinated reads keep the established query/snapshot ownership path.
-            if (!_settings.SharedMode && !_settings.DurableCommits && _header.Pragmas.IndexesOrdered && _settings.ReadTransform == null && !collection.StartsWith("$") &&
+            if (!_settings.SharedMode && !_settings.DurableCommits && _header.Pragmas.IndexesOrdered && !this.ComputedIndexesOutdated && _settings.ReadTransform == null && !collection.StartsWith("$") &&
                 PrimaryKeyDeleteRange.HasShape(predicate))
             {
                 return this.DeleteRange(collection, predicate);
@@ -112,6 +122,10 @@ namespace LiteDB.Engine
                     query.Where.Add(predicate);
                 }
 
+                // The caller's transform is for documents that are returned. Here it could change the ID, or the
+                // collection while it is read.
+                query.SkipReadTransform = true;
+
                 using (TransactionContext.Dispatch(this))
                 {
                     foreach (var value in new QueryResults<BsonValue>(() => this.Query(collection, query), current => current["i"], this.StopOnDamage))
@@ -125,7 +139,7 @@ namespace LiteDB.Engine
             }
 
             using var dispatch = TransactionContext.Dispatch(this);
-            return this.Delete(collection, getIds());
+            return this.Delete(collection, getIds(), predicate);
         }
 
         private int DeleteRange(string collection, BsonExpression predicate)
@@ -147,6 +161,10 @@ namespace LiteDB.Engine
                 {
                     _state.Validate();
                     var node = indexer.GetNode(position);
+
+                    // open queries of this transaction may still have to read this row or a neighbour
+                    snapshot.BeforeDelete(node.DataBlock);
+
                     foreach (var (_, metadata) in page.GetVectorIndexes())
                     {
                         vectors.Delete(metadata, node.DataBlock);

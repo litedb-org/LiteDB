@@ -136,7 +136,7 @@ namespace LiteDB
                 transferred = true;
                 return this.QuerySnapshot(collection, query, snapshot, retained);
             }
-            catch (Exception error) { failure = error; throw; }
+            catch (Exception error) when (error.Note(out failure)) { throw; }
             finally
             {
                 try { if (!transferred) this.CloseDatabase(retained); }

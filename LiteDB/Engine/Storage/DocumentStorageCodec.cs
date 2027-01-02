@@ -26,8 +26,9 @@ namespace LiteDB.Engine
         internal static WritePlan PrepareWrite(BsonDocument document, Snapshot snapshot)
         {
             var length = document.GetBytesCount(true);
-            if (length > MAX_DOCUMENT_SIZE) throw new LiteException(0, "Document size exceed {0} limit", MAX_DOCUMENT_SIZE);
-            if (snapshot.ShouldPrepareCompact(document, length))
+            if (length > MAX_DOCUMENT_SIZE) throw LiteException.DocumentSizeExceeded(MAX_DOCUMENT_SIZE);
+            // where the stack is low, the compact encoder gives up and BSON does not need to recurse
+            if (NestingGuard.HasStack() && snapshot.ShouldPrepareCompact(document, length))
             {
                 using (var encoder = new CompactDocumentWriter(snapshot.Schemas, snapshot.ObserveShape))
                 {
@@ -56,8 +57,11 @@ namespace LiteDB.Engine
         internal static Result<BsonDocument> Read(BufferReader reader, HashSet<string> fields = null,
             Func<SchemaCatalog> catalog = null, bool utcDate = false, string collection = null, PageAddress address = default)
         {
+            reader.AllowDeeperNesting = true;
             var discriminator = reader.ReadInt32();
             if (discriminator >= 5) return reader.ReadDocument(fields, storedLength: discriminator);
+            // Neither format writes this value. Compact pages are checksummed, so it is a damaged BSON length.
+            ENSURE(discriminator == CompactDocumentWriter.Magic || !reader.DocumentAddress.HasValue, "document length must include its header and terminator");
             CompactDocumentReader decoder = null;
             try
             {
@@ -68,7 +72,7 @@ namespace LiteDB.Engine
                 decoder = new CompactDocumentReader(reader.ReadBytes(length - 10), catalog, utcDate);
                 return decoder.Decode(fields);
             }
-            catch (Exception ex) when (ex is InvalidDataException || ex is LiteException || ex is IOException || ex is ArgumentException || ex is InvalidOperationException || ex is InvalidCastException || ex is NullReferenceException || ex is IndexOutOfRangeException)
+            catch (Exception ex) when (ex is InvalidDataException || ex is LiteException || ex is EndOfStreamException || ex is ArgumentException || ex is InvalidOperationException || ex is InvalidCastException || ex is NullReferenceException || ex is IndexOutOfRangeException)
             {
                 Reachability.Sometimes("refusal:compact-document-corrupt");
                 throw new LiteException(LiteException.CORRUPT_DOCUMENT, ex, "Corrupt compact document in collection '{0}', schema {1}, address {2}: {3}", collection, decoder?.SchemaId ?? 0, address, ex.Message);

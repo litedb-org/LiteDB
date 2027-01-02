@@ -728,10 +728,10 @@ jobs:
     name: Test (Windows ${{ matrix.framework }} ${{ matrix.session }})
     runs-on: windows-2022
     # The Framework runner (xunit.console) runs the assembly in three sessions, one
-    # job each with the unchanged job limit: engine, query+issues+regressions, and
+    # job each with the job limit: engine, query+issues+regressions, and
     # the complement of those four namespaces, so every test runs in exactly one
     # session (see the capacity doc).
-    timeout-minutes: 35
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

@@ -56,7 +56,7 @@ namespace LiteDB.Engine
                 return ValidateBooleanRanges(expression.Left, ref field, ref budget) && ValidateBooleanRanges(expression.Right, ref field, ref budget);
             if (!TryGetUnionConstraint(expression, out var current, out var value, out _) ||
                 !IndexExpressionIdentity.IsMemberPath(current) || !IsRangeValue(value, ref budget)) return false;
-            if (field != null && !IndexExpressionIdentity.Matches(field.Source, current)) return false;
+            if (field != null && !IndexExpressionIdentity.Matches(field.ExactSource, current)) return false;
             field = current;
             return true;
         }

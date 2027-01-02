@@ -1,0 +1,12 @@
+{
+  "repro": "QueryAnd_LosesGrouping",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Query/QueryGrouping_Tests.cs#Two_conditions_keep_their_meaning_on_either_side",
+    "LiteDB.Tests/Query/QueryGrouping_Tests.cs#Three_and_more_conditions_keep_their_meaning",
+    "LiteDB.Tests/Query/QueryGrouping_Tests.cs#DeleteMany_and_UpdateMany_change_only_the_documents_of_both_conditions"
+  ]
+}

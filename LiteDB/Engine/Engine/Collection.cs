@@ -49,6 +49,8 @@ namespace LiteDB.Engine
 
                 LOG($"drop collection `{name}`", "COMMAND");
 
+                _header.Pragmas.DateKeys.Examine(snapshot);
+
                 // call drop collection service
                 snapshot.DropCollection(transaction.Safepoint);
 
@@ -95,6 +97,8 @@ namespace LiteDB.Engine
                 {
                     throw LiteException.AlreadyExistsCollectionName(newName);
                 }
+
+                if (!_header.TryReserveCollection(transaction.Pages, newName, collection)) throw CollectionService.NoSpace(newName);
 
                 // rename collection and set page as dirty (there is no need to set IsDirty in HeaderPage)
                 transaction.Pages.Commit += (h) =>
