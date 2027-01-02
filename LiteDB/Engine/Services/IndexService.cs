@@ -398,16 +398,6 @@ namespace LiteDB.Engine
             }
         }
 
-        /// <summary>
-        /// Releases 5.0.0 to 5.0.3 running on a newer .NET linked nodes behind the tail. Only a seek reaches those, so a
-        /// scan, and a migration that scans, would silently miss their documents. A rebuild reads the data pages instead.
-        /// Scans check their ends too, but this one refuses before the first row and leaves other collections readable.
-        /// </summary>
-        internal void EnsureEndsAtTail(CollectionIndex index)
-        {
-            if (!this.GetLinkedNode(index.Tail).Next[0].IsEmpty) throw LiteException.EntriesBehindIndexEnd(_snapshot.CollectionName, index.Name);
-        }
-
         #region Find
 
         /// <summary>

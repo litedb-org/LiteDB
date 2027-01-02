@@ -482,17 +482,6 @@ namespace LiteDB
             return new LiteException(INVALID_DATAFILE_STATE, message);
         }
 
-        /// <summary>
-        /// Marks the file for AutoRebuild if it ends an open. A read-only query leaves the other collections readable.
-        /// </summary>
-        internal static LiteException EntriesBehindIndexEnd(string collection, string index)
-        {
-            return new LiteException(INVALID_DATAFILE_STATE,
-                $"Index '{index}' of collection '{collection}' has entries behind its end, so reading it would miss documents. " +
-                "Open the database writable with `auto-rebuild=true`, twice if the first open fails, to rebuild it from its documents.")
-            { PreserveStorageOnRefusal = true };
-        }
-
         internal static LiteException InvalidVectorMetadata(string message)
         {
             return new LiteException(INVALID_DATAFILE_STATE, message) { PreserveStorageOnRefusal = true };
