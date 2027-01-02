@@ -1,0 +1,30 @@
+{
+  "id": "Issue_3242_StreamFullDisk",
+  "title": "A full disk during a checkpoint destroys a database opened from a stream",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/pull/3242"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "stream",
+    "full-disk"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: an insert refused by a full disk destroyed the database"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 1,
+      "logContains": "FIXED: after every insert refused by a full disk (3) the database has all earlier documents"
+    }
+  }
+}
