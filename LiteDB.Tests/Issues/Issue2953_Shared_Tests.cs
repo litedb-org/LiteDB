@@ -188,7 +188,9 @@ namespace LiteDB.Tests.Issues
 #endif
         public void Other_connections_see_every_checkpoint_after_one_marked_the_file(bool oneFile)
         {
+#if NET8_0_OR_GREATER
             if (oneFile && !LiteDB.Client.Shared.SharedMemoryAuthority.IsPlatformQualified) return;
+#endif
             using var file = new TempFile();
             using var backup = new Issue2953_Tests.BackupFile(file.Filename);
             Save(file.Filename);
