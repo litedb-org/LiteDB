@@ -16,15 +16,18 @@ namespace LiteDB.Tests.Internals
     [Collection(NativeFileSyncCollection.Name)]
     public class GroupCommitUnsupported_Tests
     {
+        private const int ENOTSUP = 95; // 45 on macOS
+
         [Theory]
         [InlineData(0, "wal-after-index-confirmation", false)]
         [InlineData(22, "wal-after-index-confirmation", false)]
-        [InlineData(30, "wal-after-index-confirmation", false)]
+        [InlineData(ENOTSUP, "wal-after-index-confirmation", false)]
         [InlineData(0, "wal-before-ticket-completion", false)]
         [InlineData(22, "wal-before-ticket-completion", false)]
         [InlineData(22, "wal-before-ticket-completion", true)]
         public async Task Downgrade_completes_issued_tickets_and_exposes_every_acknowledged_commit(int errno, string pause, bool laterWriteFirst)
         {
+            if (errno == ENOTSUP && System.OperatingSystem.IsMacOS()) errno = 45;
             using var scenario = new DowngradeScenario(pause, errno);
             try
             {

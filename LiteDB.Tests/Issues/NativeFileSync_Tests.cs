@@ -31,7 +31,7 @@ namespace LiteDB.Tests.Issues
     {
         [Theory]
         [InlineData(22, false, true)]   // EINVAL
-        [InlineData(30, false, true)]   // EROFS
+        [InlineData(30, false, false)]  // EROFS: the system stopped writing after an error
         [InlineData(95, false, true)]   // ENOTSUP (Linux)
         [InlineData(45, true, true)]    // ENOTSUP (macOS/BSD)
         [InlineData(102, true, true)]   // EOPNOTSUPP (macOS/BSD)
@@ -52,7 +52,7 @@ namespace LiteDB.Tests.Issues
         {
             var bsd = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX) ||
                 System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Create("FREEBSD"));
-            var data = new TheoryData<int> { 22, 30 }; // EINVAL, EROFS
+            var data = new TheoryData<int> { 22 }; // EINVAL
             if (bsd)
             {
                 data.Add(45);  // ENOTSUP

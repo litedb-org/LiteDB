@@ -52,7 +52,7 @@ namespace LiteDB.Engine
 
         public long StreamPosition => _stream.Position;
 
-        public AesStream(string password, Stream stream, bool allowRecovery = true)
+        public AesStream(string password, Stream stream, bool allowRecovery = true, Action syncFailed = null)
         {
             _stream = stream ?? throw new ArgumentNullException(nameof(stream));
             _name = _stream is FileStream fileStream ? Path.GetFileName(fileStream.Name) : null;
@@ -75,9 +75,12 @@ namespace LiteDB.Engine
                 {
                     this.Salt = NewSalt();
 
-                    // first byte =1 means this datafile is encrypted
-                    _stream.WriteByte(1);
-                    _stream.Write(this.Salt, 0, ENCRYPTION_SALT_SIZE);
+                    // first byte =1 means this datafile is encrypted. One write: a creation that was killed
+                    // between the byte and the salt could not be resumed.
+                    var marker = new byte[1 + ENCRYPTION_SALT_SIZE];
+                    marker[0] = 1;
+                    Buffer.BlockCopy(this.Salt, 0, marker, 1, ENCRYPTION_SALT_SIZE);
+                    _stream.Write(marker, 0, marker.Length);
                 }
                 else
                 {
@@ -164,7 +167,13 @@ namespace LiteDB.Engine
                 _stream.Position = PAGE_SIZE;
                 // Only what this constructor wrote. A reader that syncs the writes of another engine takes the error of
                 // a failing device, and nobody writes them again (see DiskService.UnsyncedFiles.cs).
-                if (written) _stream.FlushToDisk();
+                try { if (written) _stream.FlushToDisk(); }
+                catch (IOException)
+                {
+                    // Now, because the cleanup below closes the stream.
+                    syncFailed?.Invoke();
+                    throw;
+                }
                 // Rented buffers are not zero-initialized. Derive the blank-page
                 // sentinel from exactly one zero ciphertext block.
                 Array.Clear(msBuffer, 0, 16);
@@ -270,6 +279,12 @@ namespace LiteDB.Engine
 
         // Encrypted page writes are complete blocks; preserve durable flush requests at the file boundary.
         internal void FlushToDisk() => _stream.FlushToDisk();
+
+        /// <summary>See <see cref="ConcurrentStream.Reserve"/>. The first page of the stream holds the salt.</summary>
+        internal void Reserve(long[] positions)
+        {
+            if (_stream is ConcurrentStream caller) caller.Reserve(Array.ConvertAll(positions, x => checked(x + PAGE_SIZE)));
+        }
 
         public override void Flush()
         {

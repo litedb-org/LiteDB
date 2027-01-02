@@ -26,6 +26,14 @@ namespace LiteDB.Tests.Engine
             return data;
         }
 
+        private static byte[] Bytes(Stream stream)
+        {
+            using var copy = new MemoryStream();
+            stream.Position = 0;
+            stream.CopyTo(copy);
+            return copy.ToArray();
+        }
+
         [Theory]
         [MemberData(nameof(LogStreams))]
         public void A_callers_log_stream_works_after_a_rebuild(ConnectionType connection, bool file, string before, string after)
@@ -38,14 +46,9 @@ namespace LiteDB.Tests.Engine
                 db.GetCollection("rows").Insert(Rows(1, 50));
                 log.Length.Should().BeGreaterThan(8192);
                 var options = new RebuildOptions { Password = after, RemovePassword = after == null };
-                if (before != after)
-                {
-                    Action rebuild = () => db.Rebuild(options);
-                    rebuild.Should().Throw<InvalidOperationException>("the stream has the only copy of the commit").WithMessage("*Checkpoint()*");
-                    Ids(db).Should().Equal(Enumerable.Range(1, 50));
-                    db.Checkpoint();
-                }
+                var commits = Bytes(log);
                 db.Rebuild(options);
+                File.ReadAllBytes(LogBackup).Should().Equal(commits, "the stream had the only copy of the commit");
                 db.GetCollection("rows").Insert(Rows(51, 1));
                 Ids(db).Should().Equal(Enumerable.Range(1, 51));
             }
@@ -161,6 +164,47 @@ namespace LiteDB.Tests.Engine
             }
             File.ReadAllBytes(_live).Should().Equal(data);
             Directory.GetFiles(_directory, "*-backup*").Should().BeEmpty();
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AutoRebuild_needs_a_log_stream_that_can_be_emptied(bool commits)
+        {
+            byte[] data, log;
+            using (var stream = new MemoryStream())
+            using (var db = Over(new EngineSettings { Filename = _live, LogStream = stream }, ConnectionType.Direct))
+            {
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(Rows(1, 5));
+                db.Checkpoint();
+                if (commits) db.GetCollection("rows").Insert(Rows(6, 5));
+                data = TempFile.ReadAllBytesShared(_live);
+                log = stream.ToArray();
+            }
+            data[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+            PageChecksum.Write(new BufferSlice(data, 0, Constants.PAGE_SIZE));
+            File.WriteAllBytes(_live, data);
+            int[] Open(Stream stream)
+            {
+                using var db = Over(new EngineSettings { Filename = _live, LogStream = stream, AutoRebuild = true }, ConnectionType.Direct);
+                return Ids(db);
+            }
+
+            using var fixedLog = new MemoryStream(log, writable: false);
+            if (commits)
+            {
+                Action open = () => Open(fixedLog);
+                open.Should().Throw<IOException>().WithMessage("*writable copy*");
+                File.ReadAllBytes(_live).Should().Equal(data);
+                Directory.GetFiles(_directory, "*-*").Should().BeEmpty();
+            }
+            else Open(fixedLog).Should().Equal(1, 2, 3, 4, 5);
+
+            using var copy = new MemoryStream();
+            copy.Write(log, 0, log.Length);
+            Open(copy).Should().Equal(Enumerable.Range(1, commits ? 10 : 5));
+            Open(copy).Should().Equal(Enumerable.Range(1, commits ? 10 : 5));
         }
 
         [Fact]

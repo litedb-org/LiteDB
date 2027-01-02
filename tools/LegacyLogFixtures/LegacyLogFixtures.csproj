@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- The released package that writes the files: -p:LiteDbVersion=5.0.6 -->
+    <LiteDbVersion Condition="'$(LiteDbVersion)' == ''">5.0.21</LiteDbVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="LiteDB" Version="[$(LiteDbVersion)]" />
+    <Compile Include="..\..\LiteDB.Tests\Utils\LegacyLogContent.cs" Link="LegacyLogContent.cs" />
+  </ItemGroup>
+</Project>

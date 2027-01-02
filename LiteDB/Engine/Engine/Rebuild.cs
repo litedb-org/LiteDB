@@ -26,6 +26,7 @@ namespace LiteDB.Engine
             // Works only with a file of its own. An in-memory or temporary database ends with its engine: closing it loses it.
             if (!LiteDB.Client.Shared.NativeAdmission.IsFile(_settings)) return this.SkipRebuild(options);
 
+            using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             if (_host != null)
             {
                 // A stopped or closed engine says why, before its disposed services do.
@@ -49,8 +50,18 @@ namespace LiteDB.Engine
             if (_locker.IsInTransaction) throw LiteException.AlreadyExistsTransaction();
             // A failure or a Dispose can end the engine during that wait: say so.
             var state = _state;
-            try { _locker.EnterExclusive(); }
+            var entered = false;
+            try
+            {
+                entered = _locker.EnterExclusive();
+                _disk.RefuseForeignLogFile();
+            }
             catch (Exception ex) when (state.ClosedCallError(ex) != null) { throw state.ClosedCallError(ex) ?? ex; }
+            catch
+            {
+                if (entered) _locker.ExitExclusive();
+                throw;
+            }
 
             var closeErrors = this.Close();
             // A failure that stopped the engine ends its transactions, so it can let this call through the wait.
@@ -58,24 +69,27 @@ namespace LiteDB.Engine
             state.ThrowIfStopped();
             state.FailedCloseSync = closeErrors.FirstOrDefault(NativeFileSync.IsFailedSync);
             if (_settings.SharedOneFile && (this.StorageUncertain || closeErrors.Count != 0))
+            {
+                this.ReportRefusedRebuild(closeErrors);
                 throw new AggregateException("Mapped rebuild refused after an unsuccessful storage close.", closeErrors);
+            }
 
             // The checkpoint of the close can stop with the journal of the data file's header in the log. A log file is
             // moved away with it, but in a caller's stream it would refuse every open of the replacement.
             if (_settings.LogStream != null && closeErrors.Count != 0)
+            {
+                this.ReportRefusedRebuild(closeErrors);
                 throw new AggregateException("Rebuild cannot go on: the database with this LogStream did not close cleanly. " +
                     "The rebuild did not start, and the data file and the stream together still have every commit.", closeErrors);
-
-            this.PrepareCallerStreams(password);
-
-            // run build service
-            var rebuilder = new RebuildService(_settings);
+            }
 
             long diff;
             try
             {
+                this.PrepareCallerStreams(password);
+
                 // return how many bytes of diference from original/rebuild version
-                diff = rebuilder.Rebuild(options, collation);
+                diff = new RebuildService(_settings).Rebuild(options, collation);
             }
             catch (Exception ex)
             {
@@ -86,6 +100,8 @@ namespace LiteDB.Engine
                     _settings.Password = password;
                     _settings.Collation = collation;
                 }
+                // Still the old files: what closing them threw is not in this error.
+                else this.ReportClose(closeErrors);
                 throw;
             }
 
@@ -217,17 +233,14 @@ namespace LiteDB.Engine
         /// <summary>
         /// The engine's own log file is moved away and its sort file ends with it, but a caller's streams stay. What they
         /// hold was encrypted with the old password, so another one needs them empty. A log that still has commits
-        /// is not emptied: until the replacement is live, the original needs them. The engine is closed
+        /// is emptied after the installation: until the replacement is live, the original needs them. The engine is closed
         /// here, and nothing is installed yet: after a failure the caller of the rebuild opens the original again.
         /// </summary>
         private void PrepareCallerStreams(string password)
         {
             RebuildService.RequireFreeLogName(_settings);
             if (password == _settings.Password) return;
-            if (_settings.LogStream != null && !_settings.SharedLogIsEmpty())
-                throw new InvalidOperationException("Rebuild cannot change the password while the LogStream of this database " +
-                    "is not empty, and nothing was changed. Call Checkpoint() first.");
-            Empty(_settings.LogStream, nameof(EngineSettings.LogStream));
+            if (_settings.LogStream != null && _settings.SharedLogIsEmpty()) Empty(_settings.LogStream, nameof(EngineSettings.LogStream));
             Empty(_settings.TempStream, nameof(EngineSettings.TempStream));
         }
 

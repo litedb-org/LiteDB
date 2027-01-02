@@ -221,7 +221,10 @@ jobs:
       - name: Extract build artifacts
         run: tar -xzf tests-build-linux.tar.gz
 
-      - name: Run all test partitions with verified runtime and architecture
+      # Linux needs 35-40 min for all partitions and hit the 40-min step limit (docs/ci-partition-capacity.md).
+      # As on Windows, two steps with the unchanged limit run disjoint halves; the second runs even after a
+      # failure of the first.
+      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
         shell: pwsh
         timeout-minutes: 40
         env:
@@ -230,7 +233,19 @@ jobs:
           ./scripts/run-ci-tests.ps1
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
-          -PartitionSuite
+          -PartitionSuite -PartitionShard 1/2
+
+      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        env:
+          LITEDB_EVIDENCE_MATRIX: ${{ toJSON(matrix) }}
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.item.runtimeMajor }}
+          -Framework "${{ matrix.item.framework }}"
+          -PartitionSuite -PartitionShard 2/2
 
       - name: Upload test partition results
         if: always()
@@ -278,9 +293,9 @@ jobs:
       - name: Compare regular, trimmed, and Native AOT feature coverage
         run: ./scripts/validate-aot-feature-parity.sh
 
-  # The Linux job above covers net8.0 on linux-x64. Native AOT links against platform libraries and LiteDB has
-  # platform-specific code (shared-mode mutexes, file locking, crypto back ends), so the same gate also has to
-  # pass on the other operating systems and on every runtime LiteDB targets.
+  # The Linux job above compares only a set of features, for net8.0 on linux-x64. Native AOT links against platform
+  # libraries and LiteDB has platform-specific code (shared-mode mutexes, file locking, crypto back ends), so the
+  # whole suite has to pass on every operating system and every runtime LiteDB targets.
   # The whole test suite as Native AOT (plus a JIT rerun of its failures) no longer fits one 45-minute job, so
   # each leg is split into shards of whole test classes (AOT_TEST_SHARD); together they run every test once.
   # Windows runs every Shared test as Native AOT (Unix refuses them up front) and needs three shards to keep
@@ -298,8 +313,6 @@ jobs:
         tfm: [net8.0, net10.0]
         shard: [1, 2, 3]
         exclude:
-          - os: ubuntu-latest
-            tfm: net8.0
           - os: ubuntu-latest
             shard: 3
           - os: ubuntu-24.04-arm
@@ -847,7 +860,8 @@ jobs:
       - name: Extract build artifacts
         run: tar -xzf tests-build-linux.tar.gz
 
-      - name: Run all test partitions with verified runtime and architecture
+      # Two steps, as in the other jobs that run every partition.
+      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
         shell: pwsh
         timeout-minutes: 40
         env:
@@ -857,7 +871,20 @@ jobs:
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
           -Architecture arm64
-          -PartitionSuite
+          -PartitionSuite -PartitionShard 1/2
+
+      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        env:
+          LITEDB_EVIDENCE_MATRIX: ${{ toJSON(matrix) }}
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.item.runtimeMajor }}
+          -Framework "${{ matrix.item.framework }}"
+          -Architecture arm64
+          -PartitionSuite -PartitionShard 2/2
 
       # Hosted ARM64 cores have LSE atomics, where the JIT never emits the code that lost a lease (#3206).
       # Without them it emits what a Raspberry Pi 4 and every Native AOT build for Linux and Windows run.

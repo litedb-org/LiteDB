@@ -18,6 +18,7 @@ namespace LiteDB.Engine
 
 #if DEBUG || TESTING
         internal int? DrainOverride => _state.CheckpointDrainMilliseconds;
+        internal int? ReaderWaitOverride => _state.CheckpointReaderWait;
 #endif
 
         [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
@@ -48,6 +49,26 @@ namespace LiteDB.Engine
             if (this.GetFileLength(FileOrigin.Log) == 0) return;
             var stream = this.WalWriter;
             using (UninterruptedLock.Enter(stream)) SyncLogBarrier(stream);
+        }
+
+        /// <summary>
+        /// Without a log that outlives the engine nothing can repeat an interrupted copy: a disk that fills up
+        /// after some pages were overwritten would leave a mix of old and new pages. Get the space for all
+        /// pages first, so that a full disk fails the checkpoint while the data is still untouched.
+        /// Data in memory or a temporary file of the engine itself is gone with it as well.
+        /// </summary>
+        internal void ReserveCheckpointSpace(IReadOnlyList<PagePosition> pages)
+        {
+            if (!LogIsVolatile || !_callerData) return;
+            // The header, at 0, is written by every checkpoint, whether it is among the pages or not.
+            var positions = new long[pages.Count + 1];
+            for (var i = 0; i < pages.Count; i++) positions[i] = BasePage.GetPagePosition(pages[i].PageID);
+            var stream = _dataPool.Writer.Value;
+            using (UninterruptedLock.Enter(stream))
+            {
+                if (stream is AesStream encrypted) encrypted.Reserve(positions);
+                else if (stream is ConcurrentStream plain) plain.Reserve(positions);
+            }
         }
 
         internal IEnumerable<PageBuffer> ReadCheckpointPages(IEnumerable<PagePosition> pages)

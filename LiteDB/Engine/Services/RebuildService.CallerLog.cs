@@ -22,7 +22,18 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The open of the replacement overwrites the log. A log file is renamed before that; of a caller's stream
+        /// Rebuild refuses read-only storage, but an open with AutoRebuild or Upgrade comes here too. A log that cannot be
+        /// emptied would refuse every open of the replacement.
+        /// </summary>
+        private void RequireWritableCallerLog()
+        {
+            if (_settings.LogStream == null || _settings.LogStream.CanWrite || _settings.SharedLogIsEmpty()) return;
+            throw new IOException("The data file must be rebuilt, but the LogStream of this database holds commits and cannot be written, " +
+                "and no file was changed. Open the database with a writable copy of the stream.");
+        }
+
+        /// <summary>
+        /// The log is emptied after the installation. A log file is renamed before that; of a caller's stream
         /// only this copy keeps the commits that the rebuild could not read.
         /// </summary>
         private string BackupCallerLog()
@@ -44,6 +55,52 @@ namespace LiteDB.Engine
             {
                 RebuildRecovery.Discard(filename);
                 throw;
+            }
+        }
+
+        /// <summary>The installation failed: what happens to a caller's log depends on which database is live now.</summary>
+        private void SettleCallerLog(string copy, Exception error)
+        {
+            // A marker that stayed names the copy and keeps the engine closed: the stream is not used any more.
+            // After a failed undo step, such as its last sync, the marker can come back, or the original with it.
+            if (RebuildRecovery.CanBeGuarded(_settings.Filename)) return;
+            if (error.Data.Contains(RollbackErrorsDataKey)) return;
+            var live = error.Data[LiveStateDataKey] as string ?? LiveStateOriginal;
+            if (live == LiveStateOriginal)
+            {
+                if (copy != null) RebuildRecovery.Discard(copy);
+            }
+            else if (live == LiveStateReplacement)
+            {
+                try { this.EmptyCallerLog(); }
+                catch (Exception emptying) { error.Attach(RollbackErrorsDataKey, new AggregateException(emptying)); }
+            }
+        }
+
+        /// <summary>
+        /// The log file of the original moved away with it, but a caller's log stream stays and can still hold commits
+        /// (CHECKPOINT = 0). The replacement has them, in a file of another generation: the next open would refuse that log
+        /// (D-44). The original needs the log until the replacement is live; from then on <see cref="BackupCallerLog"/>
+        /// keeps it, also when a power loss brings the marker back. A crash before the log is empty makes the next open
+        /// refuse, and the data file alone is complete.
+        /// </summary>
+        private void EmptyCallerLog()
+        {
+            var log = _settings.LogStream;
+            if (log == null || _settings.DataStream != null) return;
+            try
+            {
+                // One that cannot be written has no commits: RequireWritableCallerLog.
+                if (!log.CanWrite || log.Length == 0) return;
+                log.SetLength(0);
+                log.FlushToDisk();
+            }
+            catch (Exception ex)
+            {
+                var error = new IOException("The database was rebuilt, but its LogStream could not be emptied. The data file has every " +
+                    "commit: open it with an empty log stream. " + ex.Message, ex);
+                error.Data[LiveStateDataKey] = LiveStateReplacement;
+                throw error;
             }
         }
     }

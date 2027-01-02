@@ -212,7 +212,7 @@ class RunCiTestsTests(unittest.TestCase):
                 self.assertEqual(1, len({command for _, command, _ in shards}))
                 self.assertTrue(all(after_failure for _, _, after_failure in shards[1:]))
                 sharded.add(job)
-        self.assertLessEqual({"test-windows", "test-macos"}, sharded)
+        self.assertLessEqual({"test-windows", "test-macos", "test-linux", "test-linux-arm64", "test"}, sharded)
 
     def test_no_workflow_runs_the_whole_suite_in_one_session(self):
         # tests.runsettings ends every session after 300 seconds; the suite needs about 30 minutes.

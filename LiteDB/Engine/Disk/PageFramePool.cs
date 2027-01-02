@@ -318,7 +318,7 @@ namespace LiteDB.Engine
             // can finish and disposal can be retried without corrupting frames.
             if (_segments.Any(segment => segment.Busy != 0))
             {
-                throw new InvalidOperationException(
+                throw new PageCacheInUseException(
                     "Cannot dispose the page cache while pages are pinned, loading or writable. " +
                     "Finish active operations before disposing the engine.");
             }

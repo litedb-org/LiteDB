@@ -85,8 +85,7 @@ A rebuild that sets, changes or removes a password does not touch other copies o
   files. After a first password they hold the whole database **unencrypted**; after a change they still open with the
   old password. LiteDB never deletes them. Verify the rebuilt database, then delete them yourself.
   If the closed engine leaves commits in a caller's `LogStream`, which is normal in Shared mode and happens in Direct
-  mode with `CHECKPOINT` 0, the rebuild copies them to `data-log-backup.db`; one that changes the password throws
-  `InvalidOperationException` instead and changes nothing. Call `Checkpoint()` first.
+  mode with `CHECKPOINT` 0, the rebuild copies them to `data-log-backup.db`. That copy has the old password, or none.
 - **Files of a killed rebuild or upgrade.** While one runs, `data-temp.db` and `data-temp-log.db` hold the new
   database. If it removes a password, they are readable. When the process dies before the recovery marker exists, they
   stay, and LiteDB neither removes nor reports them: it cannot know whether a file with this name is its own, or
@@ -109,7 +108,12 @@ with `Upgrade` or `AutoRebuild` that has to rebuild the file is refused in the s
 
 A `LogStream` that cannot be written makes the database read-only: `Rebuild` then throws `IOException`. If the stream has
 commits, open the database with a writable copy of the stream and call `Checkpoint()`; then rebuild without a `LogStream`.
-An open with `AutoRebuild` does rebuild the file, with the commits of the stream, and so does `Upgrade` for a v4 file.
+An open with `AutoRebuild` or `Upgrade` that has to rebuild the file then throws `IOException` too. Without commits in
+the stream it rebuilds the file.
+
+The rebuild empties the stream once the new file is in place. If the process ends just before that, the next open with
+this stream is refused (103, or 217 and 216 after a password change). The data file then has every commit, and
+`data-log-backup.db` has those of the stream: open the database with an empty stream.
 
 ## Databases without a file
 

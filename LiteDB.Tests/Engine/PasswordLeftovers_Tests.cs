@@ -234,7 +234,7 @@ namespace LiteDB.Tests.Engine
             Action open = () => Open(_live, "old").Dispose();
             var failure = open.Should().Throw<LiteException>().Which;
             failure.ErrorCode.Should().Be(error);
-            failure.Message.Should().Contain(FileHelper.GetLogFile(_live));
+            failure.Message.Should().Contain("the log file '" + Path.GetFileName(FileHelper.GetLogFile(_live)) + "'");
             Action wrong = () => Open(_live, "wrong").Dispose();
             wrong.Should().Throw<LiteException>().Which.Message.Should().NotContain("log", "here the data file refuses the password");
 
@@ -245,12 +245,19 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
-        public void A_foreign_log_of_one_page_goes_away_with_the_first_close()
+        public void A_foreign_log_of_one_page_is_kept_and_refused()
         {
             using (var db = Open(_live, "old")) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
-            // Such a page holds no commit, only the salt and the check of a password: it must not block the database for ever.
-            File.WriteAllBytes(FileHelper.GetLogFile(_live), Enumerable.Repeat((byte)7, 8192).ToArray());
-            using (var db = Open(_live, "old")) db.GetCollection("rows").Count().Should().Be(1);
+            var log = FileHelper.GetLogFile(_live);
+            var foreign = Enumerable.Repeat((byte)7, 8192).ToArray();
+            File.WriteAllBytes(log, foreign);
+            for (var i = 0; i < 2; i++)
+            {
+                Action open = () => Open(_live, "old").Dispose();
+                open.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.NOT_ENCRYPTED);
+                File.ReadAllBytes(log).Should().Equal(foreign);
+            }
+            File.Move(log, log + ".moved");
             using (var db = Open(_live, "old")) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
             using (var db = Open(_live, "old")) db.GetCollection("rows").Count().Should().Be(2);
         }
@@ -270,7 +277,7 @@ namespace LiteDB.Tests.Engine
             Action open = () => Open(_live, "old").Dispose();
             var failure = open.Should().Throw<LiteException>().Which;
             failure.ErrorCode.Should().Be(length < 8192 ? LiteException.INVALID_DATABASE : LiteException.NOT_ENCRYPTED);
-            failure.Message.Should().Contain(log);
+            failure.Message.Should().Contain("the log file '" + Path.GetFileName(log) + "'");
             File.ReadAllBytes(log).Should().Equal(foreign);
         }
 
@@ -301,7 +308,7 @@ namespace LiteDB.Tests.Engine
             Action open = () => new LiteEngine(new EngineSettings { DataStream = source, LogStream = stream, Password = "new" }).Dispose();
             var failure = open.Should().Throw<LiteException>().Which;
             failure.ErrorCode.Should().Be(length == 0 ? LiteException.INVALID_PASSWORD : LiteException.INVALID_DATABASE);
-            failure.Message.Should().Contain("log 'LogStream :memory:'");
+            failure.Message.Should().Contain("the content of the log stream");
             stream.ToArray().Should().Equal(log);
         }
     }

@@ -161,7 +161,7 @@ namespace LiteDB.Client.Coordinated
                 {
                     var request = Read(stream);
                     var reply = this.Dispatch(stream, request);
-                    if (reply != null) Write(stream, reply);
+                    if (reply != null) Reply(stream, reply);
                 }
             }
             catch (EndOfStreamException) { }
@@ -184,7 +184,6 @@ namespace LiteDB.Client.Coordinated
             var op = request["op"].AsString;
             if (op == "snapshot") return this.GrantSnapshot(stream, request);
             try { return Ok(this.Execute(stream, op, request)); }
-            catch (CoordinatorLostException) { throw; }
             // Engine failures, including its I/O errors, are the operation's result.
             catch (Exception ex) { return Error(ex); }
         }

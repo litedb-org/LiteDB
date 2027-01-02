@@ -1,4 +1,5 @@
 using LiteDB.Engine;
+using LiteDB.Utils;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -10,7 +11,7 @@ namespace LiteDB
     /// <summary>
     /// Class to read void, one or a collection of BsonValues. Used in SQL execution commands and query returns. Use local data source (IEnumerable[BsonDocument])
     /// </summary>
-    public class BsonDataReader : IBsonDataReader
+    public class BsonDataReader : IBsonDataReader, IEndedReader
     {
         private readonly IEnumerator<BsonValue> _source = null;
         private readonly EngineState _state = null;
@@ -20,6 +21,7 @@ namespace LiteDB
         private BsonValue _current = null;
         private bool _isFirst;
         private bool _disposed = false;
+        private Exception _failure;
 
 
         /// <summary>
@@ -61,6 +63,7 @@ namespace LiteDB
             }
             catch (Exception ex)
             {
+                _failure = ex;
                 try
                 {
                     this.Dispose();
@@ -72,6 +75,8 @@ namespace LiteDB
                 throw;
             }
         }
+
+        void IEndedReader.StopOnDamage(Exception cleanup) => _state?.Handle(cleanup);
 
         internal MemoryCache SharedPageCache => _state?.Disk?.Cache;
 
@@ -106,17 +111,21 @@ namespace LiteDB
             {
                 if (_source != null)
                 {
-                    _state.Validate(); // checks if engine still open
-
+                    var open = false;
                     try
                     {
+                        _state.Validate(); // checks if engine still open
+                        open = true;
                         var read = _source.MoveNext(); // can throw any error here
                         if (read) _current = _state.ReadTransform(_collection, _source.Current);
+                        // Reading went on after a failed row: that error is history when the reader is disposed.
+                        _failure = null;
                         return read;
                     }
                     catch (Exception ex)
                     {
-                        _state.Handle(ex);
+                        _failure = ex;
+                        if (open) _state.Handle(ex);
                         throw;
                     }
                 }
@@ -154,7 +163,15 @@ namespace LiteDB
 
             if (disposing)
             {
-                _source?.Dispose();
+                try { _source?.Dispose(); }
+                // The caller has the error that ended the reading: the end of its using block does not replace it (#2803).
+                catch (Exception cleanup) when (_failure != null)
+                {
+                    _failure.Attach(SecondaryFailure.QueryRelease, cleanup);
+                    // Nobody else hears that the file turned out damaged. Later calls name the first of two errors.
+                    _state?.Handle(_failure);
+                    _state?.Handle(cleanup);
+                }
             }
         }
     }
