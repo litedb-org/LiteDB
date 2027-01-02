@@ -267,6 +267,11 @@ namespace LiteDB
         internal void ReadOwnWrites() => _query.ReadOwnWrites = true;
 
         /// <summary>
+        /// In a transaction, read in the state in which it reads the other collection.
+        /// </summary>
+        internal void InStateOf(string collection) => _query.InStateOf = collection;
+
+        /// <summary>
         /// Bypasses a specified number of documents in resultset and retun the remaining documents (same as Skip)
         /// </summary>
         public ILiteQueryableResult<T> Offset(int offset)

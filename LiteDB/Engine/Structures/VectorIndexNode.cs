@@ -65,7 +65,18 @@ namespace LiteDB.Engine
             this.DataBlock = segment.ReadPageAddress(P_DATA_BLOCK);
             this.LevelCount = segment.ReadByte(P_LEVEL_COUNT);
 
+            if (this.LevelCount < 1 || this.LevelCount > MaxLevels || segment.Count < P_VECTOR_POINTER)
+            {
+                ENSURE(false, "vector index node {0} is damaged", this.Position);
+            }
+
             var length = segment.ReadUInt16(P_VECTOR);
+
+            // A vector outside of the page has its address in place of the values
+            if (segment.Count < P_VECTOR_POINTER + (length == 0 ? PageAddress.SIZE : length * sizeof(float)))
+            {
+                ENSURE(false, "vector index node {0} is shorter than its vector", this.Position);
+            }
 
             if (length == 0)
             {
@@ -166,7 +177,7 @@ namespace LiteDB.Engine
             }
 
             var offset = GetLevelOffset(level);
-            var count = _segment.ReadByte(offset);
+            var count = this.ReadNeighborCount(offset);
             var neighbors = new List<PageAddress>(count);
             var position = offset + 1;
 
@@ -179,11 +190,20 @@ namespace LiteDB.Engine
             return neighbors;
         }
 
+        private int ReadNeighborCount(int offset)
+        {
+            int count = _segment.ReadByte(offset);
+
+            if (count > MaxNeighborsPerLevel) ENSURE(false, "vector index node {0} counts {1} neighbors", this.Position, count);
+
+            return count;
+        }
+
         internal bool HasNeighbor(int level, PageAddress address)
         {
             if (level < 0 || level >= MaxLevels) throw new ArgumentOutOfRangeException(nameof(level));
             var offset = GetLevelOffset(level);
-            var count = _segment.ReadByte(offset);
+            var count = this.ReadNeighborCount(offset);
             for (var i = 0; i < count; i++)
                 if (_segment.ReadPageAddress(offset + 1 + i * PageAddress.SIZE) == address) return true;
             return false;

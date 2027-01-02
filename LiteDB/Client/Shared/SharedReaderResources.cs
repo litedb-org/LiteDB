@@ -19,6 +19,7 @@ namespace LiteDB.Client.Shared
                 return cache;
             }
             if (reader is PrefixedDataReader prefix) return Preserve(prefix.InnerReader);
+            if (reader is DamageReportingReader reporting) return Preserve(reporting.InnerReader);
 #if NET8_0_OR_GREATER
             if (reader is MeasuredSharedReader measured) return Preserve(measured.InnerReader);
 #endif

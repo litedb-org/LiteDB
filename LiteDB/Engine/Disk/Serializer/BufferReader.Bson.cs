@@ -20,12 +20,11 @@ namespace LiteDB.Engine
             {
                 if (this.IsDeeperNesting(containerDepth))
                 {
-                    DeepContainerReader.ReadInto(this, doc, _utcDate);
+                    DeepContainerReader.ReadInto(this, doc, _utcDate, containerDepth);
                     return doc;
                 }
 
                 var length = storedLength ?? this.ReadInt32();
-                if (length == 0 && AllowZeroLengthDocument && containerDepth == 1) return doc;
                 ENSURE(length >= 5 && length <= MAX_DOCUMENT_SIZE,
                     "document length must include its header and terminator and stay within the document limit");
                 var end = (long)_position + length - 5;
@@ -53,7 +52,7 @@ namespace LiteDB.Engine
             }
             catch (Exception ex)
             {
-                return new Result<BsonDocument>(doc, ex);
+                return new Result<BsonDocument>(doc, this.Classify(ex));
             }
         }
 
@@ -68,7 +67,7 @@ namespace LiteDB.Engine
             {
                 if (this.IsDeeperNesting(containerDepth))
                 {
-                    DeepContainerReader.ReadInto(this, arr, _utcDate);
+                    DeepContainerReader.ReadInto(this, arr, _utcDate, containerDepth);
                     return arr;
                 }
 
@@ -91,7 +90,7 @@ namespace LiteDB.Engine
             }
             catch (Exception ex)
             {
-                return new Result<BsonArray>(arr, ex);
+                return new Result<BsonArray>(arr, this.Classify(ex));
             }
         }
 
@@ -100,12 +99,15 @@ namespace LiteDB.Engine
             if (containerDepth <= MAX_BSON_NESTING_DEPTH)
             {
                 // a thread with a small stack stops recursing earlier
-                return this.AllowDeeperNesting && containerDepth % STACK_CHECK_INTERVAL == 0 && !NestingGuard.HasStack();
+                return containerDepth % STACK_CHECK_INTERVAL == 0 && !NestingGuard.HasStack();
             }
 
-            ENSURE(this.AllowDeeperNesting, "BSON nesting depth exceeds the supported limit");
+            this.EnsureNesting(containerDepth);
             return true;
         }
+
+        internal void EnsureNesting(int containerDepth) =>
+            ENSURE(containerDepth <= MAX_BSON_NESTING_DEPTH || this.AllowDeeperNesting, "BSON nesting depth exceeds the supported limit");
 
         internal void SkipDocument(int containerDepth) => this.SkipContainer(containerDepth);
 
@@ -115,7 +117,7 @@ namespace LiteDB.Engine
         {
             if (this.IsDeeperNesting(containerDepth))
             {
-                DeepContainerReader.Skip(this);
+                DeepContainerReader.Skip(this, containerDepth);
                 return;
             }
 

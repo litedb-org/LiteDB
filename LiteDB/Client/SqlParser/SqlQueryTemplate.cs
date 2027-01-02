@@ -27,6 +27,8 @@ namespace LiteDB
         {
             if (collection != null) return engine.Query(collection, query);
 
+            BsonExpression.RequireParameters(query.Select);
+
             // SELECT without FROM still executes its expressions, including volatile
             // functions, with the current engine collation on every invocation.
             var collation = new Collation(engine.Pragma(Pragmas.COLLATION));

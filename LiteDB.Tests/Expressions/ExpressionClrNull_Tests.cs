@@ -101,6 +101,16 @@ namespace LiteDB.Tests.Expressions
             returned.Should().BePositive("the function must have been reached with accepted arguments");
         }
 
+        [Fact]
+        public void Parameter_gives_bson_null_only_if_that_is_its_value()
+        {
+            var document = new BsonDocument();
+
+            Assert.Same(BsonValue.Null, BsonExpression.Create("@value", new BsonDocument { ["value"] = BsonValue.Null }).ExecuteScalar(document));
+            Assert.Same(BsonValue.Null, BsonExpression.Create("@0", new BsonValue[] { null }).ExecuteScalar(document));
+            Assert.Throws<LiteException>(() => BsonExpression.Create("@missing").ExecuteScalar(document));
+        }
+
         [Theory]
         [InlineData("FIRST([])")]
         [InlineData("LAST([])")]
@@ -128,7 +138,6 @@ namespace LiteDB.Tests.Expressions
         [InlineData("$.Missing")]
         [InlineData("$.Tags.x")]
         [InlineData("$._id.x.y")]
-        [InlineData("@missing")]
         [InlineData("$.Tags[0]")]
         [InlineData("$.Tags[-1]")]
         [InlineData("$._id[0]")]

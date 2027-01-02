@@ -43,7 +43,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Index slot reference in CollectionIndex [1 byte]
         /// </summary>
-        public byte Slot { get; }
+        public byte Slot { get; private set; }
 
         /// <summary>
         /// Skip-list levels (array-size) (1-32) - [1 byte]
@@ -105,6 +105,12 @@ namespace LiteDB.Engine
                 key.GetBytesCount(recalc);
         }
 
+        /// <summary>Whether an index can hold this key.</summary>
+        public static bool IsValidKey(BsonValue key) => IsPossibleKey(key) && GetKeyLength(key, true) <= MAX_INDEX_KEY_LENGTH;
+
+        /// <summary>Whether a document can have this key. Released engines left out a key that is too long, but never had these.</summary>
+        public static bool IsPossibleKey(BsonValue key) => !(key is null) && !key.IsMinValue && !key.IsMaxValue;
+
         /// <summary>
         /// Read index node from page segment (lazy-load)
         /// </summary>
@@ -116,6 +122,10 @@ namespace LiteDB.Engine
             this.Position = new PageAddress(page.PageID, index);
             this.Slot = segment.ReadByte(P_SLOT);
             this.Levels = segment.ReadByte(P_LEVELS);
+
+            // The shortest key is its type byte
+            ENSURE(this.Levels > 0 && this.Levels <= MAX_LEVEL_LENGTH && P_KEY < segment.Count, "index node has invalid levels");
+
             this.DataBlock = segment.ReadPageAddress(P_DATA_BLOCK);
             this.NextNode = segment.ReadPageAddress(P_NEXT_NODE);
 
@@ -129,6 +139,17 @@ namespace LiteDB.Engine
             }
 
             this.Key = segment.ReadIndexKey(P_KEY);
+        }
+
+        /// <summary>
+        /// A node fills its segment. With a damaged level count, its key is read from the wrong place.
+        /// </summary>
+        public void EnsureLength()
+        {
+            if (GetNodeLength(this.Levels, this.Key, out _) != _segment.Count)
+            {
+                ENSURE(false, "index node {0} with {1} levels does not fill its {2} bytes", this.Position, this.Levels, _segment.Count);
+            }
         }
 
         /// <summary>
@@ -185,6 +206,15 @@ namespace LiteDB.Engine
             this.Key = doc;
         }
 
+        internal void SetSlot(byte slot)
+        {
+            this.Slot = slot;
+
+            _segment.Write(slot, P_SLOT);
+
+            _page.IsDirty = true;
+        }
+
         /// <summary>
         /// Update NextNode pointer (update in buffer too). Also, set page as dirty
         /// </summary>
@@ -217,7 +247,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void SetPrev(byte level, PageAddress value)
         {
-            ENSURE(level <= this.Levels, "out of index in level");
+            ENSURE(level < this.Levels, "out of index in level");
 
             this.Prev[level] = value;
 
@@ -231,7 +261,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void SetNext(byte level, PageAddress value)
         {
-            ENSURE(level <= this.Levels, "out of index in level");
+            ENSURE(level < this.Levels, "out of index in level");
 
             this.Next[level] = value;
 
@@ -245,6 +275,8 @@ namespace LiteDB.Engine
         /// </summary>
         public PageAddress GetNextPrev(byte level, int order)
         {
+            ENSURE(level < this.Levels, "index node has fewer levels than the link to it");
+
             return order == Query.Ascending ? this.Next[level] : this.Prev[level];
         }
 

@@ -13,7 +13,7 @@ namespace LiteDB.Engine
     /// Header page represent first page on datafile. Engine contains a single instance of HeaderPage and all changes
     /// must be synchronized (using lock).
     /// </summary>
-    internal class HeaderPage : BasePage
+    internal partial class HeaderPage : BasePage
     {
         /// <summary>
         /// Header info the validate that datafile is a LiteDB file (27 bytes)
@@ -153,18 +153,111 @@ namespace LiteDB.Engine
             // initialize engine pragmas
             this.Pragmas = new EnginePragmas(_buffer, this);
 
+            if (this.PageID != 0 || this.PageType != PageType.Header)
+            {
+                throw this.RecoverableDamage(LiteException.InvalidDatafileState($"the file header is stored as {this.PageType} page {this.PageID}"));
+            }
+
             // create new buffer area to store BsonDocument collections
             var area = _buffer.Slice(P_COLLECTIONS, COLLECTIONS_SIZE);
 
-            using (var r = new BufferReader(new[] { area }, false) { AllowZeroLengthDocument = true })
+            var collections = this.ReadCollections(area);
+            lock (this.PublicationLock)
             {
-                var collections = r.ReadDocument().GetValue();
-                lock (this.PublicationLock) _collections = collections;
+                _collections = collections;
+                _collectionsShared = false;
             }
 
             _isCollectionsChanged = false;
 
             return creationTime;
+        }
+
+        /// <summary>
+        /// The list is all zero until the first collection is created. A zero length before other bytes hides collections.
+        /// </summary>
+        private static bool IsUnusedCollectionList(BufferSlice area) => area[0] == 0 && area.All(0);
+
+        /// <summary>
+        /// Read every entry of the collection list, including repeated names, up to the first damaged one. Returns its error.
+        /// </summary>
+        internal static Exception ReadCollectionList(BufferSlice area, out List<KeyValuePair<string, BsonValue>> list)
+        {
+            list = new List<KeyValuePair<string, BsonValue>>();
+
+            if (IsUnusedCollectionList(area)) return null;
+
+            try
+            {
+                using (var reader = new BufferReader(area))
+                {
+                    var length = reader.ReadInt32();
+                    ENSURE(length >= 5 && length <= COLLECTIONS_SIZE, "the length of the list is {0}", length);
+
+                    while (reader.Position < length - 1)
+                    {
+                        var value = BsonElementReader.Read(reader, null, false, out var name, 1, length - 1);
+                        list.Add(new KeyValuePair<string, BsonValue>(name, value));
+                    }
+
+                    ENSURE(reader.Position == length - 1 && reader.ReadByte() == 0, "the list has no end");
+                }
+
+                return null;
+            }
+            catch (Exception ex) when (ex is LiteException || StorageDamage.IsDecodeFailure(ex))
+            {
+                return ex;
+            }
+        }
+
+        /// <summary>
+        /// Exception.Data key on header damage that a rebuild repairs: the collation, or an empty string when it is the
+        /// damaged part. A rebuild finds the collections without the header, but the collation is stored nowhere else.
+        /// </summary>
+        internal const string CollationDataKey = "LiteDB.Header.Collation";
+
+        private BsonDocument ReadCollections(BufferSlice area)
+        {
+            var failure = ReadCollectionList(area, out var list);
+            var collections = new BsonDocument();
+            var pages = new HashSet<int>();
+
+            foreach (var collection in list)
+            {
+                if (failure != null) break;
+
+                // Every collection has its own name and page. No page (-1) reads as no such collection.
+                if (!collection.Value.IsInt32 || collection.Value.AsInt32 == -1 || !pages.Add(collection.Value.AsInt32) || collections.ContainsKey(collection.Key))
+                {
+                    failure = LiteException.InvalidDatafileState($"collection '{collection.Key}' has no page of its own");
+                }
+
+                collections[collection.Key] = collection.Value;
+            }
+
+            if (failure != null) throw this.RecoverableDamage(StorageDamage.Report(failure, "collection list in the file header"));
+
+            return collections;
+        }
+
+        private LiteException RecoverableDamage(LiteException damage) => RecoverableDamage(damage, this.Pragmas.Collation);
+
+        internal static LiteException RecoverableDamage(LiteException damage, Collation collation)
+        {
+            damage.Data[CollationDataKey] = collation?.ToString() ?? string.Empty;
+            return damage;
+        }
+
+        /// <summary>
+        /// The first byte of an encrypted file is 1, and so is the one of a header with a damaged page ID.
+        /// </summary>
+        internal static void EnsureNotEncrypted(BufferSlice header)
+        {
+            if (header[0] == 1 && string.CompareOrdinal(header.ReadString(P_HEADER_INFO, HEADER_INFO.Length), HEADER_INFO) != 0)
+            {
+                throw new LiteException(LiteException.INVALID_PASSWORD, "This data file is encrypted and needs a password to open");
+            }
         }
 
         public override PageBuffer UpdateBuffer()
@@ -224,9 +317,12 @@ namespace LiteDB.Engine
         {
             lock (this.PublicationLock)
             {
-                return _collections.TryGetValue(collection, out var pageID) ? (uint)pageID.AsInt32 : uint.MaxValue;
+                return GetCollectionPageID(_collections, collection);
             }
         }
+
+        internal static uint GetCollectionPageID(BsonDocument collections, string collection) =>
+            collections.TryGetValue(collection, out var pageID) ? (uint)pageID.AsInt32 : uint.MaxValue;
 
         /// <summary>
         /// Get a snapshot of all collections with pageID, without holding the header lock during enumeration.
@@ -245,7 +341,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void InsertCollection(string name, uint pageID)
         {
-            lock (this.PublicationLock) _collections[name] = (int)pageID;
+            lock (this.PublicationLock) this.ChangeCollections()[name] = (int)pageID;
 
             _isCollectionsChanged = true;
         }
@@ -255,7 +351,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void DeleteCollection(string name)
         {
-            lock (this.PublicationLock) _collections.Remove(name);
+            lock (this.PublicationLock) this.ChangeCollections().Remove(name);
 
             _isCollectionsChanged = true;
         }
@@ -267,11 +363,12 @@ namespace LiteDB.Engine
         {
             lock (this.PublicationLock)
             {
-                var pageID = _collections[oldName];
+                var collections = this.ChangeCollections();
+                var pageID = collections[oldName];
 
-                _collections.Remove(oldName);
+                collections.Remove(oldName);
 
-                _collections.Add(newName, pageID);
+                collections.Add(newName, pageID);
             }
 
             _isCollectionsChanged = true;

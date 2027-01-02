@@ -33,6 +33,12 @@ namespace LiteDB
         internal bool ReadOwnWrites { get; set; }
 
         /// <summary>
+        /// In a transaction, read this collection in the state in which the transaction reads the collection named here.
+        /// Both can have been changed by one commit after that one was first read.
+        /// </summary>
+        internal string InStateOf { get; set; }
+
+        /// <summary>
         /// Vector index expression. An expression that cannot be parsed or matched
         /// leaves a hand-built query's ordinary predicates and ordering in effect.
         /// </summary>
@@ -49,6 +55,34 @@ namespace LiteDB
         public BsonAutoId IntoAutoId { get; set; } = BsonAutoId.ObjectId;
 
         public bool ExplainPlan { get; set; }
+
+        /// <summary>A query that does not change when the caller goes on building this one.</summary>
+        internal Query Copy()
+        {
+            var copy = new Query
+            {
+                Select = this.Select,
+                GroupBy = this.GroupBy,
+                Having = this.Having,
+                Offset = this.Offset,
+                Limit = this.Limit,
+                ForUpdate = this.ForUpdate,
+                VectorField = this.VectorField,
+                VectorTarget = this.VectorTarget,
+                VectorMaxDistance = this.VectorMaxDistance,
+                VectorFilter = this.VectorFilter,
+                VectorScore = this.VectorScore,
+                Into = this.Into,
+                IntoAutoId = this.IntoAutoId,
+                ExplainPlan = this.ExplainPlan
+            };
+
+            copy.Includes.AddRange(this.Includes);
+            copy.Where.AddRange(this.Where);
+            copy.OrderBy.AddRange(this.OrderBy);
+
+            return copy;
+        }
 
         /// <summary>
         /// [ EXPLAIN ]

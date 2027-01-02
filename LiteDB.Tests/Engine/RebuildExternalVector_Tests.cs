@@ -222,7 +222,7 @@ namespace LiteDB.Tests.Engine
             }
 
             Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(Enumerable.Range(1, 10));
-            errors.Select(x => x.Message).Should().ContainSingle(x => x.StartsWith("2 entries of the page") && x.Contains("Invalid footer ref position"));
+            errors.Select(x => x.Message).Should().ContainSingle(x => x.StartsWith("2 entries of the page could not be read. First: Index node "));
         }
 
         [Fact]

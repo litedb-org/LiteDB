@@ -40,11 +40,12 @@ namespace LiteDB
                 foreach (var cached in entries)
                 {
                     if (!cached.Matches(shape, mapper.EnumAsInteger, predicate)) continue;
+                    Exception failure;
                     try { return cached.Bind(mapper, shape); }
-                    catch (Exception exception)
-                    {
-                        throw new NotSupportedException($"Invalid BsonExpression when converted from Linq expression: {expression} - {exception.Message}", exception);
-                    }
+                    catch (Exception exception) when (!(exception is LiteException { StackExhausted: true })) { failure = exception; }
+
+                    // not in the catch block, see NestingGuard
+                    throw new NotSupportedException($"Invalid BsonExpression when converted from Linq expression: {expression} - {failure.Message}", failure);
                 }
             }
             var translator = new LinqExpressionTranslator(mapper, expression, true);

@@ -1,0 +1,30 @@
+{
+  "id": "Issue_3282_CollectionNamesOverflowHeader",
+  "title": "Too many new collections in one transaction stop the engine at Commit",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3282"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "transactions",
+    "header"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: Commit overflows the header page and the engine stops"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED: the collection that does not fit is refused and the engine goes on"
+    }
+  }
+}

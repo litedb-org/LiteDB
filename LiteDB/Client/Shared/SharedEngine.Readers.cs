@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 
@@ -123,6 +124,7 @@ namespace LiteDB
             {
                 this.RemoveMutexWaiter();
             }
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 // The holder owns the mutex on behalf of this thread.
@@ -141,13 +143,16 @@ namespace LiteDB
                 }
                 return pin;
             }
-            catch
+            catch (Exception ex)
             {
+                failure = ExceptionDispatchInfo.Capture(ex);
                 pin.Exit(hold: false);
                 pin.RequestRelease(force: false);
                 pin.WaitReleased();
-                throw;
             }
+
+            failure.Throw();
+            return null;
         }
 
         /// <summary>
@@ -243,10 +248,11 @@ namespace LiteDB
         /// wait is bounded: this thread may itself keep that owner busy (another
         /// connection's operation on the same thread). A WAL another close removed ends it.
         /// </summary>
-        private void CheckpointOnDispose()
+        private void CheckpointOnDispose(Stopwatch waited)
         {
             if (_settings.ReadOnly || !LogHasContent(_settings.Filename)) return;
-            if (!this.TryEnterForDispose(out var abandoned)) return;
+            if (!this.TryEnterForDispose(waited, out var abandoned)) return;
+            waited.Stop(); // The checkpoint is work, not waiting
             try
             {
                 if (abandoned || _engine != null || _transactionRunning) return;
@@ -262,12 +268,12 @@ namespace LiteDB
             finally
             {
                 _owner.Exit();
+                waited.Start();
             }
         }
 
-        private bool TryEnterForDispose(out bool abandoned)
+        private bool TryEnterForDispose(Stopwatch waited, out bool abandoned)
         {
-            var waited = Stopwatch.StartNew();
             while (true)
             {
                 if (this.TryEnterForCleanup(out abandoned)) return true;
@@ -298,7 +304,8 @@ namespace LiteDB
             this.OpenEngine(false, final: true, writing: true);
             var engine = _engine;
             _engine = null;
-            this.CloseRetainedCore(engine, final: true);
+            // A checkpoint would replace the marked header by an unmarked one of the log, and no open would rebuild the file
+            this.CloseRetainedCore(engine, checkpoint: !engine.InvalidDatafileState, final: true);
         }
 
         private static bool LogHasContent(string filename)

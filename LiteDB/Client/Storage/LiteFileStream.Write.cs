@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -46,18 +47,25 @@ namespace LiteDB
         /// </summary>
         private void WriteChunks(bool flush)
         {
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 if (flush) this.Publish();
                 else this.Append();
+
+                _buffer = new MemoryStream();
+                return;
             }
             catch (Exception ex)
             {
-                this.Fail(ex);
-                throw;
+                failure = ExceptionDispatchInfo.Capture(ex);
+                _failed = true; // here, so that an aborted thread cannot publish the content on its way out
+                if (ex is not LiteException { StackExhausted: true }) this.Fail(ex);
             }
 
-            _buffer = new MemoryStream();
+            // This runs queries, which need the stack that a refused document has used up.
+            if (failure.SourceException is LiteException { StackExhausted: true }) this.Fail(failure.SourceException);
+            failure.Throw();
         }
 
         private IEnumerable<byte[]> TakeBuffer()

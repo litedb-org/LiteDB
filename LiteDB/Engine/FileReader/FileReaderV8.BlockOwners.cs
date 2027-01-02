@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using static LiteDB.Constants;
 
@@ -8,7 +7,6 @@ namespace LiteDB.Engine
 {
     internal partial class FileReaderV8
     {
-        private readonly Dictionary<uint, List<uint>> _collectionsIndexPages = new Dictionary<uint, List<uint>>();
         private readonly Dictionary<uint, List<uint>> _collectionsVectorPages = new Dictionary<uint, List<uint>>();
 
         // Pages that could not be read when the file was opened. Any of them can be an index page of any collection,
@@ -46,6 +44,9 @@ namespace LiteDB.Engine
             /// <summary>Whether all index pages of the collection were read without damage.</summary>
             public bool CompleteIndexes { get; private set; } = true;
 
+            /// <summary>The collection has nodes of a vector index, but no such index.</summary>
+            public bool HasLostIndex { get; set; }
+
             public void SetIncomplete() => this.CompleteIndexes = false;
 
             public void AddDocument(PageAddress address) => _documents.Add(Key(address));
@@ -65,21 +66,28 @@ namespace LiteDB.Engine
             public void SetDimensionsUnknown() => _dimensionsUnknown = true;
 
             /// <summary>
-            /// All data pages, then those with deferred blocks once more. What an index refers to comes first and what
-            /// only a vector node refers to comes last, so that neither an older copy nor a vector can take the _id of
-            /// a stored document.
+            /// All data pages, then those with deferred blocks once more. What an index refers to comes first, and what
+            /// only a vector node refers to is in <see cref="GetPossibleVectors"/>, so that neither an older copy nor a
+            /// vector can take the _id of a stored document.
             /// </summary>
             public IEnumerable<uint> OrderPages(List<uint> dataPages)
             {
                 foreach (var page in dataPages) yield return page;
 
-                for (_turn = Turn.OfDocumentAndVector; _turn <= Turn.OfVector; _turn++)
+                for (_turn = Turn.OfDocumentAndVector; _turn < Turn.OfVector; _turn++)
                 {
                     var pages = _deferred.Where(x => x.Value == _turn).Select(x => (uint)(x.Key >> 8)).Distinct().OrderBy(x => x).ToArray();
 
                     foreach (var page in pages) yield return page;
                 }
             }
+
+            /// <summary>The blocks that start as documents do, although only a vector node refers to them.</summary>
+            public IEnumerable<PageAddress> GetPossibleVectors() =>
+                _deferred.Where(x => x.Value == Turn.OfVector).Select(x => x.Key).OrderBy(x => x).Select(x => new PageAddress((uint)(x >> 8), (byte)x)).ToArray();
+
+            /// <summary>A vector node refers to this block and no other index does.</summary>
+            public bool IsOnlyOfVector(PageAddress address) => _vectors.ContainsKey(Key(address)) && !_documents.Contains(Key(address));
 
             /// <summary>Whether this slot is to be looked at now.</summary>
             public bool Includes(PageAddress address) => _turn == Turn.First || _deferred.TryGetValue(Key(address), out var turn) && turn == _turn;
@@ -125,19 +133,55 @@ namespace LiteDB.Engine
                 ? bytes == MaxBytesPerBlock
                 : bytes % sizeof(float) == 0 && bytes / sizeof(float) > VectorIndexNode.MaxInlineDimensions;
 
-            public void CountDocument()
+            public void CountDocument(PageAddress address)
             {
-                if (_turn != Turn.First) this.Unconfirmed++;
+                if (_deferred.ContainsKey(Key(address))) this.Unconfirmed++;
             }
 
             private static ulong Key(PageAddress address) => ((ulong)address.PageID << 8) | address.Index;
         }
 
-        private static void AddPage(Dictionary<uint, List<uint>> pages, BasePage page)
+        /// <summary>Whether this block is not read as a document now: it is one of a vector, or its turn comes later.</summary>
+        private bool IsVectorOrLater(DocumentScan scan, BufferSlice buffer, PageAddress address)
         {
-            if (!pages.TryGetValue(page.ColID, out var list)) pages[page.ColID] = list = new List<uint>();
+            if (scan.Owners == null) return false;
 
-            list.Add(page.PageID);
+            var data = ReadBlock(buffer, address, out var extend, out var nextBlock);
+
+            if (extend || scan.Owners.IsToBeRead(address, data, !nextBlock.IsEmpty)) return false;
+
+            // Its other blocks belong to no document and are not lost
+            if (scan.Owners.IsOnlyOfVector(address)) this.UseVectorBlocks(scan, nextBlock);
+
+            return true;
+        }
+
+        private void UseVectorBlocks(DocumentScan scan, PageAddress block)
+        {
+            // What is behind a block with a user was walked before
+            while (!block.IsEmpty && !scan.BlockUsers.ContainsKey(block))
+            {
+                var page = this.ReadPage(block.PageID, out var pageInfo);
+
+                this.EnsureAnswer(page, pageInfo);
+
+                // the blocks behind the damage are reported as unused
+                if (page.Fail || page.Value.PageType != PageType.Data || this.GetOwner(page.Value) != scan.ColID) return;
+
+                try
+                {
+                    ReadBlock(page.Value.Buffer, block, out var extend, out var nextBlock);
+
+                    if (!extend) return;
+
+                    scan.BlockUsers[block] = BsonValue.Null;
+                    block = nextBlock;
+                }
+                catch (LiteException)
+                {
+                    return; // the scan reports it
+                }
+            }
         }
 
         /// <summary>
@@ -147,7 +191,11 @@ namespace LiteDB.Engine
         {
             var owners = new BlockOwners();
 
-            if (!this.MayHaveVectorIndex(colID, owners) && !_collectionsVectorPages.ContainsKey(colID)) return null;
+            if (!this.MayHaveVectorIndex(colID, owners))
+            {
+                if (!_collectionsVectorPages.ContainsKey(colID)) return null;
+                owners.HasLostIndex = true;
+            }
 
             this.ReadSegments(_collectionsIndexPages, colID, owners, segment =>
             {
@@ -198,7 +246,7 @@ namespace LiteDB.Engine
 
                 return page.GetCollectionIndexes().Any(x => x.IndexType == 1);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (StorageDamage.IsDamage(ex))
             {
                 this.ReportUnreadableCollection(ex, pageInfo, owners);
                 return true;
@@ -207,14 +255,14 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// The page can have been readable when the file was opened. Damage that was reported then is not reported again,
-        /// but an IOException always stops the rebuild.
+        /// but a failure that says nothing about the stored bytes always stops the rebuild.
         /// </summary>
         private void ReportUnreadableCollection(Exception exception, PageInfo pageInfo, BlockOwners owners)
         {
             owners.SetIncomplete();
             owners.SetDimensionsUnknown();
 
-            if (exception is IOException || !_errors.Any(x => x.PageID == pageInfo.PageID && x.Message == exception.Message))
+            if (!StorageDamage.IsDamage(exception) || !_errors.Any(x => x.PageID == pageInfo.PageID && x.Message == exception.Message))
             {
                 this.HandleError(exception, pageInfo);
             }
@@ -231,7 +279,7 @@ namespace LiteDB.Engine
                 if (page.Fail)
                 {
                     owners.SetIncomplete();
-                    this.HandleError(page.Exception, pageInfo);
+                    this.ReportOnce(page.Exception, pageInfo);
                     continue;
                 }
 
@@ -266,15 +314,26 @@ namespace LiteDB.Engine
                 if (count > 0)
                 {
                     owners.SetIncomplete();
-                    this.HandleError($"{count} entries of the page could not be read. First: {first.Message}", pageInfo);
+                    this.ReportOnce($"{count} entries of the page could not be read. First: {first.Message}", pageInfo);
                 }
                 else if (used != page.Value.ItemsCount)
                 {
                     // the engine always changes both together, so entries are missing or do not belong here
                     owners.SetIncomplete();
-                    this.HandleError($"The page counts {page.Value.ItemsCount} items but has {used} slots in use.", pageInfo);
+                    this.ReportOnce($"The page counts {page.Value.ItemsCount} items but has {used} slots in use.", pageInfo);
                 }
             }
+        }
+
+        /// <summary>The scan reports damaged index pages too, and says more about them.</summary>
+        private void ReportOnce(Exception exception, PageInfo pageInfo)
+        {
+            if (!StorageDamage.IsDamage(exception) || !_errors.Any(x => x.PageID == pageInfo.PageID)) this.HandleError(exception, pageInfo);
+        }
+
+        private void ReportOnce(string message, PageInfo pageInfo)
+        {
+            if (!_errors.Any(x => x.PageID == pageInfo.PageID)) this.HandleError(message, pageInfo);
         }
 
         private void ReportUnclearOwners(BlockOwners owners, string collection, uint colID)
@@ -296,6 +355,10 @@ namespace LiteDB.Engine
                 this.HandleError(
                     $"{owners.Skipped} data block(s) of '{collection}' were left out as vectors, " +
                     "but the collection has no vector index of their size.", pageInfo);
+            }
+            else if (owners.HasLostIndex)
+            {
+                this.HandleError($"Collection '{collection}' has nodes of a vector index, but no such index: it is lost", pageInfo);
             }
 
             if (owners.SkippedDocuments > 0)

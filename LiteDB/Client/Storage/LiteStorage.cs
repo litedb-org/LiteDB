@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Runtime.ExceptionServices;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -187,6 +188,7 @@ namespace LiteDB
             var ownsTransaction = _db.BeginTrans();
             var guard = new StorageGuard(_db);
             LiteFileStream<TFileId> writer = null;
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 writer = this.OpenWrite(id, fileId, filename, metadata, ownsTransaction ? guard : null);
@@ -206,8 +208,11 @@ namespace LiteDB
             {
                 writer?.Abort();
                 if (ownsTransaction && !guard.IsReplaced()) this.RollbackUpload(uploadError);
-                throw;
+                failure = ExceptionDispatchInfo.Capture(uploadError);
             }
+
+            failure.Throw();
+            return null;
         }
 
         private static int ReadSource(Stream source, byte[] buffer, LiteFileStream<TFileId> writer, bool ownsTransaction)

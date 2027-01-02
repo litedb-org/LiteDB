@@ -4,8 +4,8 @@ using static LiteDB.Constants;
 namespace LiteDB.Engine
 {
     /// <summary>
-    /// Reads or skips a container below the nesting limit without recursion. LiteDB up to 5.0.21 stored
-    /// documents of any depth, so only the size of the document bounds the depth here.
+    /// Reads or skips a container without recursion, below the nesting limit or where the stack is low. LiteDB up to
+    /// 5.0.21 stored documents of any depth, so only the size of a stored document bounds the depth here.
     /// </summary>
     internal static class DeepContainerReader
     {
@@ -23,11 +23,11 @@ namespace LiteDB.Engine
             public long End { get; }
         }
 
-        public static void ReadInto(BufferReader reader, BsonValue container, bool utcDate) => Run(reader, container, utcDate);
+        public static void ReadInto(BufferReader reader, BsonValue container, bool utcDate, int depth) => Run(reader, container, utcDate, depth);
 
-        public static void Skip(BufferReader reader) => Run(reader, null, false);
+        public static void Skip(BufferReader reader, int depth) => Run(reader, null, false, depth);
 
-        private static void Run(BufferReader reader, BsonValue root, bool utcDate)
+        private static void Run(BufferReader reader, BsonValue root, bool utcDate, int depth)
         {
             var parents = new Stack<Level>();
             var current = new Level(root, ReadEnd(reader));
@@ -56,6 +56,7 @@ namespace LiteDB.Engine
                         ENSURE(end < current.End, "BSON container exceeds its parent container boundary");
 
                         parents.Push(current);
+                        reader.EnsureNesting(depth + parents.Count);
                         current = new Level(child, end);
                     }
                     else if (current.Container == null)

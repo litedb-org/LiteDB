@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using LiteDB.Vector;
 
@@ -26,7 +27,8 @@ namespace LiteDB.Engine
             options = options ?? new RebuildOptions();
             var password = options.ResolvePassword(_settings.Password);
 
-            var collation = options.Collation ?? new Collation(this.Pragma(Pragmas.COLLATION));
+            var stored = new Collation(this.Pragma(Pragmas.COLLATION));
+            var collation = options.Collation ?? stored;
 
             // Rebuild replaces the database files and all engine services. Wait for
             // existing transactions to finish and prevent a new one from being
@@ -41,10 +43,11 @@ namespace LiteDB.Engine
             var rebuilder = new RebuildService(_settings);
 
             long diff;
+            ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
             try
             {
                 // return how many bytes of diference from original/rebuild version
-                diff = rebuilder.Rebuild(options, collation);
+                diff = rebuilder.Rebuild(options, stored);
             }
             catch (Exception ex)
             {
@@ -55,8 +58,11 @@ namespace LiteDB.Engine
                     _settings.Password = password;
                     _settings.Collation = collation;
                 }
-                throw;
+                failure = ExceptionDispatchInfo.Capture(ex);
+                diff = 0;
             }
+
+            failure?.Throw();
 
             // SharedEngine retains this same settings instance for subsequent opens.
             _settings.Password = password;
@@ -79,12 +85,14 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Fill current database with data inside file reader - run inside a transacion
+        /// Fill current database with data inside file reader - run inside a transacion. With a list of errors, an index
+        /// that cannot hold a document is reported and left out: a damaged value must not cost all documents.
         /// </summary>
-        internal void RebuildContent(IFileReader reader)
+        internal void RebuildContent(IFileReader reader, IList<FileReaderError> errors = null, IDictionary<(string, string), FileReaderError> lostIndexes = null)
         {
             // begin transaction and get TransactionID
             var transaction = _monitor.GetTransaction(true, false, out _);
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
 
             try
             {
@@ -96,6 +104,11 @@ namespace LiteDB.Engine
                     var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
                     var vectorService = new VectorIndexService(snapshot, _header.Pragmas.Collation);
 
+                    var indexes = reader.GetIndexes(collection)
+                        .Where(x => lostIndexes?.ContainsKey((collection, x.Name)) != true)
+                        .Select(x => (Info: x, Stored: new CollectionIndex(0, x.IndexType, x.Name, x.Expression, x.Unique)))
+                        .ToList();
+
                     // get all documents from current collection
                     var docs = reader.GetDocuments(collection);
 
@@ -104,11 +117,13 @@ namespace LiteDB.Engine
                     {
                         transaction.Safepoint();
 
-                        this.InsertDocument(snapshot, doc, BsonAutoId.ObjectId, indexer, data, vectorService);
+                        this.InsertDocument(snapshot, doc, BsonAutoId.ObjectId, indexer, data, vectorService, isRebuild: true);
+
+                        if (errors != null) indexes.RemoveAll(x => !this.CanIndex(x.Info, x.Stored, doc, errors));
                     }
 
                     // first create all user indexes (exclude _id index)
-                    foreach (var index in reader.GetIndexes(collection))
+                    foreach (var (index, _) in indexes)
                     {
                         if (index.IndexType == 1)
                         {
@@ -120,11 +135,20 @@ namespace LiteDB.Engine
                         }
                         else
                         {
-                            this.EnsureIndex(
-                                collection,
-                                index.Name,
-                                BsonExpression.Create(index.Expression),
-                                index.Unique);
+                            try
+                            {
+                                this.EnsureIndex(
+                                    collection,
+                                    index.Name,
+                                    BsonExpression.Create(index.Expression),
+                                    index.Unique);
+                            }
+                            catch (LiteException ex) when (ex.ErrorCode == LiteException.INDEX_DUPLICATE_KEY && lostIndexes != null)
+                            {
+                                // The failed operation rolled the whole transaction back: RebuildService starts again
+                                lostIndexes[(collection, index.Name)] = LostIndex(index, collection, ex, $"two documents have the same key: {ex.Message}");
+                                throw;
+                            }
                         }
                     }
                 }
@@ -132,13 +156,50 @@ namespace LiteDB.Engine
                 transaction.Commit();
 
                 _monitor.ReleaseTransaction(transaction);
+                return;
             }
             catch (Exception ex)
             {
-                this.Close(ex);
+                failure = ExceptionDispatchInfo.Capture(ex);
 
-                throw;
+                this.Close(ex);
             }
+
+            failure.Throw();
         }
+
+        private bool CanIndex(IndexInfo index, CollectionIndex stored, BsonDocument document, IList<FileReaderError> errors)
+        {
+            Exception failure;
+
+            try
+            {
+                if (index.IndexType == 1)
+                {
+                    stored.BsonExpr.ExecuteScalar(stored.AsStored(document), _header.Pragmas.Collation);
+                    return true;
+                }
+
+                if (stored.GetKeys(document, _header.Pragmas.Collation).All(IndexNode.IsValidKey)) return true;
+
+                failure = LiteException.InvalidIndexKey("it has no valid key");
+            }
+            catch (Exception ex) when (StorageDamage.IsDamage(ex) || StorageDamage.IsEvaluationFailure(ex))
+            {
+                failure = ex;
+            }
+
+            errors.Add(LostIndex(index, index.Collection, failure, $"it cannot hold document {document["_id"]}: {failure.Message}"));
+
+            return false;
+        }
+
+        private static FileReaderError LostIndex(IndexInfo index, string collection, Exception failure, string reason) => new FileReaderError
+        {
+            PageID = 0,
+            Collection = collection,
+            Message = $"Index '{index.Name}' of collection '{collection}' is not rebuilt, because {reason}",
+            Exception = failure
+        };
     }
 }

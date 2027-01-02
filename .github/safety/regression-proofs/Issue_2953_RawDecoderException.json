@@ -1,0 +1,11 @@
+{
+  "repro": "Issue_2953_RawDecoderException",
+  "knownBad": {
+    "kind": "package",
+    "version": "5.0.21"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Issues/Issue2953_Tests.cs#Damage_is_reported_and_AutoRebuild_keeps_every_readable_document",
+    "LiteDB.Tests/Issues/Issue2953_Classification_Tests.cs#A_failing_read_keeps_its_error_and_does_not_mark_the_file"
+  ]
+}

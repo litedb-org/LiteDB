@@ -65,7 +65,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Test runtime host could not start.' }
 if ($PartitionSuite) {
     if ($Filter) { throw 'PartitionSuite cannot be combined with Filter.' }
     $groups = [ordered]@{
-        issues = 'FullyQualifiedName~LiteDB.Tests.Issues.'
+        issues = 'FullyQualifiedName~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Issues.Issue2953&FullyQualifiedName!~LiteDB.Tests.Issues.Issue2854'
+        # Damaged 5.x files: about as long as all other issue tests together.
+        'issues-damage' = 'FullyQualifiedName~LiteDB.Tests.Issues.Issue2953|FullyQualifiedName~LiteDB.Tests.Issues.Issue2854'
         rebuild = 'FullyQualifiedName~LiteDB.Tests.Engine.Rebuild'
         'engine-compact' = 'FullyQualifiedName~LiteDB.Tests.Engine.Compact'
         'engine-index' = 'FullyQualifiedName~LiteDB.Tests.Engine.Index'

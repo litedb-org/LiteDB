@@ -217,13 +217,28 @@ namespace LiteDB.Client.Coordinated
             throw new LiteException(0, $"{type}: {message}");
         }
 
-        internal static BsonValue Expression(BsonExpression expression) => expression == null
-            ? BsonValue.Null
-            : new BsonDocument { ["s"] = expression.ExactSource, ["p"] = expression.Parameters ?? new BsonDocument() };
+        internal static BsonValue Expression(BsonExpression expression)
+        {
+            if (expression == null) return BsonValue.Null;
 
-        internal static BsonExpression Expression(BsonValue value) => value.IsNull
-            ? null
-            : BsonExpression.Create(value["s"].AsString, value["p"].AsDocument);
+            var result = new BsonDocument { ["s"] = expression.ExactSource, ["p"] = expression.Parameters ?? new BsonDocument() };
+
+            // the names that Query.And and Query.Or gave to @key
+            if (expression.GroupKeyAliases?.Count > 0) result["k"] = new BsonArray(expression.GroupKeyAliases.Select(x => new BsonValue(x)));
+
+            return result;
+        }
+
+        internal static BsonExpression Expression(BsonValue value)
+        {
+            if (value.IsNull) return null;
+
+            var expression = BsonExpression.Create(value["s"].AsString, value["p"].AsDocument);
+
+            if (value["k"].IsArray) expression.GroupKeyAliases = new HashSet<string>(value["k"].AsArray.Select(x => x.AsString), StringComparer.OrdinalIgnoreCase);
+
+            return expression;
+        }
 
         internal static BsonDocument QueryToBson(Query query)
         {
@@ -244,7 +259,8 @@ namespace LiteDB.Client.Coordinated
                 ["intoAutoId"] = (int)query.IntoAutoId,
                 ["explain"] = query.ExplainPlan,
                 // The client applies its own ReadTransform, as it does for a snapshot. It never sees what INTO copies.
-                ["stored"] = query.Into == null
+                ["stored"] = query.Into == null,
+                ["inStateOf"] = query.InStateOf == null ? BsonValue.Null : query.InStateOf
             };
         }
 
@@ -262,7 +278,8 @@ namespace LiteDB.Client.Coordinated
                 IntoAutoId = (BsonAutoId)value["intoAutoId"].AsInt32,
                 ExplainPlan = value["explain"].AsBoolean,
                 // Not left to the client: a copy keeps the transform of the coordinator.
-                SkipReadTransform = value["stored"] == true && value["into"].IsNull
+                SkipReadTransform = value["stored"] == true && value["into"].IsNull,
+                InStateOf = value["inStateOf"].IsNull ? null : value["inStateOf"].AsString
             };
             query.Includes.AddRange(value["includes"].AsArray.Select(Expression));
             query.Where.AddRange(value["where"].AsArray.Select(Expression));
