@@ -33,7 +33,8 @@ namespace LiteDB.Engine
                     return result;
                 }, _lifetime);
             }
-            if (_settings.ReadOnly) throw new IOException("Cannot rebuild a read-only database.");
+            // Also storage that turned out to be read-only when it was opened, such as a LogStream that cannot be written.
+            if (_settings.ReadOnly || _settings.ReadOnlyStorage) throw new IOException("Cannot rebuild a read-only database.");
             this.RequireAdmittedFile();
 
             // Every omitted option keeps its current value; conflicting options fail before the engine closes.

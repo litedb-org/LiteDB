@@ -158,6 +158,9 @@ threat model), so it compares content:
   while the engine still uses its own is not noticed: never change the files of an open database. On Unix, an engine
   whose files were moved away leaves the log at the old path alone when it closes, also an empty one: another process can have it open.
 - A 4.x file is upgraded beside a log with commits or an encrypted log: refused. 4.x has no log, so it is another database's.
+- A rebuild empties a log stream of the caller once the rebuilt file is in place, because the stream can still hold
+  the old commits (`CHECKPOINT = 0`). If that fails or the process ends before it, the next open is refused; the data file alone
+  has every commit then.
 - It is not a log but a database with that name, such as `app-log.db` beside `app.db`: refused.
   The two names cannot be used together: rename one of the databases.
 - It ends in the footer of a checkpoint, and the data file has the intact header of another

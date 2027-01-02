@@ -29,19 +29,32 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// A LiteDB 4.x database has no log, and the upgrade moves the one beside it away. Its commits are those of
+        /// A LiteDB 4.x database has no log, and the upgrade moves the one beside it away or empties the caller's log stream. Its commits are those of
         /// another database, so they get the refusal of every other open (D-44, #2785).
         /// </summary>
         private static void RefuseLogOfUpgrade(EngineSettings settings)
         {
+            if (settings.LogStream is Stream caller && caller.Length != 0)
+            {
+                var position = caller.Position;
+                try
+                {
+                    if (ForeignWal.HoldsCommits(caller)) throw RefusedUpgrade("the log stream holds committed transactions", "the log stream");
+                }
+                finally { caller.Position = position; }
+            }
             var name = FileHelper.GetLogFile(settings.Filename);
             if (!FileHelper.ExistsOrThrow(name)) return;
             using (var log = new FileStream(name, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 if (!ForeignWal.HoldsCommits(log)) return;
+            throw RefusedUpgrade("the log file '" + Path.GetFileName(name) + "' beside it holds committed transactions, or is a database of its own", "that file");
+        }
+
+        private static LiteException RefusedUpgrade(string reason, string log)
+        {
             Reachability.Sometimes("refusal:orphaned-wal");
-            throw new LiteException(LiteException.INVALID_DATABASE, "Cannot upgrade this database: the log file '{0}' beside it holds " +
-                "committed transactions, or is a database of its own. A LiteDB 4.x database has no log file, so they are those of another " +
-                "database. Neither file was changed. Keep both, move that file to a safe place, and upgrade again.", Path.GetFileName(name));
+            return new LiteException(LiteException.INVALID_DATABASE, "Cannot upgrade this database: {0}. A LiteDB 4.x database has no log, so " +
+                "they are those of another database. Nothing was changed. Keep both, put a copy of {1} in a safe place, and upgrade without it.", reason, log);
         }
 
         internal static bool RequiresUpgrade(EngineSettings settings)

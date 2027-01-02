@@ -163,7 +163,8 @@ namespace LiteDB.Tests.Regressions
             var v4 = File.ReadAllBytes("../../../Resources/v4.db");
             var beside = Crash(kind == "encrypted" ? "another" : null, 7, checkpoint: kind == "database");
             using var files = new Pair(null);
-            files.Install(v4, kind == "database" ? beside.Data : beside.Wal);
+            var foreign = kind == "database" ? beside.Data : beside.Wal;
+            files.Install(v4, foreign);
             LiteDatabase Upgrade() => new LiteDatabase(new ConnectionString { Filename = files.Filename, Upgrade = true });
             for (var i = 0; i < 2; i++)
             {
@@ -172,10 +173,69 @@ namespace LiteDB.Tests.Regressions
                 files.AssertUnchanged();
                 Directory.GetFiles(Path.GetDirectoryName(files.Filename)).Should().HaveCount(2);
             }
+            var stream = new MemoryStream(foreign);
+            files.Install(v4, new byte[0]);
+            EngineSettings WithStream(MemoryStream log) => new EngineSettings { Filename = files.Filename, Upgrade = true, LogStream = log };
+            FluentActions.Invoking(() => new LiteEngine(WithStream(stream)).Dispose()).Should().Throw<LiteException>().Which.Message.Should().Contain("the log stream holds");
+            stream.ToArray().Should().Equal(foreign);
+            files.AssertUnchanged();
             // Without commits it is in nobody's way.
             files.Install(v4, new byte[100]);
             using var db = Upgrade();
             db.GetCollection("col1").Count().Should().Be(3);
+        }
+
+        [Theory]
+        [InlineData(null, null, 0)]
+        [InlineData(null, null, 1000)]
+        [InlineData("wal-secret", "wal-secret", 0)]
+        [InlineData(null, "wal-secret", 0)]
+        [InlineData("wal-secret", null, 0)]
+        public void Rebuild_empties_the_log_stream_of_the_caller(string password, string newPassword, int checkpoint)
+        {
+            using var files = new Pair(password);
+            using var log = new MemoryStream();
+            LiteDatabase Open(string secret) => new LiteDatabase(new LiteEngine(new EngineSettings { Filename = files.Filename, Password = secret, LogStream = log }));
+            using (var db = Open(password))
+            {
+                db.CheckpointSize = checkpoint;
+                Write(db, 1);
+                db.Rebuild(new RebuildOptions { Password = newPassword, RemovePassword = newPassword == null });
+                db.GetCollection("docs").FindAll().Select(x => x["value"].AsInt32).Should().Equal(Enumerable.Repeat(1, Documents));
+                Write(db, 2);
+            }
+            using (var db = Open(newPassword)) db.GetCollection("docs").FindAll().Select(x => x["value"].AsInt32).Should().Equal(Enumerable.Repeat(2, Documents));
+        }
+
+        [Theory]
+        [MemberData(nameof(Passwords))]
+        public void Rebuild_that_stops_before_it_empties_the_log_stream_loses_nothing(string password)
+        {
+            using var files = new Pair(password);
+            using var log = new FixedLength();
+            EngineSettings Settings(MemoryStream stream) => new EngineSettings { Filename = files.Filename, Password = password, LogStream = stream };
+            using (var db = new LiteDatabase(new LiteEngine(Settings(log))))
+            {
+                db.CheckpointSize = 0;
+                Write(db, 1);
+                log.Fixed = true;
+                FluentActions.Invoking(() => db.Rebuild()).Should().Throw<IOException>().Which.Message.Should().Contain("has every commit");
+            }
+            var before = log.ToArray();
+            before.Length.Should().BeGreaterThan(PAGE_SIZE);
+            FluentActions.Invoking(() => new LiteEngine(Settings(log))).Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
+            log.ToArray().Should().Equal(before);
+            files.Values("direct").Should().Equal(Enumerable.Repeat(1, Documents));
+        }
+
+        private sealed class FixedLength : MemoryStream
+        {
+            internal bool Fixed;
+            public override void SetLength(long value)
+            {
+                if (Fixed) throw new IOException("stopped");
+                base.SetLength(value);
+            }
         }
     }
 }
