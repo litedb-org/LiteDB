@@ -120,14 +120,21 @@ namespace LiteDB.Tests.Regressions
             // The first page of 16 zero bytes on disk reads as a blank page.
             if (blankPage) wal = wal.Take(Preamble(password)).Concat(new byte[PAGE_SIZE]).Concat(wal.Skip(Preamble(password))).ToArray();
             wal = wal.Concat(new byte[tail]).ToArray();
-            string Rows(LiteDatabase db) => string.Join(";", db.GetCollectionNames().OrderBy(x => x).Select(x => x + ":" +
+            string Rows(LiteDatabase db) => string.Join(";", db.GetCollectionNames().Where(x => x != "_rebuild_errors").OrderBy(x => x).Select(x => x + ":" +
                 string.Join(",", db.GetCollection(x).FindAll().Select(y => y.ToString()))));
             files.Install(data, wal);
             string expected;
             using (var db = files.Database("direct")) expected = Rows(db);
             files.Install(ConvertedWalFiles.Rewrite(data, password, x => x[HeaderPage.P_INVALID_DATAFILE_STATE] = 1), wal);
             using (var db = new LiteDatabase(new ConnectionString { Filename = files.Filename, Password = password, AutoRebuild = true }))
+            {
                 Rows(db).Should().Be(expected);
+                // Since #2953 the rebuild tells which bytes of the log it did not use.
+                var reports = db.GetCollection("_rebuild_errors").FindAll().Select(x => x["message"].AsString).ToArray();
+                if (blankPage) reports.Should().ContainSingle().Which.Should().StartWith("1 pages in the log are blank");
+                else if (tail > 0) reports.Should().ContainSingle().Which.Should().Be($"The log ends within a page: its last {tail} bytes are not used");
+                else reports.Should().BeEmpty();
+            }
         }
 
         [Theory]

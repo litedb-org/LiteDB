@@ -2995,6 +2995,21 @@
       ]
     },
     {
+      "id": "v6-dev-join-marked-file-in-use",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedOneFileMaintenanceOpening_Tests.AutoRebuild_with_a_sibling_connection_refuses_before_replacement_and_keeps_bytes",
+        "LiteDB.Internals.SharedOneFileMaintenanceOpening_Tests.AutoRebuild_with_remote_peer_refuses_before_replacement_and_keeps_bytes"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "AutoRebuild never replaces a file that another connection or process uses, and the next open that has the file alone rebuilds it.",
+      "reason": "With the damage reports of dev a file can be marked while it is used. Refusing every call until all others had closed made the database unusable, so the marked file is opened as it is until one connection has it alone. Both tests still require that nothing is replaced beside a peer and that the later open rebuilds.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedOneFileMaintenanceOpening_Tests.cs#AutoRebuild_with_a_sibling_connection_uses_the_file_as_it_is_and_rebuilds_it_later",
+        "LiteDB.Tests/Internals/SharedOneFileMaintenanceOpening_Tests.cs#AutoRebuild_with_remote_peer_opens_the_file_as_it_is_and_rebuilds_it_later"
+      ]
+    },
+    {
       "id": "v6-dev-join-dropped-index",
       "kind": "test-removed",
       "subjects": [

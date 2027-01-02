@@ -51,28 +51,14 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
-        [InlineData(1, false)] [InlineData(2, false)]
-        [InlineData(1, true)] [InlineData(2, true)]
-        public void Stopped_query_releases_transaction_at_initial_or_streamed_read(int failingId, bool pinned)
+        [InlineData(false, false)] [InlineData(true, false)]
+        [InlineData(false, true)] [InlineData(true, true)]
+        public void Stopped_query_releases_transaction_at_initial_or_streamed_read(bool streamed, bool pinned)
         {
             using var file = new TempFile();
             Seed(file.Filename);
-            var fail = false;
             var hits = 0;
-            using (var engine = new SharedEngine(new EngineSettings
-            {
-                SharedOneFile = false,
-                Filename = file.Filename,
-                ReadTransform = (_, row) =>
-                {
-                    if (fail && row["_id"].AsInt32 == failingId)
-                    {
-                        hits++;
-                        throw new IOException("read stopped the core");
-                    }
-                    return row;
-                }
-            }))
+            using (var engine = new SharedEngine(new EngineSettings { SharedOneFile = false, Filename = file.Filename, ReadTransform = (_, row) => row }))
             using (var owner = new LiteDatabase(engine, disposeOnClose: false))
             using (var peer = Open(file.Filename))
             {
@@ -85,15 +71,19 @@ namespace LiteDB.Tests.Engine
                 }
                 owner.BeginTrans().Should().BeTrue();
                 owner.GetCollection("docs").Insert(Row(99));
-                fail = true;
+                // An error of the caller's own ReadTransform does not stop the core: the disk has to fail.
+                var core = StoppedReads.Core(engine);
+                void FailReads() => core.SimulateDiskReadFail = _ => { hits++; throw new IOException(StoppedReads.Message); };
                 Action query = () =>
                 {
-                    using var reader = engine.Query("docs", new Query());
+                    if (!streamed) FailReads();
+                    using var reader = engine.Query("large", new Query());
+                    if (streamed) FailReads();
                     while (reader.Read()) { }
                 };
-                query.Should().Throw<IOException>().WithMessage("read stopped the core");
+                query.Should().Throw<IOException>().WithMessage(StoppedReads.Message);
                 hits.Should().Be(1, "the real read failure must reach initial or retained execution");
-                fail = false;
+                core.SimulateDiskReadFail = null;
                 anchor?.Dispose();
                 AssertPeerProgress(peer);
                 owner.Rollback().Should().BeFalse();
@@ -188,6 +178,8 @@ namespace LiteDB.Tests.Engine
             db.GetCollection("docs").Insert(Enumerable.Range(1, 3).Select(Row));
             db.GetCollection("docs").EnsureIndex("value");
             db.GetCollection("sentinel").Insert(Row(42));
+            // one page for each document, which no write of a test has in memory
+            db.GetCollection("large").Insert(Enumerable.Range(1, 3).Select(id => new BsonDocument { ["_id"] = id, ["text"] = new string('x', 6000) }));
         }
 
         private static void Verify(string path)

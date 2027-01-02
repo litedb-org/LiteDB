@@ -586,7 +586,8 @@ path registry keys remain stable through the replacement; native admission still
 validates physical identity and refuses alias namespaces. The participant's
 password/collation settings follow a completed replacement, including rollback
 which leaves the replacement live. Upgrade and AutoRebuild enter this same
-maintenance scope only when actually replacing a file.
+maintenance scope only when actually replacing a file. When AutoRebuild cannot enter it
+because the file is in use, the marked file is opened as it is and keeps its mark.
 
 The last reference includes facades, reader generations, queued writer requests
 and native holders. At zero references, the cache closes, bootstrap excludes new
