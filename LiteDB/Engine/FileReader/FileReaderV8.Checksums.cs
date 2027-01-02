@@ -37,8 +37,9 @@ namespace LiteDB.Engine
             if (WalGeneration.RedoSequence(header) != 0)
             {
                 // Rebuild reads the same generation as recovery (docs/checkpoint-modes.md).
-                var wal = _logStream as ChecksummedWalStream;
-                _checksums.Reset(WalGeneration.Select(header, wal?.RawStream, wal?.Length ?? 0), salt,
+                // The log is not wrapped yet: this is the raw stream, with the footer of its journal.
+                var length = Math.Max(0, (_logStream?.Length ?? 0) - _checksums.JournalBytes) / WalChecksum.FrameSize * PAGE_SIZE;
+                _checksums.Reset(WalGeneration.Select(header, _logStream, length), salt,
                     WalGeneration.RedoSequence(header));
             }
             _checksums.Retirement = WalRetirement.Load(header, _logStream, _checksums);

@@ -60,6 +60,8 @@ namespace LiteDB
                 if (_constructedValues == null || !_constructedValues.Equals(_settings.ConnectionValues())) return Refused("settings-changed");
                 // Another database tries again to rebuild the indexes, for example after the colliding one was dropped.
                 if (_settings.ComputedIndexRebuildPostponed) return Refused("rebuild-postponed");
+                // The close repeats the damaged reads and marks the file, which needs this connection's participant.
+                if (this.HasDamagedReads) return Refused("damaged-reads");
                 if (!(_readers is SharedMemoryReaders mapped) || mapped.Table == null) return Refused("no-participant");
                 SharedMutexPin pin;
                 using (UninterruptedLock.Enter(_useLock))

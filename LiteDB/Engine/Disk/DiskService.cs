@@ -272,8 +272,10 @@ namespace LiteDB.Engine
         /// </summary>
         internal void MarkAsInvalidState()
         {
-            // Never ended: after error-close no client may open a direct snapshot.
-            _signals?.StructuralBegin();
+            // Never ended: after error-close no client may open a direct snapshot. The one-file table checks that this
+            // engine still has the write turn and closes itself to new snapshots, then it throws the error of the stop.
+            try { _signals?.StructuralBegin(); }
+            catch (Exception ex) when (ReferenceEquals(ex, _state.Failure)) { }
             FileHelper.TryExec(60, () =>
             {
                 var stream = _dataPool.Writer.Value;

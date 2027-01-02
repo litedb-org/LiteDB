@@ -180,14 +180,24 @@ namespace LiteDB.Tests.Issues
             transaction.Join();
         }
 
-        [Fact]
-        public void Other_connections_see_every_checkpoint_after_one_marked_the_file()
+        /// <summary>One-file Shared rebuilds only while one connection uses the file: until then both go on with it as it is.</summary>
+        [Theory]
+        [InlineData(false)]
+#if NET8_0_OR_GREATER
+        [InlineData(true)]
+#endif
+        public void Other_connections_see_every_checkpoint_after_one_marked_the_file(bool oneFile)
         {
+            if (oneFile && !LiteDB.Client.Shared.SharedMemoryAuthority.IsPlatformQualified) return;
             using var file = new TempFile();
             using var backup = new Issue2953_Tests.BackupFile(file.Filename);
             Save(file.Filename);
-            using var first = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Shared, autoRebuild: true);
-            using var second = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Shared, autoRebuild: true);
+            LiteDatabase open() => new LiteDatabase(new ConnectionString
+            {
+                Filename = file.Filename, Connection = ConnectionType.Shared, AutoRebuild = true, Collation = Collation.Default, SharedOneFile = oneFile
+            });
+            using var first = open();
+            using var second = open();
             for (var i = 0; i < 4; i++)
             {
                 first.GetCollection("others").Count().Should().Be(1);
@@ -196,13 +206,23 @@ namespace LiteDB.Tests.Issues
 
             Issue2953_Tests.AssertDamage(Record.Exception(() => first.GetCollection("rows").FindAll().Count()));
             first.GetCollection("others").Count().Should().Be(1);
-            File.Exists(backup.Name).Should().BeTrue("the next read marks and rebuilds the file");
+            if (oneFile) AssertMarked(file.Filename);
+            else File.Exists(backup.Name).Should().BeTrue("the next read marks and rebuilds the file");
             second.GetCollection("others").Upsert(new BsonDocument { ["_id"] = 1, ["v"] = 1 });
             first.GetCollection("big").Insert(Enumerable.Range(1, 40).Select(x => new BsonDocument { ["_id"] = x, ["p"] = new string('x', 6000) }));
             for (var i = 0; i < 4; i++) second.GetCollection("others").FindAll().Count().Should().Be(1);
             first.Checkpoint();
 
             second.GetCollection("big").FindAll().Count().Should().Be(40);
+            if (!oneFile) return;
+
+            AssertMarked(file.Filename);
+            first.Dispose();
+            second.Dispose();
+            using var alone = open();
+            alone.GetCollection("big").FindAll().Count().Should().Be(40);
+            alone.GetCollection("rows").FindAll().Count().Should().Be(Count - 1);
+            File.Exists(backup.Name).Should().BeTrue("the next connection has the file alone");
         }
 
         [Theory]
@@ -294,7 +314,8 @@ namespace LiteDB.Tests.Issues
             errors.Where(x => !(x is LiteException lite && lite.ErrorCode == LiteException.INVALID_DATAFILE_STATE) && !IsUncertainCommit(x)).Select(x => x.ToString()).Should().BeEmpty();
 
             // The close cut off the sync of a commit that is already in the log: its caller must hear that it can be durable
-            static bool IsUncertainCommit(Exception ex) => ex is IOException && ex.Message == "WAL durable flush failed." && ex.InnerException is ObjectDisposedException;
+            static bool IsUncertainCommit(Exception ex) => ex is IOException && ex.Message == "WAL durable flush failed." &&
+                (ex.InnerException is ObjectDisposedException || ex.InnerException is LiteException { ErrorCode: LiteException.INVALID_DATAFILE_STATE });
         }
 
 #if DEBUG || TESTING
@@ -337,6 +358,7 @@ namespace LiteDB.Tests.Issues
             using var engine = new LiteEngine(new EngineSettings { Filename = file.Filename });
             var thread = Thread.CurrentThread;
             Exception found = null;
+            Thread finding = null;
 
             if (operation == "rollback")
             {
@@ -363,7 +385,10 @@ namespace LiteDB.Tests.Issues
                 }
             });
 
+            finding?.Join(TimeSpan.FromMinutes(1)).Should().BeTrue();
             Issue2953_Tests.AssertDamage(found);
+            // The close can meet the sync of the pages that a rollback gives back
+            if (operation == "rollback" && error is IOException) error = error.InnerException;
             Issue2953_Tests.AssertDamage(error);
             error.Message.Should().Be(found.Message);
 
@@ -376,14 +401,17 @@ namespace LiteDB.Tests.Issues
 
             void FindDamage()
             {
-                if (Thread.CurrentThread != thread || found != null) return;
+                if (Thread.CurrentThread != thread || finding != null) return;
                 var finder = new Thread(() => found = Record.Exception(() =>
                 {
                     using var reader = engine.Query("rows", new Query());
                     while (reader.Read()) { }
                 }));
                 finder.Start();
-                finder.Join();
+                // A write holds the lock of the log, for which the close of the engine waits
+                if (operation == "rollback") SpinWait.SpinUntil(() => engine.State.Stopped, TimeSpan.FromMinutes(1)).Should().BeTrue();
+                else finder.Join();
+                finding = finder;
             }
         }
 #endif

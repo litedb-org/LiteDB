@@ -114,6 +114,47 @@ namespace LiteDB.Tests.Engine
             Ids(reopened, "docs").Should().Equal(1, 3, 4);
         }
 
+        private sealed class ThrowsTwice : IEnumerable<BsonDocument>, IEnumerator<BsonDocument>
+        {
+            internal Exception Error;
+            public BsonDocument Current { get; private set; }
+            object System.Collections.IEnumerator.Current => this.Current;
+            public IEnumerator<BsonDocument> GetEnumerator() => this;
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this;
+            public bool MoveNext()
+            {
+                if (this.Current != null) throw Error;
+                this.Current = Doc(1);
+                return true;
+            }
+            public void Reset() => throw new NotSupportedException();
+            public void Dispose() => throw Error;
+        }
+
+        /// <summary>One exception object, thrown again by the Dispose of the source, is still an error of the caller.</summary>
+        [Theory]
+        [InlineData("insert", false)]
+        [InlineData("upsert", false)]
+        [InlineData("update", false)]
+        [InlineData("insert", true)]
+        public void An_error_that_the_source_throws_twice_does_not_stop_the_engine(string operation, bool damage)
+        {
+            using var file = new TempFile();
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename }))
+            {
+                engine.Insert("docs", new[] { Doc(1) }, BsonAutoId.Int32);
+                // The second one says that a file is damaged, but another one
+                Exception error = damage ? LiteException.InvalidDatafileState("another file") : new IOException("network");
+                var source = new ThrowsTwice { Error = error };
+                Action run = () => _ = operation == "insert" ? engine.Insert("other", source, BsonAutoId.Int32) :
+                    operation == "upsert" ? engine.Upsert("docs", source, BsonAutoId.Int32) : engine.Update("docs", source);
+
+                run.Should().Throw<Exception>().Which.Should().BeSameAs(error);
+                engine.Insert("docs", new[] { Doc(3) }, BsonAutoId.Int32).Should().Be(1);
+            }
+            File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+        }
+
         [Fact]
         public void A_source_cannot_commit_a_document_that_was_refused()
         {

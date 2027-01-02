@@ -85,7 +85,8 @@ namespace LiteDB.Engine
                 catch (Exception ex) { cleanup = ex; }
                 // Last: an operation of that Dispose can report the same exception object and end its record.
                 if (failure != null) this.Record(failure);
-                if (cleanup != null)
+                // The same exception object again is no second error: handling it here would end its only record.
+                if (cleanup != null && !ReferenceEquals(cleanup, failure))
                 {
                     this.Record(cleanup);
                     // Without an error of the source, the consumer gets this one and knows whether an earlier one is reported.

@@ -23,6 +23,22 @@ namespace LiteDB.Tests.Issues
             Value(source, rebuild, new byte[PAGE_SIZE], Commit(source, 'x', 7)).Should().Be('x');
         }
 
+        [Fact]
+        public void A_log_that_ends_within_a_page_is_reported()
+        {
+            var source = new DamagedLegacyFile();
+            source.Header[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, source.Bytes);
+            File.WriteAllBytes(FileHelper.GetLogFile(file.Filename), Commit(source, 'x', 7).Concat(new byte[] { 1, 2, 3 }).ToArray());
+
+            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+
+            db.GetCollection("_rebuild_errors").FindAll().Select(x => x["message"].AsString)
+                .Should().Contain("The log ends within a page: its last 3 bytes are not used");
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]

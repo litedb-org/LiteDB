@@ -46,6 +46,18 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// The rebuild of a marked file needs it alone. While another connection of one-file Shared uses it, the file is
+        /// opened as it is, and a later open rebuilds it.
+        /// </summary>
+        private bool TryMaintainAlone(out IDisposable maintenance)
+        {
+            maintenance = null;
+            try { maintenance = _settings.SharedMaintenance?.Invoke(); }
+            catch (InvalidOperationException) { return false; }
+            return true;
+        }
+
         private void EnsureSameCollation(string stored)
         {
             if (_settings.Collation != null && _settings.Collation.ToString() != stored)

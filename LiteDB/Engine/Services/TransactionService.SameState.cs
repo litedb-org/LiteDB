@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using LiteDB.Utils;
 
 namespace LiteDB.Engine
 {
@@ -15,6 +16,7 @@ namespace LiteDB.Engine
         /// </summary>
         public Snapshot CreateSnapshotInStateOf(string collection, string other)
         {
+            this.ThrowIfCutOff();
             if (!_snapshots.TryGetValue(other, out var state)) state = this.CreateSnapshot(LockMode.Read, other, false);
 
             if (_snapshots.TryGetValue(collection, out var current))
@@ -31,8 +33,12 @@ namespace LiteDB.Engine
 
             var snapshot = this.NewSnapshot(LockMode.Read, collection, false, state);
 
-            if (current == null) _snapshots[collection] = snapshot;
-            else _cursorSnapshots.Add(snapshot);
+            // Other threads list the snapshots for $transactions and $snapshots.
+            using (UninterruptedLock.Enter(_snapshots))
+            {
+                if (current == null) _snapshots[collection] = snapshot;
+                else _cursorSnapshots.Add(snapshot);
+            }
 
             return snapshot;
         }

@@ -368,6 +368,8 @@ namespace LiteDB.Engine
         {
             if (disk.ChecksumsEnabled) return;
             var created = header.Buffer.ReadInt64(HeaderPage.P_CREATION_TIME);
+            // A damaged time proves nothing, as in the reader of the rebuild.
+            if (created <= 0 || created > DateTime.MaxValue.Ticks) return;
             foreach (var page in disk.ReadFull(FileOrigin.Log))
                 if (!page.IsBlank() && !HeaderJournal.IsDrainDescriptor(page, page.Position) && page.ReadUInt32(BasePage.P_PAGE_ID) == 0 &&
                     page.ReadByte(BasePage.P_PAGE_TYPE) == (byte)PageType.Header && page.ReadBool(BasePage.P_IS_CONFIRMED) &&

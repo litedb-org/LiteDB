@@ -89,6 +89,12 @@ namespace LiteDB.Engine
                 }
             }
 
+            // The page that a crash or a cut left incomplete can be the commit of a transaction
+            if (!isForeign && length % PAGE_SIZE != 0)
+            {
+                this.HandleError($"The log ends within a page: its last {length % PAGE_SIZE} bytes are not used", new PageInfo { Origin = FileOrigin.Log, Position = length - length % PAGE_SIZE });
+            }
+
             // As the open does: the pages of another database must not replace the documents
             if (isForeign) throw WalIndexService.LegacyForeignLog();
 

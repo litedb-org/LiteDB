@@ -183,8 +183,9 @@ namespace LiteDB.Engine
                     // Announce replacement before checking the external leases: a
                     // later admission must not pass a scan that permitted rebuilding.
                     using var structural = new StructuralScope(_settings.CoordinationSignals);
-                    if (_settings.AutoRebuildAllowed?.Invoke() ?? true)
+                    if ((_settings.AutoRebuildAllowed?.Invoke() ?? true) && this.TryMaintainAlone(out var maintenance))
                     {
+                        using var alone = maintenance;
                         WalIndexService.RefuseForeignLegacyLog(_disk, _header);
                         _disk.RefuseContinuedWal();
                         // The rebuild keeps the log as a backup.
