@@ -253,7 +253,7 @@ namespace LiteDB.Tests.QueryTest
             int? limit = null)
         {
             var ordered = documents
-                .Select(doc =>
+                .SelectPlain(doc =>
                 {
                     var (distance, similarity) = ComputeReferenceMetrics(doc.Embedding, target, metric);
                     return (doc.Id, Distance: distance, Similarity: similarity);
@@ -696,7 +696,7 @@ namespace LiteDB.Tests.QueryTest
                 {
                     var service = new VectorIndexService(snapshot, collation);
                     return service.Search(metadata, target, double.MaxValue, limit)
-                        .Select(result =>
+                        .SelectPlain(result =>
                         {
                             var mapped = BsonMapper.Global.ToObject<VectorDocument>(result.Document);
                             return (Id: mapped.Id, Score: result.Distance);

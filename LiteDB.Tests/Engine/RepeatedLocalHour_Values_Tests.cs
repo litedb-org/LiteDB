@@ -26,7 +26,7 @@ namespace LiteDB.Tests.Engine
             using var local = new LocalZone(zone);
             using var db = new LiteDatabase(":memory:");
             var rows = db.GetCollection<Appointment>("rows");
-            var dates = _instants.Select(x => new DateTimeOffset(x)).ToArray();
+            var dates = _instants.SelectPlain(x => new DateTimeOffset(x)).ToArray();
             rows.Insert(dates.Select((x, i) => new Appointment { Id = x, At = x, Name = "n" + i }));
 
             foreach (var row in rows.FindAll().ToList())
@@ -37,8 +37,8 @@ namespace LiteDB.Tests.Engine
 
             var all = rows.FindAll().ToList();
             all.Select(x => x.Name).Should().Equal(dates.Select((_, i) => "n" + i + "!"));
-            all.Select(x => x.Id).Should().Equal(dates);
-            all.Select(x => x.At.Value).Should().Equal(dates);
+            all.SelectPlain(x => x.Id).Should().Equal(dates);
+            all.SelectPlain(x => x.At.Value).Should().Equal(dates);
 
             rows.DeleteAll();
             foreach (var end in new[] { DateTimeOffset.MinValue, DateTimeOffset.MaxValue })
@@ -88,7 +88,7 @@ namespace LiteDB.Tests.Engine
             {
                 var dates = db.Execute(select).ToList().Select(x => x["t"].AsDateTime).ToList();
                 dates.Should().Equal(utcDate ? _instants : _instants.Select(x => x.ToLocalTime()), select);
-                dates.Select(x => x.Kind).Distinct().Should().Equal(utcDate ? DateTimeKind.Utc : DateTimeKind.Local);
+                dates.SelectPlain(x => x.Kind).Distinct().Should().Equal(utcDate ? DateTimeKind.Utc : DateTimeKind.Local);
             }
         }
 

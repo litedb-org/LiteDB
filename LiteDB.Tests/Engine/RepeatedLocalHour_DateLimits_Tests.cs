@@ -84,7 +84,7 @@ namespace LiteDB.Tests.Engine
         {
             using var local = new LocalZone(zone);
             using var file = new TempFile();
-            CreateOldEnds(file.Filename, password, (byte)revision, computed, _ends.Select(x => (x, offset)).ToArray());
+            CreateOldEnds(file.Filename, password, (byte)revision, computed, _ends.SelectPlain(x => (x, offset)).ToArray());
             var settings = new ConnectionString { Filename = file.Filename, Password = password };
 
             // it still opens for reading, and does not trust these keys

@@ -153,7 +153,7 @@ namespace LiteDB.Tests.QueryTest
 
             var expected = local
                 .GroupBy(x => x.Age)
-                .Select(g => (Age: g.Key, Count: g.Count()))
+                .SelectPlain(g => (Age: g.Key, Count: g.Count()))
                 .OrderBy(x => x.Age)
                 .ToArray();
 
@@ -169,7 +169,7 @@ namespace LiteDB.Tests.QueryTest
                 )
                 .OrderBy(x => x.Age)
                 .ToArray()
-                .Select(x => (x.Age, x.Count))
+                .SelectPlain(x => (x.Age, x.Count))
                 .ToArray();
 
             actual.Should().Equal(expected);
@@ -183,7 +183,7 @@ namespace LiteDB.Tests.QueryTest
 
             var expected = local
                 .GroupBy(x => x.Date.Year)
-                .Select(g => (Year: g.Key, Sum: g.Sum(p => p.Age)))
+                .SelectPlain(g => (Year: g.Key, Sum: g.Sum(p => p.Age)))
                 .OrderBy(x => x.Year)
                 .ToArray();
 
@@ -199,7 +199,7 @@ namespace LiteDB.Tests.QueryTest
                 )
                 .OrderBy(x => x.Year)
                 .ToArray()
-                .Select(x => (x.Year, x.Sum))
+                .SelectPlain(x => (x.Year, x.Sum))
                 .ToArray();
 
             actual.Should().Equal(expected);
@@ -225,7 +225,7 @@ namespace LiteDB.Tests.QueryTest
                 .ThenBy(x => x.Age)
                 .Skip(5)
                 .Take(3)
-                .Select(x => (x.Age, x.Count))
+                .SelectPlain(x => (x.Age, x.Count))
                 .ToArray();
 
             var actual = collection.Query()
@@ -243,7 +243,7 @@ namespace LiteDB.Tests.QueryTest
                 .Skip(5)
                 .Limit(3)
                 .ToArray()
-                .Select(x => (x.Age, x.Count))
+                .SelectPlain(x => (x.Age, x.Count))
                 .ToArray();
 
             actual.Should().Equal(expected);

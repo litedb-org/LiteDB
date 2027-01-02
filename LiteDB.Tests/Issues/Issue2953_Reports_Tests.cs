@@ -337,7 +337,7 @@ namespace LiteDB.Tests.Issues
             }, collation);
             foreach (var page in Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => new BufferSlice(bytes, x * PAGE_SIZE, PAGE_SIZE)).Where(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Index))
             {
-                var node = new IndexPage(new PageBuffer(page.ToArray(), 0, 0)).GetUsedIndexs().Select(x => page.ReadUInt16(BasePage.CalcPositionAddr(x)))
+                var node = new IndexPage(new PageBuffer(page.ToArray(), 0, 0)).GetUsedIndexs().SelectPlain(x => page.ReadUInt16(BasePage.CalcPositionAddr(x)))
                     .Single(x => page.ReadUInt32(x + 2) != uint.MaxValue);
                 page.Write(77u, node + 2);
             }

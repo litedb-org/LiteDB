@@ -165,7 +165,7 @@ namespace LiteDB.Tests.Regressions
                 device.Armed = false;
             }
             device.Images.Should().HaveCountGreaterThan(10);
-            return device.Images.Select(image => (image.Event, image.Data, image.Log, "rows")).ToList();
+            return device.Images.SelectPlain(image => (image.Event, image.Data, image.Log, "rows")).ToList();
         }
 
         private static byte[] Entry(ZipArchive zip, string name)

@@ -125,7 +125,7 @@ namespace LiteDB.Internals
             {
                 lock (_events)
                     return _events.Where(data => data.EventId == 1 && (string)data.Payload[0] == filename)
-                        .Select(data => (data.EventName, (string)data.Payload[1], (string)data.Payload[2])).ToArray();
+                        .SelectPlain(data => (data.EventName, (string)data.Payload[1], (string)data.Payload[2])).ToArray();
             }
 
             /// <summary>The reason of each IdleCheckpointSkipped raised for <paramref name="filename"/>, checked for id, name and level.</summary>

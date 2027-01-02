@@ -37,7 +37,7 @@ namespace LiteDB.Tests.Engine
             // in a transaction every read goes through the coordinator
             db.BeginTrans().Should().BeTrue();
             var all = rows.FindAll().ToList();
-            all.Select(x => x["t"].AsDateTime.Kind).Distinct().Should().Equal(utcDate ? DateTimeKind.Utc : DateTimeKind.Local);
+            all.SelectPlain(x => x["t"].AsDateTime.Kind).Distinct().Should().Equal(utcDate ? DateTimeKind.Utc : DateTimeKind.Local);
             all.Select(x => x["_id"]).Should().Equal(instants.Select(x => new BsonValue(x)));
             all.Select(x => x["end"].AsDateTime).Distinct().Should().Equal(DateTime.MaxValue);
             foreach (var row in all)
@@ -47,7 +47,7 @@ namespace LiteDB.Tests.Engine
             }
             var mixed = db.Execute("SELECT { u: TO_UTC($.t), l: TO_LOCAL($.t) } FROM rows").ToList();
             mixed.Select(x => x["u"].AsDateTime).Should().Equal(instants).And.OnlyContain(x => x.Kind == DateTimeKind.Utc);
-            mixed.Select(x => x["l"].AsDateTime.Kind).Distinct().Should().Equal(DateTimeKind.Local);
+            mixed.SelectPlain(x => x["l"].AsDateTime.Kind).Distinct().Should().Equal(DateTimeKind.Local);
             db.Execute("SELECT { h: HOUR(@0) } FROM rows LIMIT 1", instants[0]).Single()["h"].AsInt32.Should().Be(instants[0].Hour, "the argument is UTC");
             db.Commit().Should().BeTrue();
 

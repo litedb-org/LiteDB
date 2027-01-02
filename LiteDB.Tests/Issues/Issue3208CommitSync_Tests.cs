@@ -60,7 +60,7 @@ namespace LiteDB.Tests.Issues
                 engine.Dispose();
                 Task.WaitAll(ends, Bound).Should().BeTrue();
 
-                foreach (var (mine, error) in ends.Select(x => x.Result))
+                foreach (var (mine, error) in ends.SelectPlain(x => x.Result))
                 {
                     var closed = error.Should().BeOfType<LiteException>("no I/O failed: " + error).Subject;
                     closed.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);

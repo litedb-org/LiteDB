@@ -362,7 +362,7 @@ namespace LiteDB.Tests.Engine
         {
             using var local = new LocalZone("Europe/Vienna");
             using var file = new TempFile();
-            CreateOldEnds(file.Filename, password, revision, true, _ends.Select(x => (x, 11)).ToArray());
+            CreateOldEnds(file.Filename, password, revision, true, _ends.SelectPlain(x => (x, 11)).ToArray());
 
             void Correct(IndexMigrationCrashDevice device)
             {

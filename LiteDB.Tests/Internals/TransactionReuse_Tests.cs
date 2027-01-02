@@ -131,7 +131,7 @@ namespace LiteDB.Internals
             {
                 var pages = new HashSet<PageBuffer>();
                 var frames = WalRetirementReader.Read(new MemoryStream(test.Log.ToArray()), checksums, disk.GetFileLength(FileOrigin.Log), reusePage: reuse)
-                    .Select(page =>
+                    .SelectPlain(page =>
                     {
                         pages.Add(page);
                         return (page.Position, page.Origin, page.ReadUInt32(BasePage.P_PAGE_ID), page.ReadUInt32(BasePage.P_TRANSACTION_ID),

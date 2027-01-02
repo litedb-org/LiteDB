@@ -281,7 +281,7 @@ namespace LiteDB.Tests.QueryTest
                         previous = id;
                         id = page.NextPageID;
                     }
-                    return snapshot.GetVectorPages().Select(id =>
+                    return snapshot.GetVectorPages().SelectPlain(id =>
                     {
                         var page = snapshot.GetPage<VectorIndexPage>(id);
                         (page.PageListSlot == 0).Should().Be(listed.Contains(id));

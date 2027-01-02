@@ -247,7 +247,7 @@ namespace LiteDB.Tests.Issues
 
             Dump(indexed.FindAll()).Should().Equal(Dump(scanned.FindAll()));
             db.Execute($"SELECT {{ _id, key: {expression} }} FROM indexed ORDER BY _id").ToEnumerable()
-                .Select(x => (x["_id"].AsInt32, x["key"])).Should().Equal(expected.Select(x => (x.Key, x.Value)));
+                .SelectPlain(x => (x["_id"].AsInt32, x["key"])).Should().Equal(expected.SelectPlain(x => (x.Key, x.Value)));
 
             // Every document has exactly one entry, in key order.
             var order = indexed.Query().OrderBy(expression);

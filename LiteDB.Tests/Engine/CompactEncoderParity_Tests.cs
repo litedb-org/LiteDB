@@ -141,8 +141,8 @@ namespace LiteDB.Tests.Engine
 
                 // The engine persists tentative schemas only with a compact document.
                 if (expected == null) continue;
-                pending.Select(s => (s.Id, s.Fingerprint, Convert.ToBase64String(s.Definition)))
-                    .Should().Equal(expectedPending.Select(s => (s.Id, s.Fingerprint, Convert.ToBase64String(s.Definition))));
+                pending.SelectPlain(s => (s.Id, s.Fingerprint, Convert.ToBase64String(s.Definition)))
+                    .Should().Equal(expectedPending.SelectPlain(s => (s.Id, s.Fingerprint, Convert.ToBase64String(s.Definition))));
                 foreach (var schema in pending) catalog.Add(schema);
                 oracleCatalog.Schemas.AddRange(expectedPending);
                 outcome += expectedPending.Count > 0 ? "+schema" : expected[10] == 0 ? "+inline" : "+reuse";

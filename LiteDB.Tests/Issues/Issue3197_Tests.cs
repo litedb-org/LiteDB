@@ -193,7 +193,7 @@ namespace LiteDB.Tests.Issues
             var plain = db.GetCollection("plain");
             var rows = Enumerable.Range(1, documents).Select(i => Document(random, i, keys, padding)).ToArray();
 
-            foreach (var index in _queries.Values.Select(x => (x.Index, x.Expression)).Distinct()) indexed.EnsureIndex(index.Index, index.Expression);
+            foreach (var index in _queries.Values.SelectPlain(x => (x.Index, x.Expression)).Distinct()) indexed.EnsureIndex(index.Index, index.Expression);
             indexed.EnsureIndex("code", "$.code", true);
             indexed.EnsureIndex("group", "$.group");
             indexed.Insert(rows);
@@ -274,7 +274,7 @@ namespace LiteDB.Tests.Issues
             var numbers = new[] { -20, -13, 0, 1, 2, 3, 7, 8, 20, 21, 23, 28 }.Select(i => "ANY = " + i).Concat(new[] { "ANY >= -100", "ANY != 1" }).ToArray();
             var words = new[] { "ANY LIKE '%'", "ANY >= ''", "ANY = 'ax'", "ANY = 'AX1'", "ANY = 'axx'", "ANY = 'b'" };
 
-            foreach (var (_, _, expression) in _queries.Values.Distinct().GroupBy(x => x.Expression).Select(x => x.First()))
+            foreach (var (_, _, expression) in _queries.Values.Distinct().GroupBy(x => x.Expression).SelectPlain(x => x.First()))
             {
                 foreach (var predicate in expression == "$.words[*]" ? words : numbers)
                 {
