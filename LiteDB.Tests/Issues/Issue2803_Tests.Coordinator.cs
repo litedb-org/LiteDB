@@ -94,7 +94,8 @@ namespace LiteDB.Tests.Issues
                 client.BeginTrans().Should().BeTrue();
                 Record.Exception(() => client.Insert("rows", Input(), BsonAutoId.Int32)).Should().BeSameAs(first);
                 first.Data["LiteDB.StatementRollback"].Should().BeAssignableTo<IOException>();
-                client.Commit().Should().BeFalse("the transaction ended with the coordinator");
+                // The transaction ended with the coordinator, which the first error does not say.
+                Record.Exception(() => client.Commit()).Should().BeOfType<LiteException>().Which.Message.Should().Contain("transaction was aborted");
             }
 
             client.Insert("rows", new[] { new BsonDocument { ["_id"] = 3 } }, BsonAutoId.Int32).Should().Be(1);
@@ -378,7 +379,7 @@ namespace LiteDB.Tests.Issues
             }
             else
             {
-                second.Should().BeOfType<LiteException>().Which.Message.Should().Contain("cut off");
+                second.Should().BeOfType<LiteException>().Which.Message.Should().Contain("was aborted");
                 failure.Should().NotBeNull();
             }
             client.Insert("rows", new[] { new BsonDocument { ["_id"] = 4 } }, BsonAutoId.Int32).Should().Be(1);
@@ -402,7 +403,7 @@ namespace LiteDB.Tests.Issues
                 ? client.Insert("rows", new[] { new BsonDocument { ["_id"] = 2 }, new BsonDocument { ["_id"] = 3, ["text"] = text } }, BsonAutoId.Int32)
                 : client.Delete("rows", new BsonValue[] { 1, text }));
 
-            failure.Should().BeOfType<LiteException>().Which.Message.Should().Contain("more than the limit");
+            failure.Should().BeOfType<LiteException>().Which.Message.Should().Contain("Document size exceed");
             client.Insert("rows", new[] { new BsonDocument { ["_id"] = 4 } }, BsonAutoId.Int32).Should().Be(1);
             host.Insert("rows", new[] { new BsonDocument { ["_id"] = 5 } }, BsonAutoId.Int32).Should().Be(1);
             using var db = new LiteDatabase(host, disposeOnClose: false);

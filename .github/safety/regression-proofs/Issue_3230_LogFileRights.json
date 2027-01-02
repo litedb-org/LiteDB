@@ -5,7 +5,7 @@
     "version": "5.0.21"
   },
   "permanentGuard": [
-    "LiteDB.Tests/Engine/DatabaseFileRights_Tests.cs#The_log_gets_the_rights_of_the_database",
+    "LiteDB.Tests/Engine/DatabaseFileRights_Tests.cs#Files_beside_the_database_get_its_rights",
     "LiteDB.Tests/Engine/DatabaseFileRights_Tests.cs#A_rebuilt_database_keeps_its_rights"
   ]
 }

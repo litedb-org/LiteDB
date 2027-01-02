@@ -94,9 +94,9 @@ namespace LiteDB.Tests.Issues
             TempFile.ReadAllBytesShared(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(1);
         }
 
-        /// <summary>The first row cannot be made because of a failed file, and then the end of the query fails.</summary>
+        /// <summary>The transform of the first row fails, which does not stop the engine, and then the release of the query does.</summary>
         [Fact]
-        public void Engine_that_a_failed_transform_stopped_names_the_first_error()
+        public void Engine_that_a_failed_release_stopped_names_that_and_not_the_transform()
         {
             var first = new IOException("injected failure of the transform");
             var release = new IOException("injected release failure");
@@ -112,7 +112,7 @@ namespace LiteDB.Tests.Issues
             failure.Should().BeSameAs(first);
             Attached(failure, release, QueryKey);
             Record.Exception(() => engine.Insert("rows", new[] { Row(2) }, BsonAutoId.Int32))
-                .ToString().Should().Contain(first.Message).And.NotContain(release.Message);
+                .ToString().Should().Contain(release.Message).And.NotContain(first.Message);
         }
 
         /// <summary>A document cannot be mapped, and the end of the query finds damage: the engine stops, as after a failed query.</summary>

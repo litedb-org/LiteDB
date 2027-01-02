@@ -62,11 +62,7 @@ namespace LiteDB.Utils
                     return false;
                 }
                 try { this.Current = _results._map(_reader.Current); }
-                catch (Exception error)
-                {
-                    _failure = error;
-                    throw;
-                }
+                catch (Exception error) when (error.Note(out _failure)) { throw; }
                 // The caller went on after a failed result: that error is history when the reading ends.
                 _failure = null;
                 return true;

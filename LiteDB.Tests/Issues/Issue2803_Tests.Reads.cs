@@ -116,14 +116,15 @@ namespace LiteDB.Tests.Issues
             failed.Should().Be(1);
         }
 
-        /// <summary>The statement fails, and the end of its input finds damage: the first error is thrown, and the engine stops.</summary>
+        /// <summary>The statement fails, and then the end of its input: the first error is thrown. Damage that the query of an export finds
+        /// stops the engine; what the caller's own documents throw does not.</summary>
         [Theory]
         [InlineData("insert")]
         [InlineData("update")]
         [InlineData("upsert")]
         [InlineData("delete")]
         [InlineData("export")]
-        public void Damage_found_at_the_end_of_the_input_still_stops_the_engine(string statement)
+        public void Damage_reported_at_the_end_of_the_input_is_attached_to_the_first_error(string statement)
         {
             var export = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("n") + ".json").Replace('\\', '/');
             using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), LogStream = new MemoryStream() });
@@ -153,7 +154,9 @@ namespace LiteDB.Tests.Issues
 
             failure.Should().NotBeNull().And.NotBeSameAs(damage);
             Attached(failure, damage, statement == "export" ? "LiteDB.QueryRelease" : "LiteDB.InputRelease");
-            Record.Exception(() => engine.Insert("rows", new[] { Row(3) }, BsonAutoId.Int32)).Should().NotBeNull("the engine stopped");
+            var next = Record.Exception(() => engine.Insert("rows", new[] { Row(3) }, BsonAutoId.Int32));
+            if (statement == "export") next.Should().NotBeNull("the engine stopped");
+            else next.Should().BeNull("the documents are code of the caller, which says nothing about the files");
         }
 
 #if NET8_0_OR_GREATER

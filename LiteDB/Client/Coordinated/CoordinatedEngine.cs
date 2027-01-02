@@ -175,7 +175,12 @@ namespace LiteDB.Engine
                 try
                 {
                     try { return remote(client); }
-                    finally { if (client.IsLost) this.Lost(client); }
+                    finally
+                    {
+                        if (client.IsLost) this.Lost(client);
+                        // The coordinator has rolled the transaction back with the session.
+                        else if (_transaction.Value != 0 && client.IsCutOff) _transaction.Value = -1;
+                    }
                 }
                 catch (CoordinatorLostException)
                 {
@@ -201,7 +206,7 @@ namespace LiteDB.Engine
         private LiteException TransactionAborted()
         {
             Reachability.Sometimes("refusal:coordinator-transaction-aborted");
-            var error = new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
+            var error = new LiteException(0, "The coordinator exited, or an interrupt cut off a call; this thread's explicit transaction was aborted.");
             if (_streaming.Value == 0)
             {
                 _transaction.Value = 0;

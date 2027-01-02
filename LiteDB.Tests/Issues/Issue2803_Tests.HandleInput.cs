@@ -49,7 +49,7 @@ namespace LiteDB.Tests.Issues
             file.Verify();
         }
 
-        /// <summary>The documents of a handle's statement are a query that finds damage when it ends: the engine stops.</summary>
+        /// <summary>The documents of a handle's statement throw an error of LiteDB's own when they end. They are code of the caller, so the engine goes on.</summary>
         [Theory]
         [InlineData("insert", "sequence")]
         [InlineData("insert", "statement")]
@@ -57,7 +57,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("update", "sequence")]
         [InlineData("upsert", "sequence")]
         [InlineData("delete", "sequence")]
-        public void Damage_found_at_the_end_of_the_input_of_a_handle_stops_the_engine(string statement, string cause)
+        public void Error_at_the_end_of_the_input_of_a_handle_does_not_stop_the_engine(string statement, string cause)
         {
             var first = new FormatException("the first error");
             var damage = LiteException.InvalidDatafileState("injected damage");
@@ -72,8 +72,8 @@ namespace LiteDB.Tests.Issues
                 failure.Should().NotBeNull().And.NotBeSameAs(damage);
                 Attached(failure, damage, "LiteDB.InputRelease");
             }
-            Record.Exception(() => engine.Insert("rows", new[] { Row(3) }, BsonAutoId.Int32)).Should().NotBeNull("the engine stopped")
-                .And.Subject.ToString().Should().Contain(damage.Message);
+            engine.Insert("rows", new[] { Row(3) }, BsonAutoId.Int32).Should().Be(1);
+            db.GetCollection("rows").Count().Should().Be(3, "nothing of the handle is saved");
         }
 
         /// <summary>The documents are a real query, of the handle or of the database, over a page that turns out damaged.</summary>

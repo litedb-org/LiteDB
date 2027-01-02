@@ -96,11 +96,10 @@ namespace LiteDB.Tests.Issues
             client.Insert("rows", new[] { new BsonDocument { ["_id"] = 2 } }, BsonAutoId.Int32);
             client.Commit().Should().BeTrue();
 
-            // A document that the coordinator could not read is not sent, and the transaction goes on.
+            // A message has no limit of its own for the depth, also where the value is no stored document.
             client.BeginTrans().Should().BeTrue();
             client.Insert("rows", new[] { new BsonDocument { ["_id"] = 3 } }, BsonAutoId.Int32);
-            Record.Exception(() => client.Delete("rows", new BsonValue[] { Nested(1, 300) })).Should().BeOfType<LiteException>()
-                .Which.Message.Should().Contain("levels deep");
+            client.Delete("rows", new BsonValue[] { Nested(1, 300) }).Should().Be(0);
             client.Commit().Should().BeTrue();
 
             host.Pragma("USER_VERSION").AsInt32.Should().Be(0);
@@ -123,7 +122,7 @@ namespace LiteDB.Tests.Issues
 
             var failure = Record.Exception(() => client.Query("rows", new Query()).ToList());
 
-            failure.Should().BeOfType<LiteException>().Which.Message.Should().Contain("could not be sent");
+            failure.Should().BeOfType<LiteException>().Which.Message.Should().Contain("Document size exceed");
             client.Rollback().Should().BeTrue();
             client.Insert("rows", new[] { new BsonDocument { ["_id"] = 2 } }, BsonAutoId.Int32).Should().Be(1);
         }

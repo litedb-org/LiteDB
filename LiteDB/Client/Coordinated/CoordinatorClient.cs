@@ -88,6 +88,11 @@ namespace LiteDB.Client.Coordinated
             {
                 throw new CoordinatorLostException(ex);
             }
+            catch (ThreadInterruptedException)
+            {
+                session.CutOff = true;
+                throw;
+            }
             finally
             {
                 // Also when the thread was interrupted: the next call must not read this answer.
@@ -97,11 +102,12 @@ namespace LiteDB.Client.Coordinated
 
         /// <summary>
         /// A new session would run the next call outside the transaction that this one takes along, so the
-        /// whole client is lost.
+        /// whole client is lost. An interrupt ends only this session: the coordinator is healthy, and it rolls back
+        /// what belongs to the session. The engine refuses the rest of the thread's transaction.
         /// </summary>
         private void GiveUp(Session session)
         {
-            this.IsLost = true;
+            if (!session.CutOff) this.IsLost = true;
             session.Dispose();
         }
 
@@ -164,6 +170,7 @@ namespace LiteDB.Client.Coordinated
                         // Not waited for after an interrupt: the coordinator rolls back when the pipe closes, too.
                         catch (Exception lost) when (IsPipeFailure(lost) || lost is ThreadInterruptedException)
                         {
+                            if (lost is ThreadInterruptedException) session.CutOff = true;
                             ex.Attach(SecondaryFailure.StatementRollback, lost);
                         }
                         throw;
@@ -181,7 +188,12 @@ namespace LiteDB.Client.Coordinated
             }
             catch (Exception ex) when ((failure = ex) != callerError && IsPipeFailure(ex))
             {
-                throw failure = new CoordinatorLostException(ex);
+                throw failure = session.CutOff ? CallCutOff() : (Exception)new CoordinatorLostException(ex);
+            }
+            catch (ThreadInterruptedException ex) when (ex != callerError)
+            {
+                session.CutOff = true;
+                throw;
             }
             finally
             {
@@ -220,6 +232,9 @@ namespace LiteDB.Client.Coordinated
                 : new TransformingDataReader(reader, _settings.ReadTransform);
         }
 
+        /// <summary>An interrupt has ended the session of this thread.</summary>
+        internal bool IsCutOff => Volatile.Read(ref _disposed) == 0 && this.ThreadSession()?.CutOff == true;
+
         /// <summary>The session of this thread, or null. Another thread that notices a lost coordinator disposes this client.</summary>
         private Session ThreadSession()
         {
@@ -233,7 +248,7 @@ namespace LiteDB.Client.Coordinated
             var session = this.ThreadSession();
             if (session != null && !session.Broken) return session;
             // A new session would run a nested call outside the operation it belongs to.
-            if (session?.Streaming > 0) throw new CoordinatorLostException(null);
+            if (session?.Streaming > 0) throw session.CutOff ? CallCutOff() : (Exception)new CoordinatorLostException(null);
             session?.Dispose();
             session = new Session(this.OpenPipe(connectTimeout ?? TimeSpan.FromSeconds(5)));
             try { _sessions.Value = session; }
@@ -277,6 +292,9 @@ namespace LiteDB.Client.Coordinated
             }
         }
 
+        private static LiteException CallCutOff() => new LiteException(0,
+            "An interrupt cut off a call of this operation's document source. The operation was rolled back, so the source can no longer use the database.");
+
         private static bool IsPipeFailure(Exception ex) =>
             ex is IOException && !(ex is CoordinatorLostException) || ex is ObjectDisposedException ||
             ex is TimeoutException || ex is InvalidOperationException && ex.Message.Contains("pipe", StringComparison.OrdinalIgnoreCase);
@@ -301,6 +319,9 @@ namespace LiteDB.Client.Coordinated
             internal Session(Stream stream) => this.Stream = stream;
             internal Stream Stream { get; }
             internal bool Broken { get; private set; }
+
+            /// <summary>An interrupt ended a call before its answer. Only this thread's work is lost with the session.</summary>
+            internal bool CutOff { get; set; }
 
             /// <summary>Operations on this thread that are streaming the documents of a caller's enumerator.</summary>
             internal int Streaming { get; set; }

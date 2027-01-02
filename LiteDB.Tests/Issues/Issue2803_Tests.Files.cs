@@ -14,33 +14,20 @@ namespace LiteDB.Tests.Issues
     /// <summary>What a failed or competing write of a stored file leaves behind.</summary>
     public partial class Issue2803_Tests
     {
-        /// <summary>Another writer comes while the old content is removed: it waits, and none of its file is lost.</summary>
+        /// <summary>Another writer comes after the stream was opened and before it writes: the stream fails, and the file is that of the other writer.</summary>
         [Fact]
         public void Open_of_a_file_stream_leaves_the_record_of_another_writer()
         {
             using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
             using var other = new LiteDatabase(engine, disposeOnClose: false);
-            var forwarding = new DispatchForwardingEngine(engine);
-            using var db = new LiteDatabase(forwarding, disposeOnClose: false);
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
             db.FileStorage.Upload("b", "old.bin", new MemoryStream(new byte[10]));
-            Task upload = null;
-            using var started = new ManualResetEventSlim();
-            forwarding.BeforeUpdateMany = () =>
-            {
-                upload = Task.Run(() =>
-                {
-                    started.Set();
-                    other.FileStorage.Upload("b", "other.bin", new MemoryStream(Content));
-                });
-                started.Wait(Bound).Should().BeTrue();
-                upload.Wait(200).Should().BeFalse("the file is locked until its record says that it has no content");
-            };
 
             using (var stream = db.FileStorage.OpenWrite("b", "mine.bin"))
             {
-                upload.Wait(Bound).Should().BeTrue();
+                other.FileStorage.Upload("b", "other.bin", new MemoryStream(Content));
                 Record.Exception(() => stream.Write(Content, 0, Content.Length))
-                    .Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+                    .Should().BeOfType<LiteException>().Which.Message.Should().Contain("was not replaced");
             }
 
             using var download = new MemoryStream();
@@ -67,8 +54,9 @@ namespace LiteDB.Tests.Issues
                 stream.Write(Content, 0, Content.Length);
             }).Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
 
-            Record.Exception(() => db.FileStorage.Download("b", new MemoryStream()))
-                .Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_FORMAT);
+            using var download = new MemoryStream();
+            db.FileStorage.Download("b", download).Filename.Should().Be("old.bin");
+            download.ToArray().Should().Equal(new byte[LiteFileStream<string>.MAX_CHUNK_SIZE]);
         }
 
         /// <summary>The record is found whatever the mapper makes of its date.</summary>
@@ -87,8 +75,9 @@ namespace LiteDB.Tests.Issues
                 stream.Write(Content, 0, Content.Length);
             }).Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
 
-            Record.Exception(() => db.FileStorage.Download("b", new MemoryStream()))
-                .Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_FORMAT);
+            using var download = new MemoryStream();
+            db.FileStorage.Download("b", download).Filename.Should().Be("old.bin");
+            download.ToArray().Should().Equal(new byte[LiteFileStream<string>.MAX_CHUNK_SIZE]);
         }
 
         /// <summary>An empty file has nothing to lose: its record is still true after a failed write.</summary>

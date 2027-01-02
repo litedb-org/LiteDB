@@ -175,8 +175,8 @@ The earlier negative control remains: removing the lease file makes
     that error, the next call of the caller reports it again.
   - Reads are retried after re-election.
 - **`Thread.Interrupt` during a call:** if the call was already sent, its outcome is unknown, and the client
-  gives up its connection for all its threads, as if the coordinator had exited. Their open explicit transactions
-  fail with *"transaction was aborted"*, and a write that is running fails with *"outcome is unknown"*.
+  gives up the connection of that thread. An open explicit transaction of the thread is rolled back, and its next
+  call fails with *"transaction was aborted"*. Other threads and their transactions go on.
   A call that is interrupted before it is sent, or a read that only waits for a snapshot, does not have
   this effect: an open transaction is then still open.
 - **Calls inside an uploaded stream:** `FileStorage.Upload` reports that the file was not stored if the

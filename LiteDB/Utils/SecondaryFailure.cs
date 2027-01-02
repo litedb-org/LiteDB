@@ -45,11 +45,7 @@ namespace LiteDB.Utils
             {
                 while (items.MoveNext()) each(items.Current);
             }
-            catch (Exception error)
-            {
-                failure = error;
-                throw;
-            }
+            catch (Exception error) when (error.Note(out failure)) { throw; }
             finally
             {
                 try { items.Dispose(); }

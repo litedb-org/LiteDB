@@ -39,11 +39,7 @@ namespace LiteDB.Engine
 
                 return isNew;
             }
-            catch (Exception ex)
-            {
-                failure = ex;
-                throw;
-            }
+            catch (Exception ex) when (ex.Note(out failure)) { throw; }
             finally
             {
                 transacion.ExitCall(failure);
@@ -89,11 +85,7 @@ namespace LiteDB.Engine
                     return true;
                 }
             }
-            catch (Exception ex)
-            {
-                failure = ex;
-                throw;
-            }
+            catch (Exception ex) when (ex.Note(out failure)) { throw; }
             finally
             {
                 transaction.ExitCall(failure);
@@ -164,11 +156,7 @@ namespace LiteDB.Engine
             {
                 return this.ExecuteInTransaction(transaction, isNew, fn);
             }
-            catch (Exception ex)
-            {
-                failure = ex;
-                throw;
-            }
+            catch (Exception ex) when (ex.Note(out failure)) { throw; }
             finally
             {
                 transaction.ExitCall(failure);
