@@ -167,6 +167,31 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
+        [InlineData(null, "new")]
+        [InlineData("old", "new")]
+        [InlineData("old", null)]
+        public void A_password_change_that_cannot_empty_the_callers_log_loses_no_commit(string before, string after)
+        {
+            using var log = new FixedStream();
+            EngineSettings With(string password, Stream stream) => new EngineSettings { Filename = _live, Password = password, LogStream = stream };
+            using (var db = Over(With(before, log), ConnectionType.Direct))
+            {
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(Rows(1, 9));
+                log.Refuse = true;
+                Action rebuild = () => db.Rebuild(new RebuildOptions { Password = after, RemovePassword = after == null });
+                rebuild.Should().Throw<IOException>().WithMessage("*has every commit*");
+            }
+            // As after a crash between the installation and the end of the rebuild: the log has the old commits and password.
+            var commits = log.ToArray();
+            File.ReadAllBytes(LogBackup).Should().Equal(commits);
+            Action open = () => new LiteEngine(With(after, log)).Dispose();
+            open.Should().Throw<LiteException>();
+            log.ToArray().Should().Equal(commits);
+            using (var db = Over(With(after, new MemoryStream()), ConnectionType.Direct)) Ids(db).Should().Equal(Enumerable.Range(1, 9));
+        }
+
+        [Theory]
         [InlineData(true)]
         [InlineData(false)]
         public void AutoRebuild_needs_a_log_stream_that_can_be_emptied(bool commits)
