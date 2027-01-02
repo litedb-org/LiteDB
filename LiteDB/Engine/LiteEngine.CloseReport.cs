@@ -22,8 +22,9 @@ namespace LiteDB.Engine
         private const int DisposedMeanwhile = 1, TeardownEnded = 2;
         private int _stopTeardown;
 
-        /// <summary>CHECKPOINT = 0: a close leaves the log in place by the user's choice.</summary>
-        internal bool CheckpointOff => _header != null && _header.Pragmas.Checkpoint <= 0 && !_settings.CheckpointEachCommit;
+        /// <summary>CHECKPOINT = 0: a close leaves the log in place by the user's choice. Nobody chooses to lose one in memory.</summary>
+        internal bool CheckpointOff => _header != null && _header.Pragmas.Checkpoint <= 0 && !_settings.CheckpointEachCommit &&
+            _disk?.CommitsEndWithEngine != true;
 
         /// <summary>What failed first: a stopped engine answers later calls with an error around that one.</summary>
         internal Exception StopCause

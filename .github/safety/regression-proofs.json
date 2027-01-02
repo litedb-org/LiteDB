@@ -623,6 +623,16 @@
         "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_commit_refused_by_a_full_disk_leaves_every_earlier_commit",
         "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_close_refused_by_a_full_disk_leaves_the_last_checkpoint"
       ]
+    },
+    {
+      "repro": "Issue_3292_StreamCloseCheckpoint",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/StreamWithoutCloseCheckpoint_Tests.cs#Dispose_keeps_the_commits_of_a_stream_without_a_log_stream"
+      ]
     }
   ],
   "inheritedParentEntries": [

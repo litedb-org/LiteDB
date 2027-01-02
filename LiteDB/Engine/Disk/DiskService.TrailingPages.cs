@@ -33,7 +33,14 @@ namespace LiteDB.Engine
             using var structural = new StructuralScope(_signals);
             var stream = pool.Writer.Value;
             this.CrashPoint("startup-before-tail-trim");
-            stream.SetLength(length);
+            try { stream.SetLength(length); }
+            catch (NotSupportedException) when (_callerData && pool == _dataPool)
+            {
+                // A caller's stream need not be able to shrink. The part of a page lies behind the last
+                // page of the database, and the next page written there replaces it.
+                trailingLength = 0;
+                return;
+            }
             try { stream.FlushToDisk(); }
             catch (Exception)
             {
