@@ -181,7 +181,7 @@ namespace LiteDB.Tests.Issues
             File.WriteAllBytes(file.Filename, bytes);
 
             // A rebuild that the caller asked for fails and changes nothing
-            (Record.Exception(() => Issue2953_Reports_Tests.Rebuild(file.Filename)) as LiteException)?.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+            Record.Exception(() => Issue2953_Reports_Tests.Rebuild(file.Filename)).Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
             File.ReadAllBytes(file.Filename).Should().Equal(bytes);
 
             using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);

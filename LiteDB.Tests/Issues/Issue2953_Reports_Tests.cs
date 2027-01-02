@@ -178,8 +178,11 @@ namespace LiteDB.Tests.Issues
                     var errors = Rebuild(file.Filename);
 
                     using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
-                    var lost = 69 - db.GetCollectionNames().Where(x => x != "_rebuild_errors").Sum(x => db.GetCollection(x).Count());
-                    if (lost > 0) errors.Should().NotBeEmpty("frame {0} got {1}", at / PAGE_SIZE, value);
+                    var ids = db.GetCollectionNames().Where(x => x != "_rebuild_errors").SelectMany(x => db.GetCollection(x).FindAll()).Select(x => x["_id"].AsInt32).OrderBy(x => x).ToArray();
+                    var want = Enumerable.Range(1, 70).Where(x => x != 3).ToArray();
+                    ids.Except(want).Should().BeEmpty("frame {0} got {1}", at / PAGE_SIZE, value);
+                    // Without the collection page a lost document is named by its damaged block
+                    foreach (var id in want.Except(ids)) errors.Should().Contain(x => x.Contains($"Document {id} ") || x.Contains("in data block"), "frame {0} got {1}", at / PAGE_SIZE, value);
                 }
             }
 

@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using FluentAssertions;
 using LiteDB.Engine;
@@ -290,10 +291,35 @@ namespace LiteDB.Tests.Issues
             }
 #endif
             errors.Should().HaveCount(10 * 6 * 4);
-            errors.Where(x => !(x is LiteException lite && lite.ErrorCode == LiteException.INVALID_DATAFILE_STATE)).Select(x => x.ToString()).Should().BeEmpty();
+            errors.Where(x => !(x is LiteException lite && lite.ErrorCode == LiteException.INVALID_DATAFILE_STATE) && !IsUncertainCommit(x)).Select(x => x.ToString()).Should().BeEmpty();
+
+            // The close cut off the sync of a commit that is already in the log: its caller must hear that it can be durable
+            static bool IsUncertainCommit(Exception ex) => ex is IOException && ex.Message == "WAL durable flush failed." && ex.InnerException is ObjectDisposedException;
         }
 
 #if DEBUG || TESTING
+        [Fact]
+        public void A_buffer_that_is_finalized_after_its_test_reports_to_the_hook_of_that_test()
+        {
+            var inUse = PageBuffer.FinalizedInUse;
+            var reported = new ConcurrentBag<int>();
+            PageBuffer.FinalizedInUse = reported.Add;
+            try { LeavePageInUse(); }
+            finally { PageBuffer.FinalizedInUse = inUse; }
+
+            for (var i = 0; i < 50 && reported.IsEmpty; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                Thread.Sleep(10);
+            }
+
+            reported.Should().Equal(1);
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            static void LeavePageInUse() => new PageBuffer(new byte[Constants.PAGE_SIZE], 0, 0).ShareCounter = 1;
+        }
+
         [Theory]
         [InlineData("query", false)]
         [InlineData("query", true)]
