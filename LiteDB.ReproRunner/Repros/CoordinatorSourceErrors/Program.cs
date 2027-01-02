@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using LiteDB;
 using LiteDB.Engine;
 using LiteDB.ReproRunner.Shared;
@@ -78,14 +80,34 @@ internal static class Program
 
         // Waits for the lock of the interrupted insert, which has to be rolled back first.
         try { host.Insert("rows", new[] { new BsonDocument { ["_id"] = 4 } }, BsonAutoId.Int32); }
-        catch (Exception stopped) when (stopped.Message.Contains("Engine closed"))
+        catch (Exception first)
         {
-            Console.WriteLine("Stopped: " + stopped.Message);
+            if (!IsStopped(host)) throw;
+            Console.WriteLine("Stopped: " + first.Message);
             return true;
         }
         using var db = new LiteDatabase(host, disposeOnClose: false);
         var ids = string.Join(",", db.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32));
         if (ids != "1,4") throw new InvalidOperationException("Unexpected rows: " + ids);
+        return false;
+    }
+
+    /// <summary>
+    /// An operation that meets the engine while it stops can fail with another error, such as a disposed reader.
+    /// So the next ones decide: a stopped engine refuses them as closed, and one that still works is not this bug.
+    /// </summary>
+    private static bool IsStopped(CoordinatedEngine host)
+    {
+        for (var waited = Stopwatch.StartNew(); waited.Elapsed < TimeSpan.FromSeconds(10); Thread.Sleep(20))
+        {
+            try
+            {
+                host.Insert("rows", new[] { new BsonDocument { ["_id"] = 5 } }, BsonAutoId.Int32);
+                return false;
+            }
+            catch (Exception error) when (error.Message.Contains("Engine closed")) { return true; }
+            catch (Exception) { }
+        }
         return false;
     }
 
