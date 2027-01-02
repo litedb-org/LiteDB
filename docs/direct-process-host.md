@@ -469,5 +469,5 @@ only; `ColdCacheGrowth_Tests` and the existing default cache-limit assertion
 preserve the budget floor. No persistent format or commit ordering changes.
 
 These tests cover exceptions, corrupt input and process death. They do not
-establish physical power-loss safety or directory-entry persistence; the latter
-remains the existing #3011 gap. Cross-platform CI is required before integration.
+establish physical power-loss safety. The directory entries of a rebuild are modeled
+separately (`RebuildPowerLoss_Tests`). Cross-platform CI is required before integration.
