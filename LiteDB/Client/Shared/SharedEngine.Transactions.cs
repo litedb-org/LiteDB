@@ -118,6 +118,7 @@ namespace LiteDB
 
             Exception failure = null;
             var failed = false;
+            System.IDisposable waiting = null;
             try
             {
                 // Dispose ended the transaction with the connection; a rollback in a catch
@@ -160,7 +161,7 @@ namespace LiteDB
                     failed = true;
                     // A failed completion may leave an inner transaction alive.
                     // It must be rolled back by close before this tenure is reused.
-                    pin?.RequestRelease(force: true);
+                    waiting = pin?.BeginRelease(force: true);
                     throw;
                 }
                 finally
@@ -184,6 +185,7 @@ namespace LiteDB
                     else _owner.Exit();
                 }
                 catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+                finally { waiting?.Dispose(); }
             }
         }
 

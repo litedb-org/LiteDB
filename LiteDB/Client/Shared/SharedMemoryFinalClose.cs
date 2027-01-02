@@ -64,7 +64,11 @@ namespace LiteDB.Client.Shared
                 Stage("exclusive");
                 // An interrupted/stopped core's uncertain fence is repaired only by
                 // the next ordinary protected opener, never blessed by its disposal.
-                if (SharedMemoryReaderTable.Scan(authority) == null) return SharedFinalCloseResult.Alone;
+                if (SharedMemoryReaderTable.Scan(authority) == null)
+                {
+                    table.RefuseFinalClose();
+                    return SharedFinalCloseResult.Alone;
+                }
                 var abandoned = false;
                 var waited = System.Diagnostics.Stopwatch.StartNew();
                 mainHeld = UninterruptedLock.Finish(() =>
@@ -72,13 +76,19 @@ namespace LiteDB.Client.Shared
                     var left = TimeSpan.FromSeconds(2) - waited.Elapsed;
                     return main.TryEnter(left > TimeSpan.Zero ? left : TimeSpan.Zero, out abandoned);
                 });
+                if (abandoned) table.RefuseFinalClose();
                 if (!mainHeld || abandoned) return SharedFinalCloseResult.Alone;
                 Stage("main");
                 // A disposed facade may linger after POSIX unlink/replacement.
                 // Final close must never create a new file at that old name or
                 // checkpoint its retained WAL into a different physical file.
-                using (var current = DatabaseFileIdentity.Open(table.Settings.Filename, true, false))
+                try
+                {
+                    using var current = DatabaseFileIdentity.Open(table.Settings.Filename, true, false);
                     if (DatabaseFileIdentity.Read(current) != table.Admission.Identity) return SharedFinalCloseResult.Alone;
+                }
+                // The files were moved or deleted: nothing to checkpoint into, as with another file at the path.
+                catch (Exception gone) when (gone is FileNotFoundException || gone is DirectoryNotFoundException) { return SharedFinalCloseResult.Alone; }
                 // The stamp was compared before this close became exclusive. Nobody else is
                 // attached now, so the content words are final, and they alone decide whether an
                 // idle drain opens storage. Moved: a process committed and could not truncate
@@ -134,9 +144,10 @@ namespace LiteDB.Client.Shared
                         Stage("opened");
                         // CHECKPOINT = 0 leaves the WAL in place by the user's choice; only a
                         // lingering participant reports why.
+                        table.CheckpointOff = core.CheckpointOff;
                         disabled = detailed && core.Pragma(Pragmas.CHECKPOINT).AsInt32 <= 0;
                         var errors = core.Close(final: true);
-                        if (errors.Count != 0) failure = errors[0];
+                        if (errors.Count != 0) failure = errors.Count == 1 ? errors[0] : new AggregateException(errors);
                         publish = !core.StorageUncertain && errors.Count == 0;
                         Stage("checkpointed");
                     }

@@ -9,7 +9,7 @@ namespace LiteDB.Client.Shared
     /// <c>LiteDB.Shared</c> event source. They say why the data file alone was not complete
     /// when a process closed its participant: <c>Dispose</c> never throws for that, and with
     /// linger on a non-empty <c>-log</c> after the last <c>Dispose</c> is the exact signal.
-    /// With linger off nothing is raised and nothing is promised about that moment.
+    /// With linger off only a failed close is raised (<see cref="CloseFailed"/>), not a skipped checkpoint.
     /// Events are raised on the closing thread while the participant is closing: a listener
     /// must not open the same database from its callback.
     /// </summary>
