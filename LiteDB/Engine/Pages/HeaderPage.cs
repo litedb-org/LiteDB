@@ -13,7 +13,7 @@ namespace LiteDB.Engine
     /// Header page represent first page on datafile. Engine contains a single instance of HeaderPage and all changes
     /// must be synchronized (using lock).
     /// </summary>
-    internal class HeaderPage : BasePage
+    internal partial class HeaderPage : BasePage
     {
         /// <summary>
         /// Header info the validate that datafile is a LiteDB file (27 bytes)
@@ -162,7 +162,11 @@ namespace LiteDB.Engine
             var area = _buffer.Slice(P_COLLECTIONS, COLLECTIONS_SIZE);
 
             var collections = this.ReadCollections(area);
-            lock (this.PublicationLock) _collections = collections;
+            lock (this.PublicationLock)
+            {
+                _collections = collections;
+                _collectionsShared = false;
+            }
 
             _isCollectionsChanged = false;
 
@@ -313,9 +317,12 @@ namespace LiteDB.Engine
         {
             lock (this.PublicationLock)
             {
-                return _collections.TryGetValue(collection, out var pageID) ? (uint)pageID.AsInt32 : uint.MaxValue;
+                return GetCollectionPageID(_collections, collection);
             }
         }
+
+        internal static uint GetCollectionPageID(BsonDocument collections, string collection) =>
+            collections.TryGetValue(collection, out var pageID) ? (uint)pageID.AsInt32 : uint.MaxValue;
 
         /// <summary>
         /// Get a snapshot of all collections with pageID, without holding the header lock during enumeration.
@@ -334,7 +341,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void InsertCollection(string name, uint pageID)
         {
-            lock (this.PublicationLock) _collections[name] = (int)pageID;
+            lock (this.PublicationLock) this.ChangeCollections()[name] = (int)pageID;
 
             _isCollectionsChanged = true;
         }
@@ -344,7 +351,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void DeleteCollection(string name)
         {
-            lock (this.PublicationLock) _collections.Remove(name);
+            lock (this.PublicationLock) this.ChangeCollections().Remove(name);
 
             _isCollectionsChanged = true;
         }
@@ -356,11 +363,12 @@ namespace LiteDB.Engine
         {
             lock (this.PublicationLock)
             {
-                var pageID = _collections[oldName];
+                var collections = this.ChangeCollections();
+                var pageID = collections[oldName];
 
-                _collections.Remove(oldName);
+                collections.Remove(oldName);
 
-                _collections.Add(newName, pageID);
+                collections.Add(newName, pageID);
             }
 
             _isCollectionsChanged = true;

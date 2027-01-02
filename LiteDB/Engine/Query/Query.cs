@@ -33,6 +33,12 @@ namespace LiteDB
         internal bool ReadOwnWrites { get; set; }
 
         /// <summary>
+        /// In a transaction, read this collection in the state in which the transaction reads the collection named here.
+        /// Both can have been changed by one commit after that one was first read.
+        /// </summary>
+        internal string InStateOf { get; set; }
+
+        /// <summary>
         /// Vector index expression. An expression that cannot be parsed or matched
         /// leaves a hand-built query's ordinary predicates and ordering in effect.
         /// </summary>

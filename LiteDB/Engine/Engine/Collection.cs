@@ -82,6 +82,8 @@ namespace LiteDB.Engine
                     throw LiteException.AlreadyExistsCollectionName(newName);
                 }
 
+                if (!_header.TryReserveCollection(transaction.Pages, newName, collection)) throw CollectionService.NoSpace(newName);
+
                 // rename collection and set page as dirty (there is no need to set IsDirty in HeaderPage)
                 transaction.Pages.Commit += (h) =>
                 {
