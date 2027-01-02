@@ -29,6 +29,7 @@ namespace LiteDB.Engine
         private readonly LockMode _mode;
         private readonly string _collectionName;
         private readonly CollectionPage _collectionPage;
+        private readonly BsonDocument _collections; // the collection map in the state of this snapshot
 
         // local page cache - contains only pages about this collection (but do not contains CollectionPage - use this.CollectionPage)
         private readonly Dictionary<uint, BasePage> _localPages = new Dictionary<uint, BasePage>();
@@ -68,7 +69,8 @@ namespace LiteDB.Engine
             DiskReader reader, 
             DiskService disk,
             bool addIfNotExists,
-            Action safepoint = null)
+            Action safepoint = null,
+            Snapshot sameStateAs = null)
         {
             _mode = mode;
             _collectionName = collectionName;
@@ -95,8 +97,10 @@ namespace LiteDB.Engine
                 {
                     // Collection identity and WAL visibility must describe the same committed
                     // state. A commit that changes the map holds this lock through confirmation.
-                    _readVersion = _walIndex.PinSnapshot();
-                    collectionPageID = _header.GetCollectionPageID(_collectionName);
+                    // So does the collection map that another snapshot has kept.
+                    _readVersion = _walIndex.PinSnapshot(sameStateAs?._readVersion);
+                    _collections = sameStateAs?._collections ?? _header.ShareCollections();
+                    collectionPageID = HeaderPage.GetCollectionPageID(_collections, _collectionName);
                 }
                 srv.Get(_collectionName, collectionPageID, addIfNotExists, ref _collectionPage);
                 if (_collectionPage != null) _localPages.Remove(_collectionPage.PageID);

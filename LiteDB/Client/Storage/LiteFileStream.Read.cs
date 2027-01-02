@@ -68,13 +68,12 @@ namespace LiteDB
                 return null;
             }
 
-            var chunk = _chunks.FindCurrent(this.ChunkId(index));
+            var chunk = _chunks.FindCurrent(this.ChunkId(index), _files.Name);
 
             // Chunks are fetched lazily. Refuse to splice chunks from a replacement
             // into a reader that was opened for the previous file version. Asked after
-            // the chunk was read: a replacement can come between the two. In a transaction of the caller this
-            // shows only the record of its first read, so a replacement between its first reads of the two
-            // collections goes unnoticed.
+            // the chunk was read: a replacement can come between the two. In a transaction of the caller, which
+            // keeps the record of its first read, the chunk comes from the same state as that record.
             var current = _files.FindCurrent(_fileId);
             if (current == null || !IsSameDate(current.UploadDate, _uploadDate) || current.Length != _length ||
                 current.Chunks != _chunkCount || current.Filename != _filename)
