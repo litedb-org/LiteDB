@@ -170,7 +170,8 @@ namespace LiteDB.Engine
             if (!closed.ClosedByDispose) return;
 
             const string REOPEN = "Dispose every connection of this process to the database, then open it again. ";
-            const string REBUILT = "The database was rebuilt, but could not be opened again. " + REOPEN + "It has the password and collation of the rebuild. ";
+            const string REBUILT = "The database was rebuilt, but could not be opened again. " + REOPEN + "It has the password and collation of the rebuild. " +
+                "If its LogStream still holds commits, open it with an empty one: the data file has them all. ";
             LiteException failure;
             if (rebuilt)
             {

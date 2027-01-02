@@ -113,6 +113,67 @@ namespace LiteDB.Tests.Engine
         }
 
         [OneFileTheory]
+        [InlineData(null, null)]
+        [InlineData("old", "new")]
+        public void A_marker_that_comes_back_in_one_file_mode_finds_the_callers_log(string before, string after)
+        {
+            using var log = new MemoryStream();
+            EngineSettings OneFile(string password) => new EngineSettings { Filename = _live, Password = password, LogStream = log, SharedOneFile = true };
+            byte[] marker = null;
+            using (var db = new LiteDatabase(new SharedEngine(OneFile(before))))
+            {
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                db.Checkpoint();
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
+                NativeFileSync.SimulateDirectoryErrno = _ =>
+                {
+                    if (!File.Exists(_marker)) return marker == null ? 0 : EIO;
+                    marker = File.ReadAllBytes(_marker);
+                    return 0;
+                };
+                Record.Exception(() => db.Rebuild(new RebuildOptions { Password = after }))
+                    .Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateReplacement);
+                NativeFileSync.SimulateDirectoryErrno = null;
+                File.Exists(_marker).Should().BeFalse();
+            }
+            LiteDatabase.ReleaseAllIdle();
+            // Without a power loss the data file alone is complete.
+            var alone = Path.Combine(_directory, "alone.db");
+            File.Copy(_live, alone);
+            Rows(alone, after).Should().Equal(1, 2);
+
+            File.WriteAllBytes(_marker, marker); // the power loss undoes the deletion that was not synced
+            for (var i = 0; i < 2; i++)
+                using (var db = new LiteDatabase(new SharedEngine(OneFile(before))))
+                    db.GetCollection("rows").FindAll().Select(row => row["_id"].AsInt32).Should().Equal(1, 2);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("new")]
+        public void An_undo_that_settles_on_the_replacement_empties_the_callers_log(string after)
+        {
+            using var log = new MemoryStream();
+            EngineSettings With(string password) { var settings = Settings(password); settings.LogStream = log; return settings; }
+            using (var db = new LiteDatabase(new LiteEngine(With(null))))
+            {
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                RebuildService.SimulateInstallFailure = stage =>
+                {
+                    if (stage == "after-temp-install" || stage == "before-source-rollback") throw new IOException(stage);
+                };
+                var failure = Record.Exception(() => db.Rebuild(new RebuildOptions { Password = after }));
+                RebuildService.SimulateInstallFailure = null;
+                failure.Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateReplacement);
+                File.Exists(FileHelper.GetSuffixFile(FileHelper.GetLogFile(_live), "-backup", false)).Should().BeTrue();
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
+            }
+            using (var db = new LiteDatabase(new LiteEngine(With(after)))) db.GetCollection("rows").Count().Should().Be(2);
+        }
+
+        [OneFileTheory]
         [InlineData(false)]
         [InlineData(true)]
         public void One_file_recovery_with_a_callers_log_is_not_confused_by_its_copy(bool undone)
