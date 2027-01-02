@@ -281,7 +281,7 @@ namespace LiteDB.Engine
                 // Completion may have partially persisted state. Do not let a later
                 // write reuse this transaction and report success without committing.
                 if (IsStorageFailure(ex)) state.Disk?.RecordWriteFailure("A commit", ex);
-                state.Stop(ex);
+                state.CompleteStop(ex, transaction.OwnsStop || state.BeginStop(ex));
                 // The engine did not fail: it was closed under this commit, whose confirmation may
                 // already be in the log, but whose sync had not begun. After the sync a commit succeeds.
                 // A failed write or sync says itself, as an IOException, that the outcome is unknown.
@@ -315,7 +315,7 @@ namespace LiteDB.Engine
                     // The stop wraps the cause in advice for the next call on this engine. Another thread's failure
                     // took a file or lock away from this checkpoint: name that failure.
                     var cause = ex is ObjectDisposedException ? state.Failure ?? ex : ex;
-                    SharedDiagnostics.CheckpointFailed(_settings.Filename, ReferenceEquals(cause, state.Failure) ? cause.InnerException ?? cause : cause);
+                    SharedDiagnostics.CheckpointFailed(_settings, ReferenceEquals(cause, state.Failure) ? cause.InnerException ?? cause : cause);
                 }
                 UninterruptedLock.HandBack(ex);
             }

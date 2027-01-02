@@ -149,7 +149,7 @@ namespace LiteDB
                 settings.AutoRebuild = false;
                 settings.SharedReadSnapshot = true;
                 settings.CoordinationSignals = null;
-                snapshot = new LiteEngine(settings);
+                this.NoteCheckpointPragma(snapshot = new LiteEngine(settings));
                 var reader = snapshot.Query(collection, query);
                 var ownedSnapshot = snapshot;
                 var ownedLease = lease;
@@ -362,8 +362,9 @@ namespace LiteDB
                 snapshot.Dispose();
                 return null;
             }
-            // A connection that only reads learns the TIMEOUT of the database here.
+            // A connection that only reads learns the TIMEOUT and CHECKPOINT of the database here.
             this.ObserveHandleTimeout(snapshot.HandleTimeout);
+            this.NoteCheckpointPragma(snapshot);
 #if DEBUG || TESTING
             this.SnapshotOpens++;
 #endif

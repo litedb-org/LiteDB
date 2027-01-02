@@ -155,6 +155,7 @@ namespace LiteDB.Engine
 
         private T Execute<T>(Func<LiteEngine, T> local, Func<CoordinatorClient, T> remote, bool retrySafe)
         {
+            using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             while (true)
             {
                 var (host, client, generation) = this.Role();
@@ -316,6 +317,7 @@ namespace LiteDB.Engine
 
         public void Dispose()
         {
+            using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             using (UninterruptedLock.Enter(_roleLock))
             {
                 if (Interlocked.Exchange(ref _disposed, 1) != 0) return;

@@ -134,10 +134,14 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
             this.BeforeOwnerExitedCleanup?.Invoke();
 #endif
-            try { _ownerExited(); }
-            catch (Exception) { /* The next open recovers; the mutex must still be released. */ }
-            this.ReleaseMutex();
-            using (UninterruptedLock.Enter(_sync)) { UninterruptedLock.Release(_gate); UninterruptedLock.Set(_released); }
+            // A caller waits for this thread: a listener must not hold it up.
+            CloseReports.RaiseLater(() =>
+            {
+                try { _ownerExited(); }
+                catch (Exception) { /* The next open recovers; the mutex must still be released. */ }
+                this.ReleaseMutex();
+                using (UninterruptedLock.Enter(_sync)) { UninterruptedLock.Release(_gate); UninterruptedLock.Set(_released); }
+            });
         }
     }
 }

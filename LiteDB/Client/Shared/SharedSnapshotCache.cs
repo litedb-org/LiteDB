@@ -31,6 +31,7 @@ namespace LiteDB.Client.Shared
         }
         internal void Expire()
         {
+            using var reports = CloseReports.Defer();
             try
             {
                 // Cached reads look at nothing but mapped memory. This tick bounds how long they can go on with the
