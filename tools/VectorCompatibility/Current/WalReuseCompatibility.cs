@@ -21,7 +21,7 @@ namespace VectorCompatibility.Current
                     using var reopened = new LiteEngine(new EngineSettings { Filename = file, Password = password });
                     using var check = new LiteDatabase(reopened, disposeOnClose: false);
                     check.BeginTrans();
-                    if (reopened.GetMonitor().GetThreadTransaction().TransactionID <= uint.Parse(File.ReadAllText(file + ".maxid")))
+                    if (OpenTransaction(reopened).TransactionID <= uint.Parse(File.ReadAllText(file + ".maxid")))
                         throw new Exception("Recovery reused an abandoned transaction identity");
                     check.Rollback();
                     if (check.GetCollection("cold").FindById(0)["value"].AsInt32 != 21 ||
@@ -65,7 +65,7 @@ namespace VectorCompatibility.Current
                 var low = Task.Run(() =>
                 {
                     database.BeginTrans();
-                    var transaction = engine.GetMonitor().GetThreadTransaction();
+                    var transaction = OpenTransaction(engine);
                     provisionalLow = transaction.TransactionID;
                     lowAllocated.Set();
                     if (!highWritten.Wait(TimeSpan.FromSeconds(20)))
@@ -81,7 +81,7 @@ namespace VectorCompatibility.Current
                     try
                     {
                         database.BeginTrans();
-                        var transaction = engine.GetMonitor().GetThreadTransaction();
+                        var transaction = OpenTransaction(engine);
                         victim.Update(Documents(99));
                         abandonedHigh = transaction.TransactionID;
                         database.Rollback();
@@ -109,6 +109,11 @@ namespace VectorCompatibility.Current
             }
             Console.WriteLine("Current engine: reclaimed WAL compatibility " + (create ? "created" : "verified"));
         }
+
+        // The transaction that BeginTrans opened on this thread. Never opens one, so a lost one fails here.
+        private static TransactionService OpenTransaction(LiteEngine engine) =>
+            engine.GetMonitor().GetTransaction(create: false, queryOnly: false, out _) ??
+            throw new InvalidOperationException("This thread has no open transaction");
 
         private static BsonDocument[] Documents(int value) => Enumerable.Range(0, 16).Select(id =>
             new BsonDocument { ["_id"] = id, ["value"] = value, ["payload"] = new string('x', 1500) }).ToArray();

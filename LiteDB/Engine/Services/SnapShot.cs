@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -31,7 +32,7 @@ namespace LiteDB.Engine
         private readonly CollectionPage _collectionPage;
 
         // local page cache - contains only pages about this collection (but do not contains CollectionPage - use this.CollectionPage)
-        private readonly Dictionary<uint, BasePage> _localPages = new Dictionary<uint, BasePage>();
+        private readonly PageTable<BasePage> _localPages = new PageTable<BasePage>();
 
         private bool _disposed;
         private int _epoch;
@@ -40,7 +41,7 @@ namespace LiteDB.Engine
         public LockMode Mode => _mode;
         public string CollectionName => _collectionName;
         public CollectionPage CollectionPage => _collectionPage;
-        public ICollection<BasePage> LocalPages => _localPages.Values;
+        public PageTable<BasePage>.ValueCollection LocalPages => _localPages.Values;
         public int ReadVersion => _readVersion;
         internal Action Safepoint => _safepoint;
         internal int Epoch => _epoch;
@@ -91,12 +92,15 @@ namespace LiteDB.Engine
             try
             {
                 uint collectionPageID;
-                lock (_header.PublicationLock)
+                using (UninterruptedLock.Enter(_header.PublicationLock))
                 {
                     // Collection identity and WAL visibility must describe the same committed
                     // state. A commit that changes the map holds this lock through confirmation.
                     _readVersion = _walIndex.PinSnapshot(mode == LockMode.Write ? _transPages : null);
+                    _pinReleased = 0;
                     collectionPageID = _header.GetCollectionPageID(_collectionName);
+                    // Waited for a commit or checkpoint that failed: neither map nor index can be trusted.
+                    _disk.ThrowIfStopped();
                 }
                 srv.Get(_collectionName, collectionPageID, addIfNotExists, ref _collectionPage);
                 if (_collectionPage != null) _localPages.Remove(_collectionPage.PageID);
@@ -122,29 +126,6 @@ namespace LiteDB.Engine
                 }
                 if (_mode == LockMode.Write) _locker.ExitLock(_collectionName, _transPages.LockOwner);
                 throw;
-            }
-        }
-
-        /// <summary>
-        /// Get all snapshot pages (can or not include collectionPage) - If included, will be last page
-        /// </summary>
-        public IEnumerable<BasePage> GetWritablePages(bool dirty, bool includeCollectionPage)
-        {
-            ENSURE(!_disposed, "the snapshot is disposed");
-
-            // if snapshot is read only, just exit
-            if (_mode == LockMode.Read) yield break;
-
-            foreach(var page in _localPages.Values.Where(x => x.OwnsBuffer && x.IsDirty == dirty))
-            {
-                ENSURE(page.PageType != PageType.Header && page.PageType != PageType.Collection, "local cache cann't contains this page type");
-
-                yield return page;
-            }
-
-            if (includeCollectionPage && _collectionPage != null && _collectionPage.OwnsBuffer && _collectionPage.IsDirty == dirty)
-            {
-                yield return _collectionPage;
             }
         }
 
@@ -389,21 +370,15 @@ namespace LiteDB.Engine
 
                     if (newLength > (_transPages.IndexMigrationLimitSize ?? _header.Pragmas.LimitSize)) throw LiteException.FileSizeExceeded(_transPages.IndexMigrationLimitSize ?? _header.Pragmas.LimitSize);
 
-                    var savepoint = _header.Savepoint();
-                    try
-                    {
-                        // increase LastPageID from shared page
-                        pageID = ++_header.LastPageID;
+                    // The header buffer shows the state before this allocation, also to $dump.
+                    _header.UpdateBuffer();
 
-                        // request for a new buffer
-                        buffer = _reader.NewPage();
-                    }
-                    catch
-                    {
-                        // must revert all header content if any error occurs during header change
-                        _header.Restore(savepoint);
-                        throw;
-                    }
+                    // Request the new buffer first: it is the only step that can fail, so a failure
+                    // leaves the header unchanged and there is nothing to save and restore.
+                    buffer = _reader.NewPage();
+
+                    // increase LastPageID from shared page
+                    pageID = ++_header.LastPageID;
                 }
 
                 // retain a list of created pages to, in a rollback situation, back pages to empty list

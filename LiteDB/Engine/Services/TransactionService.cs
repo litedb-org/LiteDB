@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -21,8 +22,7 @@ namespace LiteDB.Engine
         private readonly TransactionMonitor _monitor;
 
         // transaction controls
-        private readonly Dictionary<string, Snapshot> _snapshots = new Dictionary<string, Snapshot>(StringComparer.OrdinalIgnoreCase);
-        private readonly List<Snapshot> _cursorSnapshots = new List<Snapshot>();
+        private readonly TransactionSnapshots _snapshots = new TransactionSnapshots();
         private readonly TransactionPages _transPages = new TransactionPages();
 
         // transaction info
@@ -41,16 +41,17 @@ namespace LiteDB.Engine
         public uint TransactionID => _transPages.TransactionID;
         public TransactionState State => _state;
         public LockMode Mode => _mode;
+        internal bool HasChanges => _mode == LockMode.Write || _transPages.HeaderChanged;
         public TransactionPages Pages => _transPages;
         public DateTime StartTime => _startTime;
-        public IEnumerable<Snapshot> Snapshots => _snapshots.Values.Concat(_cursorSnapshots);
+        public TransactionSnapshots Snapshots => _snapshots;
 
         /// <summary>
-        /// The snapshots for a diagnostic query on any thread: a copy, because the owner thread may add,
-        /// replace or dispose snapshots meanwhile. Use only <see cref="Snapshot"/> members that check no owner state.
+        /// A copy of the snapshots for a thread that does not use this transaction. Only the call that
+        /// uses it changes the table, and does so under this lock, also when it is interrupted:
+        /// a snapshot that is missing here is never released.
         /// </summary>
-        internal IEnumerable<Snapshot> CopySnapshots() =>
-            UnsynchronizedCopy.Of(_snapshots.Values).Concat(UnsynchronizedCopy.Of(_cursorSnapshots));
+        internal Snapshot[] CopySnapshots() { using (UninterruptedLock.Enter(_snapshots)) return _snapshots.ToArray(); }
 
         public bool QueryOnly { get; }
         internal int MaxObservedTransactionSize { get; private set; }
@@ -78,7 +79,7 @@ namespace LiteDB.Engine
             {
                 // The copy reads the size and then the items: a removal between the two
                 // would leave a null or a duplicate in it. The lock excludes that.
-                lock (_openCursors)
+                using (UninterruptedLock.Enter(_openCursors))
                 {
                     var copy = new CursorInfo[_openCursors.Count];
 #if DEBUG || TESTING
@@ -99,13 +100,13 @@ namespace LiteDB.Engine
         // value it returns is one the list held at some instant, before or after a concurrent
         // add or removal. No caller holds the lock across its decision, so that is all the
         // answer can mean. The lock only orders the read with those updates.
-        public int OpenCursorCount { get { lock (_openCursors) return _openCursors.Count; } }
+        public int OpenCursorCount { get { using (UninterruptedLock.Enter(_openCursors)) return _openCursors.Count; } }
 
-        public void AddCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Add(cursor); }
+        public void AddCursor(CursorInfo cursor) { using (UninterruptedLock.Enter(_openCursors)) _openCursors.Add(cursor); }
 
-        public void RemoveCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Remove(cursor); }
+        public void RemoveCursor(CursorInfo cursor) { using (UninterruptedLock.Enter(_openCursors)) _openCursors.Remove(cursor); }
 
-        // 1 while the monitor's registry owns this transaction's admission lease
+        // 1 while this transaction is in the monitor's registry
         private int _registered;
 
         /// <summary>
@@ -149,6 +150,7 @@ namespace LiteDB.Engine
         /// </summary>
         public Snapshot CreateSnapshot(LockMode mode, string collection, bool addIfNotExists)
         {
+            this.ThrowIfCutOff();
             ENSURE(_state == TransactionState.Active, "transaction must be active to create new snapshot");
             // Its snapshots still name pages the failed write handed to the disk writer: a point read
             // (no safepoint) could return another page's document. Only Rollback may use it now.
@@ -169,15 +171,20 @@ namespace LiteDB.Engine
                     // Includes can hold secondary collection snapshots not named
                     // by CursorInfo.Collection, so retain conservatively for any cursor.
                     // A retained read snapshot keeps its WAL version (Snapshot.ReadPage).
-                    if (snapshot.Mode == LockMode.Read && this.OpenCursorCount > 0) _cursorSnapshots.Add(snapshot);
-                    else snapshot.Dispose();
-                    _snapshots[collection] = snapshot = replacement;
+                    var retain = snapshot.Mode == LockMode.Read && this.OpenCursorCount > 0;
+                    if (!retain) snapshot.Dispose();
+                    using (UninterruptedLock.Enter(_snapshots))
+                    {
+                        if (retain) _snapshots.Retain(snapshot);
+                        _snapshots.Set(collection, snapshot = replacement);
+                    }
                 }
             }
             else
             {
                 // if not exits, let's create here
-                _snapshots[collection] = snapshot = create();
+                snapshot = create();
+                using (UninterruptedLock.Enter(_snapshots)) _snapshots.Set(collection, snapshot);
             }
 
             // update transaction mode to write in first write snaphost request
@@ -191,6 +198,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void Safepoint()
         {
+            this.ThrowIfCutOff();
             if (_state != TransactionState.Active) throw new LiteException(0, "This transaction are invalid state");
             if (this.WriteFailure != null) throw WriteFailed(this.WriteFailure);
 
@@ -214,7 +222,7 @@ namespace LiteDB.Engine
                 }
 
                 // clear local pages in all snapshots (read/write snapshosts)
-                foreach (var snapshot in this.Snapshots)
+                foreach (var snapshot in _snapshots)
                 {
                     snapshot.Clear();
                 }
@@ -228,141 +236,6 @@ namespace LiteDB.Engine
             "Writing this transaction's pages failed, so it can only be rolled back: {0}", failure.Message);
 
         /// <summary>
-        /// Persist all dirty in-memory pages (in all snapshots) and clear local pages list (even clean pages)
-        /// </summary>
-        private int PersistDirtyPages(bool commit)
-        {
-            var dirty = 0;
-            var deletedTailLinked = false;
-
-            // inner method to get all dirty pages
-            IEnumerable<PageBuffer> source()
-            {
-                // get all dirty pages from all write snapshots
-                // can include (or not) collection pages
-                // update DirtyPagesLog inside transPage for all dirty pages was write on disk
-                var pages = _snapshots.Values
-                    .Where(x => x.Mode == LockMode.Write)
-                    .SelectMany(x => x.GetWritablePages(true, commit));
-
-                // mark last dirty page as confirmed only if there is no header change in commit
-                var markLastAsConfirmed = commit && _transPages.HeaderChanged == false;
-
-                // neet use "IsLast" method to get when loop are last item
-                foreach (var page in pages.IsLast())
-                {
-                    // update page transactionID
-                    page.Item.TransactionID = this.TransactionID;
-
-                    // if last page, mask as confirm (only if a real commit and no header changes)
-                    if (page.IsLast)
-                    {
-                        page.Item.IsConfirmed = markLastAsConfirmed;
-                    }
-
-                    // if current page is last deleted page, point this page to last free
-                    if (_transPages.LastDeletedPageID == page.Item.PageID && commit)
-                    {
-                        ENSURE(_transPages.HeaderChanged, "must header be in lock");
-                        ENSURE(page.Item.PageType == PageType.Empty, "must be marked as deleted page");
-
-                        // join existing free list pages into new list of deleted pages
-                        page.Item.NextPageID = _header.FreeEmptyPageList;
-
-                        // and now, set header free list page to this new list
-                        _header.FreeEmptyPageList = _transPages.FirstDeletedPageID;
-                        deletedTailLinked = true;
-                    }
-
-                    page.Item.UpdateBuffer();
-
-                    // Disk owns each yielded buffer, including failed writes.
-                    // Cleanup must skip it even if the frame has been recycled.
-                    yield return page.Item.TakeBuffer();
-
-                    dirty++;
-
-                }
-
-                // A safepoint can persist and evict every deleted page before
-                // Commit. Re-emit the tail so it links the new deleted-page
-                // chain to the previous header free list before publishing the
-                // header that points at the chain's head.
-                if (commit && _transPages.DeletedPages > 0 && !deletedTailLinked)
-                {
-                    ENSURE(_transPages.DirtyPages.TryGetValue(_transPages.LastDeletedPageID, out var position),
-                        "deleted tail must have a persisted WAL position");
-                    var buffer = _reader.ReadPage(position.Position, true, FileOrigin.Log);
-                    var tail = BasePage.ReadPage<BasePage>(buffer);
-                    ENSURE(tail.PageType == PageType.Empty, "deleted tail must be an empty page");
-                    tail.NextPageID = _header.FreeEmptyPageList;
-                    tail.TransactionID = this.TransactionID;
-                    tail.IsConfirmed = false;
-                    _header.FreeEmptyPageList = _transPages.FirstDeletedPageID;
-                    tail.UpdateBuffer();
-                    yield return tail.TakeBuffer();
-                    dirty++;
-                }
-
-                // A final safepoint can leave every changed page on disk. Append
-                // a confirmed copy so this commit still publishes those slots.
-                if (markLastAsConfirmed && dirty == 0 && _transPages.DirtyPages.Count > 0)
-                {
-                    var position = _transPages.DirtyPages.Values.First().Position;
-                    var buffer = _reader.ReadPage(position, true, FileOrigin.Log);
-                    buffer.Write(true, BasePage.P_IS_CONFIRMED);
-                    yield return buffer;
-                }
-
-                // in commit with header page change, last page will be header
-                if (commit && _transPages.HeaderChanged)
-                {
-                    // update this confirm page with current transactionID
-                    _header.TransactionID = this.TransactionID;
-
-                    // this header page will be marked as confirmed page in log file
-                    _header.IsConfirmed = true;
-
-                    // invoke all header callbacks (new/drop collections)
-                    _transPages.OnCommit(_header);
-
-                    foreach (var page in _header.Allocations.CommitHeader(_header, _transPages, this.TransactionID, _disk))
-                    {
-                        yield return page;
-                    }
-                }
-            };
-
-            // Reuse this transaction's unconfirmed slots across safepoints.
-            // Disk always appends the confirmation page, preserving recovery order.
-            int count;
-            try
-            {
-                count = _disk.WriteLogDisk(source(), (pageID, position) =>
-                {
-                    if (pageID == 0) _headerPosition = position;
-                    else _transPages.DirtyPages[pageID] = new PagePosition(pageID, position);
-                }, _transPages, _walIndex.NextTransactionID);
-            }
-            // A failed batch (a safepoint's or a commit's) names the log file, which its record reports.
-            catch (Exception ex) when (_disk.NameLogWriteFailure(ex)) { throw; }
-
-            if (_transPages.HeaderChanged)
-            {
-                _header.TransactionID = this.TransactionID;
-            }
-
-            // now, discard all clean pages (because those pages are writable and must be readable)
-            // from write snapshots
-            _disk.DiscardCleanPages(_snapshots.Values
-                    .Where(x => x.Mode == LockMode.Write)
-                    .SelectMany(x => x.GetWritablePages(false, commit))
-                    .Select(x => x.TakeBuffer()));
-
-            return count;
-        }
-
-        /// <summary>
         /// Write pages into disk and confirm transaction in wal-index. Returns true if any dirty page was updated
         /// After commit, all snapshot are closed
         /// </summary>
@@ -372,17 +245,18 @@ namespace LiteDB.Engine
 
             LOG($"commit transaction ({_transPages.TransactionSize} pages)", "TRANSACTION");
 
-            if ((_mode == LockMode.Write || _transPages.HeaderChanged) &&
+            if (this.HasChanges &&
                 !(_disk.CommitGroup?.TryCommit(this, _header) ?? false))
             {
-                lock (_header)
+                // A commit that ended here could be neither finished nor rolled back in order.
+                using (UninterruptedLock.Enter(_header))
                 {
                     // Header callbacks republish the collection map, so only those commits keep new
                     // snapshots out until the WAL index confirms them. No other commit may make
                     // readers wait for the durable log flush.
                     if (_transPages.HasCommitCallbacks)
                     {
-                        lock (_header.PublicationLock) this.PersistAndConfirm();
+                        using (UninterruptedLock.Enter(_header.PublicationLock)) this.PersistAndConfirm();
                     }
                     else this.PersistAndConfirm();
                 }
@@ -392,10 +266,11 @@ namespace LiteDB.Engine
             if (_transPages.CommitTicket != 0)
             {
 #if DEBUG || TESTING
-                OwnershipAssertions.BeforeTicketWait(_header, _disk.WalWriterLock, _snapshots.Count + _cursorSnapshots.Count);
+                OwnershipAssertions.BeforeTicketWait(_header, _disk.WalWriterLock, _snapshots.Count);
 #endif
-                _disk.CompleteCommitTicket(_transPages.CommitTicket);
-                _disk.PublishDurableCommit(_walIndex.CurrentReadVersion);
+                var unsaved = _disk.CompleteCommitTicket(_transPages.CommitTicket);
+                if (_transPages.UnsavedCommit == 0) _transPages.UnsavedCommit = unsaved;
+                _disk.PublishCompletedCommit(_walIndex.CurrentReadVersion);
             }
 
             // Only a durably committed transaction counts and reports vectors its deletes could not
@@ -415,27 +290,8 @@ namespace LiteDB.Engine
 
         internal void ReleaseCommitSnapshots()
         {
-            foreach (var snapshot in this.Snapshots) snapshot.Dispose();
-            _snapshots.Clear();
-            _cursorSnapshots.Clear();
-        }
-        internal void PersistAndConfirm()
-        {
-            // persist all dirty page as commit mode (mark last page as IsConfirm)
-            var count = this.PersistDirtyPages(true);
-
-            // update wal-index (if any page was added into log disk)
-            if (count > 0)
-            {
-#if DEBUG || TESTING
-                _disk.TestCrashPoint("wal-before-index-confirmation");
-#endif
-                _walIndex.ConfirmTransaction(_transPages.TransactionID, _transPages.DirtyPages.Values, _headerPosition);
-#if DEBUG || TESTING
-                _disk.TestCrashPoint("wal-after-index-confirmation");
-#endif
-            }
-            _header.Allocations.Complete(_transPages);
+            foreach (var snapshot in _snapshots) snapshot.Dispose();
+            using (UninterruptedLock.Enter(_snapshots)) _snapshots.Clear();
         }
 
         /// <summary>
@@ -460,12 +316,11 @@ namespace LiteDB.Engine
             List<Exception> errors = null;
             // One damaged lease must not stop the remaining pages and reader
             // from being released during error-close.
-            if (_state == TransactionState.Active && (_snapshots.Count > 0 || _cursorSnapshots.Count > 0))
+            if (_state == TransactionState.Active && _snapshots.Count > 0)
             {
-                foreach (var snapshot in this.Snapshots)
+                foreach (var snapshot in _snapshots)
                 {
-                    TransactionPageCleanup.Release(snapshot, _disk.Cache,
-                        _ownerThread == Thread.CurrentThread, ref errors);
+                    TransactionPageCleanup.Release(snapshot, _disk.Cache, ref errors);
                 }
             }
 

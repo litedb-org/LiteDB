@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Threading;
 using System.Runtime.InteropServices;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -13,7 +14,7 @@ namespace LiteDB.Client.Shared
         private readonly MemoryMappedFile _map;
         private readonly MemoryMappedViewAccessor _view;
         private SharedWakeSignal _wake;
-        private readonly ReaderWriterLockSlim _wakeLifetime;
+        private readonly ReadWriteLock _wakeLifetime;
         private byte* _pointer;
         private bool _acquired;
         private int _disposed;
@@ -26,7 +27,7 @@ namespace LiteDB.Client.Shared
             if (authority != Guid.Empty)
             {
                 _wake = SharedWakeSignal.Open(authority);
-                if (_wake != null) _wakeLifetime = new ReaderWriterLockSlim();
+                if (_wake != null) _wakeLifetime = new ReadWriteLock();
             }
             _map = MemoryMappedFile.CreateFromFile(file, null, size, MemoryMappedFileAccess.ReadWrite,
                 HandleInheritability.None, leaveOpen: true);
@@ -70,8 +71,7 @@ namespace LiteDB.Client.Shared
         internal void RekeyWake(Guid previous, Guid authority)
         {
             if (_wakeLifetime == null) return;
-            _wakeLifetime.EnterWriteLock();
-            try
+            using (UninterruptedLock.EnterWrite(_wakeLifetime))
             {
                 var next = SharedWakeSignal.Open(authority);
                 try { next.Prepare(); }
@@ -81,7 +81,6 @@ namespace LiteDB.Client.Shared
                 old.Dispose();
                 SharedWakeSignal.Retire(previous);
             }
-            finally { _wakeLifetime.ExitWriteLock(); }
         }
 
         // The mapping remains pinned until every holder/request lease drains.
@@ -100,9 +99,7 @@ namespace LiteDB.Client.Shared
             Increment(SharedMemoryLayout.WriterWake);
             if (_wakeLifetime != null)
             {
-                _wakeLifetime.EnterReadLock();
-                try { _wake.Wake(); }
-                finally { _wakeLifetime.ExitReadLock(); }
+                using (UninterruptedLock.EnterRead(_wakeLifetime)) _wake.Wake();
                 return;
             }
             var result = syscall(FutexSyscall, (IntPtr)(_pointer + SharedMemoryLayout.WriterWake), 1, int.MaxValue, IntPtr.Zero);
@@ -112,8 +109,7 @@ namespace LiteDB.Client.Shared
         {
             if (_wakeLifetime != null)
             {
-                _wakeLifetime.EnterReadLock();
-                try
+                using (UninterruptedLock.EnterRead(_wakeLifetime))
                 {
                     if (Load(SharedMemoryLayout.WriterWake) != observed)
                     {
@@ -124,7 +120,6 @@ namespace LiteDB.Client.Shared
                     _wake.Wait(milliseconds);
                     ObserveWait("returned", 0);
                 }
-                finally { _wakeLifetime.ExitReadLock(); }
                 return;
             }
             var timeout = new Timespec { Seconds = milliseconds / 1000, Nanoseconds = milliseconds % 1000 * 1000000L };
@@ -197,7 +192,6 @@ namespace LiteDB.Client.Shared
             _view?.Dispose();
             _map?.Dispose();
             _wake?.Dispose();
-            _wakeLifetime?.Dispose();
         }
     }
 }

@@ -16,9 +16,14 @@ namespace LiteDB
         /// A failure that already carries a path (it happened in a nested entity) is extended, not wrapped again, so the
         /// original exception stays the direct InnerException however deep the member sits.
         /// </summary>
-        private static LiteException MemberFailure(string action, Type entity, MemberMapper member, Exception error, BsonValue stored = null)
+        private static LiteException MemberFailure(string action, Type entity, MemberMapper member, Exception error, BsonValue stored = null) =>
+            MemberFailure(action, entity.Name + "." + member.MemberName, error, stored);
+
+        internal static LiteException DeserializeMemberFailure(string segment, Exception error, BsonValue stored) =>
+            MemberFailure(DeserializeAction, segment, error, stored);
+
+        private static LiteException MemberFailure(string action, string segment, Exception error, BsonValue stored)
         {
-            var segment = entity.Name + "." + member.MemberName;
             var nested = error as LiteException;
             var extends = nested?.MappingPath != null && nested.MappingAction == action;
 

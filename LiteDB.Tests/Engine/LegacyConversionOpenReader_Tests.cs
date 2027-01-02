@@ -89,7 +89,7 @@ namespace LiteDB.Tests.Engine
             reading.GetCollection("other").Count().Should().Be(1);
         }
 
-        /// <summary>In these modes one process opens a file with one access only, which protects the reader too.</summary>
+        /// <summary>In Direct mode one process opens a file with one access only, which protects the reader too.</summary>
         [Theory]
         [InlineData(null)]
         [InlineData("wal-secret")]
@@ -99,7 +99,11 @@ namespace LiteDB.Tests.Engine
         [OneFileTheory]
         [InlineData(null)]
         [InlineData("wal-secret")]
-        public void Explicit_one_file_shared_mode_keeps_the_reader_as_well(string password) => OneAccessPerProcessKeepsTheReader(Mode.OneFileShared, password);
+        public void Explicit_one_file_shared_mode_keeps_the_reader_as_well(string password)
+        {
+            foreach (var sameThread in new[] { true, false })
+                this.A_writable_open_is_refused_until_the_open_reader_is_done(Mode.OneFileShared, password, sameThread);
+        }
 #endif
 
         private static void OneAccessPerProcessKeepsTheReader(Mode mode, string password)

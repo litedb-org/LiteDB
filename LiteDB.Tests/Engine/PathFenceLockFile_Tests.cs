@@ -12,11 +12,10 @@ namespace LiteDB.Tests.Engine
 {
     /// <summary>
     /// The path fence (database creation, Direct maintenance, rebuild replacement) on Unix is the
-    /// named mutex plus an exclusive flock on <c>.litedb-admission/path-*.lock</c>. A named mutex
-    /// is process-local under Native AOT and per runtime store under the JIT, so only the flock
-    /// excludes a process of another mutex domain. A second <see cref="SharedLockFile"/> on the
+    /// lock of this process's threads plus an exclusive flock on <c>.litedb-admission/path-*.lock</c>,
+    /// which excludes every other process. A second <see cref="SharedLockFile"/> on the
     /// same file stands in for such a process in-process (separate descriptors conflict), and
-    /// flock(1) is a real second process that shares no named mutex with this one.
+    /// flock(1) is a real second process.
     /// </summary>
     public class PathFenceLockFile_Tests : IDisposable
     {
@@ -201,7 +200,7 @@ namespace LiteDB.Tests.Engine
         }
 
         // In a directory this process cannot write it can create neither the database nor a replacement,
-        // which the lock file orders, so readers and writers (an explicit checkpoint) keep the mutex alone.
+        // which the lock file orders, so for readers and writers (an explicit checkpoint) the fence orders this process alone.
         [Fact]
         public void Fence_keeps_the_mutex_alone_in_a_directory_this_process_cannot_write()
         {

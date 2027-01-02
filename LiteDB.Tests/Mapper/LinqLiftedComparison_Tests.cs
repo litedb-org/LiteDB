@@ -206,6 +206,47 @@ namespace LiteDB.Tests.Mapper
             }
         }
 
+        [Fact]
+        public void A_computed_bound_that_does_not_read_the_document_seeks_the_index_of_a_nullable_member()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection<Row>("rows");
+            var now = DateTime.Now;
+            int? limit = 2;
+            int? none = null;
+
+            rows.EnsureIndex(x => x.Stamp);
+            rows.EnsureIndex(x => x.N);
+            for (var i = 1; i <= 5; i++) rows.Insert(new Row { Id = i, Stamp = now.AddDays(100 - i), N = i });
+            rows.Insert(new Row { Id = 6 });
+            rows.Insert(new Row { Id = 7, Stamp = now.AddDays(-100), N = -100 });
+
+            // the second round takes the translation from the cache
+            for (var repeat = 0; repeat < 2; repeat++)
+            {
+                AssertSeek(x => x.Stamp > DateTime.Now, "Stamp", 5, 4, 3, 2, 1);
+                AssertSeek(x => DateTime.Now < x.Stamp, "Stamp", 5, 4, 3, 2, 1);
+                AssertSeek(x => x.Stamp < DateTime.Now, "Stamp", 7);
+                AssertSeek(x => x.Stamp >= new DateTime(2020, 1, 1), "Stamp", 7, 5, 4, 3, 2, 1);
+                AssertSeek(x => x.Stamp > now.AddDays(-7), "Stamp", 5, 4, 3, 2, 1);
+                AssertSeek(x => x.Stamp <= DateTime.Now.AddDays(-7), "Stamp", 7);
+                AssertSeek(x => x.N >= limit + 2, "N", 4, 5);
+                AssertSeek(x => x.N >= none + 2, "N");
+                AssertSeek(x => x.N < none + 2, "N");
+            }
+
+            rows.FindOne(x => x.Stamp > DateTime.Now).Id.Should().Be(5, "the index gives the order, as in 5.0.21");
+
+            void AssertSeek(Expression<Func<Row, bool>> predicate, string index, params int[] expected)
+            {
+                var plan = rows.Query().Where(predicate).GetPlan()["index"];
+
+                plan["name"].AsString.Should().Be(index, predicate.ToString());
+                plan["mode"].AsString.Should().StartWith("INDEX SCAN", predicate.ToString());
+                rows.Find(predicate).Select(x => x.Id).Should().Equal(expected, predicate.ToString());
+            }
+        }
+
         private sealed class ClockCalls : ExpressionVisitor
         {
             internal int Count;

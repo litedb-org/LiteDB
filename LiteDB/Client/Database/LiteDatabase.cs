@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using LiteDB.Engine;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -145,25 +146,7 @@ namespace LiteDB
         public ILiteCollection<T> GetGeneratedCollection<T>(string name, BsonAutoId autoId = BsonAutoId.ObjectId)
         {
             if (name.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(name));
-
-            if (Mapper.HasGeneratedEntityMapper(typeof(T)) == false)
-            {
-                throw new InvalidOperationException($"No source-generated entity mapper is registered for '{typeof(T).FullName}'.");
-            }
-
-            if (Mapper.TryGetGeneratedExecutionMap<T>(out var generatedMap) == false)
-            {
-                throw new InvalidOperationException($"No source-generated execution map is registered for '{typeof(T).FullName}'.");
-            }
-
-            Mapper.ValidateGeneratedExecutionConfiguration(generatedMap);
-            return new GeneratedLiteCollection<T>(
-                name,
-                autoId,
-                _context,
-                Mapper.GetGeneratedEntityMapper(typeof(T)),
-                generatedMap,
-                () => Mapper.ValidateGeneratedExecutionConfiguration(generatedMap));
+            return GeneratedLiteCollection<T>.Create(name, autoId, _context);
         }
 
         /// <summary>
@@ -238,8 +221,8 @@ namespace LiteDB
         /// </summary>
         public ILiteStorage<string> FileStorage
         {
-            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The ID type is string, which uses BSON-native conversion; LiteFileInfo<string> has a statically authored map. No application type is reflected.")]
-            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "String IDs and the statically authored LiteFileInfo<string> map require no runtime type construction.")]
+            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The ID type is string. LiteStorage keeps the members of LiteFileInfo<string>, all of which are BSON-native. No application type is reflected.")]
+            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "LiteFileInfo<string> has only BSON-native members, so mapping it constructs no array or generic type at run time.")]
             get { return _fs ??= this.GetStorage<string>(); }
         }
 
@@ -318,9 +301,9 @@ namespace LiteDB
 
             var tokenizer = new Tokenizer(commandReader);
             var sql = new SqlParser(_context.Engine, tokenizer, parameters);
-            var reader = sql.Execute();
-
-            return reader;
+            try { return sql.Execute(); }
+            // Also one that cannot be parsed (#2803).
+            catch (Exception error) { _context.Engine.Report(error); throw; }
         }
 
         /// <summary>
@@ -330,7 +313,8 @@ namespace LiteDB
         {
             if (command == null) throw new ArgumentNullException(nameof(command));
 
-            return this.ExecuteSql(command, parameters);
+            try { return this.ExecuteSql(command, parameters); }
+            catch (Exception error) { _context.Engine.Report(error); throw; }
         }
 
         /// <summary>
@@ -365,6 +349,9 @@ namespace LiteDB
         /// <summary>
         /// Rebuild all database to remove unused pages - reduce data file
         /// Every omitted option (password, collation) keeps its current value; decrypting requires RebuildOptions.RemovePassword.
+        /// The old files are kept as "-backup" files with their old password, or without one: delete them yourself.
+        /// A database in a stream, ":memory:" or ":temp:" is not rebuilt and returns 0; another password or collation, or any
+        /// CompactStorage value, throws NotSupportedException.
         /// </summary>
         public long Rebuild(RebuildOptions options = null)
         {
@@ -428,7 +415,7 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// Get/Set in how many pages (8 Kb each page) log file will auto checkpoint (copy from log file to data file). Use 0 to manual-only checkpoint (and no checkpoint on dispose)
+        /// Get/Set in how many pages (8 Kb each page) log file will auto checkpoint (copy from log file to data file). Use 0 to manual-only checkpoint (and no checkpoint on dispose, except for a stream database without a log stream, whose commits would be lost)
         /// Default: 1000 pages
         /// </summary>
         public int CheckpointSize
@@ -465,30 +452,22 @@ namespace LiteDB
             // the database stays open and usable (phase 4).
             _transactionHandles.ThrowIfClosingFromHandleCall();
             Exception failure = null;
+            var refused = _transactionHandles.Refused;
             // False past the close's bound: the thread that finishes the close then releases the engine.
             var settled = false;
-            try { settled = _transactionHandles.Close(this.ReleaseAfterClose, _closeName); }
-            catch (Exception error) { failure = error; settled = true; throw; }
-            finally { if (settled && _disposeOnClose) this.ReleaseEngine(failure); }
-        }
-
-        private void ReleaseAfterClose(Exception failure)
-        {
-            if (_disposeOnClose) this.ReleaseEngine(failure);
-        }
-
-        // The engine is released even when settling the transaction handles threw (Shared linger design
-        // v2.3 section 8, D8). A Shared connection is then disposed for real and never parked for another
-        // database; the settling failure stays the one reported.
-        private void ReleaseEngine(Exception failure)
-        {
-            if (failure == null) { _engine.Dispose(); return; }
-            try
+            // An engine that stays open keeps its ordinary transactions: they are the engine owner's.
+            var endOrdinary = _disposeOnClose && _engine is LiteEngine direct ? direct.EndOrdinaryTransactions : (Action)null;
+            try { settled = _transactionHandles.Close(this.ReleaseAfterClose, _closeName, endOrdinary); }
+            catch (Exception error)
             {
-                if (_engine is Client.Shared.SharedConnectionLease lease) lease.DisposeWithoutParking();
-                else _engine.Dispose();
+                failure = error;
+                settled = true;
             }
-            catch (Exception cleanup) { failure.Data["LiteDB.EngineDisposeError"] = cleanup; }
+            var released = !settled || !_disposeOnClose || this.ReleaseEngine(failure);
+            if (failure == null) return;
+            // As the Dispose of the handle: when only a rollback failed, the failed call can be why this using block ends (#2803).
+            if (refused == null || !released) failure.Rethrow();
+            refused.Attach("LiteDB.TransactionCleanupError", failure);
         }
     }
 }

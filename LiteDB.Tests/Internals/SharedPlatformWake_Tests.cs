@@ -59,6 +59,80 @@ namespace LiteDB.Internals
             }
         }
 
+        /// <summary>
+        /// Another account created the wake name with rights that keep this one out, as an account with
+        /// its own desktop session (Windows) or with the usual umask (macOS) does. Only the hint is lost:
+        /// the signal opens and still wakes for this process.
+        /// </summary>
+        [Fact]
+        public void A_wake_name_that_denies_this_account_costs_only_the_hint()
+        {
+            var authority = Guid.NewGuid();
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                SharedWakeSignal.Open(authority).Should().BeNull("the futex word lies in the mapped file and needs no name");
+                return;
+            }
+            using var denied = DenyWakeName(authority);
+            try
+            {
+                using var signal = SharedWakeSignal.Open(authority);
+                signal.Prepare();
+                using var waiting = new ManualResetEventSlim();
+                var waiter = Task.Run(() => { waiting.Set(); signal.Wait(30000); });
+                waiting.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+                signal.Wake();
+                waiter.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue("a request of this process still wakes its holder");
+                waiter.GetAwaiter().GetResult();
+            }
+            finally { SharedWakeSignal.Retire(authority); }
+        }
+
+        /// <summary>The Windows event belongs to the machine, and every account may wait for it and set it.</summary>
+        [Fact]
+        public void The_windows_wake_name_is_global_and_open_to_every_account()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
+            var authority = Guid.NewGuid();
+            using var signal = SharedWakeSignal.Open(authority);
+            using var named = EventWaitHandle.OpenExisting("Global\\" + SharedWakeSignal.WindowsName(authority));
+            GetSecurityInfo(named.SafeWaitHandle, 6, 4, IntPtr.Zero, IntPtr.Zero, out _, IntPtr.Zero, out var descriptor).Should().Be(0);
+            try
+            {
+                ConvertSecurityDescriptorToStringSecurityDescriptor(descriptor, 1, 4, out var text, IntPtr.Zero).Should().BeTrue();
+                try { Marshal.PtrToStringUni(text).Should().Be("D:(A;;0x1f0003;;;WD)", "EVENT_ALL_ACCESS for Everyone"); }
+                finally { LocalFree(text); }
+            }
+            finally { LocalFree(descriptor); }
+        }
+
+        private static IDisposable DenyWakeName(Guid authority)
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                // An empty DACL denies everybody.
+                ConvertStringSecurityDescriptorToSecurityDescriptor("D:", 1, out var descriptor, IntPtr.Zero).Should().BeTrue();
+                try
+                {
+                    var attributes = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), Descriptor = descriptor };
+                    var created = CreateEvent(ref attributes, false, false, "Global\\" + SharedWakeSignal.WindowsName(authority));
+                    created.IsInvalid.Should().BeFalse();
+                    Assert.Throws<UnauthorizedAccessException>(() => EventWaitHandle.OpenExisting("Global\\" + SharedWakeSignal.WindowsName(authority)));
+                    return created;
+                }
+                finally { LocalFree(descriptor); }
+            }
+            // O_CREAT with mode 0; on Apple arm64 the variadic arguments are on the stack.
+            var semaphore = RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+                ? sem_open_arm64(SharedWakeSignal.DarwinName(authority), 0x0200, 0, 0, 0, 0, 0, 0, 0, 0)
+                : sem_open_create(SharedWakeSignal.DarwinName(authority), 0x0200, 0, 0);
+            semaphore.Should().NotBe(new IntPtr(-1));
+            sem_close(semaphore);
+            sem_open(SharedWakeSignal.DarwinName(authority), 0).Should().Be(new IntPtr(-1));
+            Marshal.GetLastWin32Error().Should().Be(13, "EACCES");
+            return new MemoryStream();
+        }
+
         internal static void AssertDarwinNameExists(Guid authority, bool expected)
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) return;
@@ -74,7 +148,7 @@ namespace LiteDB.Internals
         {
             AssertDarwinNameExists(authority, expected);
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
-            var exists = EventWaitHandle.TryOpenExisting("LiteDB.Shared.Wake." + authority.ToString("N"), out var handle);
+            var exists = EventWaitHandle.TryOpenExisting("Global\\" + SharedWakeSignal.WindowsName(authority), out var handle);
             handle?.Dispose();
             exists.Should().Be(expected);
         }
@@ -158,6 +232,23 @@ namespace LiteDB.Internals
 
         [DllImport("libSystem.B.dylib", EntryPoint = "sem_open", SetLastError = true, CharSet = CharSet.Ansi)]
         private static extern IntPtr sem_open(string name, int oflag);
+        [DllImport("libSystem.B.dylib", EntryPoint = "sem_open", SetLastError = true, CharSet = CharSet.Ansi)]
+        private static extern IntPtr sem_open_create(string name, int oflag, int mode, uint value);
+        [DllImport("libSystem.B.dylib", EntryPoint = "sem_open", SetLastError = true, CharSet = CharSet.Ansi)]
+        private static extern IntPtr sem_open_arm64(string name, int oflag,
+            long x2, long x3, long x4, long x5, long x6, long x7, long mode, long value);
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SecurityAttributes { internal int Length; internal IntPtr Descriptor; internal int Inherit; }
+        [DllImport("kernel32.dll", EntryPoint = "CreateEventW", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern Microsoft.Win32.SafeHandles.SafeWaitHandle CreateEvent(ref SecurityAttributes attributes, bool manual, bool initial, string name);
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr LocalFree(IntPtr memory);
+        [DllImport("advapi32.dll", EntryPoint = "ConvertStringSecurityDescriptorToSecurityDescriptorW", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text, uint revision, out IntPtr descriptor, IntPtr size);
+        [DllImport("advapi32.dll", EntryPoint = "ConvertSecurityDescriptorToStringSecurityDescriptorW", SetLastError = true)]
+        private static extern bool ConvertSecurityDescriptorToStringSecurityDescriptor(IntPtr descriptor, uint revision, uint parts, out IntPtr text, IntPtr length);
+        [DllImport("advapi32.dll")]
+        private static extern uint GetSecurityInfo(SafeHandle handle, int type, uint parts, IntPtr owner, IntPtr group, out IntPtr dacl, IntPtr sacl, out IntPtr descriptor);
         [DllImport("libSystem.B.dylib", EntryPoint = "sem_close", SetLastError = true)]
         private static extern int sem_close(IntPtr semaphore);
         [DllImport("libSystem.B.dylib", EntryPoint = "sem_trywait", SetLastError = true)]

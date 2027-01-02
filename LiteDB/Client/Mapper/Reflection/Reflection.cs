@@ -266,24 +266,6 @@ namespace LiteDB
                 (x.GetTypeInfo().IsGenericType ? x.GetGenericTypeDefinition().Equals(typeof(IDictionary<,>)) : false));
         }
 
-        /// <summary>
-        /// Select member from a list of member using predicate order function to select
-        /// </summary>
-        public static MemberInfo SelectMember(IEnumerable<MemberInfo> members, params Func<MemberInfo, bool>[] predicates)
-        {
-            foreach (var predicate in predicates)
-            {
-                var member = members.FirstOrDefault(predicate);
-
-                if (member != null)
-                {
-                    return member;
-                }
-            }
-
-            return null;
-        }
-
         #endregion
 
         #region MethodName

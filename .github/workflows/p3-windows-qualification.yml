@@ -38,6 +38,8 @@ jobs:
         framework: [net8.0, net481]
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |

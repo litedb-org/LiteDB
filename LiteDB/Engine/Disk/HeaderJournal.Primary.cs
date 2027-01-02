@@ -23,7 +23,7 @@ namespace LiteDB.Engine
             // even when encrypted. A raw v5+ encryption preamble is likewise
             // an identifiable primary, not an erased page from this journal.
             if (FileReaderV7.IsVersion(header) || HasEncryptedPreamble(header) ||
-                (!checksumValid && LegacyPrimaryLayout.IsIdentified(primary, page)) ||
+                (!checksumValid && LegacyPrimaryLayout.IsIdentified(primary, page, Header)) ||
                 (checksumValid && (version < HeaderPage.CHECKSUM_FILE_VERSION ||
                  version > HeaderPage.CURRENT_FILE_VERSION)))
                 RefusePrimary();
@@ -53,7 +53,19 @@ namespace LiteDB.Engine
             RefusePrimary();
         }
 
-        private static bool HasEncryptedPreamble(byte[] header)
+        /// <summary>
+        /// Whether the first page of a raw log is a page of a plain log: neither an encryption preamble
+        /// nor blank, as an interrupted write of the preamble can leave it.
+        /// </summary>
+        internal static bool HoldsPlainPage(Stream raw)
+        {
+            var page = new byte[PAGE_SIZE];
+            raw.Position = 0;
+            raw.ReadRequired(page, 0, page.Length);
+            return !HasEncryptedPreamble(page) && !new BufferSlice(page, 0, PAGE_SIZE).All(0);
+        }
+
+        internal static bool HasEncryptedPreamble(byte[] header)
         {
             if (header[0] != 1) return false;
             // The raw encrypted header reserves bytes outside the salt and
@@ -67,12 +79,18 @@ namespace LiteDB.Engine
             return true;
         }
 
+        /// <summary>The engine adds which log this is about, and what to do.</summary>
+        internal sealed class PrimaryRefusedException : LiteException
+        {
+            internal PrimaryRefusedException(long position) : base(INVALID_DATABASE,
+                "its log ends in a checkpoint that does not belong to this data file, or the data file is damaged: the modern header " +
+                "journal at plaintext offset {0} cannot repair the primary header, because its identity or its generation could not " +
+                "be established. Neither file was changed; preserve both files for recovery.", position) { }
+        }
+
         private void RefusePrimary()
         {
-            throw new LiteException(LiteException.INVALID_DATABASE,
-                "A modern header journal at plaintext offset {0} cannot repair this primary header: " +
-                "its primary identity or validated recovery generation could not be established. " +
-                "Neither file was changed; preserve both files for recovery.", Position);
+            throw new PrimaryRefusedException(Position);
         }
     }
 }

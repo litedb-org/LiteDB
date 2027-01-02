@@ -27,7 +27,7 @@ namespace LiteDB.Internals
         public async Task Attached_idle_peer_does_not_end_a_busy_writer_tenure(string state)
         {
             using var files = new SharedOneFilePublicationFixture();
-            using (var holder = new SharedEngine(files.Settings))
+            using (var holder = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             using (var peer = new MvccProcess("one-file-tenure", files.Filename, null))
             {
                 holder.Update("docs", new[] { Row(1, 1) }).Should().Be(1);
@@ -76,7 +76,7 @@ namespace LiteDB.Internals
         {
             using var files = new SharedOneFilePublicationFixture();
             var last = 0;
-            using (var holder = new SharedEngine(files.Settings))
+            using (var holder = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             using (var peer = new MvccProcess("one-file-tenure", files.Filename, null))
             {
                 await peer.Expect("ready");
@@ -135,7 +135,7 @@ namespace LiteDB.Internals
         {
             using var files = new SharedOneFilePublicationFixture();
             var writes = 0;
-            using (var holder = new SharedEngine(files.Settings))
+            using (var holder = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             {
                 holder.Update("docs", new[] { Row(1, 1) }).Should().Be(1);
                 var authority = holder.MappedReaderTable.Authority;
@@ -196,7 +196,7 @@ namespace LiteDB.Internals
         public void Requesters_are_served_in_the_order_of_their_tickets()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using (var holder = new SharedEngine(files.Settings))
+            using (var holder = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             {
                 // An open transaction keeps the tenure while both requests are published. It completes
                 // on the thread that began it, so this test never awaits.
@@ -225,7 +225,7 @@ namespace LiteDB.Internals
         public void Requester_whose_renewal_ran_late_keeps_its_ticket_and_is_served_first()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using (var holder = new SharedEngine(files.Settings))
+            using (var holder = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             {
                 holder.BeginTrans(); holder.Update("docs", new[] { Row(1, 1) });
                 var authority = holder.MappedReaderTable.Authority;

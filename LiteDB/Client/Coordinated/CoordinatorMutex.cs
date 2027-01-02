@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using System;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Coordinated
 {
@@ -55,7 +56,7 @@ namespace LiteDB.Client.Coordinated
             { IsBackground = true, Name = "LiteDB coordinator mutex" };
             result = new CoordinatorMutex(thread);
             thread.Start();
-            ready.Wait();
+            UninterruptedLock.Wait(ready);
             ready.Dispose();
             if (failure != null) throw failure;
             if (acquired)
@@ -63,7 +64,7 @@ namespace LiteDB.Client.Coordinated
                 result.TookOverAbandoned = abandoned;
                 return result;
             }
-            thread.Join();
+            UninterruptedLock.Finish(thread.Join);
             result._release.Dispose();
             return null;
         }
@@ -78,8 +79,8 @@ namespace LiteDB.Client.Coordinated
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            _release.Set();
-            _owner.Join();
+            UninterruptedLock.Set(_release);
+            UninterruptedLock.Finish(_owner.Join);
         }
     }
 }

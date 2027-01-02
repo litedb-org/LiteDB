@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using LiteDB.Utils;
 
 namespace LiteDB.Engine
 {
@@ -61,15 +62,10 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
         internal long[] SnapshotPositions(int version)
         {
-            _indexLock.EnterReadLock();
-            try
+            using (UninterruptedLock.EnterRead(_indexLock))
             {
                 return _index.Values.Where(frames => frames.Any(frame => frame.Key <= version))
                     .Select(frames => frames.Last(frame => frame.Key <= version).Value).ToArray();
-            }
-            finally
-            {
-                _indexLock.ExitReadLock();
             }
         }
 #endif

@@ -22,11 +22,20 @@ namespace LiteDB.Engine
         private readonly bool _durableCommits;
         private readonly bool _mappedShared;
         private readonly bool _sharedSidecar;
+        private readonly string _database;
         private readonly Action<string> _setHiddenAttribute;
         private readonly SharedFileHandles _handles;
+        // The first page shows that the log is encrypted. One open asks for its length several times. Another log can
+        // take the name of this one later: a length that would mean an empty log is never answered from this.
+        private volatile bool _encryptedLogSeen;
 #if DEBUG || TESTING
         internal Action BeforeReadLength;
+        internal Action BeforeReadFirstPage;
         internal Action BeforeValidationOpen;
+
+        // Test hook for the sharing rules of another platform: called before an open (it may throw as the
+        // system would) and again with the stream.
+        internal static Action<string, FileAccess, FileShare, FileStream> AroundOpen;
 #endif
 
         public FileStreamFactory(
@@ -40,7 +49,8 @@ namespace LiteDB.Engine
             SharedFileHandles handles = null,
             bool durableCommits = true,
             bool mappedShared = false,
-            bool sharedSidecar = false)
+            bool sharedSidecar = false,
+            string database = null)
         {
             _filename = filename;
             _password = password;
@@ -51,8 +61,11 @@ namespace LiteDB.Engine
             _durableCommits = durableCommits;
             _mappedShared = mappedShared;
             _sharedSidecar = sharedSidecar;
+            _database = database;
             _setHiddenAttribute = setHiddenAttribute ?? (value => File.SetAttributes(value, FileAttributes.Hidden));
             _handles = handles;
+            if (mappedShared && !System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
+                System.Runtime.InteropServices.OSPlatform.Windows)) _reads = new List<Microsoft.Win32.SafeHandles.SafeFileHandle>();
         }
 
         /// <summary>
@@ -85,35 +98,45 @@ namespace LiteDB.Engine
 #if NET8_0_OR_GREATER
             // Windows serializes every operation on a synchronous file object, including
             // the group's FlushFileBuffers and a follower's Write/Length. Overlapped
-            // handles permit independent operations; FileStream still waits for each
+            // handles permit independent operations; WalFileStream still waits for each
             // synchronous Write before its ticket can be captured. Keep sharing unchanged.
             // Cache-only commits have no concurrent device barrier to overlap and use
             // the cheaper synchronous writes. Durability is fixed for this open.
             // Shared handle leases retain their existing synchronous-handle contract.
-            if (write && _isLog && _durableCommits && _handles == null && System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
-                System.Runtime.InteropServices.OSPlatform.Windows)) fileOptions |= FileOptions.Asynchronous;
+            var overlapped = write && _isLog && _durableCommits && _handles == null && System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
+                System.Runtime.InteropServices.OSPlatform.Windows);
 #endif
 
-            // Only a hidden (temporary) file uses this answer: a data or WAL writer
-            // open does not pay a separate existence stat.
+            // Only a hidden (temporary) file uses this answer.
             var isNewFile = write && _hidden && this.Exists() == false;
 #if DEBUG || TESTING
             if (validationOnly) BeforeValidationOpen?.Invoke();
 #endif
             // A Shared WAL can be absent at authority open: check every open or create.
             if (_sharedSidecar) LiteDB.Client.Shared.SharedSidecarMounts.RequireLog(_filename);
+            // Unix: a log or sort file is created with the rights of its data file.
+            if (write && _database != null) LiteDB.Client.Shared.DatabaseFileRights.Create(_filename, _database);
 
             FileStream stream;
             try
             {
+#if DEBUG || TESTING
+                AroundOpen?.Invoke(_filename, fileAccess, cached ? SharedFileHandles.Share : fileShare, null);
+#endif
                 stream = cached
                     ? _handles.Open(_filename, fileMode, fileAccess, PAGE_SIZE, fileOptions)
+#if NET8_0_OR_GREATER
+                    : overlapped ? new WalFileStream(_filename, fileMode, fileAccess, fileShare, PAGE_SIZE, fileOptions)
+#endif
                     : new FileStream(_filename,
                         fileMode,
                         fileAccess,
                         fileShare,
                         PAGE_SIZE,
                         fileOptions);
+#if DEBUG || TESTING
+                AroundOpen?.Invoke(_filename, fileAccess, cached ? SharedFileHandles.Share : fileShare, stream);
+#endif
             }
             catch (IOException ex) when (_readonly && !canWrite &&
                 (ex is FileNotFoundException || ex is DirectoryNotFoundException))
@@ -135,10 +158,11 @@ namespace LiteDB.Engine
                 }
             }
 
+            if (!write) this.TrackRead(stream);
             Stream reader = validationOnly ? new ValidationReadStream(stream) : (Stream)stream;
             if (_password == null || !_useAesStream) return reader;
             return _isLog ? EncryptedLogPreamble.Open(_password, reader) :
-                new AesStream(_password, reader, allowRecovery: false);
+                DiskService.OpenEncryptedData(_password, reader);
         }
 
         /// <summary>
@@ -187,6 +211,32 @@ namespace LiteDB.Engine
                     }
                     return stream.ReadByte() == 1 ? 0 : length;
                 }
+            }
+
+            // A log of zeros is empty. A plain log of one page or frame is not an encrypted one without frames: opening
+            // it tells.
+            if (_isLog && (!_encryptedLogSeen || length < 2 * PAGE_SIZE))
+            {
+                try
+                {
+#if DEBUG || TESTING
+                    BeforeReadFirstPage?.Invoke();
+#endif
+                    using (var stream = new FileStream(_filename, System.IO.FileMode.Open, FileAccess.Read,
+                        FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan))
+                    {
+                        if (EncryptedLogPreamble.IsBlank(stream)) return 0;
+                        if (length < 2 * PAGE_SIZE && HeaderJournal.HoldsPlainPage(stream)) return length;
+                    }
+                }
+                // Another process removed the empty log.
+                catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException) { return 0; }
+                // A reader without the right to read the log, which is empty unless it is a plain one. A writer
+                // must know, because it deletes an empty log.
+                catch (UnauthorizedAccessException) when (_readonly && length == PAGE_SIZE) { return 0; }
+                // Opening it tells.
+                catch (UnauthorizedAccessException) when (length >= 2 * PAGE_SIZE) { }
+                _encryptedLogSeen = true;
             }
 
             // Encrypted files reserve the first physical page for their salt.

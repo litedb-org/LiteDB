@@ -21,7 +21,8 @@ namespace LiteDB.AotSmokeTests
 
             Console.WriteLine("  [5.1] Execute every registered expression method.");
             Sweep(document, Methods);
-            RequireComplete("method", Methods, BsonExpression.Methods.Select(method =>
+            SweepRefusals(document);
+            RequireComplete("method", Methods.Concat(Refusals), BsonExpression.Methods.Select(method =>
                 Key(method.Name, method.GetParameters().Count(parameter => parameter.ParameterType != typeof(Collation)))));
 
             Console.WriteLine("  [5.2] Execute every registered expression function.");
@@ -66,6 +67,29 @@ namespace LiteDB.AotSmokeTests
             }
 
             Require(failures.Count == 0, "Expression sweep entries failed:" + Environment.NewLine + string.Join(Environment.NewLine, failures));
+        }
+
+        /// <summary>
+        /// These methods exist to refuse: the call has to reach the caller as the exception of the method itself.
+        /// </summary>
+        private static void SweepRefusals(BsonDocument document)
+        {
+            foreach (var (key, expression) in Refusals)
+            {
+                string? refusal = null;
+
+                try
+                {
+                    BsonExpression.Create(expression).Execute(document).ToArray();
+                }
+                catch (LiteException exception)
+                {
+                    refusal = exception.Message;
+                }
+
+                Require(refusal?.Contains("sweep reason") == true, $"{key} `{expression}` did not refuse with its reason: {refusal}.");
+                Console.WriteLine($"        = {key} `{expression}` refuses: {refusal}");
+            }
         }
 
         private static void RequireComplete(string kind, IEnumerable<(string Key, string Expression)> entries, IEnumerable<string> registered)

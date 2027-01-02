@@ -8,6 +8,8 @@ using static LiteDB.Constants;
 namespace LiteDB.Engine
 {
     /// <summary>
+    /// What a rebuild changes. A database in a stream, ":memory:" or ":temp:" is not rebuilt: there another password or
+    /// collation, or any <see cref="CompactStorage"/> value, throws <see cref="NotSupportedException"/>.
     /// </summary>
     public class RebuildOptions
     {
@@ -20,6 +22,10 @@ namespace LiteDB.Engine
         /// Rebuild database with a new password. Null keeps the current password (or keeps the database
         /// unencrypted); an empty string is a valid password. Use <see cref="RemovePassword"/> to decrypt.
         /// </summary>
+        /// <remarks>
+        /// The old files stay beside the database as "-backup" files with their old password. After a first password
+        /// they hold everything unencrypted: delete them yourself once the rebuilt database is verified.
+        /// </remarks>
         public string Password { get; set; } = null;
 
         /// <summary>

@@ -69,7 +69,12 @@ if ($PartitionShard -and !$PartitionSuite) { throw 'PartitionShard requires Part
 if ($PartitionSuite) {
     if ($Filter) { throw 'PartitionSuite cannot be combined with Filter.' }
     $groups = [ordered]@{
-        issues = 'FullyQualifiedName~LiteDB.Tests.Issues.'
+        # Windows x64 .NET 10 aborted issues at the 300 s limit with no failure, and
+        # remaining-regressions took 229 s there (docs/ci-partition-capacity.md). Each slice is
+        # the old filter AND a list of class prefixes; the complement is the rest.
+        issues = 'FullyQualifiedName~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Issues.Issue2803&FullyQualifiedName!~LiteDB.Tests.Issues.Issue3047&FullyQualifiedName!~LiteDB.Tests.Issues.Issue3208&FullyQualifiedName!~LiteDB.Tests.Issues.Issue3289'
+        'issues-errors' = 'FullyQualifiedName~LiteDB.Tests.Issues.&(FullyQualifiedName~LiteDB.Tests.Issues.Issue2803|FullyQualifiedName~LiteDB.Tests.Issues.Issue3047)'
+        'issues-commit' = 'FullyQualifiedName~LiteDB.Tests.Issues.&(FullyQualifiedName~LiteDB.Tests.Issues.Issue3208|FullyQualifiedName~LiteDB.Tests.Issues.Issue3289)'
         rebuild = 'FullyQualifiedName~LiteDB.Tests.Engine.Rebuild'
         'engine-compact' = 'FullyQualifiedName~LiteDB.Tests.Engine.Compact'
         'engine-index' = 'FullyQualifiedName~LiteDB.Tests.Engine.Index'
@@ -151,7 +156,8 @@ if ($PartitionSuite) {
         'internals-wal' = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc&(FullyQualifiedName~LiteDB.Internals.WalCombined|FullyQualifiedName~LiteDB.Internals.EncryptedWal)'
         internals = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc&FullyQualifiedName!~LiteDB.Internals.TransactionHandle&FullyQualifiedName!~LiteDB.Internals.WalCombined&FullyQualifiedName!~LiteDB.Internals.EncryptedWal'
         # Windows x64 spent 125-190 s in remaining; regressions are about 60% of it.
-        'remaining-regressions' = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.&FullyQualifiedName~LiteDB.Tests.Regressions.'
+        'regressions-foreign-wal' = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.&FullyQualifiedName~LiteDB.Tests.Regressions.&FullyQualifiedName~LiteDB.Tests.Regressions.ForeignWal_Tests'
+        'remaining-regressions' = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.&FullyQualifiedName~LiteDB.Tests.Regressions.&FullyQualifiedName!~LiteDB.Tests.Regressions.ForeignWal_Tests'
         remaining = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Tests.Regressions.'
     }
     # Windows and macOS legs run the partitions in two workflow steps, each under its own

@@ -57,6 +57,26 @@ without relying on singleton identity or overwriting predicate parameters.
 Built-in aggregate templates need separate bindings because GROUP BY writes its
 key into the parameter document.
 
+## When delegates are compiled
+
+Literal queries bring a new `Source` with every value, and the planner answers most
+of them from an index. Constants, and arrays and documents of constants, are never
+compiled. Comparisons, `AND` and `OR` compile on their first execution; everything
+else compiles when it is created. `$database.cache.compiledExpressions` therefore
+counts only what was compiled.
+
+- Pending compilation owns the tree, its context, the text and the delegate mode,
+  never a `BsonExpression`: templates in caches share it, and a `BsonExpression`
+  keeps one caller's parameters alive.
+- It compiles its own tree and does not look the text up in the delegate cache
+  again. `Source` does not identify the code: an optimized predicate that calls its
+  operand and `a ALL = 1` / `a[*] ALL = 1` share theirs with another expression.
+  Executing the delegate found there can recurse forever or return other results.
+- An expression rebuilt from an existing one takes over its function. Compiling a
+  wrapper under the same `Source` makes the wrapper call itself.
+- Remember only a successful compilation. Raise type errors while building the
+  tree, not while compiling it, so the caller sees them at the same point.
+
 ## SQL aliases
 
 Keep explicit `AS` aliases distinct from inferred projection names and explicitly

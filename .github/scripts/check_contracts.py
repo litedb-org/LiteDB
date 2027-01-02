@@ -46,6 +46,7 @@ def validate(tree, index, report):
     ids = [contract.get("id") for contract in index.get("contracts", [])]
     for duplicate in sorted({value for value in ids if ids.count(value) > 1}):
         report.error(f"Contract id {duplicate} is used twice", INDEX)
+    _check_own_sentences(index, report)
     for contract in index.get("contracts", []):
         label = contract.get("id") or "<missing id>"
         if not contract.get("id") or not contract.get("title") or not contract.get("paths"):
@@ -59,6 +60,24 @@ def validate(tree, index, report):
         for gap in contract.get("gaps", []):
             if len(str(gap.get("text") if isinstance(gap, dict) else gap).strip()) < 10:
                 report.error(f"Contract {label}: describe each gap", INDEX)
+
+
+def _check_own_sentences(index, report):
+    """One sentence per test: a text shared by a group of tests states more than any one of them proves."""
+    first = {}
+    listed = set()
+    for contract in index.get("contracts", []):
+        for item in contract.get("evidence", []):
+            subject = next((item[kind] for kind in EVIDENCE_KINDS if item.get(kind)), None)
+            sentence = " ".join((item.get("proves") or "").split())
+            if not sentence:
+                continue
+            if first.setdefault(sentence, subject) != subject:
+                report.error(f"Contract {contract.get('id')}: {subject} has the same 'proves' text as {first[sentence]}; "
+                             "say what this one observes", INDEX)
+            if (contract.get("id"), subject, sentence) in listed:
+                report.error(f"Contract {contract.get('id')}: {subject} is listed twice with the same text", INDEX)
+            listed.add((contract.get("id"), subject, sentence))
 
 
 def _check_doc(tree, label, doc, anchors, report):

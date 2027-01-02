@@ -18,22 +18,34 @@ namespace LiteDB.Engine
                                                   PageAddress.SIZE + // DataBlock (5 bytes)
                                                   PageAddress.SIZE; // NextNode (5 bytes)
 
-        private const int P_SLOT = 0; // 00-00 [byte]
-        private const int P_LEVELS = 1; // 01-01 [byte]
-        private const int P_DATA_BLOCK = 2; // 02-06 [PageAddress]
-        private const int P_NEXT_NODE = 7; // 07-11 [PageAddress]
+        internal const int P_SLOT = 0; // 00-00 [byte]
+        internal const int P_LEVELS = 1; // 01-01 [byte]
+        internal const int P_DATA_BLOCK = 2; // 02-06 [PageAddress]
+        internal const int P_NEXT_NODE = 7; // 07-11 [PageAddress]
         private const int P_PREV_NEXT = 12; // 12-(_level * 5 [PageAddress] * 2 [prev-next])
-        private int P_KEY => P_PREV_NEXT + (this.Levels * PageAddress.SIZE * 2); // just after NEXT
 
-        private readonly IndexPage _page;
-        private readonly BufferSlice _segment;
+        /// <summary>
+        /// Key offset in the node: just after the links of its last level
+        /// </summary>
+        internal static int KeyOffset(byte levels) => LinkOffset(levels, Query.Descending);
 
-        private static readonly byte[] arrayByteEmpty = new byte[0];
+        /// <summary>
+        /// Offset in the node of the Next (order == 1) OR Prev (order == -1) link in one level
+        /// </summary>
+        internal static int LinkOffset(int level, int order) =>
+            P_PREV_NEXT + (level * PageAddress.SIZE * 2) + (order == Query.Ascending ? PageAddress.SIZE : 0);
+
+        // Used to write this node and to read its upper links: a safepoint can release the page.
+        private readonly IndexNodeCursor _cursor;
+
+        // Callers follow these links after a yield, when the page can be gone.
+        private PageAddress _prev0;
+        private PageAddress _next0;
 
         /// <summary>
         /// Position of this node inside a IndexPage (not persist)
         /// </summary>
-        public PageAddress Position { get; }
+        public PageAddress Position => _cursor.Position;
 
         /// <summary>
         /// Index slot reference in CollectionIndex [1 byte]
@@ -43,7 +55,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Skip-list levels (array-size) (1-32) - [1 byte]
         /// </summary>
-        public byte Levels { get; }
+        public byte Levels => _cursor.Levels;
 
         /// <summary>
         /// The object value that was indexed (max 255 bytes value)
@@ -61,19 +73,24 @@ namespace LiteDB.Engine
         public PageAddress NextNode { get; private set; }
 
         /// <summary>
-        /// Link to prev value (used in skip lists - Prev.Length = Next.Length) [5 bytes]
+        /// Link to prev value (used in skip lists). See <see cref="GetNextPrev"/>
         /// </summary>
-        public PageAddress[] Prev { get; private set; }
+        public Links Prev => new Links(this, Query.Descending);
 
         /// <summary>
-        /// Link to next value (used in skip lists - Prev.Length = Next.Length)
+        /// Link to next value (used in skip lists). See <see cref="GetNextPrev"/>
         /// </summary>
-        public PageAddress[] Next { get; private set; }
+        public Links Next => new Links(this, Query.Ascending);
 
         /// <summary>
         /// Get index page reference
         /// </summary>
-        public IndexPage Page => _page;
+        public IndexPage Page => _cursor.Page;
+
+        /// <summary>
+        /// The node in its page: valid only while the page is held (see <see cref="IndexNodeCursor"/>)
+        /// </summary>
+        internal IndexNodeCursor Cursor => _cursor;
 
         /// <summary>
         /// Calculate how many bytes this node will need on page segment
@@ -101,29 +118,24 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Read index node from page segment (lazy-load)
+        /// Read index node from its page. The node owns a copy of its key, its data block, its next node and its level
+        /// zero links
         /// </summary>
-        public IndexNode(IndexPage page, byte index, BufferSlice segment)
+        public IndexNode(IndexNodeCursor cursor)
         {
-            _page = page;
-            _segment = segment;
+            _cursor = cursor;
 
-            this.Position = new PageAddress(page.PageID, index);
-            this.Slot = segment.ReadByte(P_SLOT);
-            this.Levels = segment.ReadByte(P_LEVELS);
-            this.DataBlock = segment.ReadPageAddress(P_DATA_BLOCK);
-            this.NextNode = segment.ReadPageAddress(P_NEXT_NODE);
+            this.Slot = cursor.ReadSlot();
+            this.DataBlock = cursor.ReadDataBlock();
+            this.NextNode = cursor.ReadNextNode();
 
-            this.Next = new PageAddress[this.Levels];
-            this.Prev = new PageAddress[this.Levels];
-
-            for (var i = 0; i < this.Levels; i++)
+            if (cursor.Levels > 0)
             {
-                this.Prev[i] = segment.ReadPageAddress(P_PREV_NEXT + (i * PageAddress.SIZE * 2));
-                this.Next[i] = segment.ReadPageAddress(P_PREV_NEXT + (i * PageAddress.SIZE * 2) + PageAddress.SIZE);
+                _prev0 = cursor.ReadLink(0, Query.Descending);
+                _next0 = cursor.ReadLink(0, Query.Ascending);
             }
 
-            this.Key = segment.ReadIndexKey(P_KEY);
+            this.Key = cursor.ReadKey();
         }
 
         /// <summary>
@@ -131,16 +143,11 @@ namespace LiteDB.Engine
         /// </summary>
         public IndexNode(IndexPage page, byte index, BufferSlice segment, byte slot, byte levels, BsonValue key, PageAddress dataBlock)
         {
-            _page = page;
-            _segment = segment;
+            _cursor = new IndexNodeCursor(page, index, segment, levels);
 
-            this.Position = new PageAddress(page.PageID, index);
             this.Slot = slot;
-            this.Levels = levels;
             this.DataBlock = dataBlock;
             this.NextNode = PageAddress.Empty;
-            this.Next = new PageAddress[levels];
-            this.Prev = new PageAddress[levels];
             this.Key = key;
 
             // persist in buffer read only data
@@ -155,7 +162,7 @@ namespace LiteDB.Engine
                 this.SetNext((byte)i, PageAddress.Empty);
             }
 
-            segment.WriteIndexKey(key, P_KEY);
+            segment.WriteIndexKey(key, KeyOffset(levels));
 
             page.IsDirty = true;
         }
@@ -165,16 +172,9 @@ namespace LiteDB.Engine
         /// </summary>
         public IndexNode(BsonDocument doc)
         {
-            _page = null;
-            _segment = new BufferSlice(arrayByteEmpty, 0, 0);
-
-            this.Position = new PageAddress(0, 0);
             this.Slot = 0;
-            this.Levels = 0;
             this.DataBlock = PageAddress.Empty;
             this.NextNode = PageAddress.Empty;
-            this.Next = new PageAddress[0];
-            this.Prev = new PageAddress[0];
 
             // index node key IS document
             this.Key = doc;
@@ -187,9 +187,7 @@ namespace LiteDB.Engine
         {
             this.NextNode = value;
 
-            _segment.Write(value, P_NEXT_NODE);
-
-            _page.IsDirty = true;
+            _cursor.SetNextNode(value);
         }
 
         /// <summary>
@@ -197,13 +195,9 @@ namespace LiteDB.Engine
         /// </summary>
         public void SetPrev(byte level, PageAddress value)
         {
-            ENSURE(level <= this.Levels, "out of index in level");
+            _cursor.SetLink(level, Query.Descending, value);
 
-            this.Prev[level] = value;
-
-            _segment.Write(value, P_PREV_NEXT + (level * PageAddress.SIZE * 2));
-
-            _page.IsDirty = true;
+            if (level == 0) _prev0 = value;
         }
 
         /// <summary>
@@ -211,26 +205,40 @@ namespace LiteDB.Engine
         /// </summary>
         public void SetNext(byte level, PageAddress value)
         {
-            ENSURE(level <= this.Levels, "out of index in level");
+            _cursor.SetLink(level, Query.Ascending, value);
 
-            this.Next[level] = value;
-
-            _segment.Write(value, P_PREV_NEXT + (level * PageAddress.SIZE * 2) + PageAddress.SIZE);
-
-            _page.IsDirty = true;
+            if (level == 0) _next0 = value;
         }
 
         /// <summary>
-        /// Returns Next (order == 1) OR Prev (order == -1)
+        /// Returns Next (order == 1) OR Prev (order == -1). The node owns its level zero links. Upper levels are read
+        /// from the page: never after a yield or a safepoint
         /// </summary>
-        public PageAddress GetNextPrev(byte level, int order)
+        public PageAddress GetNextPrev(int level, int order)
         {
-            return order == Query.Ascending ? this.Next[level] : this.Prev[level];
+            if (level >= this.Levels) throw new IndexOutOfRangeException();
+            if (level > 0) return _cursor.ReadLink(level, order);
+
+            return order == Query.Ascending ? _next0 : _prev0;
         }
 
         public override string ToString()
         {
             return $"Pos: [{this.Position}] - Key: {this.Key}";
+        }
+
+        internal readonly struct Links
+        {
+            private readonly IndexNode _node;
+            private readonly int _order;
+
+            internal Links(IndexNode node, int order)
+            {
+                _node = node;
+                _order = order;
+            }
+
+            public PageAddress this[int level] => _node.GetNextPrev(level, _order);
         }
     }
 }

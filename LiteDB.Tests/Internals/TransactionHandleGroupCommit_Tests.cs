@@ -110,6 +110,8 @@ namespace LiteDB.Tests.Internals
                 {
                     Assert.All(tasks.Skip(failingSync - 1), task => Assert.IsAssignableFrom<IOException>(task.Result));
                     Assert.All(handles.Skip(failingSync - 1), handle => Assert.Equal(LiteTransactionState.Indeterminate, handle.State));
+                    // Unlike a handle that is known to be rolled back: its rows may be in the file.
+                    Assert.All(handles.Skip(failingSync - 1), handle => Assert.Throws<InvalidOperationException>(handle.Rollback));
                     foreach (var engine in engines)
                         Assert.ThrowsAny<IOException>(() => engine.Insert("escape", new[] { TransactionHandleProcessHost_Tests.Row(99) }, BsonAutoId.Int32));
                 }

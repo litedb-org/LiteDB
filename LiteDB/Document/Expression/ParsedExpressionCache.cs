@@ -42,6 +42,21 @@ namespace LiteDB
             return false;
         }
 
+        /// <summary>
+        /// The one instance of a recurring expression bound to an empty parameter document, for callers
+        /// that never change it. It lives as long as its template; null when there is no template yet.
+        /// </summary>
+        internal BsonExpression GetShared(string source)
+        {
+            lock (_entries)
+            {
+                if (!_entries.TryGetValue(source, out var node) || node.Value.Template == null) return null;
+                _recent.Remove(node);
+                _recent.AddLast(node);
+                return node.Value.Shared ??= node.Value.Template.Bind(new BsonDocument());
+            }
+        }
+
         internal void Add(string source, BsonExpression expression, bool repeated)
         {
             if (source.Length > MaximumExpressionLength) return;
@@ -69,6 +84,7 @@ namespace LiteDB
         {
             internal string Source;
             internal BsonExpression Template;
+            internal BsonExpression Shared;
         }
     }
 }

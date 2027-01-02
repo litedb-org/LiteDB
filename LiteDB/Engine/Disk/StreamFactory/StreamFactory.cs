@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -57,7 +58,7 @@ namespace LiteDB.Engine
                 Stream stream = new ConcurrentStream(_stream, canWrite, true, _held);
                 if (validationOnly) stream = new ValidationReadStream(stream);
                 return _isLog ? EncryptedLogPreamble.Open(_password, stream) :
-                    new AesStream(_password, stream, allowRecovery: false);
+                    DiskService.OpenEncryptedData(_password, stream);
             }
         }
 
@@ -66,7 +67,7 @@ namespace LiteDB.Engine
         /// </summary>
         public long GetLength()
         {
-            lock (_stream)
+            using (UninterruptedLock.Enter(_stream))
             {
                 _held?.WriteOn(_stream, this);
                 var length = _stream.Length;
@@ -97,6 +98,19 @@ namespace LiteDB.Engine
                     }
                 }
 
+                // A log of zeros is empty. A plain log of one page or frame is not an encrypted one without frames:
+                // opening it tells.
+                if (_isLog && length >= PAGE_SIZE && _stream.CanRead && _stream.CanSeek)
+                {
+                    var position = _stream.Position;
+                    try
+                    {
+                        if (EncryptedLogPreamble.IsBlank(_stream)) return 0;
+                        return length < 2 * PAGE_SIZE && HeaderJournal.HoldsPlainPage(_stream) ? length : length - PAGE_SIZE;
+                    }
+                    finally { _stream.Position = position; }
+                }
+
                 // Encrypted streams reserve the first physical page for their salt.
                 return length >= PAGE_SIZE ? length - PAGE_SIZE : length;
             }
@@ -108,7 +122,7 @@ namespace LiteDB.Engine
         public bool Exists()
         {
             // Under the wrappers' lock: a buffering stream's length query writes on what it holds.
-            lock (_stream)
+            using (UninterruptedLock.Enter(_stream))
             {
                 _held?.WriteOn(_stream, this);
                 return _stream.Length > 0;
@@ -139,7 +153,7 @@ namespace LiteDB.Engine
 
             // Capacity changes must use the same monitor as ConcurrentStream
             // readers, including when TempStream still stores data in memory.
-            lock (_stream)
+            using (UninterruptedLock.Enter(_stream))
             {
                 if (_stream is MemoryStream memory)
                 {

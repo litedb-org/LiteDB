@@ -5,6 +5,7 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -40,6 +41,7 @@ namespace LiteDB
             Exception pinError = null;
             if (fingerprint != null && this.TryPark(fingerprint, out pinError)) return true;
             try { this.DisposeAfterIdleStep(); }
+            catch (Exception cleanup) when (pinError != null) { pinError.Attach(SecondaryFailure.SharedRelease, cleanup); }
             finally { GC.SuppressFinalize(this); }
             // The close error of a tenure this release ended, as Dispose reports the one it ends.
             if (pinError != null) ExceptionDispatchInfo.Capture(pinError).Throw();
@@ -58,7 +60,7 @@ namespace LiteDB
                 if (_constructedValues == null || !_constructedValues.Equals(_settings.ConnectionValues())) return Refused("settings-changed");
                 if (!(_readers is SharedMemoryReaders mapped) || mapped.Table == null) return Refused("no-participant");
                 SharedMutexPin pin;
-                lock (_useLock)
+                using (UninterruptedLock.Enter(_useLock))
                 {
                     if (!this.ParkableLocked()) return Refused("busy");
                     pin = _pin;
@@ -68,7 +70,7 @@ namespace LiteDB
                     // Rule 6: the tenure ends now, as at its idle limit: main, WRITE and the core end with it.
                     // Dispose's one bound covers this wait too, when the park is refused (AwaitPinsReleased).
                     var waited = Stopwatch.StartNew();
-                    pin.RequestRelease(force: false);
+                    using var waiting = pin.BeginRelease(force: false);
                     try
                     {
                         if (!pin.CanWaitFrom(Thread.CurrentThread) || !pin.WaitEnded(DisposeCallWait)) return Refused("tenure");
@@ -80,7 +82,7 @@ namespace LiteDB
                 // A tenure that ended on its own and is still releasing its participant reference: not
                 // waited for here (Dispose waits for it, within its bound); the connection is not parked.
                 if (!this.EndingPinsReleased()) return Refused("tenure");
-                lock (_useLock)
+                using (UninterruptedLock.Enter(_useLock))
                 {
                     if (!this.ParkableLocked() || _pin != null || _engine != null || _mappedWriterHeld || _databaseUsers != 0 ||
                         _owner.IsHeld || _acquiring.Count != 0) return Refused("busy");
@@ -92,7 +94,7 @@ namespace LiteDB
             {
                 // Parking is an optimisation: any failure closes the connection as before.
             }
-            if (parking) lock (_useLock) _parked = false;
+            if (parking) using (UninterruptedLock.Enter(_useLock)) _parked = false;
 #endif
             return false;
         }
@@ -102,13 +104,13 @@ namespace LiteDB
         private bool ParkableLocked()
         {
             if (Volatile.Read(ref _disposed) != 0 || _parked || _disposeAfterCall != null || Volatile.Read(ref _deferredPin) != null) return false;
-            if (_admittedCalls != 0 || _retainedReads != 0 || _releaseNativeAfterPin) return false;
+            if (_admittedCalls != 0 || _retainedReads.Count != 0 || _releaseNativeAfterPin) return false;
             if (_transactionRunning || _transactionUse != null || _localTransaction != null || _transactionLease != null) return false;
             // Rule 4 on the phase 4 line: an open handle keeps the connection from parking. A handle abandoned with its
             // tenure still bound to the pin (its release failed after it left the connection) is refused by the tenure
             // step of TryPark, which cannot end that pin (SharedLingerHandles_Tests).
             if (_handleLease != null || _mutexSnapshots.Count != 0) return false;
-            lock (_localReaders) if (_localReaders.Count != 0) return false;
+            using (UninterruptedLock.Enter(_localReaders)) if (_localReaders.Count != 0) return false;
             if (_engine?.StorageUncertain == true) return false;
             try { _admission?.EnsureValid(); }
             catch (Exception) { return false; }
@@ -119,7 +121,7 @@ namespace LiteDB
         private bool EndingPinsReleased()
         {
             List<SharedMutexPin> pins;
-            lock (_useLock) pins = new List<SharedMutexPin>(_endingPins);
+            using (UninterruptedLock.Enter(_useLock)) pins = new List<SharedMutexPin>(_endingPins);
             foreach (var pin in pins)
                 if (pin.IsHolder(Thread.CurrentThread) || !pin.WaitEnded(TimeSpan.Zero)) return false;
             return true;
@@ -134,9 +136,11 @@ namespace LiteDB
             // The WAL recovery a previous LiteDatabase saw is not the new one's ($database reports it).
             _recoveryReport = null;
             // A transaction the previous database lost on some thread is not the adopter's to report (r-linger-s6 F2).
-            lock (_transactionEnd) _lost = null;
+            using (UninterruptedLock.Enter(_transactionEnd)) _lost = null;
+            // Results and handles of the previous database keep its record of failed calls (#2803).
+            _callFailure = new SharedCallFailure();
             this.ResetConnectionCounters();
-            lock (_useLock) _parked = false;
+            using (UninterruptedLock.Enter(_useLock)) _parked = false;
         }
 
         /// <summary>Connection reuse: the parked connection an opener with these settings adopts, or null.</summary>

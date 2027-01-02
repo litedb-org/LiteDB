@@ -54,6 +54,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LiteDB.Fuzz.Tests", "LiteDB
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HandleHarness", "LiteDB.Tests.HandleHarness\HandleHarness.csproj", "{4A439D45-5F82-4786-A103-40B60521B025}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LiteDB.AotTests.Library", "LiteDB.AotTests.Library\LiteDB.AotTests.Library.csproj", "{07DBAEF0-4B29-4025-965E-EF93C1733117}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -304,6 +306,18 @@ Global
 		{4A439D45-5F82-4786-A103-40B60521B025}.Release|x64.Build.0 = Release|Any CPU
 		{4A439D45-5F82-4786-A103-40B60521B025}.Release|x86.ActiveCfg = Release|Any CPU
 		{4A439D45-5F82-4786-A103-40B60521B025}.Release|x86.Build.0 = Release|Any CPU
+		{07DBAEF0-4B29-4025-965E-EF93C1733117}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{07DBAEF0-4B29-4025-965E-EF93C1733117}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{07DBAEF0-4B29-4025-965E-EF93C1733117}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{07DBAEF0-4B29-4025-965E-EF93C1733117}.Debug|x64.Build.0 = Debug|Any CPU
+		{07DBAEF0-4B29-4025-965E-EF93C1733117}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{07DBAEF0-4B29-4025-965E-EF93C1733117}.Debug|x86.Build.0 = Debug|Any CPU
+		{07DBAEF0-4B29-4025-965E-EF93C1733117}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{07DBAEF0-4B29-4025-965E-EF93C1733117}.Release|Any CPU.Build.0 = Release|Any CPU
+		{07DBAEF0-4B29-4025-965E-EF93C1733117}.Release|x64.ActiveCfg = Release|Any CPU
+		{07DBAEF0-4B29-4025-965E-EF93C1733117}.Release|x64.Build.0 = Release|Any CPU
+		{07DBAEF0-4B29-4025-965E-EF93C1733117}.Release|x86.ActiveCfg = Release|Any CPU
+		{07DBAEF0-4B29-4025-965E-EF93C1733117}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

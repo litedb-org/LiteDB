@@ -24,7 +24,9 @@ payloads; copying still verifies each frame's checksum.
    together with the preceding WAL before writing any data pages.
 2. Copy committed WAL pages to data and sync data.
 3. Publish and sync the new generation salt in the data header.
-4. Truncate the WAL. A surviving old WAL cannot match the new salt.
+4. Truncate the WAL. A surviving old WAL cannot match the new salt. The next open
+   checks that its commits are in the data file and then removes it together with its
+   footer ([logs of another generation](page-and-wal-checksums.md#logs-of-another-generation)).
 
 If a crash tears the header in steps 2 or 3, opening validates the footer and uses
 its intact header to bootstrap ordinary WAL recovery. A writable open writes and
@@ -128,6 +130,16 @@ writes on conversion, with or without an intervening legacy checkpoint. The same
 holds when conversion stopped at the redo or footer slot before sealing. If older
 engines append commits after the completed footer, current recovery locates that
 footer from the intent and replays the subsequent legacy transactions too.
+
+The checkpoint that drains a legacy WAL before conversion appends a header journal to that
+WAL too: an unconfirmed copy of the header and the footer descriptor. When it is interrupted
+and an older engine then appends commits, the pair is no longer at the end. Legacy replay
+passes over the descriptor, known by its magic, its position and its missing confirmation;
+its checksum does not count, because the page holds no redo even when it is torn. Any other
+page that is not a legacy page still fails the open. The
+[index compatibility script](../scripts/test-index-compatibility.py) runs the sequence with
+LiteDB 5.0.21 and killed processes.
+
 Older engines still use their own legacy recovery rules;
 use the current engine to recover torn conversion records. After publication,
 the v10 format boundary prevents old engines from reading checksummed WAL frames.

@@ -15,34 +15,15 @@ namespace LiteDB.Engine
         private readonly WalFileAllocation _allocation = new WalFileAllocation();
         private readonly WritebackHint _writeback = new WritebackHint();
         private long _position;
-#if NET8_0_OR_GREATER
-        private readonly bool _useNativeFileWrite;
-        private WalFileWrite _fileWrite;
-#endif
-
-        /// <summary>
-        /// A reader over the raw WAL through the writer's overlapped handle when frames already go
-        /// through <see cref="WalFileWrite"/>, else the raw stream. Caller holds the writer monitor.
-        /// </summary>
-        internal Stream RawReader()
-        {
-#if NET8_0_OR_GREATER
-            if (_fileWrite != null) return new WalPositionalReader(_fileWrite, _stream.Length);
-#endif
-            return _stream;
-        }
         internal WalChecksum.Frame LastFrame { get; private set; }
         internal Stream RawStream => _stream;
         private long ContentLength => Math.Max(0, _stream.Length - _checksum.JournalBytes);
         internal long TrailingBytes => _checksum.Enabled ? WalPadding.TrailingBytes(ContentLength) : ContentLength % PAGE_SIZE;
 
-        internal ChecksummedWalStream(Stream stream, WalChecksum checksum, bool useNativeFileWrite = false)
+        internal ChecksummedWalStream(Stream stream, WalChecksum checksum)
         {
             _stream = stream;
             _checksum = checksum;
-#if NET8_0_OR_GREATER
-            _useNativeFileWrite = useNativeFileWrite;
-#endif
             SetFrameSlices();
         }
 
@@ -105,7 +86,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal void WriteFinalPadded(byte[] buffer, int offset)
         {
-            if (!_checksum.Enabled || _checksum.JournalBytes != 0 || _stream.GetType() != typeof(FileStream))
+            if (!_checksum.Enabled || _checksum.JournalBytes != 0 || !_stream.IsPlainFile())
             {
                 Write(buffer, offset, PAGE_SIZE);
                 return;
@@ -135,15 +116,6 @@ namespace LiteDB.Engine
 
         private void WriteFrame(int count)
         {
-#if NET8_0_OR_GREATER
-            if (_useNativeFileWrite && _stream.GetType() == typeof(FileStream) && ((FileStream)_stream).IsAsync &&
-                System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
-                    System.Runtime.InteropServices.OSPlatform.Windows))
-            {
-                (_fileWrite ??= new WalFileWrite((FileStream)_stream)).Write(_frame, 0, count);
-                return;
-            }
-#endif
             _stream.Write(_frame, 0, count);
             _writeback.Written(_stream, count);
         }
@@ -193,16 +165,7 @@ namespace LiteDB.Engine
         internal void FlushToDisk() { Pad(); _stream.FlushToDisk(); }
         protected override void Dispose(bool disposing)
         {
-            if (disposing)
-            {
-                try { _stream.Dispose(); }
-                finally
-                {
-#if NET8_0_OR_GREATER
-                    _fileWrite?.Dispose();
-#endif
-                }
-            }
+            if (disposing) _stream.Dispose();
             base.Dispose(disposing);
         }
     }

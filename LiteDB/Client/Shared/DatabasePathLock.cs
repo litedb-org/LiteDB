@@ -43,7 +43,8 @@ namespace LiteDB.Client.Shared
                 if ((point > start && file.Conflicts(start, point - start)) ||
                     (point + 1 < end && file.Conflicts(point + 1, end - point - 1)))
                     throw new IOException("The physical database is already open through a different canonical path. " +
-                        "Use one path for all connections so data, WAL and Shared mutex identities agree.");
+                        "Use one path for all connections so data, WAL and Shared mutex identities agree. " +
+                        NativeAdmission.MovedFileHint);
             }
         }
     }

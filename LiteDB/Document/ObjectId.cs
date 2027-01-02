@@ -193,16 +193,24 @@ namespace LiteDB
         /// </summary>
         public int CompareTo(ObjectId other)
         {
-            var r = unchecked((uint)this.Timestamp).CompareTo(unchecked((uint)other.Timestamp));
+            return Compare(this.Timestamp, this.Machine, this.Pid, this.Increment, other);
+        }
+
+        /// <summary>
+        /// Order the parts of an ObjectId that was not created (such as a stored index key) against another ObjectId
+        /// </summary>
+        internal static int Compare(int timestamp, int machine, short pid, int increment, ObjectId other)
+        {
+            var r = unchecked((uint)timestamp).CompareTo(unchecked((uint)other.Timestamp));
             if (r != 0) return r;
 
-            r = this.Machine.CompareTo(other.Machine);
+            r = machine.CompareTo(other.Machine);
             if (r != 0) return r;
 
-            r = unchecked((ushort)this.Pid).CompareTo(unchecked((ushort)other.Pid));
+            r = unchecked((ushort)pid).CompareTo(unchecked((ushort)other.Pid));
             if (r != 0) return r < 0 ? -1 : 1;
 
-            return this.Increment.CompareTo(other.Increment);
+            return increment.CompareTo(other.Increment);
         }
 
         /// <summary>
@@ -253,7 +261,7 @@ namespace LiteDB
 #endif
         }
 
-        private void WriteBytes(Span<byte> destination)
+        internal void WriteBytes(Span<byte> destination)
         {
             if (destination.Length < ObjectIdByteLength)
             {

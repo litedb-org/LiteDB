@@ -18,8 +18,8 @@ namespace LiteDB.Internals
         public void Reacquiring_holder_takes_a_fresh_ticket_even_with_an_outstanding_local_waiter()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using (var holder = new SharedEngine(files.Settings))
-            using (var local = new SharedEngine(files.Settings))
+            using (var holder = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
+            using (var local = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             using (var requested = new ManualResetEventSlim())
             using (var resume = new ManualResetEventSlim())
             {
@@ -119,7 +119,7 @@ namespace LiteDB.Internals
         public void Renewing_an_older_request_after_a_clock_sample_does_not_erase_its_priority()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var authority = engine.MappedReaderTable.Authority;
             using var remote = new MvccProcess("one-file-tenure-request", files.Filename, null);
             remote.Expect("requested").GetAwaiter().GetResult();

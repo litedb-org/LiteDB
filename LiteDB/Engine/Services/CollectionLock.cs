@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Engine
 {
@@ -68,12 +69,12 @@ namespace LiteDB.Engine
             }
             finally
             {
-                lock (_lock)
+                using (UninterruptedLock.Enter(_lock))
                 {
                     var wasHead = ReferenceEquals(_waiters.First, request);
                     _waiters.Remove(request);
                     request.Value.Dispose();
-                    if (wasHead && _owner == null) _waiters.First?.Value.Set();
+                    if (wasHead && _owner == null) this.WakeHead();
                 }
             }
         }
@@ -82,13 +83,19 @@ namespace LiteDB.Engine
 
         public void Exit(object owner)
         {
-            lock (_lock)
+            using (UninterruptedLock.Enter(_lock))
             {
                 if (owner == null || !ReferenceEquals(_owner, owner)) throw new SynchronizationLockException("Collection lock belongs to another transaction.");
                 if (--_depth != 0) return;
                 _owner = null;
-                _waiters.First?.Value.Set();
+                this.WakeHead();
             }
+        }
+
+        private void WakeHead()
+        {
+            var head = _waiters.First;
+            if (head != null) UninterruptedLock.Set(head.Value);
         }
     }
 }

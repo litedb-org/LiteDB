@@ -12,7 +12,13 @@ namespace LiteDB.Engine
         /// Run query over collection using a query definition. 
         /// Returns a new IBsonDataReader that run and return first document result (open transaction)
         /// </summary>
-        public IBsonDataReader Query(string collection, Query query)
+        public IBsonDataReader Query(string collection, Query query) => this.Query(collection, query, null);
+
+        /// <summary>
+        /// Run a query for a generated collection. When nothing in the query needs whole documents, the reader
+        /// returns a <see cref="MappedRow"/> with <paramref name="mappedFields"/> for each of them.
+        /// </summary>
+        internal IBsonDataReader Query(string collection, Query query, MappedFields mappedFields)
         {
             this.ValidatePublicDispatch();
             if (string.IsNullOrWhiteSpace(collection)) throw new ArgumentNullException(nameof(collection));
@@ -22,7 +28,7 @@ namespace LiteDB.Engine
                 ((collection.StartsWith("$") && collection != "$cols" && collection != "$indexes") || query.Into?.StartsWith("$") == true))
                 throw new TransactionCapabilityException("Handle queries cannot access external input/output.");
 
-            IEnumerable<BsonDocument> source = null;
+            Func<TransactionService, IEnumerable<BsonDocument>> source = null;
 
             // test if is an system collection
             if (collection.StartsWith("$"))
@@ -32,20 +38,25 @@ namespace LiteDB.Engine
                 // get registered system collection to get data source
                 var sys = this.GetSystemCollection(name);
 
-                source = sys.Input(options);
+                source = transaction => sys.Input(options, transaction);
                 collection = sys.Name;
             }
 
+            var state = System.Threading.Volatile.Read(ref _state); // before the services: see CopyHostServices
+#if TESTING
+            AfterStateRead?.Invoke();
+#endif
             var exec = new QueryExecutor(
                 this, 
-                _state,
+                state,
                 _monitor, 
                 _sortDisk, 
                 _disk,
                 _header.Pragmas, 
                 collection, 
                 query, 
-                source);
+                source,
+                mappedFields);
 
             return exec.ExecuteQuery();
         }

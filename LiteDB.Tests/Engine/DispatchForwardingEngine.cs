@@ -8,6 +8,7 @@ namespace LiteDB.Tests.Engine
     {
         private readonly ILiteEngine _inner;
         public Action BeforeUpdate { get; set; }
+        public Action BeforeUpdateMany { get; set; }
         public DispatchForwardingEngine(ILiteEngine inner) => _inner = inner;
         public int Checkpoint() => _inner.Checkpoint();
         public long Rebuild(RebuildOptions options) => _inner.Rebuild(options);
@@ -23,7 +24,11 @@ namespace LiteDB.Tests.Engine
             before?.Invoke();
             return _inner.Update(collection, docs);
         }
-        public int UpdateMany(string collection, BsonExpression transform, BsonExpression predicate) => _inner.UpdateMany(collection, transform, predicate);
+        public int UpdateMany(string collection, BsonExpression transform, BsonExpression predicate)
+        {
+            BeforeUpdateMany?.Invoke();
+            return _inner.UpdateMany(collection, transform, predicate);
+        }
         public int Upsert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId) => _inner.Upsert(collection, docs, autoId);
         public int Delete(string collection, IEnumerable<BsonValue> ids) => _inner.Delete(collection, ids);
         public int DeleteMany(string collection, BsonExpression predicate) => _inner.DeleteMany(collection, predicate);

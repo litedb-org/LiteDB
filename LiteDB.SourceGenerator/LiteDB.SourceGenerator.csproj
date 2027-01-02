@@ -32,6 +32,11 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- The library compiles this file too, so that runtime and generated mapping cannot choose different IDs. -->
+        <Compile Include="..\LiteDB\Client\Mapper\IdMemberRule.cs" Link="Analysis\IdMemberRule.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
         <None Include="$(BaseOutputPath)$(Configuration)\netstandard2.0\$(AssemblyName).dll"
               Pack="true"
               PackagePath="analyzers/dotnet/cs"

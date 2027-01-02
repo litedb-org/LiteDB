@@ -95,10 +95,11 @@ public sealed class OracleSelfTest_Tests : IDisposable
                 holder.Join();
             }
         }
-        File.WriteAllBytes(QuiescentProbe.ScratchPath(file), new byte[8192]);
+        var scratch = QuiescentProbe.ScratchPath(file);
+        File.WriteAllBytes(scratch, new byte[8192]);
         Assert.Equal("QUIESCENT_ORACLE_SELFTEST_SCRATCH",
             Assert.Throws<FuzzFailureException>(() => context.Quiescent(file)).FailureId);
-        File.Delete(QuiescentProbe.ScratchPath(file));
+        File.Delete(scratch);
         Assert.True(context.Quiescent(file).Clean);
     }
 
@@ -169,32 +170,23 @@ public sealed class OracleSelfTest_Tests : IDisposable
     }
 
     [Fact]
-    public void ScratchLive_holds_for_a_live_spilled_reader_and_fails_when_its_scratch_is_gone()
+    public void Quiescent_waits_for_a_spilled_reader_and_leaves_a_file_with_the_former_scratch_name()
     {
         using var context = this.Context();
         var spills = 0;
         using (OracleSelfTestHooks.CountSortSpills(() => Interlocked.Increment(ref spills)))
         {
-            // Unaltered: the scratch lives while the spilled reader does and is gone after close.
             var kept = Path.Combine(_root, "spill-kept.db");
+            // The sort file had this name and was deleted on close, whatever it held.
+            var foreign = Path.Combine(_root, "spill-kept-tmp.db");
+            File.WriteAllText(foreign, "not a sort file");
             using (var db = new LiteDatabase(kept))
             using (var reader = SpilledReader(db))
             {
                 Assert.True(spills > 0, "the self-test must spill a sort to disk");
-                context.ScratchLive(kept, "spilled reader live");
             }
             context.Quiescent(kept);
-
-            if (OperatingSystem.IsWindows()) return; // an open scratch file cannot be deleted there
-            // The defect class: scratch deleted under a live reader.
-            var lost = Path.Combine(_root, "spill-lost.db");
-            using (var db = new LiteDatabase(lost))
-            using (var reader = SpilledReader(db))
-            {
-                File.Delete(QuiescentProbe.ScratchPath(lost));
-                Assert.Equal("SCRATCH_LIVE_ORACLE_SELFTEST",
-                    Assert.Throws<FuzzFailureException>(() => context.ScratchLive(lost, "scratch deleted")).FailureId);
-            }
+            Assert.Equal("not a sort file", File.ReadAllText(foreign));
         }
     }
 

@@ -20,7 +20,7 @@ namespace LiteDB.Engine
             Add("$database", () => this.SysDatabase());
 
             Add("$cols", () => this.SysCols());
-            Add("$indexes", () => this.SysIndexes());
+            collections["$indexes"] = new SystemCollection("$indexes", this.SysIndexes);
 
             Add("$sequences", () => this.SysSequences());
 
@@ -29,8 +29,8 @@ namespace LiteDB.Engine
             Add("$open_cursors", () => this.SysOpenCursors());
 
             Register(new SysFile()); // use single $file(?) for all file formats
-            Register(new SysDump(_header, _monitor));
-            Register(new SysPageList(_header, _monitor));
+            Register(new SysDump(_header));
+            Register(new SysPageList(_header));
 
             Register(new SysQuery(this));
             return collections;

@@ -33,6 +33,20 @@ namespace LiteDB
             internal BsonExpression Items(BsonExpression expression) => BsonExpressionFactory.ConvertToEnumerable(expression);
             internal BsonExpression Call(string name, params BsonExpression[] arguments) =>
                 BsonExpressionFactory.Call(name, arguments, _translator._context, _translator._parameters);
+
+            /// <summary>
+            /// Convert text in the engine, which knows the culture. Text that comes from outside the document must be valid:
+            /// the null for invalid text sorts below every value, so a comparison would match the wrong documents.
+            /// </summary>
+            internal BsonExpression Parse(string function)
+            {
+                var text = Argument(0);
+                var value = Call(function, text);
+                if (ParameterExpressionVisitor.Test(_arguments[0])) return value;
+                _translator._isRefusable = true;
+                return Call("PARSED", value, text, Constant(function));
+            }
+
             internal BsonExpression Binary(string operation, BsonExpression left, BsonExpression right) =>
                 BsonExpressionFactory.Binary(operation, left, right, _translator._context, _translator._parameters);
             internal BsonExpression Index(BsonExpression expression, int index) =>
@@ -59,7 +73,11 @@ namespace LiteDB
                 BsonExpression right;
                 try
                 {
-                    if (lambda != null) _translator._lambdaReferences[lambda.Parameters[0]] = referenceType;
+                    if (lambda != null)
+                    {
+                        _translator._lambdaReferences[lambda.Parameters[0]] = referenceType;
+                        _translator.NoteItem(_arguments[0], lambda);
+                    }
                     _translator._context = new ExpressionContext();
                     _translator._scope = left.Type == BsonExpressionType.Source ? DocumentScope.Source : DocumentScope.Current;
                     right = _translator.Translate(_arguments[lambdaIndex]);
@@ -87,10 +105,17 @@ namespace LiteDB
             internal BsonExpression Quantifier(string quantifier, BsonExpression left, int lambdaIndex)
             {
                 if (!(_arguments[lambdaIndex] is LambdaExpression lambda)) throw _translator.Unsupported(_arguments[lambdaIndex], quantifier);
+                _translator.NoteItem(_arguments[0], lambda);
                 if (lambda.Body is BinaryExpression binary)
                 {
                     if (binary.Left.NodeType == ExpressionType.Parameter && !ContainsParameter(binary.Right, lambda.Parameters[0]))
-                        return Binary(quantifier + " " + Operator(binary.NodeType), left, _translator.Translate(binary.Right));
+                    {
+                        var comparesWallClock = _translator._comparesWallClock;
+                        _translator.CompareDates(binary.Left, binary.Right);
+                        var right = _translator.Translate(binary.Right);
+                        _translator._comparesWallClock = comparesWallClock;
+                        return Binary(quantifier + " " + Operator(binary.NodeType), left, right);
+                    }
                 }
                 if (lambda.Body is MethodCallExpression method && method.Object is ParameterExpression &&
                     !method.Arguments.Any(argument => ContainsParameter(argument, lambda.Parameters[0])) &&
@@ -99,7 +124,10 @@ namespace LiteDB
                     var binding = resolver.ResolveMethod(method.Method);
                     if (binding != null)
                     {
+                        var comparesWallClock = _translator._comparesWallClock;
+                        _translator.CompareDates(method);
                         var predicate = binding(new LinqBindingContext(_translator, method.Object, method.Arguments));
+                        _translator._comparesWallClock = comparesWallClock;
                         if (predicate.IsPredicate && predicate.Left?.Source == "@")
                         {
                             var operation = predicate.Type == BsonExpressionType.Like ? "LIKE" :
@@ -118,7 +146,7 @@ namespace LiteDB
                 return Binary(quantifier + " =", mapped, Constant(true));
             }
 
-            private static bool ContainsParameter(Expression expression, ParameterExpression parameter)
+            internal static bool ContainsParameter(Expression expression, ParameterExpression parameter)
             {
                 var visitor = new SpecificParameterVisitor(parameter);
                 visitor.Visit(expression);

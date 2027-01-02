@@ -99,7 +99,7 @@ namespace LiteDB.Internals
             observer.TryExclusiveDms().Should().BeTrue();
             // WRITE has an independent description; use production's bounded
             // abandoned-owner acquisition rather than assuming slot release orders it.
-            observer.EnterWrite(abandonedOwner: true);
+            observer.EnterWrite(wait: true);
             _output.WriteLine($"LOCK_DEATH kill_to_clear_ms={killed.Elapsed.TotalMilliseconds:F3} initial_live={initiallyLive}");
         }
 #endif

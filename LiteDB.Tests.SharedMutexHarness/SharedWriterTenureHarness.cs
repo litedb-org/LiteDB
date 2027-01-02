@@ -35,6 +35,17 @@ internal static class SharedWriterTenureHarness
             GC.KeepAlive(turn);
             return true;
         }
+        if (mode == "one-file-protected-reader")
+        {
+            // Opened when told to, by then without write access to -shm. The result stays open until this process is killed.
+            Console.ReadLine();
+            using var reading = new LiteDatabase("Filename=" + filename + ";Connection=shared;ReadOnly=true");
+            using var rows = reading.GetCollection("docs").FindAll().GetEnumerator();
+            if (!rows.MoveNext()) throw new InvalidOperationException("no rows");
+            Console.WriteLine("reading");
+            Console.ReadLine();
+            return true;
+        }
         if (mode == "one-file-attach-plain")
         {
             // An ordinary attach, timed from its start; it stays attached and idle until told to close.

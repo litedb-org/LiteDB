@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace LiteDB.Engine
 {
@@ -10,15 +9,17 @@ namespace LiteDB.Engine
     /// </summary>
     internal static class TransactionPageCleanup
     {
-        internal static void Release(Snapshot snapshot, MemoryCache cache, bool releaseLock, ref List<Exception> errors)
+        internal static void Release(Snapshot snapshot, MemoryCache cache, ref List<Exception> errors)
         {
             try
             {
                 if (snapshot.Mode == LockMode.Write)
                 {
-                    var pages = snapshot.GetWritablePages(true, true)
-                        .Concat(snapshot.GetWritablePages(false, true));
-                    foreach (var page in pages)
+                    foreach (var page in snapshot.GetWritablePages(true, true))
+                    {
+                        ReleasePage(page, cache, true, ref errors);
+                    }
+                    foreach (var page in snapshot.GetWritablePages(false, true))
                     {
                         ReleasePage(page, cache, true, ref errors);
                     }
@@ -45,9 +46,9 @@ namespace LiteDB.Engine
 
             snapshot.ReleaseSnapshotPin();
 
-            // Collection locks are thread-affine. During normal release, free
-            // the lock even if a page lease failed; shutdown can run elsewhere.
-            if (releaseLock && snapshot.Mode == LockMode.Write)
+            // Free the lock even if a page lease failed, and on any thread: it belongs to the
+            // transaction's owner object, and a write can be waiting for it while the engine closes.
+            if (snapshot.Mode == LockMode.Write)
             {
                 try
                 {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Engine
 {
@@ -17,6 +18,10 @@ namespace LiteDB.Engine
         private readonly object _sync = new object();
         private long _appended;
         private long _durable;
+        private long _writerSynced;
+        // The oldest ticket whose sync the storage refused while no other sync covered it, and the number of the commits from there on.
+        private long _refusedFrom = long.MaxValue;
+        private long _refusedNumber;
         private int _appendedVersion;
         private int _readVersionLimit = int.MaxValue;
         private readonly List<int> _pendingVersions = new List<int>();
@@ -65,7 +70,7 @@ namespace LiteDB.Engine
         internal bool TryCommit(TransactionService transaction, HeaderPage header)
         {
             if (transaction.Pages.HasCommitCallbacks || transaction.OpenCursorCount != 0) return false;
-            lock (header)
+            using (UninterruptedLock.Enter(header))
             {
                 transaction.Pages.DeferCommitSync = true;
                 transaction.PersistAndConfirm();
@@ -76,22 +81,79 @@ namespace LiteDB.Engine
             return true;
         }
 
-        internal void EnsureDurable(long ticket)
+        /// <summary>
+        /// The engine is closing: wait for the device sync that is running, if any. It uses the handle of the
+        /// log, so closing the stream does not close the file before the sync ends; the next engine could not
+        /// open its log for writing on Windows until then. No later sync starts, since the engine is disposed.
+        /// The sync needs only the writer monitor besides this one, and a failed sync ends the engine after it
+        /// has left both. Like the syncs of the close checkpoint, this has no time limit.
+        /// </summary>
+        internal void WaitForSync()
+        {
+#if DEBUG || TESTING
+            OwnershipAssertions.RequireNotHeld(_disk.WalWriterLock, "The running sync needs the WAL writer to end.");
+#endif
+            using (UninterruptedLock.Enter(_sync)) { }
+        }
+
+        /// <summary>
+        /// The log's writer synced the log, and its name, with everything appended so far. Only a stopped engine asks for that: while
+        /// it runs, every commit completes through its own barrier, which also moves the readers' limit.
+        /// A sync of this group that ran beside it succeeded too, so none that fails later takes it back.
+        /// Caller holds the WAL writer monitor.
+        /// </summary>
+        internal void LogSynced() => Interlocked.Exchange(ref _writerSynced, _appended);
+
+        /// <summary>
+        /// A sync covered the commit before the engine stopped or a Dispose began, so what failed then is not this
+        /// commit's (#2821), unless that failure shows a damaged file. Caller holds <see cref="_sync"/>.
+        /// </summary>
+        private bool Saved(long ticket) => _state.Closing
+            ? !EngineState.ShowsDamage(_state.Failure) &&
+                (_durable >= ticket || Interlocked.Read(ref _writerSynced) >= ticket)
+            : _durable >= ticket;
+
+        /// <summary>The number of the commit when the storage refused its sync, or 0. Caller holds <see cref="_sync"/>.</summary>
+        private long Unsaved(long ticket) => ticket >= _refusedFrom ? _refusedNumber : 0;
+
+        /// <summary>
+        /// A sync of this group ended for all tickets up to <paramref name="target"/>, or the storage refused it.
+        /// Caller holds <see cref="_sync"/> and the WAL writer monitor.
+        /// </summary>
+        private void Completed(long target, bool refused)
+        {
+            var covered = Math.Max(_durable, Interlocked.Read(ref _writerSynced));
+            _durable = target;
+            if (!refused) _refusedFrom = long.MaxValue;
+            else if (covered < target)
+            {
+                _refusedFrom = Math.Min(_refusedFrom, covered + 1);
+                _refusedNumber = _disk.NumberUnsavedCommit();
+            }
+        }
+
+        /// <summary>Returns the commit's number when it completed without a proven sync, or 0 (<see cref="DiskService.MayBeLost"/>).</summary>
+        internal long EnsureDurable(long ticket)
         {
             Exception failure = null;
             var ownsFailure = false;
-            lock (_sync)
+            var saved = false;
+            var syncing = false;
+            using (UninterruptedLock.Enter(_sync))
             {
                 try
                 {
+                    // A sync that a Dispose overtook still saved what it covered: say so to every commit in it.
+                    if (this.Saved(ticket)) return this.Unsaved(ticket);
                     _state.Validate();
-                    if (_durable >= ticket) return;
                     long target;
                     int version;
                     Microsoft.Win32.SafeHandles.SafeFileHandle handle;
                     string path;
-                    lock (_disk.WalWriterLock)
+                    using (UninterruptedLock.Enter(_disk.WalWriterLock))
                     {
+                        // The checkpoint that held the writer can have synced the commit before a Dispose began.
+                        if (_state.Closing && this.Saved(ticket)) return this.Unsaved(ticket);
                         _state.Validate();
                         target = _appended;
                         version = _appendedVersion;
@@ -117,38 +179,56 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
                     _disk.TestCrashPoint("wal-before-durable-flush");
 #endif
-                    // Another appender can have stopped the engine since target capture.
+                    // Another appender can have stopped the engine since target capture, or a Dispose closed it: its
+                    // checkpoint may have synced the commit.
+                    if (_state.Closing && this.Saved(ticket)) return this.Unsaved(ticket);
                     _state.Validate();
-                    _disk.FlushCommitGroup(handle, path);
+                    syncing = true;
+                    var certain = _disk.FlushCommitGroup(handle, path);
+                    syncing = false;
 #if DEBUG || TESTING
                     _disk.TestCrashPoint("wal-after-durable-flush");
 #endif
-                    lock (_disk.WalWriterLock)
+                    using (UninterruptedLock.Enter(_disk.WalWriterLock))
                     {
-                        _state.Validate();
-                        _durable = target;
+                        // The frames are on the device, also when a Dispose closed the engine during the sync (it
+                        // waits for this commit, WaitForSync), or a failure stopped it. Only two failures count: a
+                        // damaged file, and another sync of the log that failed beside this one. The system reports lost
+                        // writes once, so this sync may have succeeded without them.
+                        if (!certain) _disk.RequireNoLogSyncFailure();
+                        _disk.GroupSyncEnded(synced: true);
+                        if (EngineState.ShowsDamage(_state.Failure)) _state.ThrowIfStopped();
+                        this.Completed(target, _disk.GroupSyncRefused);
                         var remove = 0;
                         while (remove < _pendingVersions.Count && _pendingVersions[remove] <= version) remove++;
                         _pendingVersions.RemoveRange(0, remove);
                         Volatile.Write(ref _readVersionLimit, target == _appended ? int.MaxValue : version);
+                        return this.Unsaved(ticket);
                     }
                 }
-                catch (Exception error)
+                // Not caught: a Dispose closed the engine before the sync, and no sync starts after that. Nothing
+                // failed. The commit is in the log, so only the next open decides about it. (A filter, because .NET 8
+                // Native AOT sends an exception that leaves an earlier catch into a later one that contains a lock:
+                // dotnet/runtime#101772, fixed in .NET 9 by dotnet/runtime#104531, not in .NET 8.)
+                catch (Exception error) when (!(error is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED } && _state.ClosedByDispose))
                 {
                     // Publish before another waiter can become leader. Teardown
                     // runs below, outside both monitors, as for ordinary commits.
                     if (failure == null)
                     {
                         failure = AsWriteFailure(error);
-                        lock (_disk.WalWriterLock) ownsFailure = BeginStop(failure);
+                        using (UninterruptedLock.Enter(_disk.WalWriterLock))
+                        {
+                            if (syncing) _disk.GroupSyncEnded(synced: false);
+                            ownsFailure = BeginStop(failure);
+                        }
                     }
+                    saved = this.Saved(ticket);
                 }
             }
-            if (failure != null)
-            {
-                _state.CompleteStop(failure, ownsFailure);
-                throw failure;
-            }
+            _state.CompleteStop(failure, ownsFailure);
+            if (!saved) throw failure;
+            return 0;
         }
 
         private static IOException AsWriteFailure(Exception error) =>

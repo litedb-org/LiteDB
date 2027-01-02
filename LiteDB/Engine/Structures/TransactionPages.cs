@@ -24,6 +24,9 @@ namespace LiteDB.Engine
         // Zero is valid only before any grouped append has been observed.
         internal long CommitTicket { get; set; }
 
+        /// <summary>The commit ended without a proven sync: its number among those (<see cref="DiskService.MayBeLost"/>).</summary>
+        internal long UnsavedCommit { get; set; }
+
         /// <summary>
         /// Get how many pages are involved in this transaction across all snapshots - Will be clear when get MAX_TRANSACTION_SIZE
         /// </summary>
@@ -40,7 +43,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Contains all dirty pages already persist in LOG file (used in all snapshots). Store in [uint, PagePosition] to reuse same method in save pages into log and get saved page positions on log
         /// </summary>
-        public Dictionary<uint, PagePosition> DirtyPages { get; } = new Dictionary<uint, PagePosition>();
+        public PageTable<PagePosition> DirtyPages { get; } = new PageTable<PagePosition>();
 
         /// <summary>
         /// Handle created pages during transaction (for rollback) - Is a list because order is important

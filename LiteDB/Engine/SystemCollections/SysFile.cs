@@ -20,13 +20,13 @@ namespace LiteDB.Engine
         {
         }
 
-        public override IEnumerable<BsonDocument> Input(BsonValue options)
+        public override IEnumerable<BsonDocument> Input(BsonValue options, TransactionService transaction)
         {
             var format = this.GetFormat(options);
 
             if (_formats.TryGetValue(format, out var factory))
             {
-                return factory.Input(options);
+                return factory.Input(options, transaction);
             }
 
             throw new LiteException(0, $"Unknow file format in $file: `{format}`");

@@ -12,4 +12,8 @@ internal static class SymbolNameFormatter
         symbol.WithNullableAnnotation(NullableAnnotation.None)
             .ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(
                 SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers));
+
+    /// <summary>The name of a type that is the same if the compiler knows nothing about the types it consists of.</summary>
+    public static string GetRuntimeName(ITypeSymbol symbol) =>
+        symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.ExpandNullable));
 }

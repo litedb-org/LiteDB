@@ -44,19 +44,34 @@ namespace LiteDB
 
             if (target == typeof(BsonValue)) result = value;
             else if (target == typeof(string)) result = value.AsString;
-            else if (target == typeof(byte[])) result = value.AsBinary;
+            else if (target == typeof(byte[])) result = (byte[])value.RawValue;
             else if (target == typeof(ObjectId)) result = value.AsObjectId;
             else if (target == typeof(Guid)) result = value.AsGuid;
             else if (target == typeof(DateTime)) result = value.AsDateTime;
             else if (target == typeof(DateTimeOffset)) result = new DateTimeOffset(value.AsDateTime.ToUniversalTime());
             else if (target == typeof(bool)) result = value.AsBoolean;
-            else if (target == typeof(float[])) result = value.AsVector;
+            else if (target == typeof(float[])) result = value.IsArray ? ToSingleArray(value.AsArray) : value.AsVector;
             else if (target == typeof(ulong)) result = unchecked((ulong)value.AsInt64);
-            else if (target == typeof(uint)) result = (uint)value.AsInt64;
-            else if (target.IsEnum) result = value.IsString ? Enum.Parse(target, value.AsString) : Enum.ToObject(target, value.RawValue);
+            else if (target == typeof(int)) result = GeneratedConversion.ToInt32(value);
+            else if (target == typeof(long)) result = GeneratedConversion.ToInt64(value);
+            else if (target == typeof(double)) result = GeneratedConversion.ToDouble(value);
+            else if (target == typeof(decimal)) result = GeneratedConversion.ToDecimal(value);
+            else if (target.IsEnum && value.IsString) result = Enum.Parse(target, value.AsString);
+            else if (target.IsEnum && value.IsNumber) result = BsonMapper.DeserializeEnumNumber(target, value.AsInt64);
             else result = System.Convert.ChangeType(value.RawValue, target);
 
             return (T)result;
+        }
+
+        private static float[] ToSingleArray(BsonArray values)
+        {
+            var result = new float[values.Count];
+            for (var i = 0; i < result.Length; i++)
+            {
+                if (!values[i].IsNull) result[i] = GeneratedConversion.ToSingle(values[i]);
+            }
+
+            return result;
         }
     }
 }

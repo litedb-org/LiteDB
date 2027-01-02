@@ -7,7 +7,7 @@ one. Such a value used to make every read of its collection throw, so the data c
 
 A stored date beyond the representable range is read as the nearest representable value: `DateTime.MinValue` for a value
 below the range and `DateTime.MaxValue` for one above it. The document loads, every other field is intact, and the
-collection can be read, exported to JSON and queried. Valid dates are read exactly as before; nothing changes on write.
+collection can be read, exported to JSON and queried. A filter, a sort key and a projection see the same value. Valid dates are read exactly as before; nothing changes on write.
 
 The clamp is silent: a loaded `DateTime.MinValue` / `DateTime.MaxValue` in a field that should hold a real date is the
 sign of a damaged value.
@@ -16,8 +16,9 @@ sign of a damaged value.
 
 ```csharp
 var col = db.GetCollection<Material>("materials");
+DateTime min = DateTime.MinValue, max = DateTime.MaxValue; // a LINQ filter does not accept these properties themselves
 
-foreach (var doc in col.Find(x => x.CreateDate == DateTime.MinValue || x.CreateDate == DateTime.MaxValue).ToList())
+foreach (var doc in col.Find(x => x.CreateDate == min || x.CreateDate == max).ToList())
 {
     doc.CreateDate = DateTime.UtcNow;    // or whatever placeholder fits
     col.Update(doc);                     // rewrites the document and its index keys with a valid date

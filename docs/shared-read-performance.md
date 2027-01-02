@@ -40,7 +40,7 @@ Two investigations reached the same diagnosis independently: one on Windows, and
 - **One execution per read:** a pure read (no transaction, `FOR UPDATE` or `SELECT INTO`) opens the read-only snapshot engine directly under the mutex.
   - A result within 100 values / 64 KiB finishes there.
   - A larger one registers its lease for that engine's read version while the mutex is still held, then continues the same reader through `PrefixedDataReader`.
-  - The writable engine is not detached, because its close may delete an empty WAL and the shared `-tmp` file, which outside the mutex could delete a WAL another process just wrote.
+  - The writable engine is not detached, because its close may delete an empty WAL, which outside the mutex could delete a WAL another process just wrote.
   - Files that need a writable open first still go through the writable engine within the same mutex hold: missing files, a pending upgrade, index migration, promotion and auto-rebuild.
 - **Self-deleting leases:** a lease is an exclusive handle created with `DeleteOnClose`, and registration only checks that the registry is readable.
   - A held lease cannot be taken by another process's exclusive probe (a sharing violation on Windows, `LOCK_EX` on Unix), and .NET deletes it on Unix only at `Dispose`.

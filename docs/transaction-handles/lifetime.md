@@ -42,9 +42,16 @@ if it is still waiting. Disposing a caller-owned engine directly
 (`disposeOnClose:false`, then `engine.Dispose()`) still drains its executing
 handle calls without a bound: closing storage under a running call is not safe.
 
+A database that waits for its handles first ends its own ordinary transactions
+(`BeginTrans`). Their threads can no longer complete them, and an executing handle
+call may be waiting for a lock that one of them holds. From then on it
+starts no new one: ordinary reads and writes of that database are refused.
+
 A begin published before close
-is owned and settled by close; a begin still pending when close wins throws
-ObjectDisposedException after releasing its acquisition. Bound readers are
+is owned and settled by close; a begin still pending when close wins, and a begin
+after it, throws LiteException 137 in Direct mode and ObjectDisposedException in
+Shared mode, after releasing its acquisition. The handle itself and its bound
+objects throw ObjectDisposedException once their database is closed, in both modes. Bound readers are
 invalidated and drained before rollback. With disposeOnClose:false, database
 handles still roll back while the supplied engine remains caller-owned.
 

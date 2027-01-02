@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace LiteDB.Engine
 {
@@ -22,7 +21,7 @@ namespace LiteDB.Engine
         private IndexCost ChooseBooleanIntersectionIndex(CollectionIndex[] indexes)
         {
             if (_terms.Count < 2 || _terms.Count > 64 ||
-                !_terms.Any(x => x.Type == BsonExpressionType.Or) || HasCheaperScalarEquality(indexes)) return null;
+                !_terms.Exists(x => x.Type == BsonExpressionType.Or) || HasCheaperScalarEquality(indexes)) return null;
             var groups = new Dictionary<CollectionIndex, List<BsonExpression>>();
             var budget = 64;
             foreach (var term in _terms)
@@ -39,7 +38,7 @@ namespace LiteDB.Engine
             IndexCost best = null;
             foreach (var group in groups)
             {
-                if (group.Value.Count < 2 || !group.Value.Any(x => x.Type == BsonExpressionType.Or)) continue;
+                if (group.Value.Count < 2 || !group.Value.Exists(x => x.Type == BsonExpressionType.Or)) continue;
                 var candidate = TryBooleanRangeIndex(group.Key, group.Value);
                 if (candidate == null) continue;
                 if (_booleanCoveredTerms == null) _booleanCoveredTerms = new HashSet<BsonExpression>();

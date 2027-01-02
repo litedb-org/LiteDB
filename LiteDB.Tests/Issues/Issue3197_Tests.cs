@@ -92,7 +92,7 @@ namespace LiteDB.Tests.Issues
 
 #if NET8_0_OR_GREATER
         [Fact]
-        public void Only_changing_scans_of_multikey_indexes_read_the_following_entry()
+        public void Changing_scans_read_each_entry_once()
         {
             const int documents = 10000;
             const long entry = 100 * documents; // per document an address set allocates about 72 bytes, reading one more entry at least 140
@@ -111,8 +111,7 @@ namespace LiteDB.Tests.Issues
             db.Rollback();
 
             read[0].Should().BeLessThan(read[1] + entry, "a read snapshot does not change");
-            write[0].Should().BeGreaterThan(read[0] + entry);
-            for (var i = 1; i < predicates.Length; i++) write[i].Should().BeLessThan(read[i] + entry, predicates[i] + " finds one entry per document");
+            for (var i = 0; i < predicates.Length; i++) write[i].Should().BeLessThan(read[i] + entry, predicates[i] + " does not look ahead");
 
             // the first runs warm the page cache and the compiled expressions
             long Scan(string predicate) => Enumerable.Range(0, 4).Min(_ => ThreadAllocation.Measure(() =>

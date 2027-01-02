@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -39,8 +40,7 @@ namespace LiteDB.Engine
         internal int ExtendIndex(HeaderPage header)
         {
             if (!_disk.ChecksumsEnabled) return _currentReadVersion;
-            _indexLock.EnterWriteLock();
-            try
+            using (UninterruptedLock.EnterWrite(_indexLock))
             {
                 var recovery = new WalRecovery(_scanSequence, _scanConfirmedEnd);
                 var positions = new Dictionary<long, List<PagePosition>>();
@@ -80,18 +80,13 @@ namespace LiteDB.Engine
                 this.RecordScan(recovery, positions.Values);
                 return _currentReadVersion;
             }
-            finally
-            {
-                _indexLock.ExitWriteLock();
-            }
         }
 
 #if DEBUG || TESTING
         /// <summary>Deterministic description of the index, for comparing two engines.</summary>
         internal string DescribeIndex()
         {
-            _indexLock.EnterReadLock();
-            try
+            using (UninterruptedLock.EnterRead(_indexLock))
             {
                 var text = new StringBuilder();
                 text.Append("v=").Append(_currentReadVersion).Append(";t=").Append(string.Join(",", _confirmTransactions.OrderBy(x => x)));
@@ -99,10 +94,6 @@ namespace LiteDB.Engine
                     text.Append(';').Append(entry.Key).Append(':')
                         .Append(string.Join(",", entry.Value.Select(x => x.Key + "@" + x.Value)));
                 return text.ToString();
-            }
-            finally
-            {
-                _indexLock.ExitReadLock();
             }
         }
 #endif

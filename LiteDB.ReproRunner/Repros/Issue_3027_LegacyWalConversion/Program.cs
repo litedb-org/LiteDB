@@ -68,7 +68,9 @@ internal static class Program
         File.WriteAllBytes(log, Fixture("WalCrash_5_0_21.zip", "crash-log.db"));
         var (originalData, originalLog) = (File.ReadAllBytes(data), File.ReadAllBytes(log));
         Require(originalData[59] == 8, "crash.db is not a 5.0.21 (file version 8) file");
-        var connection = $"Filename={data};Connection=shared";
+        // The lease files belong to the older Shared protocol. Builds that default to one-file coordination
+        // select it only with this key; the known-bad package has no such protocol and ignores the key.
+        var connection = $"Filename={data};Connection=shared;Shared One File=false";
 
         // Another process's shared reader holds a snapshot: its lease file is open and locked.
         var lease = Path.Combine(Directory.CreateDirectory(data + "-readers").FullName, "1-live.lease");

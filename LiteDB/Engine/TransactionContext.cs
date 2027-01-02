@@ -41,10 +41,10 @@ namespace LiteDB.Engine
         }
 
         // Also sees a frame whose binding an ordinary nested call has masked.
-        internal static bool IsExecutingFacade(object facade)
+        internal static bool IsExecuting(LiteEngine engine)
         {
             for (var frame = _frames; frame != null; frame = frame.PreviousFrame)
-                if (ReferenceEquals(frame.Context.Facade, facade)) return true;
+                if (ReferenceEquals(frame.Context.Engine, engine)) return true;
             return false;
         }
 
@@ -52,7 +52,7 @@ namespace LiteDB.Engine
 
         internal T Execute<T>(Func<T> action)
         {
-            using var budget = new TransactionWaitBudget(Engine.HandleTimeout);
+            using var budget = new TransactionWaitBudget(Engine.HandleTimeout, Engine.WaitBudgetKey);
             if (Interlocked.CompareExchange(ref _executing, 1, 0) != 0)
                 throw new InvalidOperationException("A handle already has an executing operation.");
             using var frame = Enter(this);

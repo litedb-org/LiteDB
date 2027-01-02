@@ -20,6 +20,13 @@ namespace LiteDB.Tests.Engine
         internal static int Pending(LiteDatabase db) =>
             (int)typeof(TransactionHandles).GetField("_pending", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(db.TransactionHandles);
 
+        /// <summary>A begin on a closed database: 137 in Direct mode, ObjectDisposedException in Shared mode.</summary>
+        internal static void Refused(Exception error, int mode)
+        {
+            if (mode == 0) Assert.Equal(LiteException.ENGINE_DISPOSED, Assert.IsType<LiteException>(error).ErrorCode);
+            else Assert.IsType<ObjectDisposedException>(error);
+        }
+
         [Theory]
         [InlineData(0)] [InlineData(1)]
         public void Close_drains_executing_call_invalidates_cursor_and_preserves_caller_engine(int mode) => Drain(mode);
@@ -52,7 +59,7 @@ namespace LiteDB.Tests.Engine
             {
                 Assert.True(SpinWait.SpinUntil(() => Closing(db), TimeSpan.FromSeconds(5)));
                 Assert.False(close.IsCompleted);
-                Assert.Throws<ObjectDisposedException>(() => db.BeginTransaction());
+                Refused(Record.Exception(() => db.BeginTransaction()), mode);
                 Assert.Equal(LiteException.ENGINE_DISPOSED, Assert.Throws<LiteException>(() => db.GetCollection("rows").Count()).ErrorCode);
             }
             finally { release.Set(); }
@@ -155,7 +162,7 @@ namespace LiteDB.Tests.Engine
             try
             {
                 Assert.True(Task.WaitAll(new Task[] { begin, close }, TimeSpan.FromSeconds(5)));
-                Assert.IsType<ObjectDisposedException>(begin.Result);
+                Refused(begin.Result, 0);
                 Assert.Equal(0, Pending(db));
                 Assert.Equal(0, locker.TransactionsCount);
                 Assert.Empty(engine.GetMonitor().GetTransactionsSnapshot());
@@ -249,7 +256,7 @@ namespace LiteDB.Tests.Engine
             try { Assert.True(SpinWait.SpinUntil(() => Closing(db), TimeSpan.FromSeconds(5))); }
             finally { release.Set(); }
             Assert.True(Task.WaitAll(new Task[] { begin, close }, TimeSpan.FromSeconds(10)));
-            Assert.IsType<ObjectDisposedException>(begin.Result);
+            Refused(begin.Result, 0);
             Assert.Equal(0, Pending(db));
             Assert.Equal(0, db.TransactionHandles.ActiveCount);
             Assert.Empty(engine.GetMonitor().GetTransactionsSnapshot());

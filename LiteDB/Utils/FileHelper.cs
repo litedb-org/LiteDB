@@ -35,6 +35,23 @@ namespace LiteDB
         }
 
         /// <summary>
+        /// Create a temp filename for a new database: neither the file nor its log nor its recovery marker exists. A log that
+        /// was left there, for example by a killed rebuild, would become the log of the new database, and a marker blocks it.
+        /// </summary>
+        public static string GetFreeDatabaseFile(string filename, string suffix)
+        {
+            var temp = GetSuffixFile(filename, suffix, false);
+
+            for (var count = 1; File.Exists(temp) || File.Exists(GetLogFile(temp)) ||
+                File.Exists(LiteDB.Engine.RebuildRecovery.GetMarkerFilename(temp)); count++)
+            {
+                temp = GetSuffixFile(filename, suffix + "-" + count, false);
+            }
+
+            return temp;
+        }
+
+        /// <summary>
         /// File.Exists answers false when it could not look, so it cannot prove a file is absent.
         /// Returns false only for a file or directory known to be missing; other errors propagate.
         /// </summary>
@@ -53,11 +70,6 @@ namespace LiteDB
         /// Get LOG file based on data file
         /// </summary>
         public static string GetLogFile(string filename) => GetSuffixFile(filename, "-log", false);
-
-        /// <summary>
-        /// Get TEMP file based on data file
-        /// </summary>
-        public static string GetTempFile(string filename) => GetSuffixFile(filename, "-tmp", false);
 
         /// <summary>
         /// Test if file are used by any process
@@ -109,12 +121,15 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// Try execute some action while has lock exception. If timeout occurs, throw last exception
+        /// Try an action for <paramref name="timeout"/> seconds while the file is locked, then throw the last error.
+        /// With <paramref name="deniedTimeout"/> also that long, from the first refusal, while access is denied: Windows says that for a name whose
+        /// deletion waits for the last handle, but also when the caller has no permission.
         /// </summary>
-        public static void Exec(int timeout, Action action)
+        public static void Exec(int timeout, Action action, int deniedTimeout = 0)
         {
             var timer = DateTime.UtcNow.AddSeconds(timeout);
-            IOException exception;
+            DateTime? denied = null; // counts from the first refusal
+            Exception exception;
 
             do
             {
@@ -127,6 +142,11 @@ namespace LiteDB
                 {
                     exception = ex;
                     ex.WaitIfLocked(25);
+                }
+                catch (UnauthorizedAccessException ex) when (deniedTimeout > 0 && DateTime.UtcNow < (denied ??= DateTime.UtcNow.AddSeconds(deniedTimeout)))
+                {
+                    exception = ex;
+                    LiteDB.Utils.UninterruptedLock.Finish(() => System.Threading.Thread.Sleep(25));
                 }
             }
             while (DateTime.UtcNow < timer);

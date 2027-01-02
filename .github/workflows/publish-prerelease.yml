@@ -12,26 +12,35 @@ on:
         default: dev
         required: true
 
+concurrency:
+  # While one run tests and publishes, only the newest later push waits: it contains the ones it
+  # replaces. A run in progress is never cancelled, so a publish cannot stop halfway.
+  group: publish-prerelease-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
+  # Pull requests test Linux only, so this is where a merge meets Windows and macOS. A package is
+  # published only if these pass on its commit. The rest of the matrix and the repros run every
+  # night (full-ci.yml).
   ci-checks:
     uses: ./.github/workflows/_reusable-ci.yml
     with:
-      tier: full
+      tier: platforms
     secrets: inherit
 
-  reprorunner:
-    uses: ./.github/workflows/reprorunner.yml
-    needs: ci-checks
-    with:
-      tier: full
-    secrets: inherit
+  index-migration:
+    uses: ./.github/workflows/index-migration-compatibility.yml
+
+  transaction-handles:
+    uses: ./.github/workflows/transaction-handle-compatibility.yml
 
   publish:
     name: Pack & Publish
     runs-on: ubuntu-latest
-    needs: [ci-checks, reprorunner]
+    needs: [ci-checks, index-migration, transaction-handles]
     permissions:
       contents: write
+      id-token: write # lets the NuGet login step prove which workflow is running
 
     steps:
       - name: Check out repository
@@ -108,45 +117,41 @@ jobs:
           ASSEMBLY_VERSION: ${{ steps.gitversion.outputs.assemblyVersion }}
         run: ./scripts/validate-package-assembly-versions.ps1 -PackageDirectory artifacts -PackageVersion $env:PACKAGE_VERSION -AssemblyVersion $env:ASSEMBLY_VERSION
 
-      - name: Retrieve secrets from Bitwarden
-        uses: bitwarden/sm-action@v2
+      # nuget.org trusts this workflow file (docs/versioning.md#nuget-trusted-publishing). The key lasts one
+      # hour, so keep this step directly before the push.
+      - name: Log in to NuGet
+        id: nuget-login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
-          access_token: ${{ secrets.BW_ACCESS_TOKEN }}
-          base_url: https://vault.bitwarden.eu
-          secrets: |
-            265b2fb6-2cf0-4859-9bc8-b24c00ab4378 > NUGET_API_KEY
+          user: Weirdo # nuget.org profile that created the trusted publishing policy
 
       - name: Push package to NuGet
         env:
           PACKAGE_VERSION: ${{ steps.gitversion.outputs.nugetVersion }}
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
           echo "Pushing LiteDB version $PACKAGE_VERSION"
           dotnet nuget push "artifacts/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
 
   notify-ci-failure:
-    name: Report full CI failure
-    if: ${{ always() && (needs.ci-checks.result == 'failure' || needs.reprorunner.result == 'failure') }}
-    needs: [ci-checks, reprorunner]
+    name: Report the failure in an issue
+    # A job that hit its time limit counts as cancelled; cancelled() is only true when the whole run was.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/dev'
+      && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    needs: [ci-checks, index-migration, transaction-handles, publish]
     runs-on: ubuntu-latest
     permissions:
+      actions: read
+      contents: read
       issues: write
 
     steps:
-      - name: Create or update failure issue
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const title = 'CI: full matrix is failing on dev';
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const issues = await github.paginate(github.rest.issues.listForRepo, {
-              ...context.repo,
-              state: 'open',
-              per_page: 100
-            });
-            const existing = issues.find(issue => !issue.pull_request && issue.title === title);
-            const body = `Full CI failed for ${context.sha}. [View the workflow run](${runUrl}).`;
-            if (existing) {
-              await github.rest.issues.createComment({ ...context.repo, issue_number: existing.number, body });
-            } else {
-              await github.rest.issues.create({ ...context.repo, title, body });
-            }
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Create or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: 'CI: tests after a merge are failing on dev'
+        run: python .github/scripts/ci_failure_issue.py --title "$TITLE" --workflow publish-prerelease.yml

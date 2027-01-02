@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using FluentAssertions;
@@ -102,32 +101,25 @@ namespace LiteDB.Tests.Mapper
         [Fact]
         public void Mapped_bulk_documents_and_indexes_survive_rollback_and_reopen()
         {
-            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".db");
-            try
+            using var file = new TempFile();
+            var path = file.Filename;
+
+            using (var db = new LiteDatabase(path, new HookMapper()))
             {
-                using (var db = new LiteDatabase(path, new HookMapper()))
-                {
-                    var rows = db.GetCollection<Row>();
-                    rows.EnsureIndex(row => row.Name, true);
-                    rows.Insert(Enumerable.Range(1, 40).Select(id => new Row { Id = id, Name = "row" + id }));
-                    db.BeginTrans();
-                    rows.Insert(new Row { Id = 41, Name = "aborted" });
-                    db.Rollback();
-                }
-                using (var db = new LiteDatabase(path, new HookMapper()))
-                {
-                    var rows = db.GetCollection<Row>();
-                    rows.Count().Should().Be(40);
-                    rows.FindOne(row => row.Name == "row20").Id.Should().Be(20);
-                    rows.FindById(41).Should().BeNull();
-                    rows.FindAll().Select(row => row.Id).OrderBy(id => id).Should().Equal(Enumerable.Range(1, 40));
-                }
+                var rows = db.GetCollection<Row>();
+                rows.EnsureIndex(row => row.Name, true);
+                rows.Insert(Enumerable.Range(1, 40).Select(id => new Row { Id = id, Name = "row" + id }));
+                db.BeginTrans();
+                rows.Insert(new Row { Id = 41, Name = "aborted" });
+                db.Rollback();
             }
-            finally
+            using (var db = new LiteDatabase(path, new HookMapper()))
             {
-                if (File.Exists(path)) File.Delete(path);
-                var log = Path.ChangeExtension(path, "-log.db");
-                if (File.Exists(log)) File.Delete(log);
+                var rows = db.GetCollection<Row>();
+                rows.Count().Should().Be(40);
+                rows.FindOne(row => row.Name == "row20").Id.Should().Be(20);
+                rows.FindById(41).Should().BeNull();
+                rows.FindAll().Select(row => row.Id).OrderBy(id => id).Should().Equal(Enumerable.Range(1, 40));
             }
         }
 
@@ -155,42 +147,37 @@ namespace LiteDB.Tests.Mapper
         {
             foreach (var mapper in new HookMapper[] { new HookMapper(), new OriginalMapper() })
             {
-                var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".db");
+                using var file = new TempFile();
+                var path = file.Filename;
                 var fail = false;
                 var member = mapper.GetEntityMapper(typeof(Row)).Members.Single(m => m.MemberName == nameof(Row.Name));
                 member.Serialize = (value, owner) => fail && (string)value == "bad"
                     ? throw new InvalidOperationException("callback failure") : new BsonValue((string)value);
-                try
+
+                using (var db = new LiteDatabase(path, mapper))
                 {
-                    using (var db = new LiteDatabase(path, mapper))
-                    {
-                        var rows = db.GetCollection<Row>();
-                        rows.EnsureIndex(row => row.Name, true);
-                        rows.EnsureIndex(row => row.Optional);
-                        rows.Insert(new Row { Id = 1, Name = "committed", Optional = "keep" });
-                        db.BeginTrans();
-                        rows.Insert(new Row { Id = 2, Name = "aborted", Optional = "discard" });
-                        fail = true;
-                        Action insert = () => rows.Insert(new Row { Id = 3, Name = "bad" });
-                        insert.Should().Throw<Exception>();
-                        db.Rollback();
-                    }
-                    using (var db = new LiteDatabase(path, mapper))
-                    {
-                        var rows = db.GetCollection<Row>();
-                        rows.FindAll().Select(row => row.Id).Should().Equal(1);
-                        rows.FindOne(row => row.Name == "committed").Id.Should().Be(1);
-                        rows.FindOne(row => row.Optional == "keep").Id.Should().Be(1);
-                        rows.FindOne(row => row.Name == "aborted").Should().BeNull();
-                        rows.FindOne(row => row.Optional == "discard").Should().BeNull();
-                        var raw = db.GetCollection<BsonDocument>(rows.Name).FindById(1);
-                        raw["Name"].AsString.Should().Be("committed");
-                        raw["Optional"].AsString.Should().Be("keep");
-                    }
+                    var rows = db.GetCollection<Row>();
+                    rows.EnsureIndex(row => row.Name, true);
+                    rows.EnsureIndex(row => row.Optional);
+                    rows.Insert(new Row { Id = 1, Name = "committed", Optional = "keep" });
+                    db.BeginTrans();
+                    rows.Insert(new Row { Id = 2, Name = "aborted", Optional = "discard" });
+                    fail = true;
+                    Action insert = () => rows.Insert(new Row { Id = 3, Name = "bad" });
+                    insert.Should().Throw<Exception>();
+                    db.Rollback();
                 }
-                finally
+                using (var db = new LiteDatabase(path, mapper))
                 {
-                    if (File.Exists(path)) File.Delete(path);
+                    var rows = db.GetCollection<Row>();
+                    rows.FindAll().Select(row => row.Id).Should().Equal(1);
+                    rows.FindOne(row => row.Name == "committed").Id.Should().Be(1);
+                    rows.FindOne(row => row.Optional == "keep").Id.Should().Be(1);
+                    rows.FindOne(row => row.Name == "aborted").Should().BeNull();
+                    rows.FindOne(row => row.Optional == "discard").Should().BeNull();
+                    var raw = db.GetCollection<BsonDocument>(rows.Name).FindById(1);
+                    raw["Name"].AsString.Should().Be("committed");
+                    raw["Optional"].AsString.Should().Be("keep");
                 }
             }
         }

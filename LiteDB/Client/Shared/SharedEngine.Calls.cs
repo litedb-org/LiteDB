@@ -8,7 +8,7 @@ using LiteDB.Utils;
 
 namespace LiteDB
 {
-    public partial class SharedEngine
+    public partial class SharedEngine : ICallReports
     {
         /// <summary>How long Dispose waits for admitted calls of other threads to return.</summary>
         internal static readonly TimeSpan DisposeCallWait = TimeSpan.FromSeconds(10);
@@ -29,11 +29,7 @@ namespace LiteDB
         /// </summary>
         private void AdmitLocked()
         {
-            if (Volatile.Read(ref _disposed) != 0)
-            {
-                Reachability.Sometimes("refusal:shared-call-after-dispose");
-                throw new ObjectDisposedException(nameof(SharedEngine));
-            }
+            if (Volatile.Read(ref _disposed) != 0) throw RefusedAfterDispose();
             // Parked (Shared linger): nothing reaches the connection until an opener adopts it.
             if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
             var thread = Environment.CurrentManagedThreadId;
@@ -42,9 +38,15 @@ namespace LiteDB
             _admittedCalls++;
         }
 
+        private static ObjectDisposedException RefusedAfterDispose()
+        {
+            Reachability.Sometimes("refusal:shared-call-after-dispose");
+            return new ObjectDisposedException(nameof(SharedEngine));
+        }
+
         private int AdmittedDepth()
         {
-            lock (_useLock) return _admitted.TryGetValue(Environment.CurrentManagedThreadId, out var depth) ? depth : 0;
+            using (UninterruptedLock.Enter(_useLock)) return _admitted.TryGetValue(Environment.CurrentManagedThreadId, out var depth) ? depth : 0;
         }
 
         // User callbacks and custom streams may open readers that escape the call.
@@ -54,41 +56,135 @@ namespace LiteDB
         private T QueryDatabase<T>(Func<T> Query) => this.Call(() =>
         {
             var use = OpenDatabase(scoped: this.CanScope);
+            Exception failure = null;
             try
             {
                 var result = Query();
                 if (!_engine.HasActiveTransaction) this.ObserveHandleTimeout(_engine.HandleTimeout);
                 return result;
             }
-            finally
-            {
-                try { this.ReconcileTransaction(); }
-                finally { CloseDatabase(use); }
-            }
+            catch (Exception error) { failure = error; throw; }
+            finally { this.EndCall(use, failure); }
         });
 
-        /// <summary>Run a public call; the admission it made, if any, ends when it returns.</summary>
-        private T Call<T>(Func<T> call)
+        /// <summary>
+        /// End the use of an operation. When the operation threw <paramref name="failure"/>, that is what the
+        /// caller gets: an error of this cleanup is attached to it (#2803).
+        /// </summary>
+        private void EndCall(SharedMutexPin use, Exception failure)
         {
-            using var budget = new TransactionWaitBudget(SharedHandleTimeout);
+            var first = failure;
+            try { this.ReconcileTransaction(); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            try { this.CloseDatabase(use); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            if (failure == null) first.Rethrow();
+        }
+
+        /// <summary>End a use because of <paramref name="failure"/>, which the caller throws.</summary>
+        private void CloseAfter(Exception failure, SharedMutexPin use, bool hold = false)
+        {
+            try { this.CloseDatabase(use, hold); }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+        }
+
+        /// <summary>Give back an ownership whose open ended with <paramref name="failure"/>, which the caller throws.</summary>
+        private void GiveBack(bool turn, Exception failure)
+        {
+            try { if (turn) this.ExitMappedWriter(false); }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+            try
+            {
+                this.EndWriterPressure();
+                _owner.Exit();
+            }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+        }
+
+        /// <summary>How a read ends its use of the database.</summary>
+        private enum ReadEnd
+        {
+            /// <summary>Not at all: that was done, or handed over with the result.</summary>
+            Kept,
+            /// <summary>It opened the database for the operation.</summary>
+            Close,
+            /// <summary>It only owns the mutex, or a pin.</summary>
+            Release,
+            /// <summary>The same, and an ended transaction of this thread is forgotten.</summary>
+            ReleaseAndForget
+        }
+
+        private void EndUse(SharedMutexPin use, ReadEnd end)
+        {
+            if (end == ReadEnd.Kept) return;
+            if (end == ReadEnd.Close) { this.CloseDatabase(use); return; }
+            if (end == ReadEnd.ReleaseAndForget) this.ForgetEndedTransactionThread();
+            this.ReleaseSnapshotUse(use);
+        }
+
+        /// <summary>
+        /// End a read that may have its own snapshot of the file: as <see cref="EndCall"/>, an error of this cleanup
+        /// is attached when the read failed, also when that is only reported behind the rows in <paramref name="partial"/>.
+        /// </summary>
+        private void EndSnapshotRead(IBsonDataReader reader, LiteEngine snapshot, IDisposable lease, SharedMutexPin use,
+            ReadEnd end, Exception failure, BufferedDataReader partial = null)
+        {
+            var first = failure;
+            try { reader?.Dispose(); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            try { snapshot?.Dispose(); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            try { lease?.Dispose(); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            try { this.EndUse(use, end); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            if (failure == null && first != null && partial?.TakeEnd(first) != true) first.Rethrow();
+        }
+
+        private SharedCallFailure _callFailure = new SharedCallFailure();
+
+        internal SharedCallFailure CallFailure => _callFailure;
+
+        void ICallReports.Failed(Exception error) => _callFailure.Failed(error);
+
+        /// <summary>
+        /// Run a public call; the admission it made, if any, ends when it returns. <paramref name="recovers"/> is a call
+        /// of a catch block, which often throws again: it leaves the error of the last call as it is.
+        /// </summary>
+        private T Call<T>(Func<T> call, bool recovers = false)
+        {
+            // Outside the budget: a listener's own calls have their own.
+            using var reports = CloseReports.Defer();
+            using var budget = new TransactionWaitBudget(SharedHandleTimeout, _mutexName);
             var readers = default(ConversionTurns);
             while (true)
             {
-                this.ThrowIfTeardownReentry();
-                // Parked (Shared linger): no call reaches the connection, not even a read served from the participant's cache.
-                if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
-                if (Volatile.Read(ref _disposed) == 0) _admission?.EnsureValid();
+                this.RefuseUnusable();
                 var depth = this.AdmittedDepth();
                 var frame = this.OwnershipFrame(this.CallRetains);
+                Exception failure = null;
                 try
                 {
-                    return call();
+                    var result = call();
+                    if (!recovers) _callFailure.Succeeded();
+                    return result;
                 }
                 // Only an open that would convert a 5.x file and met an open reader is repeated. It ran before
                 // the operation, changed nothing, and has given back the mutex and the fence by now.
                 catch (LiteException error) when (IsReaderRefusal(error))
                 {
-                    if (!readers.Next()) throw;
+                    if (!readers.Next())
+                    {
+                        failure = error;
+                        _callFailure.Failed(error);
+                        throw;
+                    }
+                }
+                catch (Exception error)
+                {
+                    failure = error;
+                    _callFailure.Failed(error);
+                    throw;
                 }
                 finally
                 {
@@ -97,11 +193,25 @@ namespace LiteDB
                     if (depth == 0 && ReferenceEquals(Volatile.Read(ref _disposeAfterCall), Thread.CurrentThread))
                     {
                         Volatile.Write(ref _disposeAfterCall, null);
-                        this.CompleteDeferredDispose();
+                        try { this.CompleteDeferredDispose(); }
+                        catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
                     }
                 }
                 readers.Pause();
             }
+        }
+
+        /// <summary>Refuse a call before it reaches the connection.</summary>
+        private void RefuseUnusable()
+        {
+            try
+            {
+                this.ThrowIfTeardownReentry();
+                // Parked (Shared linger): no call reaches the connection, not even a read served from the participant's cache.
+                if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
+                if (Volatile.Read(ref _disposed) == 0) _admission?.EnsureValid();
+            }
+            catch (Exception error) { _callFailure.Failed(error); throw; }
         }
 
         private Func<bool> CallRetains => _callRetains ?? (_callRetains = this.RetainsOwnershipOnCurrentThread);
@@ -139,14 +249,16 @@ namespace LiteDB
                 : (Func<bool>)(() => _owner.Generation == generation);
             return new SharedDataReader(reader, () =>
             {
-                try { if (retains()) this.ReconcileTransaction(); }
-                finally
+                var ends = new CleanupSteps();
+                ends.Run(() => { if (retains()) this.ReconcileTransaction(); });
+                ends.Run(() =>
                 {
                     this.AtOwnershipStage("result-reconciled");
                     dispose();
-                }
+                });
+                ends.ThrowFirst();
             }, _mutexName, this, retains,
-                () => this.ReadRetained(reader, use, generation));
+                () => this.ReadRetained(reader, use, generation), _callFailure);
         }
 
         /// <summary>
@@ -185,7 +297,7 @@ namespace LiteDB
         /// <summary>Keep writer ownership until actual teardown returns, including caller-stream callbacks.</summary>
         // repair: an ordinary close that ends this connection's writer tenure repairs a fence its
         // core's opted-out commits set (Q1). Defaults to checkpoint.
-        private List<Exception> CloseRetainedCore(LiteEngine core, bool checkpoint = true, bool final = false, bool? repair = null)
+        private List<Exception> CloseRetainedCore(LiteEngine core, bool checkpoint = true, bool final = false, bool? repair = null, bool? automatic = null)
         {
             using (SharedCallFrames.Enter(_mutexName, this, HolderRetains, teardown: true))
             {
@@ -195,32 +307,51 @@ namespace LiteDB
                     var errors = core.Close(checkpoint: checkpoint, final: final, repairOptOut: repair ?? checkpoint);
                     this.AtOwnershipStage("core-closed");
                     SharedOwnershipEvents.Core(this, core, SharedOwnershipEvents.Closed);
+                    if (errors != null) this.ReportCore(core, errors, final: !(automatic ?? !final));
                     this.ExitMappedWriter(!core.StorageUncertain && (errors == null || errors.Count == 0));
                     return errors;
                 }
-                catch
+                catch (Exception error)
                 {
                     // Leave an odd mapped fence for the next protected opener. A
                     // partial close must never make its state look committed.
-                    this.ExitMappedWriter(false);
+                    try { this.ExitMappedWriter(false); }
+                    catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
                     throw;
                 }
             }
         }
 
-        private void EnterMappedWriter(bool abandonedOwner = false)
+        /// <summary>
+        /// Take the write turn of this process, or validate the one this connection holds. Only for a thread
+        /// that owns the mutex: the next owner waits for the turn, so whoever took it first and then waited
+        /// for the mutex would block every writer. True if this call took it, and has to give it back.
+        /// </summary>
+        private bool EnterMappedWriter()
         {
 #if NET8_0_OR_GREATER
-            if (!_settings.SharedOneFile) return;
+            if (!_settings.SharedOneFile) return false;
+            this.AtOwnershipStage("write-turn");
             if (_mappedWriterHeld)
             {
-                (_readers as SharedMemoryReaders)?.Table.ValidateWriter();
-                return;
+                this.ValidateMappedWriter();
+                return false;
             }
             if (!(_readers is SharedMemoryReaders mapped))
                 throw new InvalidOperationException("SharedOneFile has no mapped participant.");
-            mapped.Table.EnterWriter(abandonedOwner);
+            mapped.Table.EnterWriter();
             _mappedWriterHeld = true;
+            return true;
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>Check the write turn this connection holds, if any. Never takes one.</summary>
+        private void ValidateMappedWriter()
+        {
+#if NET8_0_OR_GREATER
+            if (_mappedWriterHeld) (_readers as SharedMemoryReaders)?.Table?.ValidateWriter();
 #endif
         }
 
@@ -230,7 +361,8 @@ namespace LiteDB
             if (!_mappedWriterHeld) return;
             try
             {
-                if (_readers is SharedMemoryReaders mapped) mapped.Table.ExitWriter(publish);
+                // Null only after a Dispose that gave up waiting for this call (DisposeCallWait).
+                (_readers as SharedMemoryReaders)?.Table?.ExitWriter(publish);
             }
             finally { _mappedWriterHeld = false; }
 #endif
@@ -239,7 +371,7 @@ namespace LiteDB
         private void EndAdmissions(int depth)
         {
             var thread = Environment.CurrentManagedThreadId;
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
                 if (!_admitted.TryGetValue(thread, out var current) || current <= depth) return;
                 _admittedCalls -= current - depth;
@@ -258,19 +390,16 @@ namespace LiteDB
         /// </summary>
         private void WaitForAdmittedCalls()
         {
-            var waited = Stopwatch.StartNew();
             var thread = Environment.CurrentManagedThreadId;
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
-                while (true)
+                UninterruptedLock.WaitUntil(_useLock, DisposeCallWait, () =>
                 {
                     _admitted.TryGetValue(thread, out var own);
-                    if (_admittedCalls - own <= 0) return;
+                    if (_admittedCalls - own <= 0) return true;
                     Reachability.Sometimes("maintenance:shared-dispose-during-active-call");
-                    var remaining = DisposeCallWait - waited.Elapsed;
-                    if (remaining <= TimeSpan.Zero) return;
-                    Monitor.Wait(_useLock, remaining);
-                }
+                    return false;
+                });
             }
         }
     }

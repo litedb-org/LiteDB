@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using LiteDB.Utils;
 
 namespace LiteDB.Engine
 {
@@ -48,7 +49,7 @@ namespace LiteDB.Engine
         /// </summary>
         public int ClaimWaitingAttempt()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 var now = Timestamp();
 
@@ -73,7 +74,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void Completed(long started)
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 var now = Timestamp();
                 var cost = Math.Max(0, now - started);
@@ -83,7 +84,7 @@ namespace LiteDB.Engine
 
         public void Reset()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 _delay = 0;
                 _retryAt = 0;

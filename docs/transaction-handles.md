@@ -10,10 +10,25 @@ before starting a transaction. Legacy `BeginTrans`, database `Commit` and databa
 Get collections and queries from the handle. Ordinary database collections never
 enlist in it. Use one handle sequentially: another `Thread` can take over after the
 previous call returns, including completion after the creator thread exits.
-Overlapping and callback reentrant calls are rejected. Disposing a Direct engine
+Overlapping calls are rejected, and so are calls from a callback of the handle's
+own call, with one exception: a query result of the handle can be read inside it, so
+`tx.GetCollection("b").Insert(tx.GetCollection("a").FindAll())` works as it does in
+a legacy transaction. Create the query before the call. The statement asks for its
+next document only when the one before is complete, so the query sees whole documents,
+including those that the statement has already written: if it reads the collection
+that the statement adds to, it may find the new documents and never end. Use
+`ToList()` then, and for any other call of the handle (`FindById`, `Count`, a write).
+A query with `INTO` or `FOR UPDATE` is refused there. Disposing a Direct engine
 from inside one of its own handle operations, even through an ordinary database
 call nested in a callback, throws `InvalidOperationException`. Close bound readers before
 commit; bound objects cannot be reused after completion or disposal.
+
+`transaction.GetGeneratedCollection<T>(name)` returns a collection that maps its entities only with
+[source-generated code](AOT.md), for example under Native AOT. It follows the same rules as
+`transaction.GetCollection<T>(name)`. It is an extension method for transactions that implement the optional
+`ILiteGeneratedCollectionProvider`, as LiteDB's own do; for any other implementation of `ILiteTransaction` it throws
+`NotSupportedException`. A missing generated map or an unsupported mapper configuration is refused with
+`InvalidOperationException` and leaves the transaction usable.
 
 The following complete program is extracted, compiled with warnings as errors and
 executed by the transaction-handle compatibility workflow on .NET 8 and 10.
@@ -103,12 +118,16 @@ before using that peer. Executing callbacks cannot wait for ownership on which
 they themselves depend.
 
 Shared handles reserve writer ownership for their entire active lifetime, even
-when they only read (Q2). Thread handoff retains the reservation. Other writers
-wait according to TIMEOUT; retained process-host or mapped-reader infrastructure
+when they only read (Q2). Thread handoff retains the reservation. Every other call
+waits meanwhile, reads included, up to TIMEOUT and then fails with 120. That includes
+an ordinary call such as `db.GetCollection("rows").Count()` on the handle's own thread:
+one `db` read left behind in a migrated block waits for its own handle, 60 seconds by
+default. Direct lets such a read through at once. Retained process-host or mapped-reader infrastructure
 does not make an active handle preemptible. Keep transactions short and dispose
 them deterministically.
 
-Disposing an active handle rolls back. Commit/rollback set the outcome; disposal
+Disposing an active handle rolls back. A failure of that rollback is thrown, or attached to the error of this
+thread's last call of this database when that failed and left the handle active ([release notes](release-notes.md#a-failed-rollback-2803)). Commit/rollback set the outcome; disposal
 does not change a known committed outcome into rollback. An uncertain commit can
 report `Indeterminate`; establish the outcome by reading after recovery before
 retrying business operations. Dropping a reference or ending the creator thread
@@ -144,7 +163,10 @@ handle, write, and commit. See the maintained [commit-cut matrix](../LiteDB.Test
 
 To migrate from `BeginTrans()`, replace the boolean begin with a `using` handle,
 get every transactional collection from that handle, and call its `Commit()` or
-`Rollback()`. Dispose without commit to roll back. Do not call database `Commit()`
+`Rollback()`. Dispose without commit to roll back. `Rollback()` does nothing when the
+handle is already rolled back, by an earlier `Rollback()` or by a failed statement
+(`RolledBack`, `Failed`), so `catch { tx.Rollback(); throw; }` keeps the original
+error. After a commit, or one with an unknown outcome (`Indeterminate`), it throws. Do not call database `Commit()`
 to complete a handle. Existing code can temporarily use
 `<WarningsNotAsErrors>CS0618</WarningsNotAsErrors>` when treating other warnings as
 errors. Custom providers must explicitly implement the optional capability;
@@ -165,7 +187,7 @@ errors other than the refusals below terminate the handle; they cannot fall back
 to an automatic transaction.
 Refusals made before a statement changes anything leave the handle `Active` with
 its earlier writes, and a later `Commit` commits them: an unsupported capability
-(`TransactionCapabilityException`, for example `Into` an external `$file`), a
+(`NotSupportedException`, for example `Into` an external `$file`), a
 write on a read-only handle (`IOException`), and a wait refused because it
 would wait for the handle's own executing call (`InvalidOperationException`). Check `State`,
 or call `Rollback`, when abandoning the earlier work after such an error.

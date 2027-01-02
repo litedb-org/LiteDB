@@ -59,9 +59,10 @@ namespace LiteDB.Client.Shared
         {
             if (request != 0) _authority.Map.CompareExchange(_authority.Block + SharedMemoryLayout.RequestOffset, 0, request);
         }
+        // Only a request counts. A current owner has the writer already, and is mostly idle: a tenure
+        // outlives its last write, also this process's own.
         internal bool ShouldYieldToWriter(long now)
         {
-            if (_authority.Map.Load(SharedMemoryLayout.WriterOwner) != 0) return true;
             for (var process = 0; process < _authority.Header.Processes; process++)
             {
                 var request = _authority.Map.Load(SharedMemoryLayout.Blocks + (long)process * _authority.Header.Stride + SharedMemoryLayout.RequestOffset);

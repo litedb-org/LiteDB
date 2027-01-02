@@ -14,6 +14,8 @@ namespace LiteDB.Client.Shared
         // the idle step even when read-only connections of this process remain.
         private readonly bool _writable;
         internal bool Writable => _writable;
+        // Its connection's Dispose began (SharedMemoryReaderTable.LastWritableToLeave). Guarded by the table gate.
+        internal bool Leaving;
         // Parked (Shared linger, design 5.1): the participant this facade's reference was given up to as
         // its idle reference. The facade is detached; a later Dispose detaches nothing. Guarded by the table gate.
         private SharedMemoryReaderTable _surrendered;
@@ -34,11 +36,12 @@ namespace LiteDB.Client.Shared
             var versions = this.LiveVersions();
             return versions == null ? 0 : versions.Length == 0 ? (int?)null : versions.Min();
         }
-        ~SharedMemoryReaders() { this.Dispose(); }
+        // A listener must not run on the finalizer thread.
+        ~SharedMemoryReaders() { CloseReports.RaiseLater(this.Dispose); }
         public void Dispose()
         {
             GC.SuppressFinalize(this);
-            Interlocked.Exchange(ref _table, null)?.DetachFacade(_writable, _stampRefused);
+            Interlocked.Exchange(ref _table, null)?.DetachFacade(this, _stampRefused);
         }
 
         /// <summary>Offer the connection for parking in its participant (design 6.2, T1). False leaves the facade attached.</summary>

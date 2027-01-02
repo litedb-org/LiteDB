@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading;
 
@@ -5,7 +6,8 @@ namespace LiteDB.Engine
 {
     internal partial class Snapshot
     {
-        private int _pinReleased;
+        // 0 only while this snapshot holds a pin: a failed constructor must not release another one's.
+        private int _pinReleased = 1;
 
         internal void ReleaseSnapshotPin()
         {
@@ -25,7 +27,7 @@ namespace LiteDB.Engine
         {
             if (_disposed || _mode == LockMode.Read) return 0;
 
-            var count = UnsynchronizedCopy.Of(_localPages.Values).Count(x => x.OwnsBuffer && x.IsDirty);
+            var count = UnsynchronizedCopy.Of<BasePage>(_localPages.Values).Count(x => x.OwnsBuffer && x.IsDirty);
 
             return _collectionPage != null && _collectionPage.OwnsBuffer && _collectionPage.IsDirty ? count + 1 : count;
         }

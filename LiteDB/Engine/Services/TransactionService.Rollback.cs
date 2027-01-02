@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -24,7 +25,7 @@ namespace LiteDB.Engine
             }
 
             // dispose all snapshots
-            foreach (var snapshot in this.Snapshots)
+            foreach (var snapshot in _snapshots)
             {
                 // but first, if writable, discard changes
                 if (snapshot.Mode == LockMode.Write)
@@ -60,10 +61,10 @@ namespace LiteDB.Engine
             var transactionPages = new TransactionPages { TransactionID = _walIndex.NextTransactionID() };
 
             // now lock header to update LastTransactionID/FreePageList
-            lock (_header)
+            using (UninterruptedLock.Enter(_header))
             {
                 // persist all empty pages into wal-file
-                var pagePositions = new Dictionary<uint, PagePosition>();
+                var pagePositions = new PageTable<PagePosition>();
 
                 IEnumerable<PageBuffer> source()
                 {
@@ -116,7 +117,7 @@ namespace LiteDB.Engine
                 }
 
                 // now confirm this transaction to wal
-                _walIndex.ConfirmTransaction(transactionPages.TransactionID, pagePositions.Values);
+                _walIndex.ConfirmTransaction(transactionPages.TransactionID, pagePositions);
                 if (transactionPages.CommitTicket != 0)
                 {
                     _disk.CompleteCommitTicket(transactionPages.CommitTicket);

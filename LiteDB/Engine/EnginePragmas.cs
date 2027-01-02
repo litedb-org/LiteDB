@@ -58,6 +58,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// When LOG file gets larger than checkpoint size (in pages), do a soft checkpoint (and also do a checkpoint at shutdown)
         /// Checkpoint = 0 means there's no auto-checkpoint nor shutdown checkpoint
+        /// (a stream database without a log stream still gets the latter, see DiskService.CommitsEndWithEngine)
         /// </summary>
         public int Checkpoint { get; private set; } = 1000;
 
@@ -98,7 +99,7 @@ namespace LiteDB.Engine
                     Get = () => this.UserVersion,
                     Set = (v) => this.UserVersion = v.AsInt32,
                     Read = (b) => this.UserVersion = b.ReadInt32(P_USER_VERSION),
-                    Validate = (v, h) => { },
+                    Validate = (v, h) => { _ = v.AsInt32; },
                     Write = (b) => b.Write(this.UserVersion, P_USER_VERSION)
                 },
                 [Engine.Pragmas.COLLATION] = new Pragma
@@ -127,7 +128,7 @@ namespace LiteDB.Engine
                     Get = () => (int)this.Timeout.TotalSeconds,
                     Set = (v) => this.Timeout = TimeSpan.FromSeconds(v.AsInt32),
                     Read = (b) => this.Timeout = TimeSpan.FromSeconds(b.ReadInt32(P_TIMEOUT)),
-                    Validate = (v, h) => { if (v <= 0) throw new LiteException(0, "Pragma TIMEOUT must be greater than zero"); },
+                    Validate = (v, h) => { if (v <= 0 || v.AsInt32 <= 0) throw new LiteException(0, "Pragma TIMEOUT must be greater than zero"); },
                     Write = (b) => b.Write((int)this.Timeout.TotalSeconds, P_TIMEOUT)
                 },
                 [Engine.Pragmas.LIMIT_SIZE] = new Pragma
@@ -142,7 +143,7 @@ namespace LiteDB.Engine
                     },
                     Validate = (v, h) =>
                     {
-                        if (v < 4 * PAGE_SIZE) throw new LiteException(0, "Pragma LIMIT_SIZE must be at least 4 pages (32768 bytes)");
+                        if (v < 4 * PAGE_SIZE || v.AsInt64 < 4 * PAGE_SIZE) throw new LiteException(0, "Pragma LIMIT_SIZE must be at least 4 pages (32768 bytes)");
                         if (h != null && v.AsInt64 < (h.LastPageID + 1) * Constants.PAGE_SIZE) throw new LiteException(0, "Pragma LIMIT_SIZE must be greater or equal to the current file size");
                     },
                     Write = (b) => b.Write(this.LimitSize, P_LIMIT_SIZE)
@@ -153,7 +154,7 @@ namespace LiteDB.Engine
                     Get = () => this.UtcDate,
                     Set = (v) => this.UtcDate = v.AsBoolean,
                     Read = (b) => this.UtcDate = b.ReadBool(P_UTC_DATE),
-                    Validate = (v, h) => { },
+                    Validate = (v, h) => { _ = v.AsBoolean; },
                     Write = (b) => b.Write(this.UtcDate, P_UTC_DATE)
                 },
                 [Engine.Pragmas.CHECKPOINT] = new Pragma
@@ -162,7 +163,7 @@ namespace LiteDB.Engine
                     Get = () => this.Checkpoint,
                     Set = (v) => this.Checkpoint = v.AsInt32,
                     Read = (b) => this.Checkpoint = b.ReadInt32(P_CHECKPOINT),
-                    Validate = (v, h) => { if (v < 0) throw new LiteException(0, "Pragma CHECKPOINT must be greater or equal to zero"); },
+                    Validate = (v, h) => { if (v < 0 || v.AsInt32 < 0) throw new LiteException(0, "Pragma CHECKPOINT must be greater or equal to zero"); },
                     Write = (b) => b.Write(this.Checkpoint, P_CHECKPOINT)
                 }
             };

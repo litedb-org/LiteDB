@@ -12,6 +12,11 @@ internal static class Program
             Measurements.Run(args);
             return;
         }
+        if (args[0].StartsWith("drain-", StringComparison.Ordinal))
+        {
+            LegacyDrain.Run(args[0], args[1], args[2] == "" ? null : args[2], args.Length > 3 ? int.Parse(args[3]) : 0);
+            return;
+        }
         Directory.CreateDirectory(args[1]);
         var comparison = System.Globalization.CultureInfo.GetCultureInfo("en-US").CompareInfo;
         Console.WriteLine($"Runtime: {System.Runtime.InteropServices.RuntimeInformation.OSDescription}; " +

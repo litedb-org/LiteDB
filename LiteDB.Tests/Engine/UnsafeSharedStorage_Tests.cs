@@ -52,6 +52,38 @@ namespace LiteDB.Tests.Engine
             cold.GetCollection("docs").Count().Should().Be(2);
         }
 
+        // Before: only a Direct open was known to the process. A Shared open beside it was accepted in both orders,
+        // both wrote the file, and the commits of the one that closed last replaced those of the other.
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        public void Direct_and_Shared_refuse_each_other_in_one_process_without_native_admission(bool sharedFirst, bool platform)
+        {
+            ConnectionString Open(bool shared)
+            {
+                var connection = platform ? new ConnectionString { Filename = Filename } : OptIn();
+                connection.Connection = shared ? ConnectionType.Shared : ConnectionType.Direct;
+                return connection;
+            }
+            using (platform ? AdmissionTestHooks.UnsupportedPlatform(Path.GetFullPath(Filename)) : AdmissionTestHooks.UnsupportedVolume(Canonical))
+            {
+                using (var first = new LiteDatabase(Open(sharedFirst)))
+                {
+                    first.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                    Action other = () => { using var db = new LiteDatabase(Open(!sharedFirst)); db.GetCollection("docs").Count(); };
+                    other.Should().Throw<IOException>().WithMessage("*this process still has the database open in another mode*");
+                    using var peer = new LiteDatabase(Open(sharedFirst)); // the same mode still joins
+                    peer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+                    Info(peer)["nativeAdmission"].AsString.Should().Be("off");
+                    first.GetCollection("docs").Count().Should().Be(2);
+                }
+                using var after = new LiteDatabase(Open(!sharedFirst)); // and the other mode once all are closed
+                after.GetCollection("docs").Count().Should().Be(2);
+            }
+        }
+
         [Fact]
         public void The_opt_in_warns_once_per_file_with_class_file_system_and_reason()
         {

@@ -85,25 +85,26 @@ namespace LiteDB.Tests.Issues
             using var db = new LiteDatabase(":memory:");
 
             // Every entry read allocates its node. All entries belong to one document, so looking on past the
-            // value that is sought reads 16 times as many entries for 4 times as many values.
+            // value that is sought reads 16 times as many entries for 4 times as many values. The random levels of
+            // the index entries change the length of a search, so each number of values gets five indexes.
             var few = Scan(400);
             var many = Scan(1600);
 
             many.Should().BeLessThan(few * 8);
 
-            long Scan(int count)
+            long Scan(int count) => Enumerable.Range(0, 5).Min(index =>
             {
-                var rows = db.GetCollection("rows" + count);
+                var rows = db.GetCollection("rows" + count + "_" + index);
                 var values = new BsonArray(Enumerable.Range(1, count).Select(i => new BsonValue(i)));
                 var where = BsonExpression.Create("$.tags[*] ANY IN @0", values);
                 rows.EnsureIndex("tags", "$.tags[*]");
                 rows.Insert(new BsonDocument { ["_id"] = 1, ["tags"] = values });
                 rows.Query().Where(where).GetPlan()["index"]["mode"].AsString.Should().StartWith("INDEX SEEK(tags IN");
-                return Enumerable.Range(0, 3).Min(_ => ThreadAllocation.Measure(() =>
+                return ThreadAllocation.Measure(() =>
                 {
                     if (rows.Query().Where(where).ForUpdate().Count() != 1) throw new InvalidOperationException("wrong count");
-                }));
-            }
+                });
+            });
         }
 #endif
     }

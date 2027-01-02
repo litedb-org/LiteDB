@@ -1,3 +1,4 @@
+using System;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -32,8 +33,27 @@ namespace LiteDB.Engine
             using var structural = new StructuralScope(_signals);
             var stream = pool.Writer.Value;
             this.CrashPoint("startup-before-tail-trim");
-            stream.SetLength(length);
-            stream.FlushToDisk();
+            try { stream.SetLength(length); }
+            catch (NotSupportedException) when (_callerData && pool == _dataPool)
+            {
+                // A caller's stream need not be able to shrink. The part of a page lies behind the last
+                // page of the database, and the next page written there replaces it.
+                trailingLength = 0;
+                return;
+            }
+            try
+            {
+                // A log that cannot sync at all is still usable (#2242).
+                if (pool == _logPool) this.SyncLogBarrier(stream);
+                else stream.FlushToDisk();
+            }
+            catch (Exception)
+            {
+                // What an engine that ended without a sync left in the file can be in the cache only
+                // (see DiskService.UnsyncedFiles.cs).
+                RewriteQuietly(stream is ChecksummedWalStream log ? log.RawStream : stream, 0, long.MaxValue);
+                throw;
+            }
             this.CrashPoint("startup-after-tail-trim");
             trailingLength = 0;
         }

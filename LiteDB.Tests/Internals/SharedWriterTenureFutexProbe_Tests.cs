@@ -16,7 +16,7 @@ namespace LiteDB.Internals
         public void A_wake_before_wait_prevents_sleeping_on_the_old_word()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var map = engine.MappedReaderTable.Authority.Map;
             var observed = map.Load(SharedMemoryLayout.WriterWake);
             map.Wake();
@@ -33,7 +33,7 @@ namespace LiteDB.Internals
         public void A_spurious_wake_and_stale_pin_release_preserve_mapping_lifetime()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             engine.Update("docs", new[] { Row(1, 1) });
             var table = engine.MappedReaderTable;
             var pin = engine.Pin;

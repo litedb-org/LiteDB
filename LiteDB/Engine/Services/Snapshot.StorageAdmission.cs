@@ -20,7 +20,7 @@ namespace LiteDB.Engine
             // shape-selection pass for every unique row. This affects admission only.
             if (_compactSampling.Skip()) return false;
             _compactDocumentHash = document["_id"].GetHashCode();
-            return true;
+            return !this.IsHopelessCompactAttempt(document);
         }
 
         // Same test as Values.Any(IsDocument || IsArray), without a closure and boxed

@@ -57,25 +57,30 @@ namespace LiteDB.Client.Shared
         internal static SharedReaderSlots Create(string directory)
         {
             var lease = Path.Combine(directory, Prefix + Guid.NewGuid().ToString("N") + ".lease");
-            try { return Open(lease); }
+            var database = directory.EndsWith("-readers", StringComparison.Ordinal) ? directory.Substring(0, directory.Length - 8) : null;
+            try { return Open(lease, database); }
             catch (DirectoryNotFoundException)
             {
-                Directory.CreateDirectory(directory);
-                return Open(lease);
+                // Unix: every account that uses the database has to create and remove files here.
+                if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported || !Directory.Exists(Path.GetDirectoryName(directory))) Directory.CreateDirectory(directory);
+                else AdmissionDirectory.Ensure(directory);
+                return Open(lease, database);
             }
         }
 
-        private static SharedReaderSlots Open(string leasePath)
+        private static SharedReaderSlots Open(string leasePath, string database)
         {
             // Content first and closed last: a live lease file always has its content file.
             var content = new FileStream(ContentPath(leasePath), FileMode.CreateNew, FileAccess.ReadWrite,
                 FileShare.Read, 1, FileOptions.DeleteOnClose);
             try
             {
+                if (database != null) DatabaseFileRights.Copy(ContentPath(leasePath), database);
                 // A count/complement header detects empty and whole-slot truncation too.
                 content.Write(new byte[] { 0, 0, 0, 0, 255, 255, 255, 255 }, 0, SlotSize);
                 var lease = new FileStream(leasePath, FileMode.CreateNew, FileAccess.ReadWrite,
                     FileShare.None, 1, FileOptions.DeleteOnClose);
+                if (database != null) DatabaseFileRights.Copy(leasePath, database);
                 return new SharedReaderSlots(content, lease);
             }
             catch
@@ -89,7 +94,7 @@ namespace LiteDB.Client.Shared
         internal IDisposable Lease(int version)
         {
             if (version < 0) throw new ArgumentOutOfRangeException(nameof(version));
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_closed) throw new ObjectDisposedException(nameof(SharedReaderSlots));
                 if (_lostPublishedContent) throw new IOException("The shared-reader slots lost published content.");
@@ -159,7 +164,7 @@ namespace LiteDB.Client.Shared
 
         private void Release(int index)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_closed) return;
                 _inUse--;
@@ -234,7 +239,7 @@ namespace LiteDB.Client.Shared
         /// <summary>Close once every lease has ended; a live reader keeps its lease valid.</summary>
         public void Dispose()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 _disposeRequested = true;
 #if DEBUG || TESTING

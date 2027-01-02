@@ -13,7 +13,10 @@ namespace LiteDB.AotSmokeTests
     {
         private static void Main(string[] args)
         {
-            var databasePath = Path.Combine(Path.GetTempPath(), $"litedb-aot-{Guid.NewGuid():N}.db");
+            // An own directory: the engine creates more files beside the database.
+            var directory = Directory.CreateDirectory(
+                Path.Combine(Path.GetTempPath(), $"litedb-aot-{Guid.NewGuid():N}")).FullName;
+            var databasePath = Path.Combine(directory, "smoke.db");
 
             Console.WriteLine("LiteDB Native AOT smoke test");
             Console.WriteLine("This executable validates core document operations, stream-backed storage, and source-generated typed mappings.");
@@ -38,7 +41,7 @@ namespace LiteDB.AotSmokeTests
             }
             finally
             {
-                File.Delete(databasePath);
+                Directory.Delete(directory, recursive: true);
             }
         }
 
@@ -232,6 +235,22 @@ namespace LiteDB.AotSmokeTests
             Require(simple.Delete(1) && simple.Count() == 0,
                 "The source-generated Native AOT typed delete failed.");
             Console.WriteLine("        Passed: generated typed update, count, and delete.");
+
+            Console.WriteLine("  [3.2t] Roll back and commit generated records through a transaction handle.");
+            foreach (var commit in new[] { false, true })
+            {
+                using var transaction = database.BeginTransaction();
+                var pending = transaction.GetGeneratedCollection<AotSimpleRecord>("aot_simple");
+                pending.Insert(new AotSimpleRecord { Name = "pending", Score = 7 });
+                Require(pending.FindOne("Score = 7")?.Name == "pending" && simple.Count() == 0,
+                    "The source-generated Native AOT transaction did not read its own pending record, or did not isolate it.");
+                if (commit) transaction.Commit();
+                else transaction.Rollback();
+                Report(commit ? "count after commit" : "count after rollback", simple.Count());
+            }
+            Require(simple.FindAll().Single().Name == "pending" && simple.DeleteAll() == 1,
+                "The source-generated Native AOT transaction did not commit its record.");
+            Console.WriteLine("        Passed: generated records in a transaction handle.");
 
             mapper.SerializeNullValues = true;
 

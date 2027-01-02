@@ -83,17 +83,17 @@ namespace LiteDB.Client.Shared
         internal static T Run<T>(EngineSettings settings, Func<bool, T> attempt)
         {
             ExceptionDispatchInfo refusal;
-            try { return attempt(false); }
+            try { return SharedParticipantRegistry.OpenAfterMove(() => attempt(false)); }
             catch (Exception error) when (NativeAdmission.IsRefusedByAnotherProcess(error)) { refusal = ExceptionDispatchInfo.Capture(error); }
             if (!SharedMemoryAuthority.IsPlatformQualified) refusal.Throw();
-            // Under Native AOT on Unix this process cannot take a Shared peer's bootstrap mutex (named mutexes
-            // are process-local there), so it cannot map the peer's coordination file safely (design 7.3) to
-            // ask a lingering peer to leave. The refusal stands, as before linger.
+            // Without dynamic code on Unix (Native AOT, Mono full AOT) this process cannot take a Shared peer's
+            // bootstrap mutex (named mutexes are process-local there), so it cannot map the peer's coordination
+            // file safely (design 7.3) to ask a lingering peer to leave. The refusal stands, as before linger.
             if (!SharedMutexFactory.IsSupported)
             {
                 Outcome("unsupported");
-                throw Annotate(refusal.SourceException, "Under Native AOT on Unix a process that only lingers on this database " +
-                    "in Shared mode is not asked to leave; retry once it closes (after its linger time).");
+                throw Annotate(refusal.SourceException, "On Unix without dynamic code (Native AOT, Mono full AOT) a process that " +
+                    "only lingers on this database in Shared mode is not asked to leave; retry once it closes (after its linger time). " + NativeAdmission.MovedFileHint);
             }
             Stage("refused");
             var clock = Stopwatch.StartNew();
@@ -109,7 +109,8 @@ namespace LiteDB.Client.Shared
             // more try, then the refusal stands.
             Outcome("no-authority");
             Reachability.Sometimes("refusal:linger-exclusive-no-authority");
-            return attempt(false);
+            try { return attempt(false); }
+            catch (IOException error) when (NativeAdmission.IsRefusedByAnotherProcess(error)) { throw Annotate(error, NativeAdmission.MovedFileHint); }
         }
 
         /// <summary>

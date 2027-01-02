@@ -29,7 +29,7 @@ namespace LiteDB.Internals
         public void Budget_runs_from_a_ready_core_not_from_the_first_look_at_pressure()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var authority = engine.MappedReaderTable.Authority;
             var count = new SharedWriterTenure(authority, transactionBudget: 3, millisecondBudget: int.MaxValue);
             var time = new SharedWriterTenure(authority, transactionBudget: int.MaxValue, millisecondBudget: 250);
@@ -60,7 +60,7 @@ namespace LiteDB.Internals
         public void Pressured_tenure_completes_its_operation_budget_after_a_slow_open()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var authority = engine.MappedReaderTable.Authority;
             using var waiting = HolderWaits(authority, LongWait);
             using (authority.Requests.Enter())
@@ -86,7 +86,7 @@ namespace LiteDB.Internals
         public void Boundary_end_wakes_the_holder_instead_of_waiting_for_its_timer()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var authority = engine.MappedReaderTable.Authority;
             using var waiting = HolderWaits(authority, LongWait);
             using (authority.Requests.Enter())
@@ -108,7 +108,7 @@ namespace LiteDB.Internals
         public void Boundary_end_wakes_the_holder_for_a_remote_requester()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var authority = engine.MappedReaderTable.Authority;
             var map = authority.Map;
             var slot = Enumerable.Range(0, authority.Header.Processes)
@@ -153,8 +153,8 @@ namespace LiteDB.Internals
         public void Request_published_without_a_wake_is_seen_within_one_idle_wait()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using (var holder = new SharedEngine(files.Settings))
-            using (var peer = new SharedEngine(files.Settings))
+            using (var holder = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
+            using (var peer = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             {
                 holder.Update("docs", new[] { Row(1, 1) }).Should().Be(1);
                 var pin = holder.Pin;
@@ -210,7 +210,7 @@ namespace LiteDB.Internals
         public void Waiter_without_a_request_record_is_seen_at_the_turnstile()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using (var holder = new SharedEngine(files.Settings))
+            using (var holder = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             {
                 holder.Update("docs", new[] { Row(1, 1) }).Should().Be(1);
                 var pin = holder.Pin;
@@ -262,7 +262,7 @@ namespace LiteDB.Internals
         public void Attaching_participant_without_a_live_request_is_pressure_only_while_it_waits()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using (var holder = new SharedEngine(files.Settings))
+            using (var holder = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             {
                 holder.Update("docs", new[] { Row(1, 1) }).Should().Be(1);
                 var pin = holder.Pin;
@@ -320,7 +320,7 @@ namespace LiteDB.Internals
         public void Owner_idle_for_the_whole_time_budget_hands_off_at_once()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var authority = engine.MappedReaderTable.Authority;
             var tenure = new SharedWriterTenure(authority, transactionBudget: int.MaxValue, millisecondBudget: int.MaxValue);
             var budget = TimeSpan.FromMilliseconds(int.MaxValue);
@@ -378,7 +378,7 @@ namespace LiteDB.Internals
                 _main = SharedMutexFactory.Create(name);
                 _turn = SharedMutexFactory.Create(name + ".Turn");
                 Pin = SharedMutexPin.AcquireTenure(_main, new SharedMutexTurnstile(_turn), () => false,
-                    (pin, abandoned) => Interlocked.Increment(ref _closed), tenure);
+                    (pin, abandoned) => Interlocked.Increment(ref _closed), tenure, LongIdle);
             }
 
             internal bool Released(TimeSpan timeout) => Task.Run(Pin.WaitReleased).Wait(timeout);

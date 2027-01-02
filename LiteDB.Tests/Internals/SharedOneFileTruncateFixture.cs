@@ -27,6 +27,8 @@ namespace LiteDB.Internals
         internal int? Drain;
         /// <summary>DurableCommits of this process's participants; false opts their commits out.</summary>
         internal bool DurableCommits = true;
+        /// <summary>Long, so that what a checkpoint finds does not depend on the speed of the machine.</summary>
+        internal TimeSpan PinIdleLimit = SharedOneFilePublicationFixture.LongIdle;
         private readonly List<IDisposable> _owned = new List<IDisposable>();
 
         internal SharedOneFileTruncateFixture(string password = null, bool legacy = false)
@@ -41,6 +43,12 @@ namespace LiteDB.Internals
         internal long EmptyLength => Password == null ? 0 : Constants.PAGE_SIZE;
         internal long LogLength => File.Exists(Log) ? new FileInfo(Log).Length : -1;
 
+        /// <summary>
+        /// Pages in an unencrypted log, as the engine counts them for its checkpoint thresholds. The file is
+        /// longer: each page has a trailer, and the end is padded by less than a page.
+        /// </summary>
+        internal long LogPages => LogLength / WalChecksum.FrameSize;
+
         internal EngineSettings Settings(bool on = true)
         {
             var settings = Files.Settings;
@@ -54,7 +62,7 @@ namespace LiteDB.Internals
 
         internal SharedEngine Open(bool on = true)
         {
-            var engine = new SharedEngine(this.Settings(on)) { CoordinatedIdleLimit = TimeSpan.FromMinutes(1) };
+            var engine = new SharedEngine(this.Settings(on)) { CoordinatedIdleLimit = TimeSpan.FromMinutes(1), PinIdleLimit = PinIdleLimit };
             _owned.Add(engine);
             return engine;
         }

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag, or SHA to release from
+        description: Branch or tag to release from; choose the same one under "Use workflow from"
         default: master
         required: true
       publish_nuget:
@@ -17,10 +17,14 @@ on:
         default: false
 
 jobs:
-  publish:
+  # inputs.ref may be a branch that moves while the tests run: every job checks out this one commit.
+  revision:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      sha: ${{ steps.revision.outputs.sha }}
+      version: ${{ steps.version.outputs.version }}
 
     steps:
       - name: Check out repository
@@ -28,6 +32,125 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.ref }}
+
+      - name: Resolve the release commit
+        id: revision
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Require the release ref and, to publish, its version tag
+        id: version
+        env:
+          RELEASE_REF: ${{ inputs.ref }}
+          PUBLISHING: ${{ inputs.publish_nuget || inputs.publish_github }}
+        run: |
+          version="$(./scripts/check-release-ref.sh "$RELEASE_REF" "$PUBLISHING")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # The whole suite does not fit one 300-second test session (tests.runsettings), so it runs in the same
+  # partitions as in _reusable-ci.yml. Linux only: check Full CI of the release commit for the other platforms.
+  test:
+    name: Test (.NET ${{ matrix.runtimeMajor }})
+    needs: revision
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtimeMajor: 8
+            framework: net8.0
+          - runtimeMajor: 10
+            framework: net10.0
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.revision.outputs.sha }}
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
+
+      - name: Set up .NET SDKs
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+
+      - name: Restore
+        run: dotnet restore LiteDB.sln /p:TestingEnabled=true
+
+      - name: Build
+        run: dotnet build LiteDB.sln --configuration Release --no-restore /p:TestingEnabled=true
+
+      # Linux needs 35-40 min for all partitions and hit the 40-min step limit (docs/ci-partition-capacity.md).
+      # As on Windows, two steps with the unchanged limit run disjoint halves; the second runs even after a
+      # failure of the first.
+      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
+        shell: pwsh
+        timeout-minutes: 40
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.runtimeMajor }}
+          -Framework "${{ matrix.framework }}"
+          -PartitionSuite -PartitionShard 1/2
+
+      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.runtimeMajor }}
+          -Framework "${{ matrix.framework }}"
+          -PartitionSuite -PartitionShard 2/2
+
+      - name: Run the fuzz and repro-runner self-tests
+        if: ${{ !cancelled() && matrix.runtimeMajor == 8 }}
+        timeout-minutes: 10
+        run: |
+          dotnet test LiteDB.Fuzz.Tests/LiteDB.Fuzz.Tests.csproj --configuration Release --no-build /p:TestingEnabled=true
+          dotnet test LiteDB.ReproRunner.Tests/LiteDB.ReproRunner.Tests.csproj --configuration Release --no-build /p:TestingEnabled=true
+
+      - name: Upload test partition results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-test-results-net${{ matrix.runtimeMajor }}
+          overwrite: true
+          path: |
+            LiteDB.Tests/TestResults/*.trx
+            LiteDB.Tests/TestResults/discovered-tests.txt
+            LiteDB.Tests/TestResults/**/Sequence_*.xml
+            LiteDB.Tests/TestResults/**/*.dmp
+          if-no-files-found: warn
+
+  publish:
+    needs: [revision, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write # lets the NuGet login step prove which workflow is running
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # The branch or tag name, not the commit: GitVersion derives the version from it.
+          ref: ${{ inputs.ref }}
+
+      - name: Require the tested commit
+        env:
+          TESTED: ${{ needs.revision.outputs.sha }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$TESTED" ]; then
+            echo "The release ref moved from $TESTED to $(git rev-parse HEAD) while the tests ran; start again." >&2
+            exit 1
+          fi
 
       - name: Set up .NET SDKs
         uses: actions/setup-dotnet@v4
@@ -37,7 +160,7 @@ jobs:
             8.0.x
 
       - name: Install Native AOT prerequisites
-        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev libicu-dev
 
       - name: Restore .NET tools
         run: dotnet tool restore
@@ -70,15 +193,16 @@ jobs:
           echo "informational=${NUGET_VERSION}+${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "assemblyVersion=$(echo "$JSON" | jq -r '.AssemblySemVer')" >> "$GITHUB_OUTPUT"
 
-      - name: Restore
-        run: dotnet restore LiteDB.sln
-
-      - name: Build
-        run: dotnet build LiteDB.sln --configuration Release --no-restore /p:ContinuousIntegrationBuild=true -p:TestingEnabled=true
-
-      - name: Test
-        timeout-minutes: 8
-        run: dotnet test LiteDB.sln --configuration Release --no-build -p:TestingEnabled=true --verbosity normal --settings tests.runsettings --logger "trx;LogFileName=TestResults.trx" --logger "console;verbosity=detailed"
+      - name: Require the tagged version
+        if: ${{ needs.revision.outputs.version != '' }}
+        env:
+          TAGGED: ${{ needs.revision.outputs.version }}
+          COMPUTED: ${{ steps.gitversion.outputs.nugetVersion }}
+        run: |
+          if [ "$COMPUTED" != "$TAGGED" ]; then
+            echo "GitVersion computed $COMPUTED for the commit tagged v$TAGGED." >&2
+            exit 1
+          fi
 
       - name: Run managed AOT mapping and generator tests
         run: dotnet test LiteDB.AotTests/LiteDB.AotTests.csproj --configuration Release --settings tests.runsettings
@@ -119,19 +243,20 @@ jobs:
           ASSEMBLY_VERSION: ${{ steps.gitversion.outputs.assemblyVersion }}
         run: ./scripts/validate-package-assembly-versions.ps1 -PackageDirectory artifacts -PackageVersion $env:PACKAGE_VERSION -AssemblyVersion $env:ASSEMBLY_VERSION
 
-      - name: Retrieve secrets from Bitwarden
+      # nuget.org trusts this workflow file (docs/versioning.md#nuget-trusted-publishing). The key lasts one
+      # hour, so keep this step directly before the push.
+      - name: Log in to NuGet
+        id: nuget-login
         if: ${{ inputs.publish_nuget }}
-        uses: bitwarden/sm-action@v2
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
-          access_token: ${{ secrets.BW_ACCESS_TOKEN }}
-          base_url: https://vault.bitwarden.eu
-          secrets: |
-            265b2fb6-2cf0-4859-9bc8-b24c00ab4378 > NUGET_API_KEY
+          user: Weirdo # nuget.org profile that created the trusted publishing policy
 
       - name: Push package to NuGet
         if: ${{ inputs.publish_nuget }}
         env:
           PACKAGE_VERSION: ${{ steps.gitversion.outputs.nugetVersion }}
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
           echo "Pushing LiteDB version $PACKAGE_VERSION"
           dotnet nuget push "artifacts/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
@@ -144,6 +269,6 @@ jobs:
           name: LiteDB ${{ steps.gitversion.outputs.releaseVersionPadded }}
           generate_release_notes: true
           files: artifacts/*.nupkg
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ needs.revision.outputs.sha }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -71,7 +71,7 @@ namespace LiteDB
             // if T is BsonDocument, just return them
             if (type == typeof(BsonDocument)) return doc;
 
-            return this.Deserialize(type, doc.IsProjectionValue ? doc[doc.Keys.First()] : doc);
+            return this.Deserialize(type, doc.IsUnwrappedByQuery ? doc[doc.Keys.First()] : doc);
         }
 
         /// <summary>
@@ -82,6 +82,26 @@ namespace LiteDB
         public virtual T ToObject<T>(BsonDocument doc)
         {
             return (T)this.ToObject(typeof(T), doc);
+        }
+
+        /// <summary>
+        /// Create the object of a typed query from its row. A selected value that is not a document comes wrapped in one,
+        /// which is unwrapped here only: the same row given to a caller maps like any other document.
+        /// </summary>
+        [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(AotCompatibility.RuntimeModelMapping)]
+        [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(AotCompatibility.RuntimeTypeConstruction)]
+        internal T ToQueryObject<T>(BsonDocument row)
+        {
+            row.IsUnwrappedByQuery = row.IsProjectionValue;
+            try
+            {
+                return this.ToObject<T>(row);
+            }
+            finally
+            {
+                // The object can be the row itself, or an override can keep it.
+                row.IsUnwrappedByQuery = false;
+            }
         }
 
         /// <summary>
@@ -250,7 +270,7 @@ namespace LiteDB
             return value.RawValue;
         }
 
-        private static object DeserializeEnumNumber(Type type, long number)
+        internal static object DeserializeEnumNumber(Type type, long number)
         {
             var underlyingType = Enum.GetUnderlyingType(type);
 
@@ -369,7 +389,11 @@ namespace LiteDB
             {
                 object dictKey;
                 TypeConverter keyConverter = TypeDescriptor.GetConverter(keyType);
-                if (keyConverter.CanConvertFrom(typeof(string)))
+                if (keyType == typeof(DateTimeOffset) && TryReadDateTimeOffsetKey(element.Key, out var date))
+                {
+                    dictKey = date;
+                }
+                else if (keyConverter.CanConvertFrom(typeof(string)))
                 {
                     // Here, we deserialize the key based on its type, even though it's a string. This is because
                     // BsonDocuments only support string keys (not BsonValue).
@@ -388,6 +412,14 @@ namespace LiteDB
                 dict[dictKey] = dictValue;
             }
         }
+
+        /// <summary>
+        /// The round-trip format, or the spelling of earlier versions: they wrote the current culture, which is most
+        /// likely still the reader's. "03.04.2024" and "03/04/2024" are valid, but other dates, in the invariant culture.
+        /// </summary>
+        private static bool TryReadDateTimeOffsetKey(string key, out DateTimeOffset date) =>
+            DateTimeOffset.TryParseExact(key, "o", CultureInfo.InvariantCulture, DateTimeStyles.None, out date) ||
+            DateTimeOffset.TryParse(key, CultureInfo.CurrentCulture, DateTimeStyles.None, out date);
 
         /// <summary>
         /// Populate a mapped object from its BSON fields.

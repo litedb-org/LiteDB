@@ -1,4 +1,3 @@
-using System;
 using System.Text;
 
 namespace LiteDB
@@ -34,12 +33,12 @@ namespace LiteDB
                             var c3 = this.ReadChar();
                             var c4 = this.ReadChar();
                             if (StrictStrings && (!IsHex(c1) || !IsHex(c2) || !IsHex(c3) || !IsHex(c4)))
-                                throw new FormatException($"Invalid Unicode escape at position {this.Position}.");
+                                throw this.InvalidString("Invalid Unicode escape");
                             sb.Append((char)ParseUnicode(c1, c2, c3, c4));
                             break;
                         default:
                             if (StrictStrings)
-                                throw new FormatException($"Invalid escape sequence \\{_char} at position {this.Position}.");
+                                throw this.InvalidString($"Invalid escape sequence \\{_char}");
                             break;
                     }
                 }
@@ -51,10 +50,13 @@ namespace LiteDB
             }
 
             if (StrictStrings && _eof && _char != quote)
-                throw new FormatException($"Unterminated string at position {this.Position}.");
+                throw this.InvalidString("Unterminated string");
             this.ReadChar();
             return sb.ToString();
         }
+
+        private LiteException InvalidString(string error) =>
+            LiteException.UnexpectedToken($"{error} at position {this.Position}.", new Token(TokenType.String, null, this.Position));
 
         private static bool IsHex(char value) => value >= '0' && value <= '9' ||
             value >= 'A' && value <= 'F' || value >= 'a' && value <= 'f';

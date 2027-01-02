@@ -15,6 +15,10 @@ namespace LiteDB.Client.Direct
         private DirectFacadeLifetime _next;
         private DirectProcessHost _host;
         internal TransactionMonitor Owner;
+        // The host gave this facade's reference back, or is about to. Set and read under its gate.
+        internal bool Released;
+        // Its Dispose has begun: no maintenance call of it starts any more. Under the same gate.
+        internal bool Ending;
         internal DirectFacadeLifetime(DirectProcessHost host, TransactionMonitor owner)
         { _host = host; Owner = owner; }
 
@@ -28,6 +32,8 @@ namespace LiteDB.Client.Direct
 
         internal static void Drain()
         {
+            // A listener must not keep the other abandoned databases open.
+            using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             var pending = Interlocked.Exchange(ref _pending, null);
             while (pending != null)
             {
@@ -63,20 +69,7 @@ namespace LiteDB.Client.Direct
 
         private void ReleaseCore()
         {
-            var host = Interlocked.Exchange(ref _host, null);
-            if (host == null) return;
-            var admitted = false;
-            try
-            {
-                host.Release(Owner, ref admitted);
-            }
-            finally
-            {
-                // A failure before the host admitted this release (an interrupted monitor
-                // entry) changed nothing: keep the pointer so a retry or the finalizer
-                // releases the reference exactly once. After admission the host owns it.
-                if (!admitted) Volatile.Write(ref _host, host);
-            }
+            Interlocked.Exchange(ref _host, null)?.Release(this);
         }
     }
 }

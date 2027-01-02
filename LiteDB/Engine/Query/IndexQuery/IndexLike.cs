@@ -62,10 +62,12 @@ namespace LiteDB.Engine
             var lower = new BsonValue(_startsWith);
             var node = this.FindRangeStart(indexer, index, this.Order == Query.Ascending ? lower : _upper);
 
+            using var scan = indexer.OpenScan(index, this.Order, PageAddress.Empty);
+
             while (node != null && !node.Key.IsMinValue && !node.Key.IsMaxValue)
             {
                 // read before yielding: a safepoint can release the page backing this node
-                var next = node.GetNextPrev(0, this.Order);
+                scan.Next = node.GetNextPrev(0, this.Order);
                 var isBelow = node.Key.CompareTo(lower, indexer.Collation) < 0;
                 var isAbove = node.Key.CompareTo(_upper, indexer.Collation) >= 0;
 
@@ -74,12 +76,11 @@ namespace LiteDB.Engine
                 if (!isBelow && !isAbove && node.Key.IsString && node.DataBlock.IsEmpty == false &&
                     node.Key.AsString.SqlLike(_pattern, indexer.Collation))
                 {
-                    next = indexer.GetFollowing(node, this.Order);
                     yield return node;
                 }
 
                 indexer.Safepoint();
-                node = indexer.GetNode(next);
+                node = indexer.GetNode(scan.Next);
             }
         }
 
@@ -114,22 +115,22 @@ namespace LiteDB.Engine
             var start = FindLast(indexer, index, key => key.CompareTo(prefix, indexer.Collation) < 0 ||
                 (this.Order == Query.Descending && this.HasPrefix(key)));
 
-            var next = this.Order == Query.Ascending ? start.GetNextPrev(0, Query.Ascending) : start.Position;
+            using var scan = indexer.OpenScan(index, this.Order,
+                this.Order == Query.Ascending ? start.GetNextPrev(0, Query.Ascending) : start.Position);
 
-            while (!next.IsEmpty)
+            while (!scan.Next.IsEmpty)
             {
-                var node = indexer.GetNode(next);
+                var node = indexer.GetNode(scan.Next);
 
                 // head and tail have no string key
                 if (!this.HasPrefix(node.Key)) yield break;
 
                 // read before yielding: a safepoint can release the page backing this node
-                next = node.GetNextPrev(0, this.Order);
+                scan.Next = node.GetNextPrev(0, this.Order);
 
                 // must still test the rest of the pattern - only if there is more to test (avoid slow SqlLike test)
                 if (!_testSqlLike || node.Key.AsString.SqlLike(_pattern, indexer.Collation))
                 {
-                    next = indexer.GetFollowing(node, this.Order);
                     yield return node;
                 }
 

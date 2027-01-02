@@ -21,6 +21,7 @@ internal static class SharedOneFileMaintenanceHarness
                 throw new Exception("Cut missed its fault marker: " + marker);
             Console.WriteLine("ready");
             Console.ReadLine();
+            if (mode == "one-file-maintenance-pause") return;
             throw new Exception("Child must be killed at " + args[4]);
         }
         if (mode == "one-file-recovery-cut") MappedRebuildRecovery.MappedRebuildStage = stage => Cut("recovery", stage);
@@ -91,6 +92,13 @@ internal static class SharedOneFileMaintenanceHarness
         if (mode == "one-file-final-cut") EngineState.SimulateProcessCrash = stage => Cut("checkpoint", stage);
         if (mode == "one-file-final-cut") engine.Dispose();
         else db.Rebuild();
+        if (mode == "one-file-maintenance-pause")
+        {
+            // The rebuild is over, this process stays attached until the next line.
+            Console.WriteLine("rebuilt");
+            Console.ReadLine();
+            return true;
+        }
         throw new Exception("Maintenance cut was not reached: " + args[4]);
     }
 }

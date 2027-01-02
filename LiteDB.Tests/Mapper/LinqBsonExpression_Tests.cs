@@ -309,8 +309,8 @@ namespace LiteDB.Tests.Mapper
             TestExpr<User>(x => (int)x.Salary, "INT32(Salary)");
             TestExpr<User>(x => (int)x.Salary, "INT32(Salary)");
             TestExpr<User>(x => (double)x.Id, "_id");
-            TestExpr(x => Convert.ToInt32("123"), "INT32(@p0)", "123");
-            TestExpr(x => Int32.Parse("123"), "INT32(@p0)", "123");
+            TestExpr(x => Convert.ToInt32("123"), "PARSED(INT32(@p0), @p0, 'INT32')", "123");
+            TestExpr(x => Int32.Parse("123"), "PARSED(INT32(@p0), @p0, 'INT32')", "123");
         }
 
         [Fact]
@@ -350,7 +350,7 @@ namespace LiteDB.Tests.Mapper
             // guid initialize/converter
             TestExpr<User>(x => Guid.NewGuid(), "GUID()");
             TestExpr<User>(x => Guid.Empty, "GUID('00000000-0000-0000-0000-000000000000')");
-            TestExpr<User>(x => Guid.Parse("1A3B944E-3632-467B-A53A-206305310BAC"), "GUID(@p0)", "1A3B944E-3632-467B-A53A-206305310BAC");
+            TestExpr<User>(x => Guid.Parse("1A3B944E-3632-467B-A53A-206305310BAC"), "PARSED(GUID(@p0), @p0, 'GUID')", "1A3B944E-3632-467B-A53A-206305310BAC");
 
             // toString/Format
             TestExpr<User>(x => x.Id.ToString(), "STRING(_id)");
@@ -412,7 +412,7 @@ namespace LiteDB.Tests.Mapper
             // new fixed types
             TestExpr(x => new DateTime(2018, 5, 28), "DATETIME(@p0, @p1, @p2)", 2018, 5, 28);
 
-            TestExpr(x => new Guid("1A3B944E-3632-467B-A53A-206305310BAC"), "GUID(@p0)", "1A3B944E-3632-467B-A53A-206305310BAC");
+            TestExpr(x => new Guid("1A3B944E-3632-467B-A53A-206305310BAC"), "PARSED(GUID(@p0), @p0, 'GUID')", "1A3B944E-3632-467B-A53A-206305310BAC");
 
             // new instances with initializers
             TestExpr<User>(x => new User { Id = 1, Active = false }, "{ _id: @p0, Active: @p1 }", 1, false);

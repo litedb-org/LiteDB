@@ -34,10 +34,13 @@ namespace LiteDB.Engine
             var values = this.Order == Query.Ascending ?
                 _values.OrderBy(x => x, indexer.Collation) : _values.OrderByDescending(x => x, indexer.Collation);
             BsonValue previous = null;
+            // A unique seek opens no scan: this one only learns that the index was dropped between two values.
+            using var place = indexer.OpenScan(index, this.Order, PageAddress.Empty);
             foreach (var value in values)
             {
                 if (previous != null && previous.CompareTo(value, indexer.Collation) == 0) continue;
                 previous = value;
+                _ = place.Next;
                 var idx = new IndexEquals(this.Name, value) { Order = this.Order };
 
                 foreach (var node in idx.Execute(indexer, index))

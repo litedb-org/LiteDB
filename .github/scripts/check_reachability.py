@@ -45,9 +45,13 @@ API_TYPES = ("ILiteDatabase", "ILiteCollection", "ILiteQueryable", "ILiteQueryab
 TYPE = re.compile(r"\bpublic\s+(?:(?:static|sealed|abstract|partial|readonly)\s+)*"
                   r"(?P<kind>class|interface|struct|record|enum)\s+(?P<name>[A-Za-z_]\w*)")
 # A generic argument list holds no further identifier list (`ILiteCollection<T> GetCollection<T>(`
-# names GetCollection, not the return type) and nests one level (`Func<T, Task<int>>`).
-MEMBER = re.compile(r"(?P<name>[A-Za-z_]\w*|this)\s*(?:<[^;{()<>]*(?:<[^;{()<>]*>[^;{()<>]*)*>)?\s*[\[({]"
+# names GetCollection, not the return type) and nests one level (`Func<T, Task<int>>`). Array ranks
+# belong to a type (`byte[] ReadBinary(` names ReadBinary); only an indexer's bracket holds a parameter.
+MEMBER = re.compile(r"(?P<name>[A-Za-z_]\w*|this)\s*(?:<[^;{()<>]*(?:<[^;{()<>]*>[^;{()<>]*)*>)?\s*(?:\[(?![\],])|[({])"
                     r"|(?P<field>[A-Za-z_]\w*)\s*[;=]")
+# An array-typed property is cut before its accessors, so nothing follows its name; an array conversion
+# operator is named by its element type, like the other conversion operators.
+ARRAY_MEMBER = re.compile(r"\boperator\s+(?P<operator>[A-Za-z_]\w*)\s*\[|\]\??\s*(?P<name>[A-Za-z_]\w*)\s*\Z")
 # Attribute sections before a declaration and on its (type) parameters; an indexer's `this[` and an
 # array's `int[]` follow an identifier, never `<`, `,` or `(`.
 ATTRIBUTES = re.compile(r"(?:^|(?<=[<,(]))\s*(?:\[[^\[\]]*\]\s*)+")
@@ -307,9 +311,11 @@ def _public_surface(tree, paths):
                     continue
                 if re.search(r"\b(?:class|interface|struct|record|enum|delegate)\s", bare.split("(")[0]):
                     continue
-                member = MEMBER.search(bare.split("=>")[0])
-                if member:
-                    name = member.group("name") or member.group("field")
+                head = bare.split("=>")[0]
+                member, array = MEMBER.search(head), ARRAY_MEMBER.search(head)
+                if member or array:
+                    name = (member.group("name") or member.group("field")) if member else (
+                        array.group("operator") or array.group("name"))
                     name = "Item" if name == "this" else name
                     surface.setdefault((match.group("name"), name), set()).add(
                         (path, " ".join(declaration.split())))

@@ -116,6 +116,9 @@ namespace LiteDB
         /// <summary>
         /// Rebuild all database to remove unused pages - reduce data file
         /// Every omitted option (password, collation) keeps its current value; decrypting requires RebuildOptions.RemovePassword.
+        /// The old files are kept as "-backup" files with their old password, or without one: delete them yourself.
+        /// A database in a stream, ":memory:" or ":temp:" is not rebuilt and returns 0; another password or collation, or any
+        /// CompactStorage value, throws NotSupportedException.
         /// </summary>
         long Rebuild(RebuildOptions options = null);
 
@@ -150,7 +153,7 @@ namespace LiteDB
         long LimitSize { get; set; }
 
         /// <summary>
-        /// Get/Set in how many pages (8 Kb each page) log file will auto checkpoint (copy from log file to data file). Use 0 to manual-only checkpoint (and no checkpoint on dispose)
+        /// Get/Set in how many pages (8 Kb each page) log file will auto checkpoint (copy from log file to data file). Use 0 to manual-only checkpoint (and no checkpoint on dispose, except for a stream database without a log stream, whose commits would be lost)
         /// Default: 1000 pages
         /// </summary>
         int CheckpointSize { get; set; }

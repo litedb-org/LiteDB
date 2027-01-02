@@ -24,5 +24,19 @@ namespace LiteDB
             return false;
         }
 
+        /// <summary>
+        /// Whether a number stays the same number, also as a fraction.
+        /// </summary>
+        internal static bool IsLossless(Type from, Type to)
+        {
+            if (IsWidening(from, to)) return true;
+
+            var isSmall = IsWidening(from, typeof(int)) || from == typeof(uint);
+
+            if (to == typeof(double)) return isSmall || from == typeof(float);
+            if (to == typeof(decimal)) return isSmall || from == typeof(long) || from == typeof(ulong);
+
+            return false;
+        }
     }
 }

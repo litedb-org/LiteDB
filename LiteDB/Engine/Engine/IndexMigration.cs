@@ -104,6 +104,16 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// Processes that wait to open the database watch its files (<see cref="LiteDB.Client.Shared.SharedOpenWait"/>).
+        /// A conversion can sort for longer than their limit, and nobody else sees the file of that sort.
+        /// </summary>
+        private void ShowProgress()
+        {
+            try { System.IO.File.SetLastWriteTimeUtc(_settings.Filename, DateTime.UtcNow); }
+            catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException) { } // only the owner may
+        }
+
         private void MigrateIndexOrdering()
         {
             if (_header.Pragmas.IndexOrderVersion == EnginePragmas.INDEX_ORDER_VERSION)
@@ -199,7 +209,11 @@ namespace LiteDB.Engine
             {
                 // Never append rollback pages after a failed/torn migration write.
                 // Fatal I/O closes the engine; the next open restores committed WAL.
-                if (_state.Handle(ex) && !_state.Disposed) this.Rollback();
+                if (_state.Handle(ex) && !_state.Disposed)
+                {
+                    try { this.Rollback(); }
+                    catch (Exception cleanup) { ex.Attach(SecondaryFailure.StatementRollback, cleanup); }
+                }
                 throw;
             }
         }

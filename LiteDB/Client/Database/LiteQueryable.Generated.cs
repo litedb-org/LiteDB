@@ -6,10 +6,9 @@ namespace LiteDB
     {
         private Func<BsonValue, K> CreateGeneratedGroupingKeyDeserializer<K>()
         {
-            if (_mapper.TryGetGeneratedExecutionMap<K>(out var map))
+            if (_mapper.TryGetGeneratedProjection<K>(out var projection))
             {
-                var options = _mapper.ValidateGeneratedExecutionConfiguration(map);
-                return value => map.Deserialize(value.AsDocument, options);
+                return projection;
             }
 
             if (GeneratedScalarConverter.CanConvert(typeof(K)))

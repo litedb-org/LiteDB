@@ -70,6 +70,18 @@ namespace LiteDB
             return result < 0 ? -1 : result > 0 ? +1 : 0;
         }
 
+#if NET8_0_OR_GREATER
+        // CompareInfo.Compare(string, string, options) forwards to this span overload once it has handled nulls.
+        internal int Compare(ReadOnlySpan<char> left, string right)
+        {
+            if (right == null) return 1;
+
+            var result = _compareInfo.Compare(left, right.AsSpan(), this.SortOptions);
+
+            return result < 0 ? -1 : result > 0 ? +1 : 0;
+        }
+#endif
+
         public int Compare(BsonValue left, BsonValue right)
         {
             return left.CompareTo(right, this);

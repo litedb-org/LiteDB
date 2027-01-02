@@ -22,7 +22,7 @@ namespace LiteDB.Tests.Issues
         [InlineData(PageSize)]
         public void An_interrupted_encrypted_creation_opens_and_becomes_a_working_database(int length)
         {
-            using var file = new UniqueFile();
+            using var file = new TempFile();
             var stub = Stub(length);
             File.WriteAllBytes(file.Filename, stub);
 
@@ -45,7 +45,7 @@ namespace LiteDB.Tests.Issues
         [InlineData(5000)]
         public void A_preamble_cut_after_its_check_block_opens_only_with_its_own_password(int length)
         {
-            using var file = new UniqueFile();
+            using var file = new TempFile();
             using (Open(file.Filename, Password))
             {
             }
@@ -70,7 +70,7 @@ namespace LiteDB.Tests.Issues
         [Fact]
         public void An_interrupted_encrypted_log_does_not_block_the_database()
         {
-            using var file = new UniqueFile();
+            using var file = new TempFile();
             using (var db = Open(file.Filename, Password))
             {
                 db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "kept" });
@@ -87,7 +87,7 @@ namespace LiteDB.Tests.Issues
         [Fact]
         public void A_recovered_stub_rejects_a_different_password_without_changing_the_file()
         {
-            using var file = new UniqueFile();
+            using var file = new TempFile();
             File.WriteAllBytes(file.Filename, Stub(PageSize));
             using (var db = Open(file.Filename, Password))
             {
@@ -102,7 +102,7 @@ namespace LiteDB.Tests.Issues
         [InlineData(true)]
         public void A_real_encrypted_database_rejects_a_wrong_password_without_changing_the_file(bool readOnly)
         {
-            using var file = new UniqueFile();
+            using var file = new TempFile();
             using (var db = Open(file.Filename, Password))
             {
                 db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
@@ -119,7 +119,7 @@ namespace LiteDB.Tests.Issues
         [InlineData(PageSize, (byte)1)]
         public void A_foreign_file_opened_with_a_password_is_rejected_without_changing_the_file(int length, byte first)
         {
-            using var file = new UniqueFile();
+            using var file = new TempFile();
             var bytes = new byte[length];
             new Random(2820).NextBytes(bytes);
             bytes[0] = first;
@@ -137,7 +137,7 @@ namespace LiteDB.Tests.Issues
         [InlineData(PageSize * 3, PageSize * 2 + 5)]
         public void A_stub_followed_by_any_content_is_never_reinitialised(int length, int contentAt)
         {
-            using var file = new UniqueFile();
+            using var file = new TempFile();
             var bytes = Stub(length);
             bytes[contentAt] = 0x5A;
             File.WriteAllBytes(file.Filename, bytes);
@@ -151,7 +151,7 @@ namespace LiteDB.Tests.Issues
         [InlineData(PageSize)]
         public void Read_only_open_of_a_stub_does_not_write(int length)
         {
-            using var file = new UniqueFile();
+            using var file = new TempFile();
             File.WriteAllBytes(file.Filename, Stub(length));
 
             AssertRejectedUnchanged(file.Filename, Password, true);
@@ -186,20 +186,6 @@ namespace LiteDB.Tests.Issues
         {
             return Path.Combine(Path.GetDirectoryName(filename),
                 Path.GetFileNameWithoutExtension(filename) + "-log" + Path.GetExtension(filename));
-        }
-
-        /// <summary>
-        /// Full-GUID names: the log-file assertions must not see leftovers of a colliding short temp name.
-        /// </summary>
-        private sealed class UniqueFile : IDisposable
-        {
-            public string Filename { get; } = Path.Combine(Path.GetTempPath(), "litedb-2820-" + Guid.NewGuid().ToString("n") + ".db");
-
-            public void Dispose()
-            {
-                File.Delete(this.Filename);
-                File.Delete(LogName(this.Filename));
-            }
         }
 
         private static byte[] Stub(int length)

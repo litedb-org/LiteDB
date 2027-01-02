@@ -81,12 +81,20 @@ namespace LiteDB.Engine
 
         private IEnumerable<GroupSource> GroupBy(IEnumerable<BsonDocument> source, GroupBy groupBy)
         {
+            using (var removed = _lookup.TrackRemovals())
             using (var enumerator = source.GetEnumerator())
             {
                 var done = new Done { Running = enumerator.MoveNext() };
 
                 while (done.Running)
                 {
+                    // read with the previous group, and removed while the consumer had that group's result
+                    if (removed != null && removed.Contains(enumerator.Current.RawId))
+                    {
+                        done.Running = enumerator.MoveNext();
+                        continue;
+                    }
+
                     var key = groupBy.Expression.ExecuteScalar(enumerator.Current, _pragmas.Collation);
 
                     var group = YieldDocuments(key, enumerator, groupBy, done);
@@ -225,6 +233,11 @@ namespace LiteDB.Engine
                             orderValues[i] = expression.ExecuteScalar(cache, document, null, _pragmas.Collation);
                         }
                     }
+                }
+                catch (Exception error)
+                {
+                    cache.Abandon(error);
+                    throw;
                 }
                 finally
                 {

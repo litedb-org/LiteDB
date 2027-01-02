@@ -29,7 +29,8 @@ produces BSON in a v11 file, retaining checksums and current index ordering.
 It does **not** make the file readable by released v8/v9 engines. `Auto` rebuilds
 into v12. A null rebuild option retains the engine policy; explicit options retain
 the existing password/collation semantics. Reopen with `Legacy` if subsequent
-writes must also remain BSON.
+writes must also remain BSON. A database in a stream, `:memory:` or `:temp:` is not rebuilt: there every
+`CompactStorage` value throws ([rebuild recovery](rebuild-recovery.md#databases-without-a-file)).
 
 ## V1 layout
 
@@ -100,6 +101,23 @@ populate the shared catalog cache, keyed by collection page and read version.
 Checkpoint clears it before read-version numbers reset. It retains at most 32
 catalogs with an 8 MiB conservative accounting budget; in-flight snapshots can
 also retain their own catalogs. No shared cache contains page-buffer references.
+
+Documents are read in place: one bounded cursor walks the stored blocks, and a
+value is copied only when it becomes a `BsonValue` or crosses a block boundary.
+Filters, sort keys, group keys, scalar projections and counts evaluate the stored
+bytes as they do for BSON, and a read that needs only some root fields skips the
+others. Skipping decodes nothing but still validates everything, including text and
+field names as strict UTF-8, duplicate names, counts, depth and the exact payload
+length. A damaged compact document is therefore refused by every query that reads
+it, whichever fields the query uses. This is stricter than BSON, where text is
+checked only when it is read: a query can pass over a damaged BSON document that
+its filter rejects, or report the damage, depending on how it reads the documents
+at that point. It never returns a document that it could not decode completely,
+unless the query needs only some of its fields. If a damaged BSON document holds a
+field twice, the document has the last value, but a query that reads only some fields,
+such as `Count` with a filter, takes the first one, so `Count` and `Find` can differ
+for it. A write encodes into one rented buffer. The write plan
+owns that buffer and returns it whether the write succeeds or fails.
 
 Decoders bound lengths/counts before allocation, enforce nesting and schema-chain
 limits, and validate markers, page ownership, IDs, fingerprints, fields, and

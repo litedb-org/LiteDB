@@ -22,10 +22,22 @@ namespace LiteDB.Engine
         internal TransactionContext BeginHandleTransaction()
         {
             this.ValidatePublicDispatch();
-            _state.Validate();
-            var context = new TransactionContext(this, (object)_host ?? _disk, _monitor.Owner);
-            using var budget = new TransactionWaitBudget(HandleTimeout);
-            context.Transaction = _monitor.CreateTransaction(context.Lease);
+            var state = System.Threading.Volatile.Read(ref _state);
+            state.Validate();
+#if TESTING
+            AfterStateRead?.Invoke();
+#endif
+            var monitor = _monitor;
+            var context = new TransactionContext(this, (object)_host ?? _disk, monitor.Owner);
+            using var budget = new TransactionWaitBudget(HandleTimeout, WaitBudgetKey);
+            try { context.Transaction = monitor.CreateTransaction(context.Lease); }
+            catch (Exception ex) when (state.ClosedCallError(ex) != null) { throw state.ClosedCallError(ex) ?? ex; }
+            if (state.Disposed)
+            {
+                // As in EnterTransaction: the monitor can be the one of a reopened engine.
+                monitor.Discard(context.Transaction);
+                throw state.Failure ?? LiteException.EngineDisposed();
+            }
             context.Transaction.ExplicitTransaction = true;
             return context;
         }
@@ -39,7 +51,18 @@ namespace LiteDB.Engine
 
         internal TransactionMonitor HandleMonitor => _monitor;
 
+        /// <summary>
+        /// The database is closing: see <see cref="TransactionMonitor.EndOrdinaryTransactions"/>.
+        /// </summary>
+        internal void EndOrdinaryTransactions()
+        {
+            _host?.BeginDispose(_lifetime);
+            _monitor.EndOrdinaryTransactions();
+        }
+
         internal TimeSpan HandleTimeout => _header.Pragmas.Timeout;
+
+        internal object WaitBudgetKey => _locker.BudgetKey;
 
         internal bool IsHandleReadOnly => _settings.ReadOnly || _settings.ReadOnlyStorage;
         internal Exception HandleUnavailableFailure()
@@ -47,10 +70,13 @@ namespace LiteDB.Engine
             try { _state.Validate(); _monitor.ValidateOwner(); return null; }
             catch (Exception error) { return error; }
         }
+        /// <summary>Neither closed nor stopped by a failure.</summary>
+        internal bool IsOpen => !_state.Disposed && !this.StorageUncertain;
+
         internal void ThrowIfHandleUnavailable() { _state.Validate(); _monitor.ValidateOwner(); }
 
         internal string[] GetTransactionCollectionNames() => AutoReadTransaction(transaction =>
-            _header.GetCollections().Select(x => x.Key).Concat(transaction.Snapshots.Where(x => x.CollectionPage != null).Select(x => x.CollectionName)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+            this.ReadCollections().Select(x => x.Key).Concat(transaction.Snapshots.Where(x => x.CollectionPage != null).Select(x => x.CollectionName)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
 
         private void ValidatePublicDispatch()
         {
@@ -66,10 +92,11 @@ namespace LiteDB.Engine
 
         // Dispose drains this facade's executing handle calls. From inside one of them,
         // including a nested ordinary call (which masks the binding but keeps the frame),
-        // that drain would wait for its own caller forever.
+        // that drain would wait for its own caller forever. Another engine of the same owner, such as the
+        // read snapshot of a Shared connection whose reader ends here, has no such calls.
         private void RefuseDisposeInsideHandleCall()
         {
-            if (_monitor != null && TransactionContext.IsExecutingFacade(_monitor.Owner))
+            if (_monitor != null && TransactionContext.IsExecuting(this))
                 throw new InvalidOperationException("A Direct engine cannot be disposed from inside one of its own transaction handle operations.");
         }
     }

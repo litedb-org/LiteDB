@@ -10,11 +10,13 @@ namespace LiteDB.Engine
 {
     // Immutable, checksummed extension of the rebuild guard, used only by ABI-2.
     // Until marker removal, recovery selects the original exact data/WAL pair.
-    // No phase bit can tear or disagree with a rename: inode identities and the
+    // One byte after the record says that the rebuild has finished: see MarkFinished.
+    // No other phase bit can tear or disagree with a rename: inode identities and the
     // presence of each name describe every forward/rollback/recovery boundary.
     internal static class MappedRebuildRecovery
     {
         internal const string RemovedMarkerKey = "LiteDB.MappedRebuild.MarkerRemoved";
+        private const int MoveTimeoutSeconds = 5;
         private const string Magic = "LiteDB mapped rebuild 1";
         internal static void Begin(EngineSettings settings, string backup, string backupLog, string candidate)
         {
@@ -34,24 +36,67 @@ namespace LiteDB.Engine
             var pending = markerName + ".pending";
             // A death before the guard is published cannot have moved data/WAL.
             // Publish only the flushed complete record, never a buffered prefix.
-            if (FileHelper.ExistsOrThrow(pending)) File.Delete(pending);
-            using (var marker = new FileStream(pending, FileMode.CreateNew,
-                FileAccess.Write, FileShare.None))
+            if (FileHelper.ExistsOrThrow(pending)) Delete(pending);
+            var published = false;
+            try
             {
-                marker.Write(payload, 0, payload.Length);
-                using var sha = SHA256.Create();
-                var hash = sha.ComputeHash(payload);
-                marker.Write(hash, 0, hash.Length);
-                Stage("marker-written");
-                Stage("before-recovery-marker-flush");
-                marker.FlushToDisk();
-                Stage("marker-file-synced");
+                using (var marker = new FileStream(pending, FileMode.CreateNew,
+                    FileAccess.Write, FileShare.None))
+                {
+                    // Any account that may write to the database can finish the recovery, and has to read this.
+                    DatabaseFileRights.Copy(pending, filename);
+                    marker.Write(payload, 0, payload.Length);
+                    using var sha = SHA256.Create();
+                    var hash = sha.ComputeHash(payload);
+                    marker.Write(hash, 0, hash.Length);
+                    Stage("marker-written");
+                    Stage("before-recovery-marker-flush");
+                    marker.FlushToDisk();
+                    Stage("marker-file-synced");
+                }
+                RebuildRecovery.Sync(settings.Filename, required: true);
+                Move(pending, markerName);
+                published = true;
+                Stage("marker-published");
+                RebuildRecovery.Sync(settings.Filename, required: true);
+                Stage("marker-durable");
             }
-            Sync(settings);
-            File.Move(pending, markerName);
-            Stage("marker-published");
-            Sync(settings);
-            Stage("marker-durable");
+            catch
+            {
+                // No database file has moved: as for the text marker, nothing needs this guard. One that stays makes
+                // the next open confirm the original pair.
+                if (published) RebuildRecovery.Retract(markerName);
+                else RebuildRecovery.Discard(pending);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Every rename is durable, and the replacement is live. Say so in the record before its deletion, which a power
+        /// loss can undo: that must not bring the original back over later commits. An undo takes the mark back.
+        /// </summary>
+        internal static void MarkFinished(string marker, bool finished, int timeoutSeconds) => FileHelper.Exec(timeoutSeconds, () =>
+        {
+            using var file = new FileStream(marker, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            var length = RecordLength(file, out _);
+            if (length < 0) throw new IOException($"The recovery record '{marker}' has changed.");
+            file.SetLength(length + (finished ? 1 : 0));
+            file.FlushToDisk();
+        }, RebuildService.DeniedTimeoutSeconds);
+
+        /// <summary>The length of a complete record without the mark of <see cref="MarkFinished"/>, or -1.</summary>
+        private static int RecordLength(FileStream file, out byte[] bytes)
+        {
+            bytes = null;
+            // Bound allocation before reading untrusted recovery metadata.
+            if (file.Length < 32 || file.Length > 65536) return -1;
+            var content = bytes = new byte[(int)file.Length];
+            file.ReadFully(content, 0, content.Length);
+            using var sha = SHA256.Create();
+            bool Ends(int length) => length >= 32 &&
+                sha.ComputeHash(content, 0, length - 32).SequenceEqual(content.Skip(length - 32).Take(32));
+            // Any value of the last byte counts: a power loss can keep the new length without it.
+            return Ends(content.Length) ? content.Length : Ends(content.Length - 1) ? content.Length - 1 : -1;
         }
 
         internal static bool TryRecover(EngineSettings settings)
@@ -75,7 +120,7 @@ namespace LiteDB.Engine
             {
                 try { held = bootstrap.WaitOne(0); } catch (System.Threading.AbandonedMutexException) { held = true; }
                 if (!held) return false;
-                using var locks = new SharedRangeLocks(SharedMemoryAuthority.PathFor(settings.Filename));
+                using var locks = new SharedRangeLocks(SharedMemoryAuthority.PathFor(settings.Filename), settings.Filename);
                 if (!locks.TryExclusiveDms()) return false;
                 // Main and, on Unix, its lock file: a peer whose named mutex lives in another store still excludes us.
                 using var main = new SharedMainMutex(settings);
@@ -84,15 +129,16 @@ namespace LiteDB.Engine
                 {
                     mainHeld = main.TryEnter(TimeSpan.FromSeconds(5), out _);
                     if (!mainHeld) return false;
-                    locks.EnterWrite(abandonedOwner: true);
+                    locks.EnterWrite(wait: true);
                     Stage("recovery-exclusive");
                     var marker = RebuildRecovery.GetMarkerFilename(settings.Filename);
                     if (!FileHelper.ExistsOrThrow(marker)) return true;
-                    var fields = Read(marker, settings.Filename);
+                    var fields = Read(marker, settings.Filename, out var finished);
                     if (fields == null) return false; // unknown/partial marker stays guarded
-                    Restore(fields);
+                    // The names were durable before the record said so, and the replacement can have commits since then.
+                    if (!finished || ExistingIdentity(settings.Filename) != fields[7]) Restore(fields);
                     Stage("recovery-verified");
-                    RebuildRecovery.Complete(settings.Filename, mapped: true);
+                    RebuildRecovery.Complete(settings.Filename, required: true);
                     Stage("recovery-complete");
                     return true;
                 }
@@ -108,16 +154,13 @@ namespace LiteDB.Engine
 #endif
         }
 
-        private static string[] Read(string marker, string filename)
+        private static string[] Read(string marker, string filename, out bool finished)
         {
-            // Bound allocation before reading untrusted recovery metadata.
+            finished = false;
             using var file = new FileStream(marker, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (file.Length < 32 || file.Length > 65536) return null;
-            var bytes = new byte[(int)file.Length];
-            file.ReadFully(bytes, 0, bytes.Length);
-            var length = bytes.Length - 32;
-            using var sha = SHA256.Create();
-            if (!sha.ComputeHash(bytes, 0, length).SequenceEqual(bytes.Skip(length))) return null;
+            var length = RecordLength(file, out var bytes) - 32;
+            if (length < 0) return null;
+            finished = bytes.Length != length + 32;
             try
             {
                 using var memory = new MemoryStream(bytes, 0, length);
@@ -161,35 +204,43 @@ namespace LiteDB.Engine
                 throw new IOException("Mapped rebuild recovery identities disagree. Preserve the guarded data/WAL, backups and replacement for inspection.");
             if (liveIdentity == replacement)
             {
-                File.Move(data, candidate);
-                NativeFileSync.SyncDirectory(Path.GetDirectoryName(data));
+                Move(data, candidate);
+                RebuildRecovery.Sync(data, required: true);
                 Stage("recovery-candidate-retracted");
                 liveIdentity = null;
             }
             if (liveIdentity == null)
             {
-                File.Move(backup, data);
-                NativeFileSync.SyncDirectory(Path.GetDirectoryName(data));
+                Move(backup, data);
+                RebuildRecovery.Sync(data, required: true);
                 Stage("recovery-source-restored");
             }
             if (liveLog == null && savedLog != null)
             {
-                File.Move(backupLog, log);
-                NativeFileSync.SyncDirectory(Path.GetDirectoryName(data));
+                Move(backupLog, log);
+                RebuildRecovery.Sync(data, required: true);
                 Stage("recovery-log-restored");
             }
             if (Identity(data) != original || (wal == "-" ? FileHelper.ExistsOrThrow(log) : Identity(log) != wal))
                 throw new IOException("Mapped rebuild recovery could not establish the original data/WAL pair.");
             // Keep the unpublished replacement as evidence until the original pair
             // is confirmed. Recovery can die during cleanup and repeat safely.
-            if (FileHelper.ExistsOrThrow(candidate)) File.Delete(candidate);
+            if (FileHelper.ExistsOrThrow(candidate)) Delete(candidate);
             Stage("recovery-candidate-cleaned");
         }
 
-        internal static void Sync(EngineSettings settings)
+        // Waits out a program that inspects the file, as RebuildService does.
+        private static void Move(string source, string target) => FileHelper.Exec(MoveTimeoutSeconds, () =>
         {
-            if (settings.SharedOneFile) NativeFileSync.SyncDirectory(Path.GetDirectoryName(settings.Filename));
-        }
+            RebuildService.Simulate(source, target);
+            File.Move(source, target);
+        }, RebuildService.DeniedTimeoutSeconds);
+
+        private static void Delete(string file) => FileHelper.Exec(MoveTimeoutSeconds, () =>
+        {
+            RebuildService.Simulate(file, null);
+            File.Delete(file);
+        }, RebuildService.DeniedTimeoutSeconds);
 
         private static string ExistingIdentity(string path) => FileHelper.ExistsOrThrow(path) ? Identity(path) : null;
         private static string Identity(string path)

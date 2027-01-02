@@ -1,0 +1,60 @@
+name: Pinned fixtures
+description: >-
+  Fetch the pinned files of litedb-org/LiteDB-Artifacts with one git request, instead of one request per file to
+  raw.githubusercontent.com, whose HTTP 503 made jobs fail. Run it after the checkout of this repository.
+  The readers verify the SHA-256 of every file and fail on a missing one.
+
+inputs:
+  set:
+    description: >-
+      tests: the files of LiteDB.Tests/Resources/artifacts.json; sets LITEDB_ARTIFACTS_DIR for the later steps.
+      released: the released databases, for scripts/test-release-compatibility.py --artifacts.
+    default: tests
+
+runs:
+  using: composite
+  steps:
+    - name: Read the pinned commit
+      id: pin
+      shell: bash
+      env:
+        FIXTURE_SET: ${{ inputs.set }}
+      run: |
+        # Without git, actions/checkout downloads the whole repository (about 1 GB) as an archive.
+        if ! command -v git > /dev/null; then
+          echo "::error::Install git in this container before fetching the fixtures"; exit 1
+        fi
+        case "$FIXTURE_SET" in
+          tests)
+            revision=$(sed -n 's/^ *"revision": *"\([0-9a-f]*\)".*/\1/p' LiteDB.Tests/Resources/artifacts.json)
+            folder=compatibility/fixtures ;;
+          released)
+            revision=$(tr -d '[:space:]' < tools/ReleaseCompatibility/artifacts-revision.txt)
+            folder=compatibility/released ;;
+          *) echo "::error::Unknown fixture set '$FIXTURE_SET'"; exit 1 ;;
+        esac
+        if ! [[ "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::No pinned LiteDB-Artifacts commit for the fixture set '$FIXTURE_SET'"; exit 1
+        fi
+        echo "revision=$revision" >> "$GITHUB_OUTPUT"
+        echo "folder=$folder" >> "$GITHUB_OUTPUT"
+
+    - name: Check out the pinned files
+      uses: actions/checkout@v4
+      env:
+        # The hashes are those of the committed bytes: no line-ending conversion on Windows.
+        GIT_CONFIG_COUNT: '1'
+        GIT_CONFIG_KEY_0: core.autocrlf
+        GIT_CONFIG_VALUE_0: 'false'
+      with:
+        repository: litedb-org/LiteDB-Artifacts
+        ref: ${{ steps.pin.outputs.revision }}
+        path: .pinned-fixtures/${{ inputs.set }}
+        sparse-checkout: ${{ steps.pin.outputs.folder }}
+        persist-credentials: false
+
+    - name: Let the tests read them
+      if: inputs.set == 'tests'
+      shell: bash
+      # The variable, not github.workspace: inside a container that expression is the path on the host.
+      run: echo "LITEDB_ARTIFACTS_DIR=$GITHUB_WORKSPACE/.pinned-fixtures/tests" >> "$GITHUB_ENV"

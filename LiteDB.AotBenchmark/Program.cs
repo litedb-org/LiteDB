@@ -10,7 +10,8 @@ using LiteDB.Generated;
 
 // Usage: LiteDB.AotBenchmark [documents=100000]
 var documents = args.Length > 0 ? int.Parse(args[0]) : 100_000;
-var path = Path.Combine(Path.GetTempPath(), $"litedb-aot-benchmark-{Guid.NewGuid():N}.db");
+var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"litedb-aot-benchmark-{Guid.NewGuid():N}")).FullName;
+var path = Path.Combine(directory, "benchmark.db");
 var results = new List<(string Name, double Milliseconds, string Check)>();
 
 Console.WriteLine($"runtime: {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}, dynamic code: {RuntimeFeature.IsDynamicCodeSupported}, documents: {documents}");
@@ -76,8 +77,7 @@ try
 }
 finally
 {
-    File.Delete(path);
-    File.Delete(Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "-log.db"));
+    Directory.Delete(directory, recursive: true);
 }
 
 Console.WriteLine();

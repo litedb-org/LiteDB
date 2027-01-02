@@ -18,6 +18,7 @@ namespace LiteDB.Engine
         public volatile bool Disposed = false;
         private Exception _exception;
         private WriteFailure _writeFailure;
+        private Exception _closeCheckpointFailure;
 
         // Close ownership: the managed thread id of the close that runs teardown (0 while open), whether
         // that teardown finished, and whether a close returned without waiting for it (the teardown then
@@ -29,6 +30,37 @@ namespace LiteDB.Engine
 
         /// <summary>A failure stopped this engine (<see cref="BeginStop"/>).</summary>
         internal bool Stopped => Volatile.Read(ref _exception) != null;
+
+        /// <summary>
+        /// A Dispose or a rebuild closes or closed this engine; no failure stopped it. Disposed is read first, because
+        /// a stop records its failure before it marks the engine disposed.
+        /// </summary>
+        internal bool ClosedByDispose => this.Disposed && (!this.Stopped || _callsRefused);
+
+        /// <summary>
+        /// The engine is closed, or a Dispose or a failure has just begun to close it: it refuses every write
+        /// from the first moment, while its transactions and files go one after the other.
+        /// </summary>
+        internal bool Closing => this.Disposed || this.Stopped;
+
+        /// <summary>
+        /// A Dispose closed the engine under the call that failed with <paramref name="ex"/>. The exception
+        /// says only which file or service was gone first, so the caller gets the error of a closed engine
+        /// (137), with this one inside. A failure on an open engine is never one of these.
+        /// </summary>
+        internal bool ClosedUnderCall(Exception ex) =>
+            this.ClosedByDispose && !(ex is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED }) && !ReferenceEquals(ex, this.Failure);
+
+        /// <summary>
+        /// What a call that failed with <paramref name="ex"/> before it had a transaction reports, or null for
+        /// <paramref name="ex"/> itself. The caller reads this state once, before the services it uses: a rebuild
+        /// may give the engine a new state meanwhile, which says nothing about the services that were closed.
+        /// </summary>
+        internal Exception ClosedCallError(Exception ex) =>
+            ex is ObjectDisposedException && this.Failure is Exception failure ? failure : this.ClosedUnderCall(ex) ? LiteException.CallCutOff(ex) : null;
+
+        /// <summary>A device sync of the data file or the log that failed when a rebuild closed this engine, or null.</summary>
+        internal Exception FailedCloseSync { get; set; }
 
         /// <summary>The failure that stopped this engine, or null.</summary>
         internal Exception Failure => Volatile.Read(ref _exception);
@@ -45,6 +77,69 @@ namespace LiteDB.Engine
         /// </summary>
         internal DiskService Disk { get; set; }
 
+        /// <summary>
+        /// A commit returned, and then <paramref name="failure"/> ended the checkpoint after it or stopped the
+        /// engine: whether the commit may be lost. It is when the log or the data turned out damaged; and, for a
+        /// transaction that <paramref name="changed"/> something, when another thread or a Dispose found that damage,
+        /// when a sync failed or the storage may have dropped its cache before any sync covered the commit, or when
+        /// the log goes with the stopped engine and no checkpoint had completed since the commit.
+        /// </summary>
+        internal bool CommitInDoubt(Exception failure, bool changed, long unsaved) => ShowsDamage(failure) ||
+            (changed && (ShowsDamage(this.Failure) || ShowsDamage(this.CloseCheckpointFailure) ||
+                (this.Disk != null && this.Disk.MayBeLost(unsaved) && (this.Disk.LogSyncFailed ||
+                    MayDropCache(failure) || MayDropCache(this.Failure) || MayDropCache(this.WriteFailure?.Cause) ||
+                    MayDropCache(this.CloseCheckpointFailure) || (this.Disk.LogIsVolatile && (this.Stopped || this.WriteFailure != null || this.CloseCheckpointFailure != null))))));
+
+        /// <summary>For a commit in doubt: throw what put it there, or else <paramref name="seen"/>.</summary>
+        internal void ThrowCommitInDoubt(Exception seen = null)
+        {
+            this.Disk.RequireNoWriteFailure();
+            this.Disk.RequireNoLogSyncFailure();
+            this.ThrowIfStopped();
+            throw ClosedEngineFailure(this.CloseCheckpointFailure ?? seen);
+        }
+
+        /// <summary>What ended the last checkpoint of a Dispose, or null. Nothing comes after it, so it stops nothing.</summary>
+        internal Exception CloseCheckpointFailure { get => Volatile.Read(ref _closeCheckpointFailure); set => Volatile.Write(ref _closeCheckpointFailure, value); }
+
+        /// <summary>
+        /// The failure, or the one that a stopped engine throws for it, is no failed operation but wrong content
+        /// of a file: also what was synced before may be unreadable.
+        /// </summary>
+        internal static bool ShowsDamage(Exception failure)
+        {
+            for (var ex = failure; ex != null; ex = ex.InnerException)
+            {
+                if (ex is EndOfStreamException || ex is LiteException
+                    { ErrorCode: LiteException.INVALID_DATAFILE_STATE or LiteException.CHECKSUM_MISMATCH }) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The storage failed in a way that can cost what it had not stored: a system that stops a file system after an
+        /// error, or loses its device, drops the cache, and then answers with one of many codes. So each I/O error counts,
+        /// except those that refuse one operation: no space, quota, size or file handle left, a file that others hold,
+        /// denied access, or a file that cannot be synced (<see cref="DiskService.IsDurableFlushUnsupported"/>). A
+        /// caller's stream must report it as an IOException. The engine and .NET wrap one failure in another, so the
+        /// whole chain is searched for these.
+        /// </summary>
+        private static bool MayDropCache(Exception failure)
+        {
+            var failed = false;
+            for (var ex = failure; ex != null; ex = ex.InnerException)
+            {
+                if (DiskService.IsDurableFlushUnsupported(ex) || // also any denied access
+                    (ex is IOException && RefusesOneOperation(ex.HResult & 0xffff))) return false;
+                failed |= ex is IOException;
+            }
+            return failed;
+        }
+
+        private static bool RefusesOneOperation(int code) => Environment.OSVersion.Platform == PlatformID.Win32NT
+            ? code is 4 or 32 or 33 or 39 or 112 or 223 or 1295 // open files, sharing, lock, disk full (2), size, quota
+            : code is 11 or 35 or 23 or 24 or 27 or 28 or 69 or 122; // EAGAIN (Linux, macOS), ENFILE, EMFILE, EFBIG, ENOSPC, EDQUOT (macOS, Linux)
+
         private readonly LiteEngine _engine; // can be null for unit tests
         private readonly EngineSettings _settings;
         private readonly long _sharedWriterTenure;
@@ -54,6 +149,9 @@ namespace LiteDB.Engine
         public Action<string> CheckpointStage;
         public Action<string> CheckpointOutcome;
         public int? CheckpointDrainMilliseconds;
+
+        // Test hook: how long a checkpoint waits for running transactions, instead of a few milliseconds.
+        public int? CheckpointReaderWait;
         public Action<PageBuffer> SimulateDiskReadFail = null;
         public Action<PageBuffer> SimulateDiskWriteFail = null;
 
@@ -72,6 +170,9 @@ namespace LiteDB.Engine
 
         // Test hook: a close found another thread's close in progress and is about to wait for it.
         public Action WaitingForClose;
+
+        // Test hook: runs when a close has refused all further writes, before it ends anything.
+        public Action CloseBegun;
         internal Action<PageBuffer> SimulateDataWriteFail;
         internal static Action<string> SimulateProcessCrash;
         internal static Action<long> ObserveSortSpill;
@@ -112,7 +213,7 @@ namespace LiteDB.Engine
                 if (waitForRunning && owner != thread)
                 {
                     if (!this.HoldsCallerStream()) this.WaitForClose();
-                    else lock (_closeGate) _closeReturnedEarly = true;
+                    else using (UninterruptedLock.Enter(_closeGate)) _closeReturnedEarly = true;
                 }
                 return new List<Exception>();
             }
@@ -120,11 +221,14 @@ namespace LiteDB.Engine
             this.Disposed = true;
             try
             {
+#if DEBUG || TESTING
+                CloseBegun?.Invoke();
+#endif
                 return teardown();
             }
             finally
             {
-                lock (_closeGate)
+                using (UninterruptedLock.Enter(_closeGate))
                 {
                     _closeFinished = true;
                     Monitor.PulseAll(_closeGate);
@@ -134,16 +238,28 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Delete the teardown's empty WAL by its path, unless a close already returned without waiting:
-        /// its caller may have reopened the file and committed into that WAL. Under the close gate, so a
+        /// its caller may have reopened the file and committed into that WAL. Nor when a Shared database's file was
+        /// replaced: the WAL at the path may be the new one's. Under the close gate, so a
         /// close that returns early either sees the delete done or prevents it.
         /// </summary>
         internal void DeleteEmptyLog(Action delete)
         {
-            lock (_closeGate)
+            using (UninterruptedLock.Enter(_closeGate))
             {
-                if (_closeReturnedEarly) return;
+                if (_closeReturnedEarly || _engine?.AdmittedFileReplaced == true) return;
                 delete();
             }
+        }
+
+        /// <summary>
+        /// For a Dispose while another thread's Dispose runs: true in a callback of a caller stream, which must not wait
+        /// for the other close (<see cref="RunClose"/>). That close is then told that this one returned.
+        /// </summary>
+        internal bool LeavesClose()
+        {
+            if (!this.HoldsCallerStream()) return false;
+            using (UninterruptedLock.Enter(_closeGate)) _closeReturnedEarly = true;
+            return true;
         }
 
         /// <summary>This thread runs inside an operation on a caller data or log stream (it holds the stream's lock).</summary>
@@ -156,10 +272,8 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
             if (!Volatile.Read(ref _closeFinished)) WaitingForClose?.Invoke();
 #endif
-            lock (_closeGate)
-            {
-                while (!_closeFinished) Monitor.Wait(_closeGate);
-            }
+            using (UninterruptedLock.Enter(_closeGate))
+                UninterruptedLock.WaitUntil(_closeGate, () => _closeFinished);
         }
 
         public void Validate()
@@ -258,6 +372,20 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// The engine closed itself for a rebuild and could not open again: every later call throws
+        /// <paramref name="failure"/> instead of reporting a Dispose that nobody called.
+        /// </summary>
+        internal void RefuseCalls(Exception failure)
+        {
+            if (this.Stopped) return;
+            // First: who sees the failure must not take it for the one of a stop.
+            _callsRefused = true;
+            Interlocked.CompareExchange(ref _exception, failure, null);
+        }
+
+        private volatile bool _callsRefused;
+
+        /// <summary>
         /// Finish teardown for the caller that first published a fatal failure.
         /// </summary>
         internal void CompleteStop(Exception ex, bool ownsFailure)
@@ -285,9 +413,12 @@ namespace LiteDB.Engine
             return new LiteException(LiteException.ENGINE_DISPOSED, ex, "Engine closed after a transaction completion failure. " + RECOVERY + "{0}", ex.Message);
         }
 
+        internal bool TransformsReads => _settings?.ReadTransform != null;
+
         public BsonValue ReadTransform(string collection, BsonValue value)
         {
-            if (_settings?.ReadTransform is null) return value;
+            // A transform set while a query is running applies to later queries of a generated collection.
+            if (_settings?.ReadTransform is null || value is MappedRow) return value;
 
             var result = _settings.ReadTransform(collection, value);
             if (value is BsonDocument source && result is BsonDocument target)

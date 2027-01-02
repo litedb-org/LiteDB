@@ -43,27 +43,39 @@ namespace LiteDB.Engine
             var reusePublished = false;
             Exception removedAppendFailure = null;
             (_signals as IWriteAdmissionSignals)?.ValidateWrite();
-            var stream = _writer.Value;
+            var stream = this.WalWriter;
             var group = CommitGroup;
             long commitTicket = 0;
             Exception flushFailure = null;
             var ownsFailure = false;
 
             // do a global write lock - only 1 thread can write on disk at time
-            lock (stream)
+            using (UninterruptedLock.Enter(stream))
             {
                 _state.Validate();
+                this.RequireOwnEmptyLog(stream);
                 // Track plain-file extents for internal cache-only transactions.
                 // Wrappers and arbitrary producers keep their per-frame I/O probes.
                 // The first query stays inside WriteLogPage's uncertain preparation;
                 // every batch re-reads after padding, checkpoint or header journaling.
                 var trackLength = !_durableCommits && transactionState != null && !_logMayBuffer && ChecksumsEnabled &&
-                    stream is ChecksummedWalStream wal && wal.RawStream.GetType() == typeof(FileStream);
+                    stream is ChecksummedWalStream wal && wal.RawStream.IsPlainFile();
                 long? batchLength = null;
                 var previousVersion = checked((int)(_checksums.LastConfirmedPosition / PAGE_SIZE + 1));
                 var uncertain = false;
                 try
                 {
+                    // A power loss must not keep these frames without the header of their database.
+                    if (_dataHeaderUnproven)
+                    {
+                        try { this.SyncCreatedHeader(); }
+                        catch (Exception ex)
+                        {
+                            this.RecordWriteFailure("A device sync", ex);
+                            uncertain = true;
+                            throw;
+                        }
+                    }
                     using (var iterator = pages.GetEnumerator())
                     {
                         if (!iterator.MoveNext()) return 0;
@@ -181,7 +193,7 @@ namespace LiteDB.Engine
                     try
                     {
                         this.CrashPoint("wal-before-durable-flush");
-                        this.FlushConfirmedLog(stream);
+                        this.FlushConfirmedLog(stream, transactionState);
                         this.CrashPoint("wal-after-durable-flush");
                         // After unsupported device sync stopped new grouped appends, an earlier
                         // ticket can still be pending and keep readers capped below this commit's
@@ -241,7 +253,14 @@ namespace LiteDB.Engine
             }
 
             if (commitTicket != 0 && !(transactionState?.DeferCommitSync ?? false))
-                group.EnsureDurable(commitTicket);
+            {
+                try { group.EnsureDurable(commitTicket); }
+                // A Dispose closed the engine before this commit's sync. The log holds the whole transaction, so the
+                // index must get it before the close's checkpoint compares the two. Like a grouped commit, it
+                // ends with this error when it completes its ticket.
+                catch (LiteException ex) when (ex.ErrorCode == LiteException.ENGINE_DISPOSED &&
+                    transactionState != null && _state.ClosedByDispose) { }
+            }
 
             return count;
         }
@@ -294,6 +313,7 @@ namespace LiteDB.Engine
                 // Cached snapshots cannot be installed while Shared ownership is held.
                 if (page.Position < previousStreamLength.Value) this.PublishWalReuse(ref reusePublished);
                 this.RecordLogPosition(pageID, page.Position);
+                this.SlotWritten(page.Position);
                 this.RecordLogTransactionID(page.ReadUInt32(BasePage.P_TRANSACTION_ID));
                 page.Origin = FileOrigin.Log;
                 stream.Position = page.Position;
@@ -314,7 +334,7 @@ namespace LiteDB.Engine
                 uncertain = true;
                 var checksummed = stream as ChecksummedWalStream;
                 var coalesce = isConfirmed && !overwrite && !_logMayBuffer &&
-                    checksummed != null && checksummed.RawStream.GetType() == typeof(FileStream);
+                    checksummed != null && checksummed.RawStream.IsPlainFile();
                 if (coalesce)
                 {
                     checksummed.WriteFinalPadded(page.Array, page.Offset);

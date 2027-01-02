@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -24,15 +25,26 @@ namespace LiteDB.Engine
         {
             if (FileVersion >= version) return;
             if (!ChecksumsEnabled) throw new InvalidOperationException("Enable checksums before promoting index storage.");
-            var writer = _writer.Value;
+            var writer = this.WalWriter;
             _signals?.StructuralBegin();
+            Exception failure = null;
             try
             {
                 this.WriteFileVersion(writer, version, checkpointStops);
             }
+            catch (Exception error)
+            {
+                failure = error;
+                throw;
+            }
             finally
             {
-                _signals?.StructuralEnd(-1);
+                try { _signals?.StructuralEnd(-1); }
+                // The failure stopped the engine, so this refuses too, usually with an error that wraps it (#2803).
+                catch (Exception cleanup) when (failure != null)
+                {
+                    if (!ReferenceEquals(cleanup.InnerException, failure)) failure.Attach(SecondaryFailure.SharedRelease, cleanup);
+                }
             }
         }
 
@@ -40,11 +52,13 @@ namespace LiteDB.Engine
         {
             Exception failure = null;
             var ownsFailure = false;
-            lock (writer)
+            using (UninterruptedLock.Enter(writer))
             {
                 _state.ThrowIfStopped();
+                // The header is saved in the log first.
+                this.RequireOwnEmptyLog(writer);
                 var stream = _dataPool.Writer.Value;
-                lock (stream)
+                using (UninterruptedLock.Enter(stream))
                 {
                     try
                     {
@@ -66,7 +80,7 @@ namespace LiteDB.Engine
                         if (compact) this.CrashPoint("promotion-before-header-write");
                         stream.Write(header.Array, 0, PAGE_SIZE);
                         if (compact) this.CrashPoint("promotion-after-header-write");
-                        stream.FlushToDisk();
+                        SyncPublishedHeader(stream);
                         if (compact) this.CrashPoint("promotion-after-header-flush");
                         rawLog.SetLength(originalLength);
                         if (compact) this.CrashPoint("promotion-before-journal-retire-flush");

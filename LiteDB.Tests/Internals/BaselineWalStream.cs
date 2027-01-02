@@ -87,7 +87,7 @@ namespace LiteDB.Internals
         /// </summary>
         internal void WriteFinalPadded(byte[] buffer, int offset)
         {
-            if (!_checksum.Enabled || _checksum.JournalBytes != 0 || _stream.GetType() != typeof(FileStream))
+            if (!_checksum.Enabled || _checksum.JournalBytes != 0 || !_stream.IsPlainFile())
             {
                 Write(buffer, offset, PAGE_SIZE);
                 return;

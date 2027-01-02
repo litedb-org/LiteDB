@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -106,9 +107,9 @@ namespace LiteDB.Engine
 
         internal void ReclaimLogPages(IReadOnlyCollection<long> positions)
         {
-            var stream = _writer.Value;
+            var stream = this.WalWriter;
             this.CheckpointStage("before-wal-reclaim-lock");
-            lock (stream)
+            using (UninterruptedLock.Enter(stream))
             {
                 var empty = new byte[ChecksumsEnabled ? WalChecksum.FrameSize : PAGE_SIZE];
                 var target = ChecksumsEnabled ? ((ChecksummedWalStream)stream).RawStream : stream;
@@ -118,6 +119,7 @@ namespace LiteDB.Engine
                     if (ChecksumsEnabled && !Retirement.Slots.ContainsKey(position))
                         throw new PageChecksumException(FileOrigin.Log, position);
                     target.Position = ChecksumsEnabled ? position / PAGE_SIZE * WalChecksum.FrameSize : position;
+                    this.SlotWritten(position);
                     target.Write(empty, 0, empty.Length);
                     this.CheckpointStage("wal-slot-cleared");
                 }

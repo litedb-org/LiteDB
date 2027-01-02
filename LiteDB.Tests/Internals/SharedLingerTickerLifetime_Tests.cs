@@ -170,7 +170,7 @@ namespace LiteDB.Internals
             var name = Path.GetFileName(_directory);
             var baseline = Held(name);
             for (var i = 0; i < SharedIdleTicker.Cap; i++) IdleTable(Path.Combine(_directory, "db" + i + ".db"));
-            var full = Held(name);
+            var full = Settled(name);
             for (var i = SharedIdleTicker.Cap; i < 2 * SharedIdleTicker.Cap; i++)
             {
                 IdleTable(Path.Combine(_directory, "db" + i + ".db"));
@@ -179,7 +179,7 @@ namespace LiteDB.Internals
                 SpinWait.SpinUntil(() => SharedIdleTicker.Draining == 0, TimeSpan.FromSeconds(10)).Should().BeTrue("the evicted participant drains on the worker");
             }
             SpinWait.SpinUntil(() => !SharedIdleTicker.WorkerRunning, TimeSpan.FromSeconds(10)).Should().BeTrue();
-            var twice = Held(name);
+            var twice = Settled(name);
             SharedIdleTicker.Count.Should().Be(SharedIdleTicker.Cap);
             LiteDatabase.ReleaseAllIdle();
             var released = Held(name);
@@ -191,7 +191,7 @@ namespace LiteDB.Internals
             GC.Collect();
             GC.WaitForPendingFinalizers();
             var settled = Held(name);
-            static string Row((int Files, int FileMaps, int Mutexes, int MutexMaps) h) => $"files {h.Files}, file maps {h.FileMaps}, mutex fds {h.Mutexes}, mutex maps {h.MutexMaps}";
+            static string Row((int Files, int FileMaps, int Mutexes, int MutexMaps, int Locks) h) => $"files {h.Files}, file maps {h.FileMaps}, mutex fds {h.Mutexes}, mutex maps {h.MutexMaps}";
             var report = $"{RuntimeInformation.OSDescription} {RuntimeInformation.ProcessArchitecture}, cap {SharedIdleTicker.Cap}, {DescriptorLimit()}\n" +
                 $"  baseline: {Row(baseline)}\n  {SharedIdleTicker.Cap} idle: {Row(full)}\n  {2 * SharedIdleTicker.Cap} opened, {SharedIdleTicker.Cap} idle: {Row(twice)}\n" +
                 $"  all released: {Row(released)}\n  +{SharedIdleTicker.Cap} opened and closed with linger off: {Row(off)}\n  2.5 s and a GC later: {Row(settled)}\n" +
@@ -207,10 +207,21 @@ namespace LiteDB.Internals
         }
 
         /// <summary>
+        /// What is held once no <c>-lock</c> file is open: the holder thread gives the mutex and the lock
+        /// back shortly after the call that had them, also after Dispose (SharedMutexOwner.Exit).
+        /// </summary>
+        private static (int Files, int FileMaps, int Mutexes, int MutexMaps, int Locks) Settled(string name)
+        {
+            var held = Held(name);
+            SpinWait.SpinUntil(() => held.Locks == 0 || (held = Held(name)).Locks == 0, TimeSpan.FromSeconds(10)).Should().BeTrue("no idle participant keeps a lock file");
+            return held;
+        }
+
+        /// <summary>
         /// Open descriptors and mappings of this process: files inside the directory called
         /// <paramref name="name"/>, and other paths that contain the name (named-mutex backing files).
         /// </summary>
-        private static (int Files, int FileMaps, int Mutexes, int MutexMaps) Held(string name)
+        private static (int Files, int FileMaps, int Mutexes, int MutexMaps, int Locks) Held(string name)
         {
             var inside = "/" + name + "/";
             var descriptors = new List<string>();
@@ -248,7 +259,8 @@ namespace LiteDB.Internals
             return (descriptors.Count(path => path.Contains(inside, StringComparison.Ordinal)),
                 mappings.Count(path => path.Contains(inside, StringComparison.Ordinal)),
                 descriptors.Count(path => !path.Contains(inside, StringComparison.Ordinal)),
-                mappings.Count(path => !path.Contains(inside, StringComparison.Ordinal)));
+                mappings.Count(path => !path.Contains(inside, StringComparison.Ordinal)),
+                descriptors.Count(path => path.EndsWith("-lock", StringComparison.Ordinal)));
         }
 
         private static string DescriptorLimit()

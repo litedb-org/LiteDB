@@ -191,6 +191,8 @@ namespace LiteDB.Internals
             peer.Do("open");
             peer.Do("write:2");
             var db = new LiteDatabase(Connection(Lingering));
+            // Our close finds the tenure of the insert, however long the peer takes in between.
+            LiteDB.Tests.DatabaseEngine.Shared(db).PinIdleLimit = SharedOneFilePublicationFixture.LongIdle;
             db.GetCollection("docs").Insert(Row(3));
             peer.Do("hold:final:slot-cleared");
             peer.Do("hold:sweep:" + cut);

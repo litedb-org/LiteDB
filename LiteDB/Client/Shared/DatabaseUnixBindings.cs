@@ -16,6 +16,8 @@ namespace LiteDB.Client.Shared
             internal static extern int MakeDirectory(string path, int mode);
             [DllImport("libc", EntryPoint = "fchmod", SetLastError = true)]
             internal static extern int ChangeMode(SafeFileHandle handle, int mode);
+            [DllImport("libc", EntryPoint = "fchown", SetLastError = true)]
+            internal static extern int ChangeOwner(SafeFileHandle handle, uint owner, uint group);
             [DllImport("libc", EntryPoint = "fgetxattr", SetLastError = true)]
             internal static extern IntPtr GetAttribute(SafeFileHandle handle, string name, [Out] byte[] value, UIntPtr size);
             [DllImport("libc", EntryPoint = "fsetxattr", SetLastError = true)]
@@ -65,6 +67,8 @@ namespace LiteDB.Client.Shared
             internal static extern int MakeDirectory(string path, int mode);
             [DllImport("libc.so.6", EntryPoint = "fchmod", SetLastError = true)]
             internal static extern int ChangeMode(SafeFileHandle handle, int mode);
+            [DllImport("libc.so.6", EntryPoint = "fchown", SetLastError = true)]
+            internal static extern int ChangeOwner(SafeFileHandle handle, uint owner, uint group);
             [DllImport("libc.so.6", EntryPoint = "fgetxattr", SetLastError = true)]
             internal static extern IntPtr GetAttribute(SafeFileHandle handle, string name, [Out] byte[] value, UIntPtr size);
             [DllImport("libc.so.6", EntryPoint = "fsetxattr", SetLastError = true)]
@@ -109,6 +113,8 @@ namespace LiteDB.Client.Shared
             internal static extern int MakeDirectory(string path, int mode);
             [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fchmod", SetLastError = true)]
             internal static extern int ChangeMode(SafeFileHandle handle, int mode);
+            [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fchown", SetLastError = true)]
+            internal static extern int ChangeOwner(SafeFileHandle handle, uint owner, uint group);
             [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "geteuid")]
             internal static extern uint EffectiveUser();
             [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fstat", SetLastError = true)]
@@ -148,6 +154,8 @@ namespace LiteDB.Client.Shared
             internal static extern int MakeDirectory(string path, int mode);
             [DllImport("libc.musl-x86_64.so.1", EntryPoint = "fchmod", SetLastError = true)]
             internal static extern int ChangeMode(SafeFileHandle handle, int mode);
+            [DllImport("libc.musl-x86_64.so.1", EntryPoint = "fchown", SetLastError = true)]
+            internal static extern int ChangeOwner(SafeFileHandle handle, uint owner, uint group);
             [DllImport("libc.musl-x86_64.so.1", EntryPoint = "fgetxattr", SetLastError = true)]
             internal static extern IntPtr GetAttribute(SafeFileHandle handle, string name, [Out] byte[] value, UIntPtr size);
             [DllImport("libc.musl-x86_64.so.1", EntryPoint = "fsetxattr", SetLastError = true)]
@@ -180,6 +188,8 @@ namespace LiteDB.Client.Shared
             internal static extern int MakeDirectory(string path, int mode);
             [DllImport("libc.musl-aarch64.so.1", EntryPoint = "fchmod", SetLastError = true)]
             internal static extern int ChangeMode(SafeFileHandle handle, int mode);
+            [DllImport("libc.musl-aarch64.so.1", EntryPoint = "fchown", SetLastError = true)]
+            internal static extern int ChangeOwner(SafeFileHandle handle, uint owner, uint group);
             [DllImport("libc.musl-aarch64.so.1", EntryPoint = "fgetxattr", SetLastError = true)]
             internal static extern IntPtr GetAttribute(SafeFileHandle handle, string name, [Out] byte[] value, UIntPtr size);
             [DllImport("libc.musl-aarch64.so.1", EntryPoint = "fsetxattr", SetLastError = true)]

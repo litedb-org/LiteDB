@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.RegularExpressions;
@@ -27,6 +28,8 @@ namespace LiteDB
         /// Map serializer/deserialize for custom types
         /// </summary>
         private readonly ConcurrentDictionary<Type, Func<object, BsonValue>> _customSerializer = new ConcurrentDictionary<Type, Func<object, BsonValue>>();
+
+        private readonly Dictionary<Type, Func<object, BsonValue>> _builtInSerializer = new Dictionary<Type, Func<object, BsonValue>>();
 
         private readonly ConcurrentDictionary<Type, Func<BsonValue, object>> _customDeserializer = new ConcurrentDictionary<Type, Func<BsonValue, object>>();
 
@@ -145,6 +148,8 @@ namespace LiteDB
                 _registeringBuiltInTypes = false;
             }
 
+            foreach (var type in _customSerializer) _builtInSerializer.Add(type.Key, type.Value);
+
             #endregion
 
         }
@@ -192,6 +197,17 @@ namespace LiteDB
             _customDeserializer[type] = (b) => deserialize(b);
         }
 
+        /// <summary>
+        /// Whether a type is stored as one value by a converter of LiteDB that the application did not replace.
+        /// </summary>
+        internal bool IsBuiltInConverted(Type type) =>
+            _builtInSerializer.TryGetValue(type, out var builtIn) && _customSerializer.TryGetValue(type, out var current) && ReferenceEquals(builtIn, current);
+
+        /// <summary>
+        /// Whether the application registered a converter for a type, so only it knows the stored form.
+        /// </summary>
+        internal bool HasCustomConverter(Type type) => _customSerializer.ContainsKey(type) && !this.IsBuiltInConverted(type);
+
         #endregion
 
         /// <summary>
@@ -232,25 +248,6 @@ namespace LiteDB
             LOG($"`{predicate.ToString()}` -> `{expr.Source}`", "LINQ");
 
             return expr;
-        }
-
-        internal BsonExpression GetGeneratedIndexExpression<T, K>(Expression<Func<T, K>> predicate)
-        {
-            return this.GetGeneratedExpression(predicate, false);
-        }
-
-        internal BsonExpression GetGeneratedExpression<T, K>(Expression<Func<T, K>> expression)
-        {
-            return this.GetGeneratedExpression(expression, typeof(K) == typeof(bool));
-        }
-
-        internal BsonExpression GetGeneratedExpression(Expression expression, bool ensurePredicate)
-        {
-            if (expression == null) throw new ArgumentNullException(nameof(expression));
-
-            var visitor = new LinqExpressionTranslator(this, expression, useGeneratedMappers: true);
-
-            return visitor.Resolve(ensurePredicate);
         }
 
         #endregion

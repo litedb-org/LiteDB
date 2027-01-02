@@ -30,6 +30,7 @@ namespace LiteDB.Internals
             PageBuffer.FinalizedInUse = _ => Interlocked.Increment(ref finalized);
             var reaper = (Timer)typeof(SharedReaderCleanup).GetField("Reaper",
                 System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+            SharedReaderCleanup.Reaping = true; // or the first reader of this process starts it again
             reaper.Change(Timeout.Infinite, Timeout.Infinite);
             try
             {

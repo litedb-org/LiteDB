@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using LiteDB.Engine;
 using LiteDB.Utils;
 
 namespace LiteDB
@@ -59,15 +60,17 @@ namespace LiteDB
             if (simulate != null)
             {
                 stream.Flush(true);
-                var injected = simulate(stream.Name);
-                if (injected != 0) throw new FileSyncException(stream.Name, injected, _bsd);
+                var file = SharedFileHandles.PathOf(stream);
+                var injected = simulate(file);
+                if (injected != 0) throw new FileSyncException(file, injected, _bsd);
                 return;
             }
 #endif
             // A caller's FileStream subclass that overrides Flush(bool) defines its own sync.
             if (_windows || _nativeUnavailable || RuntimeSyncSimulated || OverridesFlush(stream))
             {
-                stream.Flush(true);
+                try { stream.Flush(true); }
+                catch (Exception ex) when (MarkFailedSync(ex)) { throw; }
                 return;
             }
 
@@ -82,8 +85,45 @@ namespace LiteDB
 
             // Push managed buffers to the OS, then sync the descriptor ourselves.
             stream.Flush(false);
-            var errno = Sync(stream.SafeFileHandle, stream.Name, fsync, fcntl);
-            if (errno != 0) throw new FileSyncException(stream.Name, errno, _bsd);
+            var path = SharedFileHandles.PathOf(stream);
+            var errno = Sync(stream.SafeFileHandle, path, fsync, fcntl);
+            if (errno != 0) throw new FileSyncException(path, errno, _bsd);
+        }
+
+        private const string FailedSyncDataKey = "LiteDB.FailedSync";
+
+        /// <summary>
+        /// For an exception filter, always false. A stream's own flush first writes its buffer and then syncs, and
+        /// says the same for both. A full disk refuses the write; anything else counts as a sync that failed.
+        /// </summary>
+        internal static bool MarkFailedSync(Exception error)
+        {
+            if (!IsDiskFull(error)) error.Data[FailedSyncDataKey] = true;
+            return false;
+        }
+
+        /// <summary>
+        /// A device did not save what it was asked to sync: what was written may exist only in the OS cache, and a
+        /// later sync that succeeds does not prove it saved. Not storage that cannot sync at all (#2242).
+        /// </summary>
+        internal static bool IsFailedSync(Exception error)
+        {
+            if (error == null) return false;
+            if (error is AggregateException several)
+            {
+                foreach (var inner in several.InnerExceptions) if (IsFailedSync(inner)) return true;
+                return false;
+            }
+            return (error is FileSyncException sync ? !sync.IsUnsupported : error.Data.Contains(FailedSyncDataKey)) || IsFailedSync(error.InnerException);
+        }
+
+        private static bool IsDiskFull(Exception error)
+        {
+            if (!(error is IOException)) return false;
+            var code = error.HResult & 0xFFFF;
+            // ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL, ERROR_DISK_QUOTA_EXCEEDED; on Unix ENOSPC and EDQUOT.
+            if (error.HResult < 0) return code == 0x27 || code == 0x70 || code == 0x50F;
+            return !_windows && (code == 28 || code == (_bsd ? 69 : 122));
         }
 
         // Only exact FileStreams use this path. Their managed buffers have already
@@ -138,7 +178,7 @@ namespace LiteDB
 #endif
 
         /// <summary>
-        /// Make the entries of <paramref name="directory"/> durable (Unix: fsync of the directory).
+        /// Make the entries of <paramref name="directory"/> durable (Unix: the same sync as for a file).
         /// Syncing a file does not persist a newly created name there. Windows needs nothing: the
         /// file's FlushFileBuffers commits NTFS metadata, including the creation. Without a C
         /// library the sync cannot run, which is reported like storage that cannot sync.
@@ -164,7 +204,9 @@ namespace LiteDB
             if (opened != 0) throw new FileSyncException(directory, opened, _bsd);
             try
             {
-                var failure = Retry(directory, () => fsync(descriptor));
+                NativeLibc.FcntlCall fcntl = null;
+                if (_macOS) NativeLibc.TryGet(out _, out fcntl);
+                var failure = Sync(descriptor, directory, fsync, fcntl);
                 if (failure != 0) throw new FileSyncException(directory, failure, _bsd);
             }
             finally { close(descriptor); }
@@ -176,21 +218,25 @@ namespace LiteDB
             try
             {
                 handle.DangerousAddRef(ref added);
-                var fd = handle.DangerousGetHandle().ToInt32();
-                if (_macOS)
-                {
-                    // Fall back to fsync only where F_FULLFSYNC is unsupported (some file
-                    // systems and handles). A genuine device error must not be hidden by an
-                    // fsync that may only reach the drive's write cache.
-                    var full = Retry(path, () => fcntl(fd, F_FULLFSYNC));
-                    if (full != ENOTSUP_BSD && full != EOPNOTSUPP_BSD && full != EINVAL && full != ENOTTY) return full;
-                }
-                return Retry(path, () => fsync(fd));
+                return Sync(handle.DangerousGetHandle().ToInt32(), path, fsync, fcntl);
             }
             finally
             {
                 if (added) handle.DangerousRelease();
             }
+        }
+
+        private static int Sync(int descriptor, string path, NativeLibc.FsyncCall fsync, NativeLibc.FcntlCall fcntl)
+        {
+            if (_macOS && fcntl != null)
+            {
+                // Fall back to fsync only where F_FULLFSYNC is unsupported (some file
+                // systems and handles). A genuine device error must not be hidden by an
+                // fsync that may only reach the drive's write cache.
+                var full = Retry(path, () => fcntl(descriptor, F_FULLFSYNC));
+                if (full != ENOTSUP_BSD && full != EOPNOTSUPP_BSD && full != EINVAL && full != ENOTTY) return full;
+            }
+            return Retry(path, () => fsync(descriptor));
         }
 
         // Runs a native call that returns -1 and sets errno on failure. Returns 0 on success, else the
@@ -228,7 +274,8 @@ namespace LiteDB
     internal sealed class FileSyncException : IOException
     {
         private const int EINVAL = 22;
-        private const int EROFS = 30;
+        private const int ENFILE = 23;
+        private const int EMFILE = 24;
         private const int ENOTSUP_BSD = 45;
         private const int EOPNOTSUPP_BSD = 102;
         private const int ENOTSUP_LINUX = 95;
@@ -239,7 +286,8 @@ namespace LiteDB
                 : $"Device sync of '{path}' failed (errno {errno}).", errno)
         {
             Errno = errno;
-            IsUnsupported = errno == EINVAL || errno == EROFS ||
+            IsOutOfDescriptors = errno == ENFILE || errno == EMFILE;
+            IsUnsupported = errno == EINVAL ||
                 (bsd ? errno == ENOTSUP_BSD || errno == EOPNOTSUPP_BSD : errno == ENOTSUP_LINUX);
         }
 
@@ -254,8 +302,13 @@ namespace LiteDB
 
         internal int Errno { get; }
 
+        /// <summary>The system or the process had no free descriptor to open the directory with.</summary>
+        internal bool IsOutOfDescriptors { get; }
+
         /// <summary>
-        /// True when the answer means "this file cannot be synced" (#2242), not that a sync failed.
+        /// True when the answer means "this file cannot be synced" (#2242), not that a sync failed. EROFS is a failure:
+        /// LiteDB syncs what it has just written, so the system made the file system read-only after an error, and
+        /// drops what it had not stored.
         /// </summary>
         internal bool IsUnsupported { get; }
     }

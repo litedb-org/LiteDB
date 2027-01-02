@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using LiteDB.Engine;
 using LiteDB.Vector;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -32,8 +33,14 @@ namespace LiteDB.Client.Shared
     /// park the connection in its idle participant (Shared linger, design 6.2), where a later lease
     /// with equal settings adopts it; the released lease never reaches it again.
     /// </remarks>
-    internal sealed class SharedConnectionLease : ILiteEngine
+    internal sealed class SharedConnectionLease : ILiteEngine, Utils.ICallReports
     {
+        // Another database that adopts the connection of a released lease has a record of its own.
+        private readonly SharedCallFailure _calls;
+
+        void Utils.ICallReports.Failed(Exception error) => _calls.Failed(error);
+
+
         private readonly SharedEngine _engine;
         // The settings the connection was constructed from; null: never parked (linger off, a caller
         // delegate or stream, or a connection not opened from a connection string).
@@ -52,6 +59,7 @@ namespace LiteDB.Client.Shared
         {
             _engine = engine ?? throw new ArgumentNullException(nameof(engine));
             _fingerprint = fingerprint;
+            _calls = engine.CallFailure;
         }
 
         /// <summary>
@@ -193,6 +201,8 @@ namespace LiteDB.Client.Shared
         /// </summary>
         public void Dispose()
         {
+            // A listener may want a lock of a thread that waits for this release: reports go out after it.
+            using var reports = CloseReports.Defer();
             if (Interlocked.Exchange(ref _released, 1) == 0)
             {
                 _releaser = Thread.CurrentThread;
@@ -203,14 +213,14 @@ namespace LiteDB.Client.Shared
                     release = Volatile.Read(ref _inFlight) != 0 ? SharedLeaseRelease.InFlight : SharedLeaseRelease.Idle;
                     Volatile.Write(ref _release, (int)release);
                 }
-                catch { _releaseDone.Set(); throw; }
+                catch { UninterruptedLock.Set(_releaseDone); throw; }
                 if (release == SharedLeaseRelease.Idle && _fingerprint != null && Volatile.Read(ref _refusePark) == 0)
                 {
                     try { _parked = _engine.ReleaseFromLease(_fingerprint); }
-                    finally { _releaseDone.Set(); }
+                    finally { UninterruptedLock.Set(_releaseDone); }
                     return;
                 }
-                _releaseDone.Set();
+                UninterruptedLock.Set(_releaseDone);
                 _engine.Dispose();
                 return;
             }
@@ -218,7 +228,7 @@ namespace LiteDB.Client.Shared
             // The first release owns the outcome: past the bound it may still park the connection, or
             // another database may have adopted it, so a late release that times out returns without
             // disposing (as SharedEngine.AwaitDisposeCompletion does for a later engine Dispose).
-            if (!ReferenceEquals(_releaser, Thread.CurrentThread) && !_releaseDone.Wait(SharedEngine.DisposeCallWait)) return;
+            if (!ReferenceEquals(_releaser, Thread.CurrentThread) && !UninterruptedLock.Wait(_releaseDone, SharedEngine.DisposeCallWait)) return;
             if (_parked) return;
             _engine.Dispose();
         }

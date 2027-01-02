@@ -85,30 +85,23 @@ namespace LiteDB.Internals
             using var data = ChecksumTestFiles.Copy(source.Data.ToArray());
             using var log = new MemoryStream();
             ChecksumTestFiles.MakeLegacy(data, log, password);
-            var filename = Path.Combine(Path.GetTempPath(), "litedb-lazy-" + Guid.NewGuid().ToString("N") + ".db");
-            try
+            using var file = new TempFile();
+            var filename = file.Filename;
+
+            File.WriteAllBytes(filename, data.ToArray());
+            using (var db = new LiteDatabase(new ConnectionString { Filename = filename, Password = password }))
             {
-                File.WriteAllBytes(filename, data.ToArray());
-                using (var db = new LiteDatabase(new ConnectionString { Filename = filename, Password = password }))
-                {
-                    db.GetCollection("$database").FindAll().Single()["checksumCoverage"].AsString.Should().Be("Mixed");
-                    db.Rebuild(new RebuildOptions { Password = password });
-                    db.GetCollection("$database").FindAll().Single()["checksumCoverage"].AsString.Should().Be("Complete");
-                    db.GetCollection("docs").Count().Should().Be(WalTestDatabase.DocumentCount);
-                    db.Checkpoint();
-                }
-                using var rebuilt = ChecksumTestFiles.Copy(File.ReadAllBytes(filename));
-                ReadPages(rebuilt, password).Should().OnlyContain(p => p[BasePage.P_PAGE_FORMAT] == PageChecksum.Checksummed);
-                using var reopened = new LiteDatabase(new ConnectionString { Filename = filename, Password = password });
-                reopened.GetCollection("docs").Count().Should().Be(WalTestDatabase.DocumentCount);
-                reopened.GetCollection("$database").FindAll().Single()["legacyLastPageID"].AsInt64.Should().Be(0);
+                db.GetCollection("$database").FindAll().Single()["checksumCoverage"].AsString.Should().Be("Mixed");
+                db.Rebuild(new RebuildOptions { Password = password });
+                db.GetCollection("$database").FindAll().Single()["checksumCoverage"].AsString.Should().Be("Complete");
+                db.GetCollection("docs").Count().Should().Be(WalTestDatabase.DocumentCount);
+                db.Checkpoint();
             }
-            finally
-            {
-                File.Delete(filename);
-                File.Delete(FileHelper.GetLogFile(filename));
-                File.Delete(Path.ChangeExtension(filename, null) + "-backup.db");
-            }
+            using var rebuilt = ChecksumTestFiles.Copy(File.ReadAllBytes(filename));
+            ReadPages(rebuilt, password).Should().OnlyContain(p => p[BasePage.P_PAGE_FORMAT] == PageChecksum.Checksummed);
+            using var reopened = new LiteDatabase(new ConnectionString { Filename = filename, Password = password });
+            reopened.GetCollection("docs").Count().Should().Be(WalTestDatabase.DocumentCount);
+            reopened.GetCollection("$database").FindAll().Single()["legacyLastPageID"].AsInt64.Should().Be(0);
         }
 
         internal static byte[][] ReadPages(Stream data, string password)

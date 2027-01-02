@@ -59,6 +59,8 @@ internal static class SharedOneFileLingerHarness
             {
                 connection.ReadOnly = command == "open:ro";
                 db = new LiteDatabase(connection);
+                // The close finds the tenure of the last write, however long the next command takes.
+                LiteDB.Tests.DatabaseEngine.Shared(db).PinIdleLimit = TimeSpan.FromMinutes(5);
                 Console.WriteLine("opened");
             }
             else if (command.StartsWith("write:", StringComparison.Ordinal))

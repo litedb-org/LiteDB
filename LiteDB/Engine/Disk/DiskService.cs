@@ -17,6 +17,7 @@ namespace LiteDB.Engine
         private readonly EngineState _state;
         private readonly bool _readOnly;
         private readonly bool _readOnlyStorage;
+        private readonly bool _callerData;
         private readonly ICoordinationSignals _signals;
         private readonly bool _sharedMode;
         private readonly Action<int> _durableCommitPublication;
@@ -25,8 +26,15 @@ namespace LiteDB.Engine
         /// <summary>The connection asked for read-only access; its files are open for reading only.</summary>
         internal bool IsReadOnly => _readOnly;
 
+        /// <summary>See <see cref="EngineSettings.LogIsVolatile"/>.</summary>
+        internal bool LogIsVolatile { get; }
+
         private IStreamFactory _dataFactory;
         private readonly IStreamFactory _logFactory;
+
+        /// <summary><see cref="FileStreamFactory.HoldReadLocks"/> for the data file and the WAL.</summary>
+        internal bool HoldReadLocks(bool hold) =>
+            (!(_dataFactory is FileStreamFactory data) || data.HoldReadLocks(hold)) & ((ChecksummedWalFactory)_logFactory).HoldReadLocks(hold);
 
         private StreamPool _dataPool;
         private readonly StreamPool _logPool;
@@ -59,6 +67,8 @@ namespace LiteDB.Engine
             _durableCommits = settings.DurableCommits;
             _checkpointSyncs = settings.EffectiveCheckpointSyncs();
             _sharedDurability = settings.SharedDurability;
+            LogIsVolatile = settings.LogIsVolatile;
+            _callerData = settings.DataStream != null;
             _logMayBuffer = settings.LogStream != null && !(settings.LogStream is MemoryStream);
             _signals = settings.CoordinationSignals;
             _sharedMode = settings.SharedMode;
@@ -68,6 +78,7 @@ namespace LiteDB.Engine
             {
                 _dataFactory = settings.CreateDataFactory();
                 _logFactory = new ChecksummedWalFactory(settings.CreateLogFactory(), _checksums);
+                _logDirectorySynced = !((ChecksummedWalFactory)_logFactory).IsFile;
 
                 _dataPool = new StreamPool(_dataFactory, false);
                 _logPool = new StreamPool(_logFactory, true);
@@ -78,6 +89,9 @@ namespace LiteDB.Engine
 
                 if (isNew)
                 {
+                    if (settings.ExistingFileOnly)
+                        throw new FileNotFoundException("The database file is missing or empty.", settings.Filename);
+                    settings.RequireLogName();
                     if (settings.ReadOnly)
                     {
                         // Open missing sources only to preserve the underlying path error.
@@ -90,16 +104,30 @@ namespace LiteDB.Engine
                             "Database '{0}' is empty and cannot be initialized in read-only mode.",
                             settings.Filename ?? _dataFactory.Name);
                     }
+                    if (!settings.RebuildCandidate) this.RefuseOrphanedWal();
                     LOG($"creating new database: '{Path.GetFileName(_dataFactory.Name)}'", "DISK");
 
+                    ValidateInitialSize(settings);
                     using var structural = new StructuralScope(_signals);
-                    this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
-                        settings.CompactStorage == CompactStorageMode.Auto);
+                    var caller = settings.DataStream?.CanWrite == true ? settings.DataStream : null;
+                    var before = caller?.Length ?? 0; // more than 0 when an encrypted creation was interrupted
+                    try
+                    {
+                        if (_dataFactory.Exists()) ResumeEncryptedCreation(_dataPool.Writer.Value);
+                        this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
+                            settings.CompactStorage == CompactStorageMode.Auto);
+                    }
+                    catch when (caller != null)
+                    {
+                        // Part of a first page would never open again, and a salt page only with this password.
+                        try { if (caller.Length > before) caller.SetLength(before); } catch (Exception) { }
+                        throw;
+                    }
                     dataLength = _dataFactory.GetLength();
                 }
 
                 if (dataLength < PAGE_SIZE) throw LiteException.InvalidDatabase();
-                if (!isNew) this.ValidateExistingData();
+                if (!isNew) this.ExpectUnsyncedHeader(this.ValidateExistingData());
                 // Compact writes first promote the file format, which storage that cannot be written cannot take.
                 CompactStorage = settings.CompactStorage != CompactStorageMode.Legacy && !_readOnlyStorage;
 
@@ -131,6 +159,16 @@ namespace LiteDB.Engine
                 TryDispose(_cache);
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Unix: a log that 5.x left behind can be readable for more accounts than the data file. Called once recovery
+        /// has accepted the log: a refused open leaves its rights as they are.
+        /// </summary>
+        internal void NarrowLogRights()
+        {
+            if (((ChecksummedWalFactory)_logFactory).Inner is FileStreamFactory log && _dataFactory is FileStreamFactory data && !_readOnly && !_readOnlyStorage)
+                LiteDB.Client.Shared.DatabaseFileRights.Narrow(log.Filename, data.Filename);
         }
 
         // A grouped confirmation is intentionally withheld from mapped readers until
@@ -192,14 +230,16 @@ namespace LiteDB.Engine
         /// </summary>
         public void DiscardCleanPages(IEnumerable<PageBuffer> pages)
         {
-            foreach (var page in pages)
+            foreach (var page in pages) this.DiscardCleanPage(page);
+        }
+
+        internal void DiscardCleanPage(PageBuffer page)
+        {
+            // if page was not modified, try move to readable list
+            if (_cache.TryMoveToReadable(page) == false)
             {
-                // if page was not modified, try move to readable list
-                if (_cache.TryMoveToReadable(page) == false)
-                {
-                    // if already in readable list, just discard
-                    _cache.DiscardPage(page);
-                }
+                // if already in readable list, just discard
+                _cache.DiscardPage(page);
             }
         }
 
@@ -251,7 +291,7 @@ namespace LiteDB.Engine
                     this.MarkHeaderInvalid(new BufferSlice(buffer, 0, PAGE_SIZE));
                     stream.Position = 0;
                     stream.Write(buffer, 0, PAGE_SIZE);
-                    stream.FlushToDisk();
+                    SyncPublishedHeader(stream);
                 }
                 finally
                 {
@@ -345,13 +385,13 @@ namespace LiteDB.Engine
         public void WriteDataDisk(IEnumerable<PageBuffer> pages, bool publishGeneration = false)
         {
             var stream = _dataPool.Writer.Value;
-            lock (stream)
+            using (UninterruptedLock.Enter(stream))
             {
                 if (publishGeneration) this.CopyGeneration(stream, pages);
                 else this.WriteDataPages(stream, pages);
 
                 this.CrashPoint("checkpoint-before-data-flush");
-                stream.FlushToDisk();
+                SyncPublishedHeader(stream);
                 this.CrashPoint("checkpoint-after-data-flush");
                 this.CheckpointStage("data-flushed");
             }
@@ -393,6 +433,7 @@ namespace LiteDB.Engine
             if (origin == FileOrigin.Log)
             {
                 Interlocked.Exchange(ref _logLength, length - PAGE_SIZE);
+                this.LogCut(length);
                 if (length == 0)
                 {
                     _freeLogPositions.Clear();

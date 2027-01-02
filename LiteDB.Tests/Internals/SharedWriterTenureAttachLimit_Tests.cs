@@ -13,12 +13,13 @@ namespace LiteDB.Internals
 {
     // An attach has one validation limit, counted from its claim: the wait for its request's
     // turn, the turnstile and main share it. Each test holds main with an open transaction, so
-    // the attach cannot succeed, and reads how long a real child process took to give up.
+    // the attach cannot succeed, and reads how long a real child process took to give up. The limit
+    // is the TIMEOUT pragma, which the child reads from the file.
     [Collection("SharedOneFilePublication")]
     public class SharedWriterTenureAttachLimit_Tests
     {
         private static readonly TimeSpan Generous = TimeSpan.FromSeconds(20);
-        private static readonly int Limit = (int)SharedMemoryAuthority.ValidationLimit.TotalMilliseconds;
+        private const int Limit = 5000;
         // Scheduling slack on top of the limit; the waits it must tell apart differ by 2 s or more.
         private const int Slack = 1300;
         private readonly ITestOutputHelper _output;
@@ -28,6 +29,7 @@ namespace LiteDB.Internals
         public void Attach_waiting_for_its_request_turn_fails_at_its_limit_and_leaves_no_request()
         {
             using var files = new SharedOneFilePublicationFixture();
+            SetLimit(files);
             using (var holder = new SharedEngine(files.Settings))
             {
                 holder.Update("docs", new[] { Row(1, 1) }).Should().Be(1);
@@ -59,6 +61,7 @@ namespace LiteDB.Internals
         public void Attach_gives_the_turnstile_and_main_only_what_its_request_wait_left()
         {
             using var files = new SharedOneFilePublicationFixture();
+            SetLimit(files);
             using (var holder = new SharedEngine(files.Settings))
             {
                 holder.Update("docs", new[] { Row(1, 1) }).Should().Be(1);
@@ -126,9 +129,16 @@ namespace LiteDB.Internals
             Verify(cold, 2);
         }
 
+        private static void SetLimit(SharedOneFilePublicationFixture files)
+        {
+            using var db = new LiteDatabase(files.Filename);
+            db.Timeout = TimeSpan.FromMilliseconds(Limit);
+        }
+
         private static int Failed(string line)
         {
-            line.Should().StartWith("failed ").And.EndWith("IOException: " + SharedMemoryAuthority.ValidationTimedOut);
+            line.Should().StartWith("failed ").And.Contain("LiteException: ").And.Contain("within 00:00:05")
+                .And.EndWith(SharedMemoryAuthority.WriterBusy);
             return int.Parse(line.Split(' ')[1]);
         }
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Linq.Expressions;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -20,16 +21,12 @@ namespace LiteDB
         [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(AotCompatibility.RuntimeTypeConstruction)]
         public LiteStorage(ILiteDatabase db, string filesCollection, string chunksCollection)
         {
-            _db = db;
+            // The ordinary mapper reads and writes file records, so converters, attributes, mapper events and mapper
+            // overrides apply to them as they always did. Trimming must therefore keep the members of LiteFileInfo.
+            AotCompatibility.KeepMappedMembers<LiteFileInfo<TFileId>>();
 
-            // LiteFileInfo is LiteDB's own model and has a hand-written mapping, so file storage needs no runtime
-            // member discovery and works trimmed and as Native AOT.
-            LiteFileInfoMapping<TFileId>.EnsureRegistered(db.Mapper);
-            // Existing ILiteDatabase decorators need not implement a new generated-collection API.
-            // Keep their original typed-collection path; this constructor already warns about runtime mapping.
-            _files = db is LiteDatabase database
-                ? database.GetGeneratedCollection<LiteFileInfo<TFileId>>(filesCollection)
-                : db.GetCollection<LiteFileInfo<TFileId>>(filesCollection);
+            _db = db;
+            _files = db.GetCollection<LiteFileInfo<TFileId>>(filesCollection);
             _chunks = db.GetCollection(chunksCollection);
         }
 
@@ -88,7 +85,10 @@ namespace LiteDB
         /// <summary>
         /// Find all files that match with predicate expression.
         /// </summary>
-        public IEnumerable<LiteFileInfo<TFileId>> Find(Expression<Func<LiteFileInfo<TFileId>, bool>> predicate) => this.Find(_db.Mapper.GetGeneratedExpression(predicate));
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
+            Justification = "The predicate reads LiteFileInfo, whose members the constructor keeps, and the file ID, for which the constructor warns. " +
+                "LINQ rejects captured application objects for string IDs, the only storage that can be reached without that warning.")]
+        public IEnumerable<LiteFileInfo<TFileId>> Find(Expression<Func<LiteFileInfo<TFileId>, bool>> predicate) => this.Find(_db.Mapper.GetExpression(predicate));
 
         /// <summary>
         /// Find all files inside file collections
@@ -113,6 +113,9 @@ namespace LiteDB
 
         /// <summary>
         /// Open/Create new file storage and returns linked Stream to write operations.
+        /// The content of an existing file is removed at once, and the new one is complete when the stream is disposed.
+        /// If a write fails outside a transaction, a file that had content cannot be read beyond the last Flush, and
+        /// not at all without one, until it is written again. Upload keeps the old file then.
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata = null)
         {
@@ -235,13 +238,31 @@ namespace LiteDB
             }
             catch (Exception rollbackError)
             {
-                // An engine closed by the upload error reports that same error again.
-                if (rollbackError == uploadError || rollbackError.InnerException == uploadError) return;
+                if (Reported(uploadError, rollbackError)) return;
 
                 throw new LiteException(0, new AggregateException(uploadError, rollbackError),
                     "Upload failed ({0}) and its transaction could not be rolled back ({1}).", uploadError.Message, rollbackError.Message);
             }
         }
+
+        /// <summary>
+        /// An engine that stopped during the upload throws the failure that stopped it again, itself or as the
+        /// inner exception. The upload error can be that failure, wrap it, or carry it as the one of its own rollback.
+        /// </summary>
+        private static bool Reported(Exception uploadError, Exception rollbackError)
+        {
+            if (rollbackError == uploadError.InnerException) return true;
+            // A close ended the transaction: the upload error says so and names what failed before it.
+            if (IsClosed(uploadError) && IsClosed(rollbackError)) return true;
+            foreach (var stopped in new[] { rollbackError, rollbackError.InnerException })
+            {
+                if (stopped == null) continue;
+                if (stopped == uploadError || uploadError.Carries(SecondaryFailure.StatementRollback, stopped)) return true;
+            }
+            return false;
+        }
+
+        private static bool IsClosed(Exception error) => error is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED };
 
         /// <summary>
         /// Upload a file based on file system data

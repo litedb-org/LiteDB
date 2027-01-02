@@ -14,7 +14,6 @@ namespace LiteDB
         private readonly static IFormatProvider _numberFormat = CultureInfo.InvariantCulture.NumberFormat;
 
         private readonly Tokenizer _tokenizer = null;
-        private readonly bool _requireEof;
 
         public long Position { get { return _tokenizer.Position; } }
 
@@ -23,15 +22,17 @@ namespace LiteDB
             if (reader == null) throw new ArgumentNullException(nameof(reader));
 
             _tokenizer = new Tokenizer(reader) { StrictStrings = true };
-            _requireEof = true;
         }
 
         internal JsonReader(Tokenizer tokenizer)
         {
             _tokenizer = tokenizer ?? throw new ArgumentNullException(nameof(tokenizer));
-            _requireEof = false;
         }
 
+        /// <summary>
+        /// Read the next value, or null at the end of the input. What follows the value stays unread, so
+        /// repeated calls read several documents from one reader.
+        /// </summary>
         public BsonValue Deserialize()
         {
             var token = _tokenizer.ReadToken();
@@ -40,10 +41,13 @@ namespace LiteDB
 
             var value = this.ReadValue(token);
 
-            if (_requireEof) _tokenizer.ReadToken().Expect(TokenType.EOF);
-
             return value;
         }
+
+        /// <summary>
+        /// Refuse anything but whitespace and comments after the value that was read.
+        /// </summary>
+        internal void ExpectEnd() => _tokenizer.ReadToken().Expect(TokenType.EOF);
 
         public IEnumerable<BsonValue> DeserializeArray()
         {

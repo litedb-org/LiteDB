@@ -44,7 +44,7 @@ on:
         required: false
         type: string
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   # Bootstrap dispatch on the fork without installing this workflow on its dev branch.
   push:
     branches: ['v6/bench-gate']

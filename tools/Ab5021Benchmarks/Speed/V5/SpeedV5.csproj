@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Speed report against the published LiteDB 5.0.21 package. Same sources as V6. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>SpeedV5</AssemblyName>
+    <RootNamespace>SpeedReport</RootNamespace>
+    <NoWarn>$(NoWarn);CS0618</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/*.cs" />
+    <Compile Include="../../Allocations/Shared/Entities.cs;../../Allocations/Shared/Queries.cs" />
+    <PackageReference Include="LiteDB" Version="[5.0.21]" />
+  </ItemGroup>
+</Project>

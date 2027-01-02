@@ -56,16 +56,16 @@ namespace LiteDB.Engine
 
         private static bool SharesIncludedRoot(BsonExpression expression, BsonExpression include)
         {
-            if (expression.Fields.Contains("$") || include.Fields.Contains("$")) return true;
-            foreach (var field in expression.Fields)
-                if (include.Fields.Contains(field)) return true;
+            if (expression.UsedFields.Contains("$") || include.UsedFields.Contains("$")) return true;
+            foreach (var field in expression.UsedFields)
+                if (include.UsedFields.Contains(field)) return true;
             return false;
         }
 
         private bool IsIncludedRootField(string field)
         {
             foreach (var include in _query.Includes)
-                if (field == "$" || include.Fields.Contains("$") || include.Fields.Contains(field)) return true;
+                if (field == "$" || include.UsedFields.Contains("$") || include.UsedFields.Contains(field)) return true;
             return false;
         }
     }

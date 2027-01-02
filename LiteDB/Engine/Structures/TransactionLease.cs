@@ -11,7 +11,10 @@ namespace LiteDB.Engine
     // reused: delayed cleanup retains this exact lease reference, which is its identity.
     internal sealed class TransactionLease
     {
-        private int _claimed;
+        private const int FRESH = 0, CLAIMED = 1, TAKEN = 2, RETURNED = 3;
+
+        // One int, so that the lease costs a query no memory beyond its own object.
+        private int _state;
         internal object Facade { get; }
         internal TransactionOwnerKind Kind { get; }
         internal Thread Thread { get; }
@@ -29,9 +32,22 @@ namespace LiteDB.Engine
 
         internal void Claim()
         {
-            if (Interlocked.CompareExchange(ref _claimed, 1, 0) != 0)
+            if (Interlocked.CompareExchange(ref _state, CLAIMED, FRESH) != FRESH)
                 throw new InvalidOperationException("A transaction lease cannot be reused.");
         }
+
+        /// <summary>
+        /// The gate has admitted this lease. Not called for a transaction inside an exclusive
+        /// operation of its own thread, which is admitted without one.
+        /// </summary>
+        internal void Take() => Volatile.Write(ref _state, TAKEN);
+
+        /// <summary>
+        /// Whether the caller has to give the admission back to the gate: true once for a lease that
+        /// was taken, whoever asks. The gate counts ordinary leases per thread, across the facades
+        /// of a host, so a second return would take the lease of another reader of that thread.
+        /// </summary>
+        internal bool TryReturn() => Interlocked.CompareExchange(ref _state, RETURNED, TAKEN) == TAKEN;
 
         internal static TransactionLease Legacy(object facade) => new TransactionLease(facade, TransactionOwnerKind.Legacy);
         internal static TransactionLease Handle(object facade) => new TransactionLease(facade, TransactionOwnerKind.Handle);

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -23,7 +24,7 @@ namespace LiteDB.Engine
         private readonly bool _rationClose;
 
         private readonly Dictionary<uint, List<KeyValuePair<int, long>>> _index = new Dictionary<uint, List<KeyValuePair<int, long>>>();
-        private readonly ReaderWriterLockSlim _indexLock = new ReaderWriterLockSlim();
+        private readonly ReadWriteLock _indexLock = new ReadWriteLock();
 
         private readonly HashSet<uint> _confirmTransactions = new HashSet<uint>();
         private readonly Func<object> _getCommitLock;
@@ -48,7 +49,13 @@ namespace LiteDB.Engine
             // Recovery and legacy migration can replace the header during open.
             // Resolve the same header monitor used by the resulting transactions.
             _getCommitLock = getCommitLock ?? (() => this);
+            this.TransactionIDSource = this.NextTransactionID;
         }
+
+        /// <summary>
+        /// <see cref="NextTransactionID"/> as one delegate for every write of this engine
+        /// </summary>
+        internal Func<uint> TransactionIDSource { get; }
 
         /// <summary>
         /// Get current read version for all new transactions
@@ -57,15 +64,9 @@ namespace LiteDB.Engine
         {
             get
             {
-                _indexLock.TryEnterReadLock(-1);
-
-                try
+                using (UninterruptedLock.EnterRead(_indexLock))
                 {
                     return Math.Min(_currentReadVersion, _disk.CommitReadVersionLimit);
-                }
-                finally
-                {
-                    _indexLock.ExitReadLock();
                 }
             }
         }
@@ -84,7 +85,7 @@ namespace LiteDB.Engine
             if (_signals is IWriteAdmissionSignals && truncate == null)
                 throw new InvalidOperationException("WAL truncation requires the only Shared participant.");
             _signals?.StructuralBegin();
-            _indexLock.TryEnterWriteLock(-1);
+            var index = UninterruptedLock.EnterWrite(_indexLock);
 
             try
             {
@@ -108,7 +109,7 @@ namespace LiteDB.Engine
             }
             finally
             {
-                _indexLock.ExitWriteLock();
+                index.Dispose();
                 _signals?.StructuralEnd(0);
             }
         }
@@ -134,9 +135,7 @@ namespace LiteDB.Engine
             }
 
             // to get page position, enter _index in read mode
-            _indexLock.TryEnterReadLock(-1);
-
-            try
+            using (UninterruptedLock.EnterRead(_indexLock))
             {
                 // get page slot in cache
                 if (_index.TryGetValue(pageID, out var list))
@@ -171,50 +170,28 @@ namespace LiteDB.Engine
 
                 return long.MaxValue;
             }
-            finally
-            {
-                _indexLock.ExitReadLock();
-            }
         }
 
         /// <summary>
         /// Add transactionID in confirmed list and update WAL index with all pages positions
         /// </summary>
-        public void ConfirmTransaction(uint transactionID, ICollection<PagePosition> pagePositions, long headerPosition = long.MaxValue)
+        public void ConfirmTransaction(uint transactionID, PageTable<PagePosition> pagePositions, long headerPosition = long.MaxValue)
         {
             int visible;
             // must lock commit operation to update WAL-Index (memory only operation)
-            _indexLock.TryEnterWriteLock(-1);
-
-            try
+            using (UninterruptedLock.EnterWrite(_indexLock))
             {
                 // Confirmation frames always append. Their physical sequence is
                 // stable even after obsolete transactions are removed from the WAL.
-                var confirmation = headerPosition == long.MaxValue
-                    ? pagePositions.Max(page => page.Position) : headerPosition;
+                var confirmation = headerPosition == long.MaxValue ? LastPosition(pagePositions) : headerPosition;
                 _currentReadVersion = checked((int)(confirmation / PAGE_SIZE + 1));
                 _confirmationPositions[_currentReadVersion] = confirmation;
                 _confirmTransactions.Add(transactionID);
 
                 // update wal-index
-                foreach (var pos in headerPosition == long.MaxValue ? pagePositions :
-                    pagePositions.Concat(new[] { new PagePosition(0, headerPosition) }))
-                {
-                    if (_index.TryGetValue(pos.PageID, out var slot) == false)
-                    {
-                        slot = new List<KeyValuePair<int, long>>();
-
-                        _index.Add(pos.PageID, slot);
-                    }
-
-                    // add version/position into pageID slot
-                    slot.Add(new KeyValuePair<int, long>(_currentReadVersion, pos.Position));
-                }
+                foreach (var pos in pagePositions.Values) this.AddPageVersion(pos);
+                if (headerPosition != long.MaxValue) this.AddPageVersion(new PagePosition(0, headerPosition));
                 visible = _currentReadVersion;
-            }
-            finally
-            {
-                _indexLock.ExitWriteLock();
             }
             // A grouped writer has only appended the confirmation here. Its
             // publication is deferred until TransactionService has waited for the
@@ -222,9 +199,30 @@ namespace LiteDB.Engine
             // their synchronous flush in WriteLogDisk.
             if (_disk.CommitGroup == null)
             {
-                if (_signals is IWriteAdmissionSignals) _disk.PublishDurableCommit(visible);
+                if (_signals is IWriteAdmissionSignals) _disk.PublishCompletedCommit(visible);
                 else _signals?.Committed(visible);
             }
+        }
+
+        // Add the current version/position into pageID slot. The caller holds the index write lock.
+        private void AddPageVersion(PagePosition page)
+        {
+            if (_index.TryGetValue(page.PageID, out var slot) == false)
+            {
+                slot = new List<KeyValuePair<int, long>>();
+
+                _index.Add(page.PageID, slot);
+            }
+
+            slot.Add(new KeyValuePair<int, long>(_currentReadVersion, page.Position));
+        }
+
+        private static long LastPosition(PageTable<PagePosition> pages)
+        {
+            ENSURE(pages.Count > 0, "a confirmed transaction must have written a page");
+            var last = long.MinValue;
+            foreach (var page in pages.Values) last = Math.Max(last, page.Position);
+            return last;
         }
 
         /// <summary>
@@ -254,6 +252,9 @@ namespace LiteDB.Engine
                 if (legacy && (!blank || buffer.ReadByte(BasePage.P_PAGE_FORMAT) != PageChecksum.Legacy))
                 {
                     DiskService.EnsureLegacyWalPageFormat(buffer, current);
+                    // The drain appends its header journal to this log. When it was interrupted and 5.x then
+                    // appended commits, that journal is no longer the footer, and none of it is redo.
+                    if (HeaderJournal.IsDrainDescriptor(buffer, current)) continue;
                     if (!IsLegacyPage(buffer, buffer.ReadUInt32(BasePage.P_PAGE_ID)))
                         throw LegacyPageInvalid(buffer.ReadUInt32(BasePage.P_PAGE_ID));
                 }
@@ -354,21 +355,43 @@ namespace LiteDB.Engine
         }
 
         private static LiteException LegacyPageInvalid(uint pageID) => new LiteException(LiteException.INVALID_DATABASE,
-            "Cannot open this database: its log file commits a page (ID {0}) that is not a valid page of its type, so " +
-            "the log is damaged or belongs to another data file. Replaying it would overwrite the data file with it. " +
-            "Nothing was changed; move the log file aside to open the database without its uncheckpointed transactions.", pageID);
+            "Cannot open this database: its log file holds a page (ID {0}) that is not a valid page of its type, so " +
+            "the log is damaged or belongs to another data file. Replaying it could overwrite the data file with it. " +
+            KEEP_BOTH_FILES + "LiteDB 5.0.21 may still read them: open and close copies of both files with it, check their data " +
+            "and open the copies here.", pageID);
+
+        // Moving the log away and going on without it would drop the commits only the log holds.
+        private const string KEEP_BOTH_FILES =
+            "Nothing was changed. Keep both files: the log can hold committed transactions that the data file does not have. ";
+
+        /// <summary>
+        /// A rebuild reads every committed page of a 5.x log. Before an automatic one, refuse a log that commits the header
+        /// of another database. The other pages that <see cref="RestoreIndex"/> refuses can also be damage of the own
+        /// log, for which a rebuild is; it keeps both files as a backup.
+        /// </summary>
+        internal static void RefuseForeignLegacyLog(DiskService disk, HeaderPage header)
+        {
+            if (disk.ChecksumsEnabled) return;
+            var created = header.Buffer.ReadInt64(HeaderPage.P_CREATION_TIME);
+            foreach (var page in disk.ReadFull(FileOrigin.Log))
+                if (!page.IsBlank() && !HeaderJournal.IsDrainDescriptor(page, page.Position) && page.ReadUInt32(BasePage.P_PAGE_ID) == 0 &&
+                    page.ReadByte(BasePage.P_PAGE_TYPE) == (byte)PageType.Header && page.ReadBool(BasePage.P_IS_CONFIRMED) &&
+                    page.ReadInt64(HeaderPage.P_CREATION_TIME) != created) throw LegacyForeignLog();
+        }
 
         private static LiteException LegacyForeignLog() => new LiteException(LiteException.INVALID_DATABASE,
             "Cannot open this database: its log file commits the header of another database (created at another " +
             "time), so the log belongs to another data file. Replaying it would overwrite the data file with that " +
-            "database's pages. Nothing was changed; move the log file aside to open the database without its " +
-            "uncheckpointed transactions.");
+            "database's pages, and so would LiteDB 5.0.21. " + KEEP_BOTH_FILES + "Put the data file that belongs to this log " +
+            "back beside it. If this data file is the one you need, move the log to a safe place, do not delete it, and " +
+            "put this data file's own log back, if it had one.");
 
         private static LiteException LegacyPageOutOfRange(uint pageID, uint limit) => new LiteException(LiteException.INVALID_DATABASE,
             "Cannot open this database: its log file holds a committed page (ID {0}) beyond any page the data and log " +
             "files can hold (up to {1}), so the log is damaged or belongs to another data file. Replaying it would write " +
-            "that page far past the end of the data file. Nothing was changed; move the log file aside to open the " +
-            "database without its uncheckpointed transactions.", pageID, limit);
+            "that page far past the end of the data file, and so would LiteDB 5.0.21. " + KEEP_BOTH_FILES +
+            "Restore a data file and its log that were copied together. A copy of the data file alone, in another " +
+            "place, opens without the transactions in the log.", pageID, limit);
 
         private static void CopyConfirmedHeader(ref HeaderPage header, PageBuffer buffer)
         {

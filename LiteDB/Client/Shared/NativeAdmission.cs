@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -16,7 +17,7 @@ namespace LiteDB.Client.Shared
 
         private NativeAdmission(Entry entry) { _entry = entry; }
         internal string Identity => _entry.File.Identity;
-        internal Entry RegistryKey => _entry;
+        internal Entry RegistryKey => _entry ?? _named;
 
 #if DEBUG || TESTING
         internal static Action<string, string> ReplacementStage;
@@ -78,11 +79,11 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>Takes native admission. Storage that cannot hold it refuses before creating a file, unless the
-        /// settings opt in (Admission=unsafe-shared-storage) and <paramref name="allowUnqualified"/>: then a Direct
-        /// open gets an unlocked entry (process host only) and a Shared open null (legacy protocol), with
+        /// settings opt in (Admission=unsafe-shared-storage) and <paramref name="allowUnqualified"/>: then the open
+        /// gets an unlocked entry, which only this process knows (<see cref="Unlocked"/>), with
         /// <see cref="EngineSettings.NativeAdmissionOff"/> set (D-23).</summary>
         internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true,
-            bool readOnlyFallback = false, bool allowUnqualified = false)
+            bool readOnlyFallback = false, bool allowUnqualified = false, bool protectedReads = false)
         {
             // Darwin keeps admission in a sibling lock file. A read-only Direct open, and the legacy
             // read-only fallback of a default Shared open (readOnlyFallback), may use the data inode
@@ -100,113 +101,153 @@ namespace LiteDB.Client.Shared
             // A Shared create takes the path fence's lock file: refuse unqualified storage first, as Direct does.
             if (shared) RefuseUnqualifiedCreate(settings, create, allowUnqualified);
             using var pathGate = shared ? EnterOpenPath(settings.Filename, settings.ReadOnly, create) : null;
-            lock (Gate)
+            NativeAdmission admission;
+            do admission = TryOpen(settings, shared, create, allowUnqualified, dataInodeFallback, protectedReads, pathGate);
+            while (admission == null);
+            return admission;
+        }
+
+        // Every replacement of an admitted file by this process. Under Gate.
+        private static int _replacements;
+
+        /// <summary>
+        /// Every open and close of this process waits for <see cref="Gate"/>, also those of other databases. So what can
+        /// hang on a share whose server does not answer comes before it: looking at the path, opening the file and
+        /// classifying its storage. Inside, only files on qualified local storage are touched. Null when this process
+        /// replaced a database file meanwhile: the opened file may be the old one, so open again. (A creator needs no such
+        /// look: it holds the path fence, which every creator and every replacement takes.)
+        /// </summary>
+        private static NativeAdmission TryOpen(EngineSettings settings, bool shared, bool create, bool allowUnqualified, bool dataInodeFallback, bool protectedReads, PathFence pathGate)
+        {
+            var replacements = Volatile.Read(ref _replacements);
+            RebuildRecovery.EnsureAvailable(settings);
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) DatabaseVolumePolicy.RequireDatabaseMount(settings.Filename);
+            DatabaseFileLock file = null;
+            StorageVolume directory = null;
+            try
             {
-                RebuildRecovery.EnsureAvailable(settings);
-                if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) DatabaseVolumePolicy.RequireDatabaseMount(settings.Filename);
-                DatabaseFileLock file = null;
+                // Read-only Direct uses a read descriptor and a two-range
+                // handshake on Unix; Windows can lock exclusively with GENERIC_READ.
                 try
                 {
-                    // Read-only Direct uses a read descriptor and a two-range
-                    // handshake on Unix; Windows can lock exclusively with GENERIC_READ.
-                    try
-                    {
-                        // Explicit Shared upgrade needs exclusive OFD admission;
-                        // ordinary read-only opens retain a read descriptor.
-                        file = new DatabaseFileLock(settings.Filename,
-                            settings.ReadOnly && (!shared || !settings.Upgrade), false, settings.Filename,
-                            readOnlyFallback: dataInodeFallback, admission: true);
-                    }
-                    catch (FileNotFoundException) when (!settings.ReadOnly && create)
-                    {
-                        // The database existed when the fence was taken without its lock file: it is being replaced.
-                        if (pathGate != null && !pathGate.FencesCreation) throw PathBusy();
-                        RefuseRenamedHost(settings.Filename);
-                        RebuildRecovery.EnsureAvailable(settings);
-                        // Qualify the directory first: a refused create must not leave an empty file.
-                        var volume = DatabaseVolumePolicy.QualifyDirectory(settings.Filename);
-                        file = new DatabaseFileLock(settings.Filename, false, true, settings.Filename, qualify: false, volume: volume, admission: true);
-                    }
-                    Entries.TryGetValue(KeyOf(file), out var entry);
-                    RequireOwnPath(file, entry);
-                    if (entry != null)
-                    {
-                        // A folder-keyed host is matched by its file's current name (RequireOwnPath), not by the spelling
-                        // its first opener typed (D-33: a creator's path keeps the typed name).
-                        if (entry.Shared != shared || (shared && entry.OneFile != settings.SharedOneFile) || (entry.Folder == null && !string.Equals(entry.Path, settings.Filename,
-                            DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
-                            throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.");
-                        if (entry.Faulted) throw new LocalConflictException("Native replacement failed. Close all local connections before reopening.");
-                        if (NeedsWritableLock(entry, file))
-                        {
-                            MoveLocks(entry, file);
-                            file = null;
-                        }
-                        // Last: its finalizer gives back a reference, also one that was never counted.
-                        var reference = new NativeAdmission(entry);
-                        entry.References++;
-                        return reference;
-                    }
-                    var folder = HeldFolder(file);
-                    var candidate = folder != null && settings.RebuildCandidate && !shared && (folder.Shared > 0 || folder.Writers > 0);
-                    if (folder != null)
-                    {
-                        RebuildRecovery.EnsureAvailable(settings);
-                        Join(folder, file, shared, candidate);
-                    }
-                    else
-                    {
-                        try { file.Admit(shared); }
-                        catch (IOException error) when (DatabaseFileLock.LocksUnsupported(error))
-                        {
-                            throw new UnqualifiedStorageException(settings.Filename, file.Volume, UnqualifiedStorageException.UnsupportedLocksReason);
-                        }
-                        RebuildRecovery.EnsureAvailable(settings);
-                        if (shared)
-                        {
-                            // D-33: on the directory's lock file another path is another database of the directory.
-                            try { DatabasePathLock.Claim(file, settings.Filename); }
-                            catch (IOException error) when (file.FolderKeyed && !(error is AdmissionConflictException))
-                            {
-                                throw new AdmissionConflictException(error.Message);
-                            }
-                            ClaimFamily(file, settings.SharedOneFile);
-                        }
-                        RequireEnforced(file, settings.Filename, !shared && !file.ReadOnly, dataInodeFallback);
-                    }
-                    entry = new Entry { File = file, Key = KeyOf(file), Path = settings.Filename, Shared = shared, OneFile = settings.SharedOneFile, References = 1, Candidate = candidate };
-                    Entries.Add(entry.Key, entry);
-                    if (file.FolderKeyed) Enter(entry);
+                    // Explicit Shared upgrade needs exclusive OFD admission;
+                    // ordinary read-only opens retain a read descriptor.
+                    file = new DatabaseFileLock(settings.Filename,
+                        settings.ReadOnly && (!shared || !settings.Upgrade), false, settings.Filename,
+                        readOnlyFallback: dataInodeFallback, admission: true);
+                }
+                catch (FileNotFoundException) when (!settings.ReadOnly && create)
+                {
+                    // The database existed when the fence was taken without its lock file: it is being replaced.
+                    if (pathGate != null && !pathGate.FencesCreation) throw PathBusy();
+                    // Qualify the directory first: a refused create must not leave an empty file.
+                    directory = DatabaseVolumePolicy.QualifyDirectory(settings.Filename);
+                }
+                using (UninterruptedLock.Enter(Gate))
+                {
+                    // A refused file gives its locks back before another open of this process can meet them.
+                    try { return replacements == _replacements ? Register(settings, shared, create, dataInodeFallback, protectedReads, pathGate, directory, ref file) : null; }
+                    finally { file?.Dispose(); }
+                }
+            }
+            catch (UnqualifiedStorageException ex) when (allowUnqualified && settings.Admission == AdmissionMode.UnsafeSharedStorage)
+            {
+                return OpenUnqualified(settings, shared, ex);
+            }
+            catch (AdmissionConflictException ex) { throw RefusedByOther(ex, file); }
+            catch (LocalConflictException ex) when (ex.Message.StartsWith(FolderRule, StringComparison.Ordinal))
+            {
+                throw new IOException("Database admission refused: " + ex.Message, ex);
+            }
+            catch (LocalConflictException ex) { throw RefusedByThisProcess(ex); }
+            catch (IOException ex) when (!(ex is FileNotFoundException) && !(ex is DirectoryNotFoundException))
+            {
+                // Never says "another process". Marked as before (bounded linger handoff), except unqualified storage.
+                var refusal = new IOException("Database admission refused: " + ex.Message +
+                    (ex is UnqualifiedStorageException && shared && settings.SharedOneFile ? " " + OneFileUnqualified : ""), ex);
+                throw ex is UnqualifiedStorageException ? refusal : MarkRefusedByAnotherProcess(refusal);
+            }
+        }
+
+        /// <summary>Under <see cref="Gate"/>: joins the entry of <paramref name="file"/>, or takes its locks and enters it
+        /// (<paramref name="file"/> is null then). A missing file is created in the qualified <paramref name="directory"/>.</summary>
+        private static NativeAdmission Register(EngineSettings settings, bool shared, bool create, bool dataInodeFallback, bool protectedReads, PathFence pathGate, StorageVolume directory, ref DatabaseFileLock file)
+        {
+            if (shared && !settings.SharedOneFile) FollowOldEntry(settings, pathGate, create);
+            if (file == null)
+            {
+                RefuseRenamedHost(settings.Filename);
+                RequireNoOldFile(settings.Filename, null);
+                RebuildRecovery.EnsureAvailable(settings);
+                file = new DatabaseFileLock(settings.Filename, false, true, settings.Filename, qualify: false, volume: directory, admission: true);
+            }
+            Entries.TryGetValue(KeyOf(file), out var entry);
+            RequireOwnPath(file, entry);
+            if (entry == null && !file.FolderKeyed) RequireNoOldFile(settings.Filename, file.Identity);
+            if (entry != null)
+            {
+                // A folder-keyed host is matched by its file's current name (RequireOwnPath), not by the spelling
+                // its first opener typed (D-33: a creator's path keeps the typed name).
+                if (entry.Shared != shared || (shared && (entry.OneFile != settings.SharedOneFile || entry.ProtectedReads != protectedReads)) || (entry.Folder == null && !string.Equals(entry.Path, settings.Filename,
+                    DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
+                    throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.")
+                        { PreviousPath = entry.OneFile && entry.Path != settings.Filename ? entry.Path : null };
+                if (entry.Faulted) throw new LocalConflictException("Native replacement failed. Close all local connections before reopening.");
+                if (!shared && entry.ReadOnly != settings.ReadOnly) return NamedOnly(entry);
+                if (NeedsWritableLock(entry, file))
+                {
+                    MoveLocks(entry, file);
                     file = null;
-                    return new NativeAdmission(entry);
                 }
-                catch (UnqualifiedStorageException ex) when (allowUnqualified && settings.Admission == AdmissionMode.UnsafeSharedStorage)
+                // Last: its finalizer gives back a reference, also one that was never counted.
+                var reference = new NativeAdmission(entry);
+                entry.References++;
+                return reference;
+            }
+            var folder = HeldFolder(file);
+            var candidate = folder != null && settings.RebuildCandidate && !shared && (folder.Shared > 0 || folder.Writers > 0);
+            if (folder != null)
+            {
+                RebuildRecovery.EnsureAvailable(settings);
+                Join(folder, file, shared, candidate);
+            }
+            else
+            {
+                try { file.Admit(shared); }
+                catch (IOException error) when (DatabaseFileLock.LocksUnsupported(error))
                 {
-                    return OpenUnqualified(settings, shared, ex);
+                    throw new UnqualifiedStorageException(settings.Filename, file.Volume, UnqualifiedStorageException.UnsupportedLocksReason);
                 }
-                catch (AdmissionConflictException ex)
+                RebuildRecovery.EnsureAvailable(settings);
+                if (shared)
                 {
-                    throw MarkRefusedByAnotherProcess(new IOException("Database admission refused: another process holds incompatible Direct/Shared access. " +
-                        (file?.FolderKeyed == true ? FolderRule + "; another process has a database in this directory open. " : "") + ex.Message, ex));
+                    // D-33: on the directory's lock file another path is another database of the directory.
+                    try { DatabasePathLock.Claim(file, settings.Filename); }
+                    catch (IOException error) when (file.FolderKeyed && !(error is AdmissionConflictException))
+                    {
+                        throw new AdmissionConflictException(error.Message);
+                    }
+                    // Under the database mutex both protocols are the same: such a reader belongs to neither.
+                    if (!protectedReads) ClaimFamily(file, settings.SharedOneFile);
                 }
-                catch (LocalConflictException ex) when (ex.Message.StartsWith(FolderRule, StringComparison.Ordinal))
-                {
-                    throw new IOException("Database admission refused: " + ex.Message, ex);
-                }
-                catch (LocalConflictException ex)
-                {
-                    // The holder is this process: say so, never "another process".
-                    throw new IOException("Database admission refused: this process still has the database open in another mode or " +
-                        "under another path (a connection, an open result, or a Shared close still finishing after Dispose). " + ex.Message, ex);
-                }
-                catch (IOException ex) when (!(ex is FileNotFoundException) && !(ex is DirectoryNotFoundException))
-                {
-                    // Never says "another process". Marked as before (bounded linger handoff), except unqualified storage.
-                    var refusal = new IOException("Database admission refused: " + ex.Message +
-                        (ex is UnqualifiedStorageException && shared && settings.SharedOneFile ? " " + OneFileUnqualified : ""), ex);
-                    throw ex is UnqualifiedStorageException ? refusal : MarkRefusedByAnotherProcess(refusal);
-                }
-                finally { file?.Dispose(); }
+                RequireEnforced(file, settings.Filename, !shared && !file.ReadOnly, dataInodeFallback);
+            }
+            entry = new Entry { File = file, Key = KeyOf(file), Path = settings.Filename, Shared = shared, ReadOnly = !shared && file.ReadOnly, OneFile = settings.SharedOneFile, ProtectedReads = protectedReads, References = 1, Candidate = candidate };
+            Entries.Add(entry.Key, entry);
+            if (file.FolderKeyed) Enter(entry);
+            file = null;
+            return new NativeAdmission(entry);
+        }
+
+        /// <summary>Whether connections of this process read the file without taking part in its coordination.</summary>
+        internal static bool HasProtectedReaders(string canonicalPath)
+        {
+            lock (Gate)
+            {
+                foreach (var entry in Entries.Values)
+                    if (entry.ProtectedReads && string.Equals(entry.Path, canonicalPath,
+                        DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return true;
+                return false;
             }
         }
 
@@ -215,14 +256,15 @@ namespace LiteDB.Client.Shared
             // Claim before probing: unlike concurrent claimants cannot both pass.
             file.Lock(oneFile ? DatabaseFileLock.MappedFamily : DatabaseFileLock.Family, false);
             if (file.Conflicts(oneFile ? DatabaseFileLock.Family : DatabaseFileLock.MappedFamily))
-                throw new AdmissionConflictException("Incompatible Shared coordination ABI family; stop all participants before switching.");
+                throw new AdmissionConflictException("Incompatible Shared coordination ABI family; stop all participants before switching. " +
+                    "A .NET Framework, netstandard2.0 or 32-bit process next to a 64-bit .NET 8+ process needs Shared One File=false in the .NET 8+ process.");
         }
 
-        // The caller also owns the path mutex. Conversion proves absence of every
+        // The caller also owns the path fence. Conversion proves absence of every
         // remote Direct/Shared participant, including an idle legacy facade.
         internal IDisposable ExclusiveOffline()
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 EnsureValid();
                 // Facade, transient registry probe, and initializing table.
@@ -238,7 +280,7 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
-        /// The caller owns the path mutex. Whether any other process still holds this database's native
+        /// The caller owns the path fence. Whether any other process still holds this database's native
         /// admission: this process's shared admission is converted to exclusive, without waiting
         /// (<see cref="TryConvertExclusive"/>), and back. A Shared participant that leaves drops its
         /// coordination lock (DMS) before its native admission, so a maintenance that just became the only
@@ -246,7 +288,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal bool TryProbeExclusive()
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 EnsureValid();
                 if (!_entry.Shared) return true;
@@ -260,7 +302,7 @@ namespace LiteDB.Client.Shared
         // An OFD conversion (Linux, macOS) is atomic, and a refused one keeps the read lock. Windows
         // cannot convert a range in place: it drops and retakes Admission while it holds Pending
         // exclusively, which every admission passes (DatabaseFileLock.Admit). So no opener can start in
-        // that window, including a Direct or alias opener the path mutex does not fence, the only
+        // that window, including a Direct or alias opener the path fence does not cover, the only
         // conflicts are holders that were already shared, and restoring the shared lock cannot conflict.
         // If admission is lost anyway, the entry faults: no local reference may keep using storage.
         private static bool TryConvertExclusive(Entry entry)
@@ -298,7 +340,7 @@ namespace LiteDB.Client.Shared
 
         internal NativeAdmission Retain()
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 this.EnsureValid();
                 var reference = new NativeAdmission(_entry);
@@ -309,7 +351,7 @@ namespace LiteDB.Client.Shared
 
         internal void EnsureValid()
         {
-            var entry = _entry;
+            var entry = RegistryKey;
             if (entry == null) throw new ObjectDisposedException(nameof(NativeAdmission));
             if (entry.Faulted) throw new IOException("Native replacement failed. Close all local connections before reopening.");
         }
@@ -321,11 +363,13 @@ namespace LiteDB.Client.Shared
             GC.SuppressFinalize(this);
             var entry = Interlocked.Exchange(ref _entry, null);
             if (entry == null) return;
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 if (--entry.References != 0) return;
-                Entries.Remove(entry.Key);
-                Release(entry);
+                // A failed replacement can leave a key that another file's entry uses now.
+                if (Entries.TryGetValue(entry.Key, out var current) && current == entry) Entries.Remove(entry.Key);
+                try { Release(entry); }
+                finally { entry.Stranded?.Dispose(); }
             }
         }
 
@@ -336,7 +380,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static IDisposable BindCoordination(string identity, string coordination)
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 var entry = FindByIdentity(identity, coordination);
                 if (entry == null || !entry.Shared)
@@ -366,7 +410,7 @@ namespace LiteDB.Client.Shared
             {
                 var entry = Interlocked.Exchange(ref _entry, null);
                 if (entry == null) return;
-                lock (Gate)
+                using (UninterruptedLock.Enter(Gate))
                 {
                     if (--entry.CoordinationUsers != 0) return;
                     entry.Coordination = null;
@@ -381,6 +425,7 @@ namespace LiteDB.Client.Shared
         private sealed class LocalConflictException : IOException
         {
             internal LocalConflictException(string message) : base(message) { }
+            internal string PreviousPath;
         }
     }
 }

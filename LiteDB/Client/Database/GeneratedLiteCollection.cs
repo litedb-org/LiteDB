@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Text.RegularExpressions;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -43,23 +44,35 @@ namespace LiteDB
             _autoId = ResolveAutoId(_id, autoId);
         }
 
+        /// <summary>The collection of a database or transaction whose mapper has a usable generated map for the entity.</summary>
+        internal static GeneratedLiteCollection<T> Create(string name, BsonAutoId autoId, LiteDatabaseContext context)
+        {
+            var mapper = context.Mapper;
+            if (mapper.HasGeneratedEntityMapper(typeof(T)) == false)
+            {
+                throw new InvalidOperationException($"No source-generated entity mapper is registered for '{typeof(T).FullName}'.");
+            }
+
+            if (mapper.TryGetGeneratedExecutionMap<T>(out var map) == false)
+            {
+                throw new InvalidOperationException($"No source-generated execution map is registered for '{typeof(T).FullName}'.");
+            }
+
+            mapper.ValidateGeneratedExecutionConfiguration(map);
+            return new GeneratedLiteCollection<T>(name, autoId, context, mapper.GetGeneratedEntityMapper(typeof(T)), map,
+                () => mapper.ValidateGeneratedExecutionConfiguration(map));
+        }
+
         public BsonValue Insert(T entity)
         {
             var options = _getExecutionOptions();
             if (entity == null) throw new ArgumentNullException(nameof(entity));
 
-            var document = _map.Serialize(entity, options);
-            var removedId = RemoveEmptyId(document);
+            var document = this.ToDocument(entity, options);
 
-            _engine.Insert(_collection, new[] { document }, _autoId);
+            _engine.Insert(_collection, CollectionOperations.WithGeneratedId(entity, document, _id, _autoId), _autoId);
 
-            var id = document["_id"];
-            if (removedId)
-            {
-                _id.Setter(entity, id.RawValue);
-            }
-
-            return id;
+            return document["_id"];
         }
 
         public bool Update(T entity)
@@ -67,7 +80,7 @@ namespace LiteDB
             var options = _getExecutionOptions();
             if (entity == null) throw new ArgumentNullException(nameof(entity));
 
-            return _engine.Update(_collection, new[] { _map.Serialize(entity, options) }) > 0;
+            return _engine.Update(_collection, new[] { this.ToDocument(entity, options) }) > 0;
         }
 
         public T FindById(BsonValue id)
@@ -78,8 +91,7 @@ namespace LiteDB
             var query = new Query { Limit = 1 };
             query.Where.Add(BsonExpression.Create("_id = @0", id));
 
-            using var reader = _engine.Query(_collection, query);
-            return reader.Read() ? _map.Deserialize(reader.Current.AsDocument, options) : default;
+            return new QueryResults<T>(() => UnboundEngine.Query(_engine, _collection, query, _map.MappedFields), found => _map.Deserialize(found.AsDocument, options)).FirstOrDefault();
         }
 
         public bool Delete(BsonValue id)
@@ -105,45 +117,20 @@ namespace LiteDB
                 BsonAutoId.ObjectId;
         }
 
-        private bool RemoveEmptyId(BsonDocument document)
+        // Before the statement: a failure is still one of this call (#2803).
+        private BsonDocument ToDocument(T entity, GeneratedExecutionOptions options)
         {
-            if (_id is null || document.TryGetValue("_id", out var id) == false) return false;
-
-            var isEmpty =
-                (_autoId == BsonAutoId.Int32 && (id.IsNull || (id.IsInt32 && id.AsInt32 == 0))) ||
-                (_autoId == BsonAutoId.Int64 && (id.IsNull || (id.IsInt64 && id.AsInt64 == 0))) ||
-                (_autoId == BsonAutoId.Guid && (id.IsNull || (id.IsGuid && id.AsGuid == Guid.Empty))) ||
-                (_autoId == BsonAutoId.ObjectId && (id.IsNull || (id.IsObjectId && id.AsObjectId == ObjectId.Empty)));
-
-            if (isEmpty == false) return false;
-
-            document.Remove("_id");
-            return true;
+            try { return _map.Serialize(entity, options); }
+            catch (Exception error) { _engine.Report(error); throw; }
         }
 
-        private IEnumerable<BsonDocument> SerializeForInsert(IEnumerable<T> entities, GeneratedExecutionOptions options)
-        {
-            foreach (var entity in entities)
-            {
-                var document = _map.Serialize(entity, options);
-                var removedId = RemoveEmptyId(document);
+        // These leave the end of the entities to the statement, so that it does not hide why one could not be converted (#2803).
+        private IEnumerable<BsonDocument> SerializeForInsert(IEnumerable<T> entities, GeneratedExecutionOptions options) =>
+            new ConvertedInput<T, BsonDocument>(entities, entity =>
+                CollectionOperations.WithGeneratedId(entity, _map.Serialize(entity, options), _id, _autoId));
 
-                yield return document;
-
-                if (removedId && _id is not null)
-                {
-                    _id.Setter(entity, document["_id"].RawValue);
-                }
-            }
-        }
-
-        private IEnumerable<BsonDocument> SerializeForUpdate(IEnumerable<T> entities, GeneratedExecutionOptions options)
-        {
-            foreach (var entity in entities)
-            {
-                yield return _map.Serialize(entity, options);
-            }
-        }
+        private IEnumerable<BsonDocument> SerializeForUpdate(IEnumerable<T> entities, GeneratedExecutionOptions options) =>
+            entities.Select(entity => _map.Serialize(entity, options));
 
         private static NotSupportedException Unsupported(string operation) => new NotSupportedException(
             $"Generated relationship serialization and hydration are required for operation '{operation}'.");
@@ -155,16 +142,9 @@ namespace LiteDB
             var options = _getExecutionOptions();
             if (entity == null) throw new ArgumentNullException(nameof(entity));
 
-            var document = _map.Serialize(entity, options);
-            var removedId = RemoveEmptyId(document);
-            var count = _engine.Upsert(_collection, new[] { document }, _autoId);
+            var document = this.ToDocument(entity, options);
 
-            if (removedId && _id is not null)
-            {
-                _id.Setter(entity, document["_id"].RawValue);
-            }
-
-            return count == 1;
+            return _engine.Upsert(_collection, CollectionOperations.WithGeneratedId(entity, document, _id, _autoId), _autoId) == 1;
         }
 
         public int Upsert(IEnumerable<T> entities)
@@ -181,7 +161,7 @@ namespace LiteDB
             if (entity == null) throw new ArgumentNullException(nameof(entity));
             if (id == null || id.IsNull) throw new ArgumentNullException(nameof(id));
 
-            var document = _map.Serialize(entity, options);
+            var document = this.ToDocument(entity, options);
             document["_id"] = id;
 
             return _engine.Upsert(_collection, new[] { document }, _autoId) > 0;
@@ -193,7 +173,7 @@ namespace LiteDB
             if (entity == null) throw new ArgumentNullException(nameof(entity));
             if (id == null || id.IsNull) throw new ArgumentNullException(nameof(id));
 
-            var document = _map.Serialize(entity, options);
+            var document = this.ToDocument(entity, options);
             document["_id"] = id;
 
             return _engine.Update(_collection, new[] { document }) > 0;
@@ -234,7 +214,7 @@ namespace LiteDB
             if (entity == null) throw new ArgumentNullException(nameof(entity));
             if (id == null || id.IsNull) throw new ArgumentNullException(nameof(id));
 
-            var document = _map.Serialize(entity, options);
+            var document = this.ToDocument(entity, options);
             document["_id"] = id;
 
             _engine.Insert(_collection, new[] { document }, _autoId);
@@ -259,7 +239,7 @@ namespace LiteDB
             // valid, including values too large to preallocate for a small source.
             var batch = new List<T>();
 
-            foreach (var entity in entities)
+            entities.Consume(SecondaryFailure.InputRelease, entity =>
             {
                 batch.Add(entity);
 
@@ -268,7 +248,7 @@ namespace LiteDB
                     count += _engine.Insert(_collection, SerializeForInsert(batch, options), _autoId);
                     batch.Clear();
                 }
-            }
+            });
 
             if (batch.Count > 0)
             {
@@ -346,9 +326,7 @@ namespace LiteDB
         public IEnumerable<T> Find(Query query, int skip = 0, int limit = int.MaxValue)
         {
             if (query == null) throw new ArgumentNullException(nameof(query));
-            if (skip != 0) query.Offset = skip;
-            if (limit != int.MaxValue) query.Limit = limit;
-            return CreateQueryable(query).ToEnumerable();
+            return CreateQueryable(CollectionOperations.WithPaging(query, Array.Empty<BsonExpression>(), skip, limit)).ToEnumerable();
         }
 
         public IEnumerable<T> Find(Expression<Func<T, bool>> predicate, int skip = 0, int limit = int.MaxValue) =>
@@ -358,7 +336,7 @@ namespace LiteDB
         public T FindOne(string predicate, BsonDocument parameters) => this.FindOne(BsonExpression.Create(predicate, parameters));
         public T FindOne(BsonExpression predicate, params BsonValue[] args) => this.FindOne(BsonExpression.Create(predicate, args));
         public T FindOne(Expression<Func<T, bool>> predicate) => this.FindOne(_mapper.GetGeneratedExpression(predicate));
-        public T FindOne(Query query) => this.Find(query, 0, 1).FirstOrDefault();
+        public T FindOne(Query query) => this.Find(query).FirstOrDefault();
         public IEnumerable<T> FindAll() => this.Query().ToEnumerable();
 
         public int DeleteAll()
@@ -414,10 +392,10 @@ namespace LiteDB
 
         public BsonValue Min(BsonExpression keySelector) => ExecuteExtreme(keySelector, LiteDB.Query.Ascending);
         public BsonValue Min() => this.Min("_id");
-        public K Min<K>(Expression<Func<T, K>> keySelector) => GeneratedScalarConverter.Convert<K>(this.Min(_mapper.GetGeneratedExpression(keySelector)));
+        public K Min<K>(Expression<Func<T, K>> keySelector) => this.ToAggregate<K>(this.Min(_mapper.GetGeneratedExpression(keySelector)));
         public BsonValue Max(BsonExpression keySelector) => ExecuteExtreme(keySelector, LiteDB.Query.Descending);
         public BsonValue Max() => this.Max("_id");
-        public K Max<K>(Expression<Func<T, K>> keySelector) => GeneratedScalarConverter.Convert<K>(this.Max(_mapper.GetGeneratedExpression(keySelector)));
+        public K Max<K>(Expression<Func<T, K>> keySelector) => this.ToAggregate<K>(this.Max(_mapper.GetGeneratedExpression(keySelector)));
 
         [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Generated query results use the statically registered deserializer.")]
         [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Generated query results use the statically registered deserializer.")]
@@ -425,7 +403,13 @@ namespace LiteDB
         {
             var options = _getExecutionOptions();
             if (query == null) throw new ArgumentNullException(nameof(query));
-            return new LiteQueryable<T>(_context, _collection, query, document => _map.Deserialize(document, options), true);
+            return new LiteQueryable<T>(_context, _collection, query, document => _map.Deserialize(document, options), true, _map.MappedFields);
+        }
+
+        private K ToAggregate<K>(BsonValue value)
+        {
+            try { return GeneratedScalarConverter.Convert<K>(value); }
+            catch (Exception error) { _engine.Report(error); throw; }
         }
 
         private BsonValue ExecuteExtreme(BsonExpression keySelector, int order)

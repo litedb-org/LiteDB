@@ -103,6 +103,15 @@ namespace LiteDB.Tests.Engine
         [Theory]
         [InlineData(null)]
         [InlineData("secret")]
+        public void Recovery_survives_a_torn_header_when_the_journal_was_only_OS_cached(string password)
+        {
+            PromotionPowerLossScenario.Run(password, false, "promotion-after-journal-page-write", occurrence: 2,
+                cachedJournal: true, recoveryPhase: "promotion-recovery-before-header-write", tearRecovery: true);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("secret")]
         public void Torn_checkpoint_after_promotion_keeps_the_recovery_image(string password)
         {
             PromotionPowerLossScenario.Run(password, true, "checkpoint-before-page-write",

@@ -129,6 +129,11 @@ namespace LiteDB.Tests.Internals
             if (failSync)
             {
                 resultError.Should().BeAssignableTo<IOException>();
+                // The lost work is what matters, and the statement's own error is not hidden (#2803).
+                if (operation.EndsWith("unique-error"))
+                    resultError.Data["LiteDB.StatementError"].Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+                else if (operation == "index-error")
+                    resultError.Data["LiteDB.StatementError"].Should().BeOfType<LiteException>();
                 (await first).Should().BeAssignableTo<IOException>();
                 Action later = () => rows.Count();
                 later.Should().Throw<IOException>();
@@ -170,6 +175,79 @@ namespace LiteDB.Tests.Internals
                     new[] { "_id", "pending", "value" } : new[] { "_id", "value" });
                 recovered.Checkpoint();
             }
+        }
+
+        /// <summary>
+        /// The commit that a failed statement depends on fails on its own thread and stops the engine. The statement
+        /// throws that failure and carries its own error, but not on the object that every later call throws (#2803).
+        /// </summary>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(10)]
+        [InlineData(600000)]
+        public async Task Failure_of_another_threads_commit_carries_only_this_calls_error(int upload)
+        {
+            using var file = new TempFile();
+            var logPath = NativeFileSyncCollection.LogPath(file.Filename);
+            using var engine = new LiteEngine(new EngineSettings { Filename = file.Filename });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.CheckpointSize = 0;
+            db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            db.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1 });
+            db.FileStorage.Upload("a", "a.bin", new MemoryStream(new byte[10]));
+            db.GetCollection("_chunks").EnsureIndex("n", "$._id.n", unique: true);
+            db.Checkpoint();
+            using var syncing = new ManualResetEventSlim();
+            using var failing = new ManualResetEventSlim();
+            var test = Thread.CurrentThread;
+            EngineState.SimulateProcessCrash = phase =>
+            {
+                if (phase == "wal-before-ticket-completion" && Thread.CurrentThread == test) failing.Set();
+            };
+            NativeFileSync.SimulateErrno = path =>
+            {
+                if (path != logPath) return 0;
+                syncing.Set();
+                failing.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue("the statement waits for this sync");
+                return 5;
+            };
+            Exception error;
+            Task<Exception> first = null;
+            try
+            {
+                first = Start(() => db.GetCollection("other").Insert(new BsonDocument { ["_id"] = 2 }));
+                syncing.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+                error = Record.Exception(() =>
+                {
+                    if (upload > 0) db.FileStorage.Upload("b", "b.bin", new MemoryStream(new byte[upload]));
+                    else db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                });
+            }
+            finally
+            {
+                failing.Set();
+                if (first != null) await Completes(first);
+                NativeFileSync.SimulateErrno = null;
+                EngineState.SimulateProcessCrash = null;
+            }
+
+            (await first).Should().BeAssignableTo<IOException>();
+            error.Should().BeAssignableTo<IOException>();
+            error.Data["LiteDB.StatementError"].Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+            // The large upload already wrote pages, so its rollback has to write, on an engine that stopped.
+            error.Data.Contains("LiteDB.StatementRollback").Should().Be(upload == 600000);
+            var later = Record.Exception(() => db.GetCollection("rows").Count());
+            later.Should().NotBeNull("the engine stopped");
+            for (; later != null; later = later.InnerException)
+            {
+                later.Should().BeAssignableTo<IOException>().And.NotBeSameAs(error);
+                later.Data.Contains("LiteDB.StatementError").Should().BeFalse("other calls throw the same object");
+            }
+            engine.Dispose();
+            using var reopened = new LiteDatabase(file.Filename);
+            reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
+            Assert.NotNull(reopened.GetCollection("other").FindById(1));
+            reopened.FileStorage.FindAll().Select(x => x.Id).Should().Equal("a");
         }
 
         [Theory]

@@ -18,32 +18,24 @@ namespace LiteDB.Tests.Database
         [InlineData(16385, true)]
         public void Invalid_database_file_is_rejected_without_changes(int length, bool readOnly)
         {
-            var filename = Path.Combine(
-                Path.GetTempPath(),
-                $"litedb-invalid-{Guid.NewGuid():N}.db");
+            using var file = new TempFile();
+            var filename = file.Filename;
             var content = Enumerable.Repeat((byte)'a', length).ToArray();
 
-            try
-            {
-                File.WriteAllBytes(filename, content);
+            File.WriteAllBytes(filename, content);
 
-                Action open = () =>
+            Action open = () =>
+            {
+                using var db = new LiteDatabase(new ConnectionString
                 {
-                    using var db = new LiteDatabase(new ConnectionString
-                    {
-                        Filename = filename,
-                        ReadOnly = readOnly
-                    });
-                };
+                    Filename = filename,
+                    ReadOnly = readOnly
+                });
+            };
 
-                open.Should().Throw<LiteException>()
-                    .Which.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
-                File.ReadAllBytes(filename).Should().Equal(content);
-            }
-            finally
-            {
-                File.Delete(filename);
-            }
+            open.Should().Throw<LiteException>()
+                .Which.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
+            File.ReadAllBytes(filename).Should().Equal(content);
         }
 
         [Theory]
@@ -70,84 +62,64 @@ namespace LiteDB.Tests.Database
         [InlineData(true)]
         public void Valid_database_with_incomplete_page_remains_readable(bool readOnly)
         {
-            var filename = Path.Combine(
-                Path.GetTempPath(),
-                $"litedb-incomplete-{Guid.NewGuid():N}.db");
+            using var file = new TempFile();
+            var filename = file.Filename;
 
-            try
+            using (var db = new LiteDatabase(filename))
             {
-                using (var db = new LiteDatabase(filename))
-                {
-                    db.GetCollection("items").Insert(new BsonDocument { ["value"] = 1 });
-                    db.Checkpoint();
-                }
-
-                var completeLength = new FileInfo(filename).Length;
-                using (var stream = new FileStream(filename, FileMode.Append, FileAccess.Write))
-                {
-                    stream.Write(new byte[37], 0, 37);
-                }
-
-                using (var db = new LiteDatabase(new ConnectionString
-                {
-                    Filename = filename,
-                    ReadOnly = readOnly
-                }))
-                {
-                    db.GetCollection("items").Count().Should().Be(1);
-                }
-
-                new FileInfo(filename).Length.Should().Be(
-                    readOnly ? completeLength + 37 : completeLength);
+                db.GetCollection("items").Insert(new BsonDocument { ["value"] = 1 });
+                db.Checkpoint();
             }
-            finally
+
+            var completeLength = new FileInfo(filename).Length;
+            using (var stream = new FileStream(filename, FileMode.Append, FileAccess.Write))
             {
-                File.Delete(filename);
+                stream.Write(new byte[37], 0, 37);
             }
+
+            using (var db = new LiteDatabase(new ConnectionString
+            {
+                Filename = filename,
+                ReadOnly = readOnly
+            }))
+            {
+                db.GetCollection("items").Count().Should().Be(1);
+            }
+
+            new FileInfo(filename).Length.Should().Be(
+                readOnly ? completeLength + 37 : completeLength);
         }
 
         [Fact]
         public void Legacy_database_rejected_without_upgrade_remains_upgradeable()
         {
             var source = TestResource.GetPath("Issue_2494_EncryptedV4.db");
-            var filename = Path.Combine(
-                Path.GetTempPath(),
-                $"litedb-legacy-{Guid.NewGuid():N}.db");
-            var backup = Path.Combine(
-                Path.GetDirectoryName(filename),
-                Path.GetFileNameWithoutExtension(filename) + "-backup.db");
+            using var file = new TempFile();
+            var filename = file.Filename;
 
-            try
+            File.Copy(source, filename);
+            var content = File.ReadAllBytes(filename);
+
+            Action open = () =>
             {
-                File.Copy(source, filename);
-                var content = File.ReadAllBytes(filename);
-
-                Action open = () =>
-                {
-                    using var db = new LiteDatabase(new ConnectionString
-                    {
-                        Filename = filename,
-                        Password = "pass123"
-                    });
-                };
-
-                open.Should().Throw<LiteException>();
-                File.ReadAllBytes(filename).Should().Equal(content);
-
-                using (var db = new LiteDatabase(new ConnectionString
+                using var db = new LiteDatabase(new ConnectionString
                 {
                     Filename = filename,
-                    Password = "pass123",
-                    Upgrade = true
-                }))
-                {
-                    db.GetCollectionNames().Should().NotBeEmpty();
-                }
-            }
-            finally
+                    Password = "pass123"
+                });
+            };
+
+            open.Should().Throw<LiteException>();
+            File.ReadAllBytes(filename).Should().Equal(content);
+
+            using (var db = new LiteDatabase(new ConnectionString
             {
-                File.Delete(filename);
-                File.Delete(backup);
+                Filename = filename,
+                Password = "pass123",
+                Upgrade = true
+            }))
+            {
+                db.GetCollectionNames().Should().NotBeEmpty();
             }
         }
     }

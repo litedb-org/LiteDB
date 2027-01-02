@@ -175,10 +175,10 @@ independent mapped snapshot admission or iteration of an accepted committed
 snapshot. Another actual thread can wait and resume after completion.
 
 An abandoned main mutex does not establish process death or free WRITE. A
-successor must lock the real byte. Only an abandonment hint permits its bounded
-five-second retry; a real held byte still excludes storage access. Constructor
-validation and writable query fallback carry that hint as ordinary and pinned
-opens do. Final-dispose checkpoint deliberately defers abandoned recovery to a
+successor must lock the real byte. Every writer retries a held byte for at most
+five seconds, with or without an abandonment hint: the owner can have ended while
+the system still holds its lock. A byte that stays held still excludes storage
+access. Final-dispose checkpoint deliberately defers abandoned recovery to a
 later protected open. A timed-out retry owns no WRITE and can be retried after
 actual release. A live holder releasing during the window is indistinguishable
 from delayed kernel close; this is an exclusivity policy, not liveness proof.
@@ -209,7 +209,17 @@ legacy explicit transactions still complete on their creating Thread.
 
 A writable mapped facade uses a dedicated native mutex holder from its first
 writable open, including legacy BeginTrans. While alone, it retains main, WRITE
-and the same core between calls and while idle. Idle tenure can move to another
+and the same core between calls. After 100 ms without an operation, an explicit
+transaction or an open result it gives them up unasked, as the pin of the unmapped
+path does. The next write opens a core again. Only a running holder thread can
+answer a request, so a tenure without an end would let a process that is paused
+while idle (a debugger, a frozen container) keep the writer from all others for as
+long as it is paused. The limit is far above the pause between two commits of a busy
+writer, which keeps its tenure, and it grows with the cost of opening the core (a
+large WAL): an owner never spends more than about half its time on reopening. Its
+holder thread, which looks for contention every 20 ms, ends with the tenure, so an
+idle connection does no periodic work for the writer. A process that is paused within
+these 100 ms, or in a transaction, still holds the writer. An idle tenure can move to another
 application Thread; a running call, explicit transaction or retained reader still
 belongs to its actual Thread. A sibling facade requests a boundary handoff through
 the participant; facade callbacks/settings and stale-result generations stay
@@ -221,8 +231,9 @@ one monotonic millisecond after observing contention. `SharedWriterTenure`
 contains the internal budgets. Contention is a participant that asked: a local
 queued caller, an unexpired request record of another process, or a waiter the
 holder found queued at the turnstile. An attached process that asked for nothing
-is not contention; a writer next to idle peers keeps its tenure exactly as a
-writer alone does. The budget starts no earlier than the moment the tenure's
+is not contention; a busy writer next to idle peers keeps its tenure exactly as a
+writer alone does. Reads from the cache make room only for a participant that asked
+(a writer request), not for the tenure that is merely there, which can be their own. The budget starts no earlier than the moment the tenure's
 core is open and counted: contention seen while the owner is still reopening
 the engine starts it then, so a reopen longer than the budget cannot spend it
 before the first operation. An owner that has had no operation and no hold for
@@ -311,14 +322,14 @@ tenure whether or not its request record is live. A record is renewed by a
 thread-pool timer in the requesting process, so it lapses after 100 ms when
 that timer does not run (a starved thread pool, a stopped process); the
 waiter is then visible only at the turnstile. Every wait for main except the
-first opener's (which holds bootstrap and sole DMS, so no peer exists) and the
 sole participant's final close passes the turnstile and holds it until it owns
-main: operations, cold reads, writer tenures, and an attaching participant
-from the moment it has claimed its slot and released bootstrap. A stopped or
+main: operations, cold reads, writer tenures, the first opener, and an attaching
+participant from the moment it has claimed its slot and released bootstrap. A stopped or
 starved waiter still holds it, so no timer in the waiting process has to run;
 a dead one leaves it abandoned, which the probe does not count. The attach
-has one five-second limit, counted from its claim, for its request's turn, the
-turnstile and main together; refused, it retires its request. So it is
+has one limit, counted from its claim, for its request's turn, the
+turnstile and main together (see [How long an open waits](#how-long-an-open-waits));
+refused, it retires its request. So it is
 contention only while it attaches: once validated, an attached participant
 that asks for nothing is not. A record republished by renewal after it lapsed
 wakes the holder as its first publication did.
@@ -326,19 +337,52 @@ The full mapping stays pinned through native holder release and request lease di
 both edges retain their own participant reference, independently of facade disposal.
 
 Windows uses an auto-reset named kernel event scoped by the validated authority
-UUID. `SetEvent` after sequence publication and `WaitForSingleObject` between
+UUID, in the `Global\` namespace and open to every account like the named mutexes,
+so accounts and sessions of one machine share it. `SetEvent` after sequence publication and `WaitForSingleObject` between
 predicate rechecks provide the same retained wake semantics; `WaitOnAddress` is
 not a cross-process substitute. macOS uses an authority-scoped POSIX named
 semaphore (`sem_open`/`sem_post`/`sem_wait`) with a bounded monotonic timer;
 Darwin's inconsistent `sem_timedwait` availability is not assumed. Both signals
 are recreated by authority UUID and never rely on unlinking while participants
-are live. .NET Framework continues to refuse mapped mode. The macOS timed wait
+are live. The signals are only hints. Where the system refuses the named object to an
+account (macOS reduces the mode of a semaphore by the umask of its creator, so
+usually only the creating account may open it), that process opens the database all
+the same and uses an event of its own in its place: it wakes the holder for
+requests of its own process, and the holder sees a request of another process at its
+next poll, at most 20 ms later. .NET Framework continues to refuse mapped mode. The macOS timed wait
 posts the semaphore from a thread-pool timer in the holder's process, so on macOS every
 holder-side bound above that relies on the timed wait (the 20 ms un-pressured
 wait, hence the probe cadence and a record published without a wake, and the
 1 ms pressured wait) lasts until that process's thread pool runs the timer or a
 real wake arrives. A publication, a renewal after expiry, a boundary end and a
 refused operation all send a real wake.
+
+### How long an open waits
+
+`new LiteDatabase` waits for other processes at two places. Both use the operation
+timeout of the database, its `TIMEOUT` pragma (60 seconds unless it was changed),
+and end in `LiteException` 120 (`LOCK_TIMEOUT`) with a message that says what was
+waited for. An opener does not know the pragma yet: once a wait lasts longer than
+250 ms it reads the value from the header page of the data file. If it cannot (a
+file that is being created, a wrong password), 60 seconds count.
+
+1. **For a process that opens, closes or rebuilds the database.** It holds the
+   bootstrap mutex, or exclusive DMS where its named mutexes live in another store.
+   It may be converting a large file of an earlier version, recovering a large log or
+   writing its last checkpoint, which has no upper bound. So the limit counts from the
+   last visible change: once per second the opener compares length and write time of
+   the data file, the log, and the temporary files of sorting and rebuild. While they
+   change it goes on waiting; a process that hangs or is suspended ends the wait
+   after `TIMEOUT`, unless another process, attached already, writes to the database
+   meanwhile: its changes count too. A 200 MB file of 5.0.21 converted in 37 to 44 seconds here, with
+   pauses of up to 3.6 seconds between two changes. Pauses grow with the file: raise
+   `TIMEOUT` before the upgrade of a file of several gigabytes, or open it once alone.
+2. **For the writer** (the request's turn, the turnstile and main), when another
+   connection holds a transaction or one long write. This is a plain limit.
+
+A process with an earlier v6 prerelease keeps its own limits: it gives up after five
+seconds at either place. A process that ends while another waits for it releases its
+mutexes and locks through the system, and the waiter goes on at its next look.
 
 ### Fairness and liveness properties
 
@@ -348,13 +392,15 @@ interrupted. Times are nominal; OS timer granularity and scheduling add to them.
 
 | Property | Bound | Enforced by |
 | --- | --- | --- |
+| An idle tenure ends unasked | 100 ms after its last operation, or the cost of opening its core if that is more; seen by the holder within one wait (20 ms) | `SharedWriterTenureIdle_Tests.An_idle_tenure_ends_without_being_asked_and_the_next_write_starts_one`; `A_process_that_is_paused_while_idle_stops_nobody` |
+| Constant reads from the cache do not keep a writer of another process waiting | A writer request slows them down (seven parts pause to one part work) | `SharedWriterTenureIdle_Tests.Constant_reads_leave_the_writers_of_other_processes_their_turn`; `Reads_do_not_wait_for_the_idle_tenure_of_their_own_process` |
 | An attached participant that asked for nothing does not end a tenure | Any number of operations keep one pin, one core and one WRITE acquisition | `SharedWriterTenurePressure_Tests.Attached_idle_peer_does_not_end_a_busy_writer_tenure` (never read, read once, open cursor) |
 | A participant that publishes a request ends a busy tenure | At most 8 completed operations or 1 ms of the owner's work after the request is seen, then the operation in flight and the close | `SharedWriterTenurePressure_Tests.Published_request_ends_a_busy_tenure_within_the_operation_budget`; `SharedWriterTenure_Tests.Transaction_budget_and_time_budget_are_independent_and_reset_when_alone` |
 | The budget is not spent by the reopen | Budgets count from the ready core | `SharedWriterTenureLiveness_Tests.Budget_runs_from_a_ready_core_not_from_the_first_look_at_pressure`; `Pressured_tenure_completes_its_operation_budget_after_a_slow_open` |
 | A tenure that ends at an operation boundary is released at once | No wait for the holder's timed wake | `SharedWriterTenureLiveness_Tests.Boundary_end_wakes_the_holder_instead_of_waiting_for_its_timer`; `Boundary_end_wakes_the_holder_for_a_remote_requester` |
 | A request whose wake was lost is still served | Seen within one un-pressured holder wait (20 ms), then the budget | `SharedWriterTenureLiveness_Tests.Request_published_without_a_wake_is_seen_within_one_idle_wait` |
 | A waiter whose request record lapsed (or that has none) is still served | Seen by the turnstile probe within two un-pressured holder waits (20 ms each), then the budget | `SharedWriterTenureLiveness_Tests.Waiter_without_a_request_record_is_seen_at_the_turnstile` |
-| An attaching participant is served, and is contention only while it attaches | As any requester: its request is seen at once, or, once the record lapsed, at the turnstile within two un-pressured holder waits; then the budget, the operation in flight and the close. All of it, including the wait for its request's turn behind older requests, within one five-second limit counted from its claim; past it the open fails with `IOException` and leaves no request behind. Once attached it is not contention | `SharedWriterTenureAttach_Tests.Attacher_whose_request_lapsed_is_served_by_a_tenure_that_began_after_its_claim` (a real process whose renewal stops); `SharedWriterTenureLiveness_Tests.Attaching_participant_without_a_live_request_is_pressure_only_while_it_waits`; `SharedWriterTenureAttachLimit_Tests` (the limit with only the request's turn, and shared with the turnstile and main; an abandoned turnstile is the attacher's own) |
+| An attaching participant is served, and is contention only while it attaches | As any requester: its request is seen at once, or, once the record lapsed, at the turnstile within two un-pressured holder waits; then the budget, the operation in flight and the close. All of it, including the wait for its request's turn behind older requests, within one limit counted from its claim, the `TIMEOUT` pragma; past it the open fails with `LOCK_TIMEOUT` (120) and leaves no request behind. Once attached it is not contention | `SharedWriterTenureAttach_Tests.Attacher_whose_request_lapsed_is_served_by_a_tenure_that_began_after_its_claim` (a real process whose renewal stops); `SharedWriterTenureLiveness_Tests.Attaching_participant_without_a_live_request_is_pressure_only_while_it_waits`; `SharedWriterTenureAttachLimit_Tests` (the limit with only the request's turn, and shared with the turnstile and main; an abandoned turnstile is the attacher's own) |
 | A request record that nobody renews (dead, stopped or starved requester) stops counting | At its expiry, at most 100 ms after its last renewal; an expiry further ahead is not trusted; a dead turnstile waiter is not counted. A waiter the holder saw while it was alive costs at most one more handoff | `SharedWriterTenureAttach_Tests.Request_record_that_nobody_renews_stops_counting_at_its_expiry`; `Requester_killed_while_waiting_does_not_keep_the_holder_yielding` |
 | An idle owner hands off without spending its budget | An owner with no operation and no hold for the whole time budget (1 ms) ends the tenure at the holder's first look at the contention | `SharedWriterTenureLiveness_Tests.Owner_idle_for_the_whole_time_budget_hands_off_at_once` |
 | Several requesters are served in ticket order; the releasing owner queues behind them | FIFO by request sequence among the requests already visible: two requests published at the same moment are not ordered between themselves (a sequence number is taken before its record is stored), and both then meet at the turnstile. A request keeps its ticket when its record lapses and is renewed late; while lapsed it reserves no turn | `SharedWriterTenurePressure_Tests.Requesters_are_served_in_the_order_of_their_tickets`; `SharedWriterTenurePressure_Tests.Requester_whose_renewal_ran_late_keeps_its_ticket_and_is_served_first`; `SharedWriterTenureRequestSafety_Tests.Expired_live_request_keeps_its_ticket_ahead_of_an_already_published_successor`; `SharedWriterTenureProcess_Tests.Three_contending_processes_each_make_progress_and_preserve_every_commit` |
@@ -444,7 +490,13 @@ removes it.
 
 Lock order is bootstrap, then DMS, then main for an opener, which is the only one
 that waits for bootstrap. The checkpoint and the close run under main and only
-*try* bootstrap (and DMS) once, so they cannot close a cycle; and an opener
+*try* bootstrap (and DMS) once, so they cannot close a cycle. Between two tries for
+DMS an opener holds none of it. Processes whose named mutexes live in different
+stores have no common bootstrap mutex, and two of them can meet at a map that is
+not Ready: each lets go of shared DMS before it waits, so one of them gets it
+exclusively and becomes the first participant, and the other one attaches to its
+Ready map. An earlier v6 prerelease keeps shared DMS while it waits; next to it the
+new opener gives way. An opener
 cannot be waiting for DMS under bootstrap while the truncating writer is attached,
 because nobody can hold DMS exclusively or retire the map next to its shared DMS.
 
@@ -592,6 +644,45 @@ then main, then its slot, mapping and DMS. The next first opener still validates
 actual DB/WAL independently before publishing Ready. A kill at any close edge
 leaves either a fenced recovery or a reusable retired mapping; neither admits
 unvalidated storage. Managed I/O/flush failures preserve recovery evidence.
+
+### A coordination file that was left behind
+
+`<database>-shm` stays after the last close, so an opener can find one from
+another path, another file or another build. One rule decides
+(`SharedMemoryEnvelope.Leftover`):
+
+- **The opener is alone** (bootstrap and exclusive DMS). Every participant of ABI
+  major 2 keeps a shared DMS lock on this file for its whole life, under any path
+  name, so exclusive DMS proves that nobody is attached. The file is then only
+  leftover state: it is used again when both envelopes are equal, valid, of this
+  database, path and mutex name strategy, and declare the actual length and the
+  requested dimensions. Anything else is reset: a folder that was moved, copied or
+  mounted at another path, a changed name strategy, a replaced data file, another
+  length, lower ABI major or capability word, reserved fields, a wrong checksum,
+  two different envelopes, and every partial image that a kill or a power loss can
+  leave inside a bootstrap or a rekey.
+- **Somebody is attached.** Every difference is refused and nothing is changed.
+- **Never touched, also when alone:** a file that no build of this ABI major wrote.
+  That is a file with other bytes where a magic belongs, or with content behind an
+  envelope (`-shm` of SQLite, a database that has this name), and a file of a
+  newer ABI major, whose processes may lock other bytes. The message names the file
+  and the remedy: delete or move only that file, never the log.
+
+A reset cannot lose committed data. The map holds three kinds of words: records of
+live processes (slots, reader generations, requests, owner), which mean nothing
+without the process; fences and epochs that order those processes; and the
+committed version, which is computed from the log. The first opener validates and
+recovers the data file and the log itself before Ready, after a reset as after a
+reuse, and the result is the same as with a missing `-shm`.
+
+A copied `-shm` carries the authority id of its original, which may be open. The
+reset gives the copy a new id, so the two never share a wake name, and it removes
+the name of the old id only when the file belongs to this path. A database that was
+moved after its last process was killed therefore leaves one unused semaphore name
+on macOS until the next restart. The mutexes are named after the path. On Unix a
+path that differs only in case has the same mutexes, as in 5.0.21, so two such
+databases take turns; a first opener waits at the turnstile like every other
+operation, so a writer of the other database lets it in.
 
 `SharedOneFileMaintenance*` and `SharedOneFileFinalClose*` cover sole/peer admission,
 rekey, indexed payload preservation, encrypted files, installation and repeated

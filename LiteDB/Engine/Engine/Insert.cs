@@ -2,7 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -28,7 +28,7 @@ namespace LiteDB.Engine
 
                 LOG($"insert `{collection}`", "COMMAND");
 
-                foreach (var doc in docs)
+                docs.Consume(SecondaryFailure.InputRelease, doc =>
                 {
                     _state.Validate();
 
@@ -39,7 +39,7 @@ namespace LiteDB.Engine
                     this.InsertDocument(snapshot, doc, autoId, indexer, data, vectorService);
 
                     count++;
-                }
+                }, this.StopOnDamage);
 
                 return count;
             });
@@ -72,12 +72,21 @@ namespace LiteDB.Engine
 
             // storage in data pages - returns dataBlock address
             var dataBlock = data.Insert(doc);
+            snapshot.OnAddedDocument(dataBlock);
 
             IndexNode last = null;
 
             // for each index, insert new IndexNode
-            foreach (var index in snapshot.CollectionPage.GetCollectionIndexes().Where(x => x.IndexType == 0))
+            foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
             {
+                if (index.IndexType != 0) continue;
+
+                if (index.BsonExpr.TryGetSingleIndexKey(doc, _header.Pragmas.Collation, out var singleKey))
+                {
+                    last = indexer.AddNode(index, singleKey, dataBlock, last);
+                    continue;
+                }
+
                 // for each index, get all keys (supports multi-key) - gets distinct values only
                 // if index are unique, get single key only
                 var keys = index.BsonExpr.GetIndexKeys(doc, _header.Pragmas.Collation);

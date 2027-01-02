@@ -265,12 +265,16 @@ namespace LiteDB.Internals
             var engine = fixture.Open();
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             // The default checkpoint size (1000 pages) keeps every commit here out of the data file.
-            var threshold = (long)SharedEngine.CLOSE_CHECKPOINT_PAGES * Constants.PAGE_SIZE;
-            var value = 0;
-            do db.GetCollection("docs").Update(Row(1, ++value));
-            while (value < 500 && (atThreshold ? fixture.LogLength < threshold : value < 2));
-            if (atThreshold) fixture.LogLength.Should().BeGreaterOrEqualTo(threshold);
-            else fixture.LogLength.Should().BeInRange(fixture.EmptyLength + 1, threshold - 1);
+            // One page below the threshold the file is already as long as the threshold's pages.
+            const int value = 2;
+            var pages = SharedEngine.CLOSE_CHECKPOINT_PAGES - (atThreshold ? 0 : 1);
+            db.GetCollection("docs").Update(Row(1, 1));
+            db.GetCollection("docs").Update(Row(1, value));
+            // A new value writes 4 or 5 pages, as the random height of its index node decides. The same
+            // value again writes one, so the log stops at exactly the page that decides.
+            for (var i = 0; i < pages && fixture.LogPages < pages; i++) db.GetCollection("docs").Update(Row(1, value));
+            fixture.LogPages.Should().Be(pages);
+            fixture.LogLength.Should().BeGreaterOrEqualTo((long)SharedEngine.CLOSE_CHECKPOINT_PAGES * Constants.PAGE_SIZE);
 
             var holder = await fixture.Child();
             if (atThreshold) fixture.LogLength.Should().Be(fixture.EmptyLength, "the attach's close checkpoint found no lease and emptied the WAL");

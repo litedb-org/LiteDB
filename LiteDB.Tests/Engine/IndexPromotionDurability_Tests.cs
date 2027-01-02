@@ -24,32 +24,39 @@ namespace LiteDB.Tests.Engine
             AssertRecovered(data, log, password);
         }
 
-        [Fact]
-        public void Unsupported_journal_sync_publishes_the_new_format_without_a_power_loss_claim()
+        [Theory]
+        [InlineData(null)]
+        [InlineData("secret")]
+        public void Unsupported_journal_sync_publishes_the_new_format_without_a_power_loss_claim(string password)
         {
             // #2242: storage that cannot sync keeps working as before #2818.
-            using var data = LegacyIndexOrdering(password: null, out var originalLog);
+            using var data = LegacyIndexOrdering(password, out var originalLog);
             using var log = new SyncFailureStream(originalLog, new UnauthorizedAccessException("Durable sync unsupported"));
-            using (var db = Open(data, log, password: null))
+            using (var db = Open(data, log, password))
             {
                 db.GetCollection("$database").FindAll().Single()["durableLogFlush"].AsBoolean.Should().BeFalse();
                 db.GetCollection("rows").FindById(1)["payload"].AsString.Should().Be("acknowledged");
             }
-            data.ToArray()[HeaderPage.P_FILE_VERSION].Should().Be(HeaderPage.INDEX_FILE_VERSION);
-            AssertRecovered(data, log, password: null);
+            if (password == null) data.ToArray()[HeaderPage.P_FILE_VERSION].Should().Be(HeaderPage.INDEX_FILE_VERSION);
+            AssertRecovered(data, log, password);
         }
 
         [Fact]
-        public void Unsupported_sync_still_rejects_an_encrypted_log_before_changing_the_data_file()
+        public void Unsupported_sync_still_rejects_a_new_encrypted_log()
         {
-            // The encrypted preamble requires a durable sync; dev rejected such storage too.
-            using var data = LegacyIndexOrdering("secret", out var originalLog);
+            // The preamble with the salt requires a durable sync; dev rejected such storage too. The data file stays as it is.
+            using var data = LegacyIndexOrdering("secret", out _);
+            using (var db = Open(data, new MemoryStream(), "secret")) { }
             var before = data.ToArray();
-            using var log = new SyncFailureStream(originalLog, new UnauthorizedAccessException("Durable sync unsupported"));
-            Action open = () => { using var db = Open(data, log, "secret"); };
-            open.Should().Throw<UnauthorizedAccessException>();
+            using var log = new SyncFailureStream(new byte[0], new UnauthorizedAccessException("Durable sync unsupported"));
+            Action write = () =>
+            {
+                using var db = Open(data, log, "secret");
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
+            };
+            write.Should().Throw<UnauthorizedAccessException>();
             data.ToArray().Should().Equal(before);
-            AssertRecovered(data, log, "secret");
+            AssertRecovered(data, new MemoryStream(), "secret");
         }
 
         private static MemoryStream LegacyIndexOrdering(string password, out byte[] log)

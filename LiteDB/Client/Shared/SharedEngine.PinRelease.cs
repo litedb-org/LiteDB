@@ -24,6 +24,8 @@ namespace LiteDB
         // The live pin a Dispose from inside one of this connection's own calls had to leave
         // to its holder; the outermost call waits for it when it returns.
         private SharedMutexPin _deferredPin;
+        // Held until then, so that the holder leaves its close reports to that thread.
+        private IDisposable _deferredWait;
         // Threads of this connection acquiring the writer mutex (and depth), with participant
         // references (a tenure, a writer request) held meanwhile. Dispose ends their wait and waits
         // for them to give those references back. Guarded by _useLock.
@@ -33,7 +35,7 @@ namespace LiteDB
         private AcquiringScope EnterAcquiring()
         {
             var thread = Thread.CurrentThread;
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
                 _acquiring.TryGetValue(thread, out var depth);
                 _acquiring[thread] = depth + 1;
@@ -43,7 +45,8 @@ namespace LiteDB
 
         private void ExitAcquiring(Thread thread)
         {
-            lock (_useLock)
+            // Also on an interrupted thread: Dispose waits for the count to go down.
+            using (UninterruptedLock.Enter(_useLock))
             {
                 if (_acquiring[thread] > 1) _acquiring[thread]--;
                 else _acquiring.Remove(thread);
@@ -63,7 +66,7 @@ namespace LiteDB
             _acquiring.Count > (_acquiring.ContainsKey(current) ? 1 : 0);
 
 #if DEBUG || TESTING
-        internal int EndingPinCount { get { lock (_useLock) return _endingPins.Count; } }
+        internal int EndingPinCount { get { using (UninterruptedLock.Enter(_useLock)) return _endingPins.Count; } }
 #endif
 
         /// <summary>Under _useLock, on the holder thread, as the pin starts to close.</summary>
@@ -93,17 +96,12 @@ namespace LiteDB
             var clock = Stopwatch.StartNew();
             TimeSpan Waited() => clock.Elapsed + spent;
             var current = Thread.CurrentThread;
-            var overdue = false;
-            lock (_useLock)
+            bool overdue;
+            using (UninterruptedLock.Enter(_useLock))
             {
                 // Acquisitions of other threads see the disposal within a poll and give their
                 // references back; a pin they already got closes like any other and is noted.
-                while (this.OthersAcquiring(current))
-                {
-                    var left = DisposeCallWait - Waited();
-                    if (left <= TimeSpan.Zero) { overdue = true; break; }
-                    Monitor.Wait(_useLock, left);
-                }
+                overdue = !UninterruptedLock.WaitUntil(_useLock, DisposeCallWait - Waited(), () => !this.OthersAcquiring(current));
                 pins.AddRange(_endingPins);
                 _endingPins.Clear();
             }
@@ -120,6 +118,38 @@ namespace LiteDB
                 this.ReportCloseOverdue(Waited());
                 return;
             }
+        }
+
+        /// <summary>
+        /// Runs on the pin's holder thread while it still owns the mutex. An
+        /// abandoned or forced end closes the engine even under the owner's open
+        /// readers and transactions; nothing else can use it after the release.
+        /// </summary>
+        private void ClosePin(SharedMutexPin pin, bool abandoned)
+        {
+            var ends = new CleanupSteps();
+            using (this.OwnershipFrame(HolderRetains))
+            {
+                ends.Run(() =>
+                {
+                    this.AtOwnershipStage("before-tenure-close");
+                    using (UninterruptedLock.Enter(_useLock))
+                    {
+                        // ReadTransform may run in a retained result after Query has
+                        // returned. Its admission must drain before forced/owner-exit
+                        // close, just like operations counted inside the pin itself.
+                        while (_retainedReads.Count != 0) UninterruptedLock.WaitOn(_useLock);
+                        this.ClosePinEngine(pin, abandoned);
+                    }
+                });
+                if (Volatile.Read(ref _disposed) != 0 && _releaseNativeAfterPin)
+                {
+                    ends.Run(_readers.Dispose);
+                    ends.Run(this.DisposeCoordination);
+                    ends.Run(() => _admission?.Dispose());
+                }
+            }
+            ends.ThrowFirst();
         }
 
         private void ReportCloseOverdue(TimeSpan waited)
@@ -140,14 +170,15 @@ namespace LiteDB
                 var pin = Interlocked.Exchange(ref _deferredPin, null);
                 if (pin != null)
                 {
-                    this.AwaitPinsReleased(pin);
+                    this.AtOwnershipStage("dispose-waits-for-pin");
+                    using (_deferredWait) this.AwaitPinsReleased(pin);
                     return;
                 }
                 this.AwaitPinsReleased();
                 this.WaitForAdmittedCalls();
                 this.DisposeOwnedResources();
             }
-            finally { _disposeDone.Set(); }
+            finally { UninterruptedLock.Set(_disposeDone); }
         }
 
         // Set once the first Dispose (or the outermost call it was deferred to) has closed.
@@ -169,8 +200,8 @@ namespace LiteDB
             if (_disposeDone.IsSet || ReferenceEquals(_disposingThread, Thread.CurrentThread) ||
                 SharedMutexPin.OnHolderThread || SharedCallFrames.IsTearingDown(this) ||
                 this.AdmittedDepth() != 0) return;
-            lock (_useLock) if (_acquiring.ContainsKey(Thread.CurrentThread)) return;
-            _disposeDone.Wait(DisposeCallWait);
+            using (UninterruptedLock.Enter(_useLock)) if (_acquiring.ContainsKey(Thread.CurrentThread)) return;
+            UninterruptedLock.Wait(_disposeDone, DisposeCallWait);
         }
     }
 }

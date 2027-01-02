@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -24,8 +25,11 @@ namespace LiteDB.Client.Shared
         private const int LOCK_UN = 8;
         private const int ENOENT = 2;
         private const int EINTR = 4;
+        private const int EBADF = 9;
         private const int EROFS = 30; // Linux and macOS
         private const int O_RDONLY = 0;
+        private const int O_RDWR = 2;
+        private const int AccessDenied = 13; // EACCES
         private static readonly TimeSpan MaxPoll = TimeSpan.FromMilliseconds(20);
 
         private readonly object _sync = new object();
@@ -61,7 +65,7 @@ namespace LiteDB.Client.Shared
         /// <summary>True while this instance holds the lock (test observation).</summary>
         internal bool IsHeld
         {
-            get { lock (_sync) return _holds > 0; }
+            get { using (UninterruptedLock.Enter(_sync)) return _holds > 0; }
         }
 
         internal static string PathFor(string filename) => filename + "-lock";
@@ -90,14 +94,15 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal bool Enter(TimeSpan timeout)
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 // A recursion of the named mutex by the same owner keeps the lock.
                 if (_holds > 0) { _holds++; return true; }
             }
 
             Bind(out var open, out var flock, out var close);
-            var descriptor = this.OpenDescriptor(open);
+            var descriptor = this.OpenDescriptor(open, O_RDONLY);
+            var writable = false;
             var wait = TimeSpan.FromMilliseconds(1);
             var waited = System.Diagnostics.Stopwatch.StartNew();
             try
@@ -107,6 +112,16 @@ namespace LiteDB.Client.Shared
                     if (flock(descriptor, LOCK_EX | LOCK_NB) == 0) break;
                     var errno = Marshal.GetLastWin32Error();
                     if (errno == EINTR) continue;
+                    if (errno == EBADF && !writable && !_strict)
+                    {
+                        // Linux NFS makes flock a byte-range lock of the server: an exclusive one needs a descriptor
+                        // open for writing. (The path fence does without a lock there, NativeAdmission.EnterPathLock.)
+                        var reopened = this.OpenDescriptor(open, O_RDWR);
+                        close(descriptor);
+                        descriptor = reopened;
+                        writable = true;
+                        continue;
+                    }
                     if (errno != WouldBlock) throw this.Failure("flock", errno);
                     var left = timeout == Timeout.InfiniteTimeSpan ? TimeSpan.MaxValue : timeout - waited.Elapsed;
                     if (left <= TimeSpan.Zero)
@@ -127,7 +142,7 @@ namespace LiteDB.Client.Shared
                 throw;
             }
 
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 _descriptor = descriptor;
                 _holds = 1;
@@ -139,7 +154,7 @@ namespace LiteDB.Client.Shared
         internal void Exit()
         {
             int descriptor;
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 if (_holds == 0) return;
                 if (--_holds > 0) return;
@@ -152,18 +167,24 @@ namespace LiteDB.Client.Shared
             close(descriptor);
         }
 
-        private int OpenDescriptor(NativeLibc.OpenCall open)
+        private int OpenDescriptor(NativeLibc.OpenCall open, int access)
         {
-            var created = false;
+            bool created = false, awaited = false;
             while (true)
             {
-                var descriptor = open(_path, _strict ? AdmissionDirectory.ReadOnlyFlags : O_RDONLY | CloseOnExec);
+                var descriptor = open(_path, _strict ? AdmissionDirectory.ReadOnlyFlags : access | CloseOnExec);
                 if (descriptor >= 0) return _strict ? this.RequirePlainFile(descriptor) : descriptor;
                 var errno = Marshal.GetLastWin32Error();
                 if (errno == EINTR) continue;
                 if (_strict && errno == (_darwin ? 62 : 40))
                     throw new IOException(this.Requirement() + " The lock file must not be a symbolic link.");
-                if (errno != ENOENT || created) throw this.Failure("open", errno);
+                if (errno == AccessDenied && !awaited)
+                {
+                    awaited = true;
+                    DatabaseFileRights.AwaitRights(_path);
+                    continue;
+                }
+                if (errno != ENOENT || created) throw this.Failure(access == O_RDWR ? "open for writing, which flock needs here (NFS)," : "open", errno);
                 this.Create();
                 created = true;
             }
@@ -185,7 +206,7 @@ namespace LiteDB.Client.Shared
             throw new IOException(this.Requirement() + " The lock file must be " + problem + ".");
         }
 
-        // Read access suffices for flock, so another account can share a 0644 file.
+        // Read access suffices for flock (except on NFS), so another account can share a 0644 file.
         // Never deleted: a replaced inode would split the participants.
         private void Create()
         {
@@ -233,15 +254,21 @@ namespace LiteDB.Client.Shared
 
         private static void CreateFile(string path)
         {
+            DatabaseFileRights.Create(path, path.Substring(0, path.Length - "-lock".Length));
             using (new FileStream(path, FileMode.OpenOrCreate, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { }
         }
 
         private IOException Failure(string call, int errno)
         {
-            var error = new IOException(this.Requirement() + " " + call + " failed with errno " + errno + ".");
+            var error = new IOException(this.Requirement() + " " + call + " failed with errno " + errno + "." + (errno == AccessDenied ? " " + this.Advice() : ""));
             error.Data[ErrnoKey] = errno;
             return error;
         }
+
+        // Also after a process that was killed before it gave the file that it had created its rights.
+        private string Advice() => _strict
+            ? "Every account needs read access to this file, and in its directory '" + System.IO.Path.GetDirectoryName(_path) + "' the same rights as in the database directory. Correct them with chmod."
+            : DatabaseFileRights.Advice(this.Database());
 
         private string Requirement() =>
             (_requirement ?? "Shared mode on Unix excludes other processes") + " with an exclusive flock on '" + _path +

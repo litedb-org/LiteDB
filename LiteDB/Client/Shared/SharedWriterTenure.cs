@@ -2,6 +2,7 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -39,7 +40,7 @@ namespace LiteDB.Client.Shared
         /// <summary>The owner opened and counted its core; budgets may run from now on.</summary>
         internal void Ready()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 _ready = true;
                 _transactions = 0;
@@ -52,13 +53,13 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal void WaiterQueued()
         {
-            lock (_gate) _queued = true;
+            using (UninterruptedLock.Enter(_gate)) _queued = true;
         }
         /// <param name="idle">How long the owner has had no operation and no hold. An owner idle for
         /// the whole time budget would only let the budget run out unused: hand off at once.</param>
         internal bool ShouldEnd(bool boundary = false, TimeSpan idle = default)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 // TickCount64 can advance only every ~16 ms on Windows. The
                 // one-millisecond tenure budget needs the monotonic performance
@@ -86,7 +87,7 @@ namespace LiteDB.Client.Shared
             // Recheck pressure after reading the word: a request between the last
             // predicate and this read must not be lost by sleeping on its new value.
             int timeout;
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 ShouldEnd();
                 timeout = _pressured ? _millisecondBudget : IdleWaitMilliseconds;

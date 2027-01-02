@@ -15,14 +15,14 @@ namespace LiteDB
         {
             switch (method.Name)
             {
-                case "ToInt32": return c => c.Call("INT32", c.Argument(0));
-                case "ToInt64": return c => c.Call("INT64", c.Argument(0));
-                case "ToDouble": return c => c.Call("DOUBLE", c.Argument(0));
-                case "ToDecimal": return c => c.Call("DECIMAL", c.Argument(0));
+                case "ToInt32": return c => c.Parse("INT32");
+                case "ToInt64": return c => c.Parse("INT64");
+                case "ToDouble": return c => c.Parse("DOUBLE");
+                case "ToDecimal": return c => c.Parse("DECIMAL");
 
-                case "ToDateTime": return c => c.Call("DATE", c.Argument(0));
-                case "FromBase64String": return c => c.Call("BINARY", c.Argument(0));
-                case "ToBoolean": return c => c.Call("BOOL", c.Argument(0));
+                case "ToDateTime": return c => c.Parse("DATE");
+                case "FromBase64String": return c => c.Parse("BINARY");
+                case "ToBoolean": return c => c.Parse("BOOL");
                 case "ToString": return c => c.Call("STRING", c.Argument(0));
             }
 

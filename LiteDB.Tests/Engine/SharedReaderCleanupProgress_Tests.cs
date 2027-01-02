@@ -33,6 +33,7 @@ namespace LiteDB.Tests.Engine
             // Pause only dispatch so both real wrapper finalizers publish into the
             // same batch. Otherwise the old serial drain could pass by taking two batches.
             var reaper = (Timer)Field(typeof(SharedReaderCleanup), "Reaper").GetValue(null);
+            SharedReaderCleanup.Reaping = true; // or the first reader of this process starts it again
             reaper.Change(Timeout.Infinite, Timeout.Infinite);
             Thread drain = null;
             Exception drainError = null;

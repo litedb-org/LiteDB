@@ -49,7 +49,7 @@ namespace LiteDB.Engine
 
         internal unsafe void Write(byte[] buffer, int offset, int count)
         {
-            // Only full frames use this path; no managed writes may remain buffered.
+            // No managed writes may remain buffered.
             var handle = _handle;
             var position = _file.Position;
             var added = false;

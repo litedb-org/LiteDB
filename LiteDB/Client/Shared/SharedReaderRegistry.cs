@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -47,7 +48,7 @@ namespace LiteDB.Client.Shared
         public IDisposable Register(int version)
         {
             // An open slot file already proved the registry usable.
-            lock (_gate) if (_slots != null && !_disposed) return _slots.Lease(version);
+            using (UninterruptedLock.Enter(_gate)) if (_slots != null && !_disposed) return _slots.Lease(version);
             try { _getFiles(_directory, "*.lease"); }
             catch (DirectoryNotFoundException) { }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
@@ -64,7 +65,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         public IDisposable RegisterUnscanned(int version)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_disposed) throw new ObjectDisposedException(nameof(SharedReaderRegistry));
                 if (_slots == null) _slots = SharedReaderSlots.Create(_directory);
@@ -73,12 +74,12 @@ namespace LiteDB.Client.Shared
         }
 
         // The exact library-created FileStreams have no route to user state.
-        internal System.IO.FileStream[] LeaseFiles { get { lock (_gate) return _slots?.LeaseFiles; } }
+        internal System.IO.FileStream[] LeaseFiles { get { using (UninterruptedLock.Enter(_gate)) return _slots?.LeaseFiles; } }
 
         /// <summary>Close the slot file once its last lease ends.</summary>
         public void Dispose()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 _disposed = true;
                 _slots?.Dispose();

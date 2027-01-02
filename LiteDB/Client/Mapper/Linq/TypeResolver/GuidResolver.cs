@@ -20,7 +20,7 @@ namespace LiteDB
 
                 // static methods
                 case "NewGuid": return c => c.Call("GUID");
-                case "Parse": return c => c.Call("GUID", c.Argument(0));
+                case "Parse": return c => c.Parse("GUID");
                 case "TryParse": throw new NotSupportedException("There is no TryParse translate. Use Guid.Parse()");
                 case "Equals": return c => c.Binary("=", c.Object(), c.Argument(0));
             }
@@ -48,7 +48,7 @@ namespace LiteDB
                 // string s
                 if (pars[0].ParameterType == typeof(string))
                 {
-                    return c => c.Call("GUID", c.Argument(0));
+                    return c => c.Parse("GUID");
                 }
             }
 

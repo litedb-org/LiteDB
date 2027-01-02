@@ -1,6 +1,7 @@
 ﻿using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -34,7 +35,8 @@ namespace LiteDB
             {
                 if (timerInMilliseconds > 0)
                 {
-                    System.Threading.Tasks.Task.Delay(timerInMilliseconds).Wait();
+                    // The callers undo or finish something: an interrupt does not leave it half done.
+                    UninterruptedLock.Finish(() => System.Threading.Thread.Sleep(timerInMilliseconds));
                 }
             }
             else

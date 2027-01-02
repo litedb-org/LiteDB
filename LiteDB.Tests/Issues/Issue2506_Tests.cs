@@ -25,7 +25,8 @@ public class Issue2506_Tests
         Assert.NotNull(file);
 
         // Load and save file bytes to hard drive
-        file.SaveAs(Path.Combine(Path.GetTempPath(), "new-picture.jpg"));
+        using var target = new TempFile();
+        file.SaveAs(target.Filename);
 
         // Find all files matching pattern
         IEnumerable<LiteFileInfo<string>> files = fileStorage.Find("_id LIKE 'photos/2014/%'");

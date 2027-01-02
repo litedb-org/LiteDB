@@ -49,8 +49,10 @@ namespace LiteDB.Tests.Issues
             Expression<Func<Row, int>> expression = x => values[0].Length;
             mapper.GetExpression<Row, int>(expression).ExecuteScalar(new BsonDocument()).AsInt32.Should().Be(2);
             values[0] = null;
-            Action missing = () => mapper.GetExpression<Row, int>(expression);
-            missing.Should().Throw<Exception>().Which.GetBaseException().Should().BeOfType<NullReferenceException>();
+            // the failure belongs to the first document that needs the value
+            var missing = mapper.GetExpression<Row, int>(expression);
+            missing.Invoking(x => x.ExecuteScalar(new BsonDocument())).Should().Throw<LiteException>().WithMessage("*NullReferenceException*")
+                .Which.ErrorCode.Should().Be(LiteException.INVALID_FORMAT);
 
             var offsets = new[] { 1 };
             var runtime = mapper.GetExpression<Row, int>(x => offsets.Select(o => new[] { DateTime.Now.Year + o })

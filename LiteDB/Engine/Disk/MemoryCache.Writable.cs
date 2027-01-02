@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -15,12 +16,12 @@ namespace LiteDB.Engine
             PageBuffer readable = null;
             try
             {
-                lock (_sync)
+                using (UninterruptedLock.Enter(_sync))
                 {
                     this.ThrowIfDisposedLocked();
                     while (_index.TryGetValue(key, out var loading) && loading.State == FrameState.Loading)
                     {
-                        Monitor.Wait(_sync);
+                        UninterruptedLock.WaitOn(_sync);
                         this.ThrowIfDisposedLocked();
                     }
                     if (_index.TryGetValue(key, out readable))

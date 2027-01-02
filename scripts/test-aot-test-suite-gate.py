@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 
-def check_retry(outcome, shard=None):
+def check_retry(outcome, shard=None, runtime=None):
     with tempfile.TemporaryDirectory(prefix="litedb-aot-gate-") as temporary:
         root = Path(temporary)
         (root / "scripts").mkdir()
@@ -17,6 +17,10 @@ def check_retry(outcome, shard=None):
         if outcome.startswith("unix_guard_masked"):
             known += "unix-aot-guard-masked\tLiteDB.Tests.Engine.Regression\n"
         (root / "LiteDB.AotTestHost/known-aot-differences.tsv").write_text(known)
+        (root / "LiteDB.AotTestHost/known-host-failures.tsv").write_text(
+            "# runtime\ttest\treason\n"
+            "linux-musl\tLiteDB.Tests.Engine.Regression\tThe fixture is missing in this container.\n"
+            "linux-arm64\tLiteDB.Tests.Engine.Regression\n")
         script = root / "scripts/validate-aot-test-suite.sh"
         shutil.copyfile(Path(__file__).with_name(script.name), script)
         tools = root / "tools"
@@ -41,6 +45,8 @@ case "$1" in
     */regular.tsv)
         if [ "$RETRY_OUTCOME" = baseline_fail ]; then
             printf 'Fail\t%s\tBaseline fixture missing\n' "$name" > "$1"
+        elif [ "$RETRY_OUTCOME" = baseline_skip ]; then
+            printf 'Skip\t%s\t\n' "$name" > "$1"
         else
             printf 'Pass\t%s\t\n' "$name" > "$1"
         fi ;;
@@ -48,7 +54,7 @@ case "$1" in
         detail=""
         case "$RETRY_OUTCOME" in
             platform | platform_windows)
-                detail="PlatformNotSupportedException: Shared and coordinated connections are not supported under Native AOT on Unix because named mutexes do not synchronize across processes. Use a direct connection with exclusive process ownership." ;;
+                detail="PlatformNotSupportedException: Shared and coordinated connections are not supported on Unix in an application without dynamic code (Native AOT, or Mono full AOT as on iOS) because named mutexes do not synchronize across processes there. Use a direct connection with exclusive process ownership." ;;
             unrelated_platform) detail="PlatformNotSupportedException: Something else is unsupported." ;;
         esac
         printf 'Fail\t%s\t%s\n' "$name" "$detail" > "$1" ;;
@@ -65,12 +71,14 @@ esac
 ''')
         environment = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"],
                            GATE_FIXTURE=str(runner), RETRY_OUTCOME=outcome,
-                           TARGET_FRAMEWORK="net8.0", RUNTIME_IDENTIFIER="win-x64" if outcome.endswith("_windows") else "linux-x64")
+                           TARGET_FRAMEWORK="net8.0", RUNTIME_IDENTIFIER=runtime or ("win-x64" if outcome.endswith("_windows") else "linux-x64"))
         if shard:
             environment["AOT_TEST_SHARD"] = shard
         result = subprocess.run(["bash", str(script)], env=environment, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
-        expected = 0 if outcome in ("pass", "baseline_fail", "platform", "unix_guard_masked") and shard in (None, "2/3") else 1
+        expected = 0 if outcome in ("pass", "platform", "unix_guard_masked") and shard in (None, "2/3") else 1
+        if outcome == "baseline_fail" and runtime == "linux-musl-x64":
+            expected = 0  # Listed for linux-musl with a reason; not for linux-x64, and without a reason for linux-arm64.
         if result.returncode != expected:
             raise AssertionError(f"retry={outcome}: expected exit {expected}, got {result.returncode}\n{result.stdout}")
         if outcome == "baseline_fail" and "Baseline fixture missing" not in result.stdout:
@@ -83,13 +91,17 @@ esac
             raise AssertionError(f"A test only the JIT build discovers was not reported:\n{result.stdout}")
         if shard == "2/3" and "shard 2/3" not in result.stdout:
             raise AssertionError(f"The shard was not reported:\n{result.stdout}")
-        print(f"PASS: retry={outcome}, shard={shard}, gate exit={result.returncode}")
+        print(f"PASS: retry={outcome}, shard={shard}, runtime={runtime}, gate exit={result.returncode}")
 
 
 if __name__ == "__main__":
-    for retry_outcome in ("pass", "fail", "crash", "missing", "skip", "pass_then_crash", "baseline_fail", "platform", "platform_windows",
+    for retry_outcome in ("pass", "fail", "crash", "missing", "skip", "pass_then_crash", "baseline_fail", "baseline_skip", "platform", "platform_windows",
                           "unrelated_platform", "undiscovered", "unix_guard_masked", "unix_guard_masked_windows"):
         check_retry(retry_outcome)
     check_retry("pass", shard="2/3")
     check_retry("pass", shard="0/2")
     check_retry("pass", shard="all")
+    for host in ("linux-musl-x64", "linux-arm64", "win-x64"):
+        check_retry("baseline_fail", runtime=host)
+    # Listed as failing in both modes, so passing under the JIT makes it an AOT difference that is not listed.
+    check_retry("fail", runtime="linux-musl-x64")

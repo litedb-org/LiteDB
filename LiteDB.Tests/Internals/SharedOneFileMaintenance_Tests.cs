@@ -60,7 +60,7 @@ namespace LiteDB.Internals
             }
             for (var repeat = 0; repeat < 2; repeat++)
             {
-                using var engine = new SharedEngine(files.Settings);
+                using var engine = new SharedEngine(files.Settings) { PinIdleLimit = SharedOneFilePublicationFixture.LongIdle };
                 engine.MappedReaderTable.Authority.Header.Authority.Should().Be(replacement);
                 using var db = new LiteDatabase(engine, disposeOnClose: false);
                 Verify(db, 12);
@@ -71,7 +71,7 @@ namespace LiteDB.Internals
         public async Task Remote_peer_excludes_maintenance_until_detach_even_for_retained_tenure()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = SharedOneFilePublicationFixture.LongIdle };
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             db.CheckpointSize = 0;
             db.GetCollection("docs").Update(Row(1, 0)); // establish tenure
@@ -100,7 +100,7 @@ namespace LiteDB.Internals
         {
             using var files = new SharedOneFilePublicationFixture(password);
             var empty = password == null ? 0 : Constants.PAGE_SIZE;
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = SharedOneFilePublicationFixture.LongIdle };
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             db.CheckpointSize = 0;
             using (var peer = new MvccProcess("one-file-maintenance-idle", files.Filename, password))
@@ -133,7 +133,7 @@ namespace LiteDB.Internals
             var settings = files.Settings;
             settings.SharedTruncateWithPeers = false;
             var empty = password == null ? 0 : Constants.PAGE_SIZE;
-            using var engine = new SharedEngine(settings);
+            using var engine = new SharedEngine(settings) { PinIdleLimit = SharedOneFilePublicationFixture.LongIdle };
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             db.CheckpointSize = 0;
             using (var peer = new MvccProcess("one-file-maintenance-idle", files.Filename, password, truncateWithPeers: false))

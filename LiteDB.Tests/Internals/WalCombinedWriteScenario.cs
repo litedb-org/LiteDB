@@ -46,7 +46,7 @@ namespace LiteDB.Internals
             {
                 if (phase == "wal-confirmation-before-write")
                 {
-                    Writer.RawStream.GetType().Should().Be(typeof(FileStream));
+                    Writer.RawStream.IsPlainFile().Should().BeTrue();
                     Start = checked((int)(Writer.Position / PAGE_SIZE * WalChecksum.FrameSize));
                     Start.Should().BeGreaterOrEqualTo(checked((int)(Writer.Length / PAGE_SIZE * WalChecksum.FrameSize)));
                     Before = TempFile.ReadAllBytesShared(LogName);
