@@ -163,6 +163,24 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
+        [InlineData(ConnectionType.Direct)]
+        [InlineData(ConnectionType.Shared)]
+        public void The_marker_of_a_temporary_name_does_not_block_a_rebuild(ConnectionType connection)
+        {
+            // The marker that a rebuild of a database named live-temp.db left behind, without that database.
+            var marker = RebuildRecovery.GetMarkerFilename(Beside("-temp"));
+            File.WriteAllText(marker, "not ours");
+            using (var db = Open(_live, "old", connection))
+            {
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                db.Rebuild(new RebuildOptions { Password = "second" });
+                db.GetCollection("rows").Count().Should().Be(1);
+            }
+            File.ReadAllText(marker).Should().Be("not ours");
+            using (var db = Open(_live, "second", connection)) db.GetCollection("rows").Count().Should().Be(1);
+        }
+
+        [Theory]
         [InlineData("old", 1 << 20, LiteException.INITIALSIZE_CRYPTO_NOT_SUPPORTED, ConnectionType.Direct)]
         [InlineData("old", 1 << 20, LiteException.INITIALSIZE_CRYPTO_NOT_SUPPORTED, ConnectionType.Shared)]
         [InlineData(null, 5000, LiteException.INVALID_INITIALSIZE, ConnectionType.Direct)]

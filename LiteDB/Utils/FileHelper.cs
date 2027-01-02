@@ -35,14 +35,15 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// Create a temp filename for a new database: neither the file nor its log exists. A log that was left
-        /// there, for example by a killed rebuild, would otherwise become the log of the new database.
+        /// Create a temp filename for a new database: neither the file nor its log nor its recovery marker exists. A log that
+        /// was left there, for example by a killed rebuild, would become the log of the new database, and a marker blocks it.
         /// </summary>
         public static string GetFreeDatabaseFile(string filename, string suffix)
         {
             var temp = GetSuffixFile(filename, suffix, false);
 
-            for (var count = 1; File.Exists(temp) || File.Exists(GetLogFile(temp)); count++)
+            for (var count = 1; File.Exists(temp) || File.Exists(GetLogFile(temp)) ||
+                File.Exists(LiteDB.Engine.RebuildRecovery.GetMarkerFilename(temp)); count++)
             {
                 temp = GetSuffixFile(filename, suffix + "-" + count, false);
             }
