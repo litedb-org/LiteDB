@@ -79,6 +79,12 @@ namespace LiteDB.Engine
             try
             {
                 transaction = _monitor.EnterTransaction(true, true, out var isNew);
+                if (_state.Disposed)
+                {
+                    // As in LiteEngine.EnterTransaction: the monitor can be the one of a reopened engine.
+                    if (isNew) _monitor.Discard(transaction);
+                    throw _state.Failure ?? LiteException.EngineDisposed();
+                }
                 transaction.AddCursor(_cursor);
 
                 // return new BsonDataReader with IEnumerable source; this reads the first document
@@ -86,7 +92,7 @@ namespace LiteDB.Engine
             }
             catch (Exception ex)
             {
-                failure = _state.ClosedUnderCall(ex) ? LiteException.CallCutOff(ex) : ex;
+                failure = _state.ClosedCallError(ex) ?? ex;
                 if (!ReferenceEquals(failure, ex)) throw failure;
                 throw;
             }

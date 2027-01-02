@@ -29,6 +29,7 @@ namespace LiteDB.Tests.Issues
 #endif
         public void Listener_may_take_a_lock_that_the_disposing_thread_holds(string kind)
         {
+            if (NeedsOneFile(kind)) return; // 32-bit Windows
             using var file = new Database(null);
             using var events = new CloseEvents(file.Filename);
             var application = new object();
@@ -117,6 +118,7 @@ namespace LiteDB.Tests.Issues
 #endif
         public void Dispose_after_an_earlier_failure_reports_that_the_log_is_still_needed(string kind)
         {
+            if (NeedsOneFile(kind)) return; // 32-bit Windows
             using var file = new Database(null);
             using var events = new CloseEvents(file.Filename);
             var db = file.Open(kind);
@@ -197,6 +199,54 @@ namespace LiteDB.Tests.Issues
             file.VerifyAtLeast(0, 1);
         }
 
+        /// <summary>
+        /// Two-file Shared has no close that its connections share: each Dispose tries its own final checkpoint, and each
+        /// one that fails is reported.
+        /// </summary>
+        [Fact]
+        public void Each_two_file_connection_reports_its_own_failed_checkpoint()
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            var first = file.Open("shared-legacy");
+            var second = file.Open("shared-legacy");
+            second.GetCollection("rows").Count().Should().Be(1);
+            first.GetCollection("rows").Insert(Row(1));
+            using (new SyncErrno(path => path == file.Filename || path == file.Log ? EIO : 0))
+            {
+                first.Dispose();
+                events.All.Should().ContainSingle();
+                second.Dispose();
+            }
+            events.All.Select(report => report.Id).Should().Equal(7, 7);
+            events.All.Select(report => report.Log).Should().Equal("kept", "kept");
+            file.VerifyRows(0, 1);
+        }
+
+        /// <summary>
+        /// A writer thread of a two-file connection ended inside its transaction. The Dispose of that connection still has
+        /// its engine: it rolls back and completes the checkpoint, so nothing is left to report.
+        /// </summary>
+        [Fact]
+        public void Two_file_dispose_after_a_writer_that_ended_early_completes_the_checkpoint()
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            var db = file.Open("shared-legacy");
+            var writer = new Thread(() =>
+            {
+                db.GetCollection("rows").Insert(Row(1));
+                db.BeginTrans();
+                db.GetCollection("rows").Insert(Row(2));
+            });
+            writer.Start();
+            writer.Join();
+            db.Dispose();
+            events.All.Should().BeEmpty();
+            File.Exists(file.Log).Should().BeFalse();
+            file.VerifyDataFileAlone(0, 1);
+        }
+
         /// <summary>The checkpoint that ends a Shared call fails: event 6, once, and the listener may use the database.</summary>
         [Fact]
         public void Shared_call_reports_its_own_failed_checkpoint_as_automatic()
@@ -243,7 +293,7 @@ namespace LiteDB.Tests.Issues
 
 #if NET8_0_OR_GREATER
         /// <summary>The one file of a Shared database closes with its last user, which may be a reader.</summary>
-        [Fact]
+        [OneFileFact]
         public void Reader_that_outlives_the_connection_reports_when_it_closes_the_files()
         {
             using var file = new Database(null);
@@ -325,6 +375,25 @@ namespace LiteDB.Tests.Issues
             var settings = new EngineSettings { DataStream = new MemoryStream() };
             CloseReports.Add(settings, new[] { new IOException(Failure) }, logLeft: left);
             events.All.Should().ContainSingle(e => e.Message == Failure).Which.Log.Should().Be(log);
+        }
+
+        /// <summary>CHECKPOINT = 0 leaves a log file by choice, but nobody chooses to lose a log that is only in memory (#3292).</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Log_in_memory_that_an_earlier_failure_left_is_reported(bool checkpointOff)
+        {
+            using var events = new CloseEvents("");
+            var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
+            var db = new LiteDatabase(engine);
+            if (checkpointOff) db.CheckpointSize = 0;
+            db.GetCollection("rows").Insert(Row(1));
+            var failure = "stopped " + Guid.NewGuid().ToString("N");
+            engine.SimulateDataWriteFail = page => throw new IOException(failure);
+            Action checkpoint = () => db.Checkpoint();
+            checkpoint.Should().Throw<IOException>();
+            db.Dispose();
+            events.All.Should().ContainSingle(e => e.Message.Contains(failure)).Which.Log.Should().Be("lost");
         }
 
         /// <summary>The report itself must not fail on a log it cannot read.</summary>

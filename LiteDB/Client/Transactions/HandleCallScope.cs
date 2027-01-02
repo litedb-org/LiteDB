@@ -84,43 +84,9 @@ namespace LiteDB
                     "its transaction handle. Run it first, and use ToList() to keep its result.");
         }
 
-        /// <summary>
-        /// The input of a statement. The engine asks for the next document only when it is done with the
-        /// one before, so the caller's sequence runs as client code.
-        /// </summary>
+        /// <summary>The input of a statement: the caller's sequence runs as client code.</summary>
         internal IEnumerable<T> Input<T>(IEnumerable<T> source) =>
-            source == null || source is T[] ? source : this.ClientInput(source);
-
-        private IEnumerable<T> ClientInput<T>(IEnumerable<T> source)
-        {
-            IEnumerator<T> enumerator;
-            InClientCode = true;
-            try { enumerator = source.GetEnumerator(); }
-            finally { InClientCode = false; }
-            try
-            {
-                while (this.Next(enumerator, out var item)) yield return item;
-            }
-            finally
-            {
-                InClientCode = true;
-                try { enumerator.Dispose(); }
-                finally { InClientCode = false; }
-            }
-        }
-
-        private bool Next<T>(IEnumerator<T> enumerator, out T item)
-        {
-            InClientCode = true;
-            try
-            {
-                var next = enumerator.MoveNext();
-                this.ThrowIfNestedFailed();
-                item = next ? enumerator.Current : default;
-                return next;
-            }
-            finally { InClientCode = false; }
-        }
+            source == null || source is T[] ? source : new HandleInput<T>(this, source);
 
         internal static T Invoke<T>(Func<T> action) => action();
 

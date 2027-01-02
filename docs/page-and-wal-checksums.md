@@ -150,10 +150,17 @@ threat model), so it compares content:
   file, the message names that page instead, because the log can hold the good version.
 - The log commits nothing: it is cut like any unconfirmed tail.
 - It is a 5.x log with commits beside a converted data file, or an encrypted log beside a
-  data file opened without a password: refused, since nothing in it can be compared.
-- A log is put beside a database that a Direct engine has open without one: the first write
-  is refused and stops that engine, instead of overwriting the file. The next open compares it as above. A log that is replaced later,
-  or while the engine still uses its own, is not noticed: never change the files of an open database.
+  data file opened without a password: refused, since nothing in it can be compared. Damage in the unused part of its
+  first page does not hide an encrypted log.
+- A log is put beside a database that a Direct engine has open without one, or a database is created in the
+  log that a checkpoint left empty: the next write is refused and stops that engine, instead of overwriting the file, and
+  so is a `Rebuild`, which would move the file away. The next open compares it as above. A log that is replaced
+  while the engine still uses its own is not noticed: never change the files of an open database. On Unix, an engine
+  whose files were moved away leaves the log at the old path alone when it closes, also an empty one: another process can have it open.
+- A 4.x file is upgraded beside a log with commits or an encrypted log: refused. 4.x has no log, so it is another database's.
+- A rebuild empties a log stream of the caller once the rebuilt file is in place, because the stream can still hold
+  the old commits (`CHECKPOINT = 0`). If that fails or the process ends before it, the next open is refused; the data file alone
+  has every commit then.
 - It is not a log but a database with that name, such as `app-log.db` beside `app.db`: refused.
   The two names cannot be used together: rename one of the databases.
 - It ends in the footer of a checkpoint, and the data file has the intact header of another
@@ -178,7 +185,9 @@ threat model), so it compares content:
 A log that starts with frames of the own generation is recovered by the rules below;
 stale frames after them were checkpointed before. One such log is refused: its slots
 were reclaimed by checkpoints beside a reader, and the data file is an older copy without the
-record of it, so the commits after the first reclaimed slot would be cut. A data file that names
+record of it, so the commits after the first reclaimed slot would be cut. Recovery looks for that
+only when it is about to cut the log, so an ordinary open reads its log once. Comparing a leftover log costs more:
+about 300 ms for 200 MB, once. A data file that names
 such a record cannot be opened without its own log, so beside a log of another generation the
 open is refused as well, with the advice to put that log back. An older log of the own generation is not recognized: put back beside a newer data file it is
 replayed over that file, or stops with a checksum error in the log (140), which a missing or older

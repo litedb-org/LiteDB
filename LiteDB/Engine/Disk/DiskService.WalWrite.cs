@@ -53,6 +53,7 @@ namespace LiteDB.Engine
             using (UninterruptedLock.Enter(stream))
             {
                 _state.Validate();
+                this.RequireOwnEmptyLog(stream);
                 // Track plain-file extents for internal cache-only transactions.
                 // Wrappers and arbitrary producers keep their per-frame I/O probes.
                 // The first query stays inside WriteLogPage's uncertain preparation;

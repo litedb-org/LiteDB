@@ -27,7 +27,7 @@ namespace LiteDB.Tests.Issues
         /// The writer's tenure ends on its own or by Dispose, and its close fails. The final close then refuses to run,
         /// for every connection of this process: that is still the one failure.
         /// </summary>
-        [Theory]
+        [OneFileTheory]
         [InlineData(0, false)]
         [InlineData(0, true)]
         [InlineData(500, false)]
@@ -56,7 +56,7 @@ namespace LiteDB.Tests.Issues
         /// A writer that ended inside its transaction leaves work that only the next open may repair. The final close
         /// runs no checkpoint, so the application hears that the log is needed, except if it wants no checkpoints.
         /// </summary>
-        [Theory]
+        [OneFileTheory]
         [InlineData(false)]
         [InlineData(true)]
         public void Final_close_after_a_writer_that_ended_early_reports_the_log(bool checkpointOff)
@@ -86,7 +86,7 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>The disk fails while the connection is idle between two calls, so the open for the next call meets it.</summary>
-        [Fact]
+        [OneFileFact]
         public void Failure_of_an_open_is_named_by_Dispose()
         {
             using var file = new Database(null);
@@ -110,7 +110,7 @@ namespace LiteDB.Tests.Issues
         /// <summary>
         /// A failure that a later open recovered from is over: a writer that then ends early is news.
         /// </summary>
-        [Fact]
+        [OneFileFact]
         public void Recovered_failure_hides_no_later_one()
         {
             using var file = new Database(null);
@@ -135,7 +135,7 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>The finalizer of an abandoned connection closes the files, but never runs the application's listener.</summary>
-        [Theory]
+        [OneFileTheory]
         [InlineData(0)]
         [InlineData(1500)]
         public void Finalizer_leaves_the_report_to_the_thread_pool(int idle)
@@ -169,6 +169,7 @@ namespace LiteDB.Tests.Issues
 #endif
         public void Final_close_after_a_killed_process_reports_the_log(string kind, bool checkpointOff)
         {
+            if (NeedsOneFile(kind)) return; // 32-bit Windows
             using var file = new Database(null);
             using var events = new CloseEvents(file.Filename);
             var db = file.Open(kind);
@@ -205,6 +206,7 @@ namespace LiteDB.Tests.Issues
 #endif
         public void Final_close_after_a_killed_process_without_need_for_the_log_reports_nothing(string kind, string log)
         {
+            if (NeedsOneFile(kind)) return; // 32-bit Windows
             using var file = new Database(null);
             using var events = new CloseEvents(file.Filename);
             using (var writer = file.Open(kind))
@@ -238,6 +240,7 @@ namespace LiteDB.Tests.Issues
 #endif
         public void Listener_does_not_hold_up_a_second_Dispose(string kind)
         {
+            if (NeedsOneFile(kind)) return; // 32-bit Windows
             using var file = new Database(null);
             using var events = new CloseEvents(file.Filename);
             var application = new object();
@@ -384,6 +387,42 @@ namespace LiteDB.Tests.Issues
             report.Log.Should().Be("kept");
             file.VerifyRows(0, 1);
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>A rebuild refuses to go on after a close that failed. Its caller gets that error, and the log is still needed.</summary>
+        [OneFileTheory]
+        [InlineData(ConnectionType.Direct, 0, "data")]
+        [InlineData(ConnectionType.Direct, 0, "log")]
+        [InlineData(ConnectionType.Shared, 0, "data")]
+        [InlineData(ConnectionType.Shared, 0, "log")]
+        [InlineData(ConnectionType.Shared, 60000, "data")]
+        [InlineData(ConnectionType.Shared, 60000, "log")]
+        public void Failed_close_that_ends_a_rebuild_is_reported_once(ConnectionType connection, int linger, string failing)
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            var db = new LiteDatabase(new ConnectionString
+            {
+                Filename = file.Filename, Connection = connection, SharedOneFile = true, SharedLinger = linger
+            });
+            db.GetCollection("rows").Insert(Row(1));
+            // A Shared call checkpoints at its end only if its log is long enough.
+            for (var i = 0; i < SharedEngine.CLOSE_CHECKPOINT_PAGES && connection == ConnectionType.Shared; i++) db.GetCollection("rows").Update(Row(1));
+            var target = failing == "log" ? file.Log : file.Filename;
+            using (new SyncErrno(path => path == target ? ENOSPC : 0))
+            {
+                Action rebuild = () => db.Rebuild();
+                rebuild.Should().Throw<AggregateException>().WithMessage("Mapped rebuild refused*");
+                db.Dispose();
+            }
+            new FileInfo(file.Log).Length.Should().BeGreaterThan(0);
+            var report = events.All.Should().ContainSingle().Subject;
+            report.Id.Should().Be(7);
+            report.Message.Should().Contain("Device sync of");
+            report.Log.Should().Be("kept");
+            file.VerifyRows(0, 1);
+        }
+#endif
 
         /// <summary>A rebuild closes the database first. If both fail, the caller gets the rebuild's error and the event has the other.</summary>
         [Fact]

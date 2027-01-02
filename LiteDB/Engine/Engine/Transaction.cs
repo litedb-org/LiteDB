@@ -175,15 +175,41 @@ namespace LiteDB.Engine
 
         private TransactionService EnterTransaction(out bool isNew, bool write = false)
         {
+            var state = Volatile.Read(ref _state);
+#if TESTING
+            AfterStateRead?.Invoke();
+#endif
             try
             {
-                if (write) _monitor.EnsureWriteAllowed();
-                return _monitor.EnterTransaction(true, false, out isNew);
+                var monitor = _monitor;
+                if (write) monitor.EnsureWriteAllowed();
+                var transaction = monitor.EnterTransaction(true, false, out isNew);
+                if (!state.Disposed) return transaction;
+
+                // The engine closed since. A rebuild may have opened it again, and the monitor can be the new
+                // engine's: nobody else would end a transaction that this call leaves there.
+                if (isNew) monitor.Discard(transaction);
+                monitor.ExitCall(transaction);
+                throw state.Failure ?? LiteException.EngineDisposed();
             }
-            catch (Exception ex) when (_state.ClosedUnderCall(ex))
+            catch (Exception ex) when (state.ClosedCallError(ex) != null)
             {
-                throw LiteException.CallCutOff(ex);
+                throw state.ClosedCallError(ex) ?? ex;
             }
+        }
+
+        /// <summary>
+        /// Header writes and maintenance: the engine is open, and this thread has no transaction of another facade.
+        /// </summary>
+        private void EnsureWriteAllowed()
+        {
+            var state = Volatile.Read(ref _state);
+            state.Validate();
+#if TESTING
+            AfterStateRead?.Invoke();
+#endif
+            try { _monitor.EnsureWriteAllowed(); }
+            catch (Exception ex) when (state.ClosedCallError(ex) != null) { throw state.ClosedCallError(ex) ?? ex; }
         }
 
         private T ExecuteInTransaction<T>(TransactionService transaction, bool isNew, Func<TransactionService, T> fn)
@@ -281,7 +307,7 @@ namespace LiteDB.Engine
                 // Completion may have partially persisted state. Do not let a later
                 // write reuse this transaction and report success without committing.
                 if (IsStorageFailure(ex)) state.Disk?.RecordWriteFailure("A commit", ex);
-                state.Stop(ex);
+                state.CompleteStop(ex, transaction.OwnsStop || state.BeginStop(ex));
                 // The engine did not fail: it was closed under this commit, whose confirmation may
                 // already be in the log, but whose sync had not begun. After the sync a commit succeeds.
                 // A failed write or sync says itself, as an IOException, that the outcome is unknown.
@@ -315,7 +341,7 @@ namespace LiteDB.Engine
                     // The stop wraps the cause in advice for the next call on this engine. Another thread's failure
                     // took a file or lock away from this checkpoint: name that failure.
                     var cause = ex is ObjectDisposedException ? state.Failure ?? ex : ex;
-                    SharedDiagnostics.CheckpointFailed(_settings.Filename, ReferenceEquals(cause, state.Failure) ? cause.InnerException ?? cause : cause);
+                    SharedDiagnostics.CheckpointFailed(_settings, ReferenceEquals(cause, state.Failure) ? cause.InnerException ?? cause : cause);
                 }
                 UninterruptedLock.HandBack(ex);
             }

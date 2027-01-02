@@ -22,8 +22,9 @@ namespace LiteDB.Engine
         private const int DisposedMeanwhile = 1, TeardownEnded = 2;
         private int _stopTeardown;
 
-        /// <summary>CHECKPOINT = 0: a close leaves the log in place by the user's choice.</summary>
-        internal bool CheckpointOff => _header != null && _header.Pragmas.Checkpoint <= 0 && !_settings.CheckpointEachCommit;
+        /// <summary>CHECKPOINT = 0: a close leaves the log in place by the user's choice. Nobody chooses to lose one in memory.</summary>
+        internal bool CheckpointOff => _header != null && _header.Pragmas.Checkpoint <= 0 && !_settings.CheckpointEachCommit &&
+            _disk?.CommitsEndWithEngine != true;
 
         /// <summary>What failed first: a stopped engine answers later calls with an error around that one.</summary>
         internal Exception StopCause
@@ -35,6 +36,15 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>A rebuild opens the engine again, perhaps in several tries: what an earlier close left is not this one's.</summary>
+        private void ForgetEarlierClose()
+        {
+            _closeCheckpointFailure = null;
+            _stopErrors = null;
+            _logLeft = false;
+            Interlocked.Exchange(ref _stopTeardown, 0);
+        }
+
         /// <summary>A write of another thread failed after this close began: it ran no checkpoint, like after an earlier failure.</summary>
         private void NoteLateStop(List<Exception> errors)
         {
@@ -44,7 +54,9 @@ namespace LiteDB.Engine
         /// <summary>The state a close report needs, taken when nothing but the files is left to close.</summary>
         private void NoteLogBeforeClose()
         {
-            try { _logLeft = _disk != null && (_disk.LogIsVolatile ? _disk.GetFileLength(FileOrigin.Log) > 0 : _disk.LogHoldsAnything()); }
+            // An open after a rebuild can fail before it has a disk service: _disk is still the closed one then.
+            var disk = _disk == null ? null : _state?.Disk;
+            try { _logLeft = disk != null && (disk.LogIsVolatile ? disk.GetFileLength(FileOrigin.Log) > 0 : disk.LogHoldsAnything()); }
             catch (Exception) { _logLeft = true; }
         }
 
@@ -55,6 +67,16 @@ namespace LiteDB.Engine
         /// <returns>True if event 7 reports it.</returns>
         internal bool ReportClose(List<Exception> errors, bool final = true) =>
             errors.Count != 0 && CloseReports.Add(_settings, errors, _closeCheckpointFailure, !final, _logLeft);
+
+        /// <summary>A rebuild ends because its own close failed. The caller gets that error, but not what became of the log.</summary>
+        private void ReportRefusedRebuild(List<Exception> errors)
+        {
+            var reported = this.ReportClose(errors);
+#if NET8_0_OR_GREATER
+            // The final close of the Shared connection finds the same failure: still one report.
+            if (_settings.CoordinationSignals is SharedMemoryReaderTable table) table.CoreClosed(this.StopCause, errors, reported);
+#endif
+        }
 
         /// <summary>
         /// Report the close that a Dispose of this engine ran, or found done. A failure that stopped the engine left

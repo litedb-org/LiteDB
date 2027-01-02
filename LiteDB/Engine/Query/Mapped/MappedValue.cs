@@ -45,15 +45,10 @@ namespace LiteDB.Engine
         [FieldOffset(0)] internal double Double;
         [FieldOffset(0)] internal decimal Decimal;
         [FieldOffset(0)] internal Guid Guid;
-        [FieldOffset(8)] private int _kind;
+        /// <summary>Kept whole: .NET marks the second pass of a repeated local hour in it, which Ticks and Kind do not show.</summary>
+        [FieldOffset(0)] internal DateTime DateTime;
         [FieldOffset(0)] internal int First;
         [FieldOffset(4)] internal int Count;
         [FieldOffset(8)] internal int Next;
-
-        internal DateTime DateTime
-        {
-            readonly get => new DateTime(Int64, (DateTimeKind)_kind);
-            set { Int64 = value.Ticks; _kind = (int)value.Kind; }
-        }
     }
 }

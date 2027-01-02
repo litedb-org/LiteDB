@@ -15,6 +15,7 @@ namespace LiteDB.Engine
     internal static class MappedRebuildRecovery
     {
         internal const string RemovedMarkerKey = "LiteDB.MappedRebuild.MarkerRemoved";
+        private const int MoveTimeoutSeconds = 5;
         private const string Magic = "LiteDB mapped rebuild 1";
         internal static void Begin(EngineSettings settings, string backup, string backupLog, string candidate)
         {
@@ -34,26 +35,39 @@ namespace LiteDB.Engine
             var pending = markerName + ".pending";
             // A death before the guard is published cannot have moved data/WAL.
             // Publish only the flushed complete record, never a buffered prefix.
-            if (FileHelper.ExistsOrThrow(pending)) File.Delete(pending);
-            using (var marker = new FileStream(pending, FileMode.CreateNew,
-                FileAccess.Write, FileShare.None))
+            if (FileHelper.ExistsOrThrow(pending)) Delete(pending);
+            var published = false;
+            try
             {
-                // Any account that may write to the database can finish the recovery, and has to read this.
-                DatabaseFileRights.Copy(pending, filename);
-                marker.Write(payload, 0, payload.Length);
-                using var sha = SHA256.Create();
-                var hash = sha.ComputeHash(payload);
-                marker.Write(hash, 0, hash.Length);
-                Stage("marker-written");
-                Stage("before-recovery-marker-flush");
-                marker.FlushToDisk();
-                Stage("marker-file-synced");
+                using (var marker = new FileStream(pending, FileMode.CreateNew,
+                    FileAccess.Write, FileShare.None))
+                {
+                    // Any account that may write to the database can finish the recovery, and has to read this.
+                    DatabaseFileRights.Copy(pending, filename);
+                    marker.Write(payload, 0, payload.Length);
+                    using var sha = SHA256.Create();
+                    var hash = sha.ComputeHash(payload);
+                    marker.Write(hash, 0, hash.Length);
+                    Stage("marker-written");
+                    Stage("before-recovery-marker-flush");
+                    marker.FlushToDisk();
+                    Stage("marker-file-synced");
+                }
+                Sync(settings);
+                Move(pending, markerName);
+                published = true;
+                Stage("marker-published");
+                Sync(settings);
+                Stage("marker-durable");
             }
-            Sync(settings);
-            File.Move(pending, markerName);
-            Stage("marker-published");
-            Sync(settings);
-            Stage("marker-durable");
+            catch
+            {
+                // No database file has moved: as for the text marker, nothing needs this guard. One that stays makes
+                // the next open confirm the original pair.
+                try { Delete(published ? markerName : pending); }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
+                throw;
+            }
         }
 
         internal static bool TryRecover(EngineSettings settings)
@@ -163,20 +177,20 @@ namespace LiteDB.Engine
                 throw new IOException("Mapped rebuild recovery identities disagree. Preserve the guarded data/WAL, backups and replacement for inspection.");
             if (liveIdentity == replacement)
             {
-                File.Move(data, candidate);
+                Move(data, candidate);
                 NativeFileSync.SyncDirectory(Path.GetDirectoryName(data));
                 Stage("recovery-candidate-retracted");
                 liveIdentity = null;
             }
             if (liveIdentity == null)
             {
-                File.Move(backup, data);
+                Move(backup, data);
                 NativeFileSync.SyncDirectory(Path.GetDirectoryName(data));
                 Stage("recovery-source-restored");
             }
             if (liveLog == null && savedLog != null)
             {
-                File.Move(backupLog, log);
+                Move(backupLog, log);
                 NativeFileSync.SyncDirectory(Path.GetDirectoryName(data));
                 Stage("recovery-log-restored");
             }
@@ -184,9 +198,22 @@ namespace LiteDB.Engine
                 throw new IOException("Mapped rebuild recovery could not establish the original data/WAL pair.");
             // Keep the unpublished replacement as evidence until the original pair
             // is confirmed. Recovery can die during cleanup and repeat safely.
-            if (FileHelper.ExistsOrThrow(candidate)) File.Delete(candidate);
+            if (FileHelper.ExistsOrThrow(candidate)) Delete(candidate);
             Stage("recovery-candidate-cleaned");
         }
+
+        // Waits out a program that inspects the file, as RebuildService does.
+        private static void Move(string source, string target) => FileHelper.Exec(MoveTimeoutSeconds, () =>
+        {
+            RebuildService.Simulate(source, target);
+            File.Move(source, target);
+        }, RebuildService.DeniedTimeoutSeconds);
+
+        private static void Delete(string file) => FileHelper.Exec(MoveTimeoutSeconds, () =>
+        {
+            RebuildService.Simulate(file, null);
+            File.Delete(file);
+        }, RebuildService.DeniedTimeoutSeconds);
 
         internal static void Sync(EngineSettings settings)
         {

@@ -23,7 +23,7 @@ namespace LiteDB.Tests.Issues
     [Collection(NativeFileSyncCollection.Name)]
     public partial class Issue3047FailedClose_Tests
     {
-        private const int EIO = 5;
+        private const int EIO = 5, ENOSPC = 28;
         private const string Failure = "injected close failure";
 
         public static IEnumerable<object[]> DirectFailures() =>
@@ -69,6 +69,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("secret", 0, false)]
         public void Shared_dispose_reports_the_failed_final_checkpoint_once(string password, int linger, bool oneFile)
         {
+            if (NeedsOneFile(oneFile ? "shared" : "shared-legacy")) return; // 32-bit Windows
             using var file = new Database(password);
             using var events = new CloseEvents(file.Filename);
             var hits = 0;
@@ -122,6 +123,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("shared-legacy-checkpoint-off")]
         public void Normal_close_reports_nothing(string kind)
         {
+            if (NeedsOneFile(kind)) return; // 32-bit Windows
             using var file = new Database(null);
             using var events = new CloseEvents(file.Filename);
             var db = kind == "direct-readonly" ? new LiteDatabase(new ConnectionString { Filename = file.Filename, ReadOnly = true })
@@ -277,6 +279,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("shared-legacy")]
         public void Listener_can_open_the_database_and_may_throw(string kind)
         {
+            if (NeedsOneFile(kind)) return; // 32-bit Windows
             using var file = new Database(null);
             var found = 0;
             using var events = new CloseEvents(file.Filename);

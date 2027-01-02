@@ -293,9 +293,9 @@ jobs:
       - name: Compare regular, trimmed, and Native AOT feature coverage
         run: ./scripts/validate-aot-feature-parity.sh
 
-  # The Linux job above covers net8.0 on linux-x64. Native AOT links against platform libraries and LiteDB has
-  # platform-specific code (shared-mode mutexes, file locking, crypto back ends), so the same gate also has to
-  # pass on the other operating systems and on every runtime LiteDB targets.
+  # The Linux job above compares only a set of features, for net8.0 on linux-x64. Native AOT links against platform
+  # libraries and LiteDB has platform-specific code (shared-mode mutexes, file locking, crypto back ends), so the
+  # whole suite has to pass on every operating system and every runtime LiteDB targets.
   # The whole test suite as Native AOT (plus a JIT rerun of its failures) no longer fits one 45-minute job, so
   # each leg is split into shards of whole test classes (AOT_TEST_SHARD); together they run every test once.
   # Windows runs every Shared test as Native AOT (Unix refuses them up front) and needs three shards to keep
@@ -313,8 +313,6 @@ jobs:
         tfm: [net8.0, net10.0]
         shard: [1, 2, 3]
         exclude:
-          - os: ubuntu-latest
-            tfm: net8.0
           - os: ubuntu-latest
             shard: 3
           - os: ubuntu-24.04-arm

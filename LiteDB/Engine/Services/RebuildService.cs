@@ -14,13 +14,16 @@ namespace LiteDB.Engine
     /// <summary>
     /// [ThreadSafe]
     /// </summary>
-    internal class RebuildService
+    internal partial class RebuildService
     {
         /// <summary>
         /// Exception.Data key on a failed installation: which database the rollback left at the live path.
         /// </summary>
         internal const string LiveStateDataKey = "LiteDB.Rebuild.LiveState";
         internal const string RollbackErrorsDataKey = "LiteDB.Rebuild.RollbackErrors";
+
+        /// <summary>Exception.Data key on a failed rebuild: why the engine could not open the live database again.</summary>
+        internal const string ReopenErrorDataKey = "LiteDB.Rebuild.ReopenError";
 
         /// <summary>The original data file and WAL are back at their live paths.</summary>
         internal const string LiveStateOriginal = "original-restored";
@@ -37,8 +40,24 @@ namespace LiteDB.Engine
 
         private const int ReplacementDeleteTimeoutSeconds = 5;
 
+        // A program that inspects a new file (virus scanner, sync client, backup) blocks its rename on Windows when it
+        // does not share deletion. The installation gives up after a while; the undo has nothing to fall back on.
+        private const int MoveTimeoutSeconds = 5;
+        // For the renames of the undo and the marker: neither may give up on a refusal that ends by itself.
+        internal const int DeniedTimeoutSeconds = 2;
+        internal const int DefaultUndoTimeoutSeconds = 30;
+#if DEBUG || TESTING
+        internal static int UndoTimeoutSeconds = DefaultUndoTimeoutSeconds;
+#else
+        private const int UndoTimeoutSeconds = DefaultUndoTimeoutSeconds;
+#endif
+
 #if DEBUG || TESTING
         internal static Action<string> SimulateInstallFailure;
+
+        // Each try to rename (source, target), to delete (file, null) and to lock the replacement (file, ""), so that a
+        // test can refuse it as a sharing violation does.
+        internal static Action<string, string> SimulateMoveFailure;
 #endif
         private readonly EngineSettings _settings;
         private readonly int _fileVersion;
@@ -94,7 +113,15 @@ namespace LiteDB.Engine
                 throw;
             }
 
-            return this.Install(backupFilename, backupLogFilename, tempFilename);
+            long difference;
+            try { difference = this.Install(backupFilename, backupLogFilename, tempFilename); }
+            catch (Exception error) when (_settings.LogStream != null)
+            {
+                this.SettleCallerLog(error);
+                throw;
+            }
+            this.EmptyCallerLog();
+            return difference;
         }
 
         /// <summary>
@@ -103,6 +130,8 @@ namespace LiteDB.Engine
         private void BuildReplacement(string tempFilename, RebuildOptions options, Collation currentCollation)
         {
             // open file reader
+            // The caller can retry a failed rebuild with the same options.
+            options.Errors.Clear();
             var compactStorage = options.CompactStorage ?? _settings.CompactStorage;
 
             using (var reader = _fileVersion == 7 ?
@@ -163,8 +192,22 @@ namespace LiteDB.Engine
         /// </summary>
         internal long Install(string backupFilename, string backupLogFilename, string tempFilename)
         {
-            LiteDB.Client.Shared.NativeAdmission.Replacement replacement;
-            try { replacement = LiteDB.Client.Shared.NativeAdmission.LockReplacement(_settings, tempFilename); }
+            LiteDB.Client.Shared.NativeAdmission.Replacement replacement = null;
+            try
+            {
+                // This opens the new file (on Unix for writing), which a program that inspects it may not share.
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo refused = null;
+                FileHelper.Exec(MoveTimeoutSeconds, () =>
+                {
+                    Simulate(tempFilename, "");
+                    try { replacement = LiteDB.Client.Shared.NativeAdmission.LockReplacement(_settings, tempFilename); }
+                    catch (LiteDB.Client.Shared.AdmissionConflictException error)
+                    {
+                        refused = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+                    }
+                });
+                refused?.Throw();
+            }
             catch (Exception error)
             {
                 DiscardReplacement(tempFilename, error);
@@ -219,7 +262,7 @@ namespace LiteDB.Engine
                 // "could not look" must fail the installation instead of reading as "no WAL".
                 if (FileHelper.ExistsOrThrow(logFile))
                 {
-                    File.Move(logFile, backupLogFilename);
+                    Move(logFile, backupLogFilename, MoveTimeoutSeconds);
                     movedLog = true;
                     MappedRebuildRecovery.Sync(_settings);
                 }
@@ -234,7 +277,7 @@ namespace LiteDB.Engine
                 LiteDB.Client.Shared.DatabaseFileRights.Copy(tempFilename, _settings.Filename);
 
                 // rename source filename to backup name
-                FileHelper.Exec(5, () => File.Move(_settings.Filename, backupFilename));
+                Move(_settings.Filename, backupFilename, MoveTimeoutSeconds);
                 movedSource = true;
                 MappedRebuildRecovery.Sync(_settings);
 #if DEBUG || TESTING
@@ -245,7 +288,7 @@ namespace LiteDB.Engine
 #endif
 
                 // rename temp file into filename
-                File.Move(tempFilename, _settings.Filename);
+                Move(tempFilename, _settings.Filename, MoveTimeoutSeconds);
                 candidateIsLive = true;
                 MappedRebuildRecovery.Sync(_settings);
 #if DEBUG || TESTING
@@ -264,6 +307,9 @@ namespace LiteDB.Engine
                 var rollbackErrors = new List<Exception>();
                 var sourceIsLive = !movedSource;
                 var logIsLive = !movedLog;
+                // One limit for all renames, by the clock of FileHelper.Exec; each is tried at least once.
+                var limit = DateTime.UtcNow.AddSeconds(UndoTimeoutSeconds);
+                int Left() => (int)Math.Ceiling(Math.Max(0, (limit - DateTime.UtcNow).TotalSeconds));
 
                 TryRollback(() =>
                 {
@@ -277,7 +323,7 @@ namespace LiteDB.Engine
                     // both otherwise-complete states unreadable.
                     if (movedSource && File.Exists(backupFilename) && File.Exists(_settings.Filename))
                     {
-                        File.Move(_settings.Filename, tempFilename);
+                        Move(_settings.Filename, tempFilename, Left(), undo: true);
                         candidateIsLive = false;
                         MappedRebuildRecovery.Sync(_settings);
                     }
@@ -291,7 +337,7 @@ namespace LiteDB.Engine
 #endif
                     if (movedSource && File.Exists(backupFilename))
                     {
-                        File.Move(backupFilename, _settings.Filename);
+                        Move(backupFilename, _settings.Filename, Left(), undo: true);
                         sourceIsLive = true;
                         MappedRebuildRecovery.Sync(_settings);
                     }
@@ -308,7 +354,7 @@ namespace LiteDB.Engine
 #endif
                     if (!File.Exists(logFile) && movedLog && File.Exists(backupLogFilename))
                     {
-                        File.Move(backupLogFilename, logFile);
+                        Move(backupLogFilename, logFile, Left(), undo: true);
                         logIsLive = true;
                         MappedRebuildRecovery.Sync(_settings);
                     }
@@ -326,7 +372,7 @@ namespace LiteDB.Engine
                         // commits. Retract it so the backup remains a coherent pair.
                         if (File.Exists(_settings.Filename) && !File.Exists(backupFilename))
                         {
-                            File.Move(_settings.Filename, backupFilename);
+                            Move(_settings.Filename, backupFilename, Left(), undo: true);
                             sourceIsLive = false;
                             MappedRebuildRecovery.Sync(_settings);
                         }
@@ -343,7 +389,7 @@ namespace LiteDB.Engine
                         Reachability.FaultPoint("before-candidate-republish");
                         SimulateInstallFailure?.Invoke("before-candidate-republish");
 #endif
-                        File.Move(tempFilename, _settings.Filename);
+                        Move(tempFilename, _settings.Filename, Left(), undo: true);
                         candidateIsLive = true;
                         MappedRebuildRecovery.Sync(_settings);
                     }
@@ -378,7 +424,7 @@ namespace LiteDB.Engine
                 // An incomplete rollback keeps the recovery marker: neither stale source
                 // data nor a missing file may be opened as a database.
                 if (liveState != LiveStateIncomplete)
-                    TryRollback(() => RebuildRecovery.Complete(_settings.Filename, _settings.SharedOneFile), rollbackErrors);
+                    TryRollback(() => RebuildRecovery.Complete(_settings.Filename, _settings.SharedOneFile, Math.Max(MoveTimeoutSeconds, Left())), rollbackErrors);
 
                 if (rollbackErrors.Count > 0)
                     installException.Attach(RollbackErrorsDataKey, new AggregateException(rollbackErrors));
@@ -405,6 +451,21 @@ namespace LiteDB.Engine
             TryRollback(() => DeleteReplacement(tempFilename), cleanupErrors);
             if (cleanupErrors.Count > 0)
                 failure.Attach(RollbackErrorsDataKey, new AggregateException(cleanupErrors));
+        }
+
+        private static void Move(string source, string target, int timeoutSeconds, bool undo = false) => FileHelper.Exec(timeoutSeconds, () =>
+        {
+            Simulate(source, target);
+            File.Move(source, target);
+        }, undo ? DeniedTimeoutSeconds : 0);
+
+        [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
+        internal static void Simulate(string source, string target)
+        {
+#if DEBUG || TESTING
+            Reachability.FaultPoint("SimulateMoveFailure");
+            SimulateMoveFailure?.Invoke(source, target);
+#endif
         }
 
         private static void TryRollback(Action rollback, ICollection<Exception> errors)

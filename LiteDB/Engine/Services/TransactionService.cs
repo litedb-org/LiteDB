@@ -293,24 +293,6 @@ namespace LiteDB.Engine
             foreach (var snapshot in _snapshots) snapshot.Dispose();
             using (UninterruptedLock.Enter(_snapshots)) _snapshots.Clear();
         }
-        internal void PersistAndConfirm()
-        {
-            // persist all dirty page as commit mode (mark last page as IsConfirm)
-            var count = this.PersistDirtyPages(true);
-
-            // update wal-index (if any page was added into log disk)
-            if (count > 0)
-            {
-#if DEBUG || TESTING
-                _disk.TestCrashPoint("wal-before-index-confirmation");
-#endif
-                _walIndex.ConfirmTransaction(_transPages.TransactionID, _transPages.DirtyPages, _headerPosition);
-#if DEBUG || TESTING
-                _disk.TestCrashPoint("wal-after-index-confirmation");
-#endif
-            }
-            _header.Allocations.Complete(_transPages);
-        }
 
         /// <summary>
         /// Public implementation of Dispose pattern.

@@ -231,6 +231,10 @@ stable. Events 5 to 7 are raised for every connection type, Direct included.
 | 6 | `AutomaticCheckpointFailed` | Warning | file name, exception type, message | the automatic checkpoint at the end of a call failed although the call succeeded; the log file stays until a checkpoint succeeds ([details](#a-failed-automatic-checkpoint-2821)) | all |
 | 7 | `CloseFailed` | Warning | file name, exception type, message, log (`kept`, `empty`, `lost` or `unknown`) | closing the database files failed, for example the final checkpoint; `Dispose` still returned ([details](#a-failed-close-3047)). With linger on, a failed or skipped final checkpoint is event 1 or 2 instead | all |
 
+Events are raised inside the call or close they tell about. That call can still hold the database for writing (event 6
+does in Shared mode), so a listener must return soon, and must neither use the database nor wait for another thread or
+process that does.
+
 The reasons of event 2 are listed in [Shared linger](shared-one-file-linger.md).
 
 ## Shared linger on by default (v6 migration note)
@@ -733,7 +737,11 @@ per page. A caller stream must not replay a write that failed at another positio
 
 A successfully truncated unconfirmed append does not by itself make the WAL unusable;
 the original failure still propagates. I/O failures handled by commit or rollback still
-stop the engine under the normal operation-level policy.
+stop the engine under the normal operation-level policy. The stop comes before the failed commit
+lets go of the database header, so a commit or query that waited for it fails too. Before, also in 5.0.21, such a
+commit could save the failed one's change: a collection was gone although its drop had thrown, or was listed but
+unreadable although its creation had failed ([#3289](https://github.com/litedb-org/LiteDB/issues/3289)). In the same
+way, a call that waited for a failed checkpoint now reports that failure, never a checksum error of the log.
 
 The stop is terminal. A failure that reaches the commit or rollback path is recorded (file,
 operation, error, time, whether the log file was kept) before the stop; a torn WAL append,
@@ -794,12 +802,17 @@ checkpoint may follow such a failure. If the connection is then disposed and its
 that earlier failure. If another process still has the database open, that is left to the last process to leave; a
 read-only one reports nothing. After a writer in another process failed or was killed, the last Shared connection to leave runs no checkpoint
 either, because only the next open may repair its work: `CloseFailed` says so. The same failure can be reported once in each process
-that met it. With `CHECKPOINT = 0`, as the connection
+that met it. Each connection of two-file Shared tries its own final checkpoint, and each one that fails is reported.
+With `CHECKPOINT = 0`, as the connection
 last read it, neither is reported, because the log is left by choice. If only the checkpoint at the end of a Shared call failed, the connection goes on and event 6 reports
 it (#2821).
 
 The event is raised after the close gave back its locks, on the thread of the `Dispose` that closes the files, before that
-`Dispose` returns. A listener should therefore return soon. It may use the database. What it throws is ignored; a listener
+`Dispose` returns. A listener should therefore return soon. It may use the database. On a disk that still fails, its own
+close fails as well: until the listener returns, what it does with that database raises no further event 6 or 7, also on
+threads and tasks that it starts. Work that goes on after the listener returned raises them again, and so does work that the
+listener hands to a thread that already runs. An application that retries there needs its own limit. At most eight
+listeners run inside one another, for different databases. What a listener throws is ignored; one
 whose own wait was interrupted has to interrupt its thread again. A second `Dispose` that runs at the same time can return
 before the listener does. The event can come later or from a background thread:
 
@@ -807,6 +820,8 @@ before the listener does. The event can come later or from a background thread:
 - when a Shared connection closed its files itself while it was idle, or after a call or open. This one is also raised with
   linger on,
 - when `Dispose` ran inside a call of the same or another Shared connection: after that call.
+
+`Rebuild` closes the database first. If it ends because that close failed, it throws, and the event says what became of the log.
 
 An application that closes the streams of a stream database before the database itself gets the event too. Native AOT needs
 `<EventSourceSupport>true</EventSourceSupport>` for all these events.
@@ -899,6 +914,30 @@ constructor and restored by `Dispose` (a file opened by name afterwards keeps it
 checkpoint size, also when the stream-based instance was never disposed). `Dispose`
 can be called twice, and disposing with an open explicit transaction rolls it back
 and releases the engine's use of the caller-owned stream without disposing it.
+
+A full disk no longer destroys such a database. The log is in memory, so a copy into
+the stream that stopped halfway could not be repeated: after a refused insert, or a
+refused upgrade of a 5.x file, the database could not be opened again (5.0.21 did this
+too, silently in `Dispose`). The copy now gets its space first. When that fails,
+the stream keeps its last complete checkpoint, and the commit that ran the copy throws.
+Commits that returned while a reader or another transaction was open, and with
+`EngineSettings.DataStream` or a `MemoryStream` all commits since the last checkpoint,
+may not be in it yet: they are lost. `Dispose` does not throw then, but raises the event
+[`CloseFailed`](#litedbshared-diagnostic-events). A stream that
+cannot shrink (`SetLength` throws `NotSupportedException`) can keep a part of a page at
+its end; the next open accepts it. `Dispose` checkpoints such a database also when its
+`CHECKPOINT` pragma is 0, which through 5.0.21 lost every commit since the last
+`Checkpoint()`; with a log stream, 0 still means that `Dispose` leaves them in the log. A crash or a
+device error during the copy is still not repairable. Supply a log stream to keep the
+database and those commits. A full disk can still stop the copy where changed blocks need
+new space: on btrfs, ZFS and APFS clones, and with file system compression; and where the
+storage reports it only at a sync (some network file systems), for a `BufferedStream` and
+for a file that was copied with holes. A commit that makes the stream longer, or uses
+empty pages of `InitialSize`, writes its new pages twice and syncs once more. The first
+change to a page after opening also writes its empty parts again. A creation that a full
+disk refused leaves the stream as empty as it was, if it can be shortened (`SetLength`)
+and holds no bytes back. A `FileStream` or `BufferedStream` can keep refused bytes in its
+buffer: discard it after a refused creation, and delete the file.
 
 A caller's data or log stream that cannot be written (`LiteDatabase(Stream)` or
 `EngineSettings` streams, e.g. a `FileStream` opened with `FileAccess.Read`) opens as

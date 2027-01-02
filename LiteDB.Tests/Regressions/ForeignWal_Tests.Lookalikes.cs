@@ -207,6 +207,39 @@ namespace LiteDB.Tests.Regressions
             factory.GetLength().Should().Be(0);
         }
 
+        [Theory]
+        [InlineData(PAGE_SIZE)]
+        [InlineData(WalChecksum.FrameSize)]
+        public void Plain_log_that_replaced_an_encrypted_one_is_not_empty(int length)
+        {
+            using var files = new Pair("wal-secret");
+            files.Install(null, Crash("wal-secret", 1).Wal.Take(PAGE_SIZE).ToArray());
+            var factory = new FileStreamFactory(files.LogName, "wal-secret", false, false, isLog: true);
+            factory.GetLength().Should().Be(0);
+            files.Install(null, Crash(null, 1).Wal.Take(length).ToArray());
+            factory.GetLength().Should().Be(length);
+        }
+
+        [Fact]
+        public void Close_keeps_a_plain_log_that_took_the_name_of_its_own()
+        {
+            // Windows does not let the name of an open log go.
+            if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows)) return;
+            using var files = new Pair("wal-secret");
+            var foreign = Crash(null, 1).Wal.Take(PAGE_SIZE).ToArray();
+            // Opened with its own log, the engine has seen that this one is encrypted.
+            var own = Crash("wal-secret", 1);
+            files.Install(own.Data, own.Wal);
+            using (var db = files.Database("direct"))
+            {
+                db.GetCollection("docs").Count().Should().Be(Documents);
+                db.Checkpoint();
+                File.Delete(files.LogName);
+                File.WriteAllBytes(files.LogName, foreign);
+            }
+            Pair.Read(files.LogName).Should().Equal(foreign, "it can be the only copy of its commits");
+        }
+
 #if NET8_0_OR_GREATER
         [Theory]
         [InlineData("direct")]
@@ -232,5 +265,67 @@ namespace LiteDB.Tests.Regressions
             }
         }
 #endif
+
+        [Theory]
+        [InlineData(20, 1)]
+        [InlineData(100, 16)]
+        [InlineData(500, 1)]
+        [InlineData(5000, 1)]
+        [InlineData(512, PAGE_SIZE - 512)]
+        public void Encrypted_log_with_damage_in_the_unused_part_of_its_first_page_is_kept(int start, int count)
+        {
+            var (data, wal) = Crash("wal-secret", 1);
+            for (var i = start; i < start + count; i++) wal[i] ^= 0x5a;
+            using var files = new Pair(null);
+            foreach (var beside in new[] { null, Crash(null, 2, checkpoint: true).Data })
+            {
+                files.Install(beside, wal);
+                files.RefusesTwice("direct");
+            }
+            using var own = new Pair("wal-secret");
+            own.Install(data, wal);
+            own.Values("direct").Should().Equal(Enumerable.Repeat(1, Documents), "nothing that is needed is damaged");
+        }
+
+        [Fact]
+        public void Every_salt_of_an_encrypted_log_with_damage_is_recognized()
+        {
+            var random = new Random(2785);
+            for (var run = 0; run < 5000; run++)
+            {
+                var log = new byte[2 * PAGE_SIZE];
+                random.NextBytes(log);
+                Array.Clear(log, 1 + ENCRYPTION_SALT_SIZE, PAGE_SIZE - 1 - ENCRYPTION_SALT_SIZE);
+                for (var i = AesPreamble.CHECK_START; i < AesPreamble.CHECK_START + AesPreamble.CHECK_SIZE; i++) log[i] = (byte)random.Next(256);
+                log[0] = 1;
+                // Some salts look like the start of a page header.
+                if (run % 2 == 0) log[BasePage.P_PAGE_TYPE] = (byte)random.Next(6);
+                log[random.Next(PAGE_SIZE - 100) + 100] ^= 1;
+                ForeignWal.IsEncrypted(new MemoryStream(log)).Should().BeTrue("run {0}", run);
+            }
+        }
+
+        [Fact]
+        public void Torn_plain_page_with_the_first_byte_of_an_encrypted_log_is_not_one()
+        {
+            // Each sector of a page that a power loss tore holds the new bytes, zeros, or what was there before.
+            var wal = Crash(null, 1).Wal;
+            var random = new Random(2785);
+            var log = new byte[2 * PAGE_SIZE];
+            var frames = wal.Length / WalChecksum.FrameSize;
+            for (var run = 0; run < 5000; run++)
+            {
+                for (var sector = 0; sector < PAGE_SIZE; sector += 512)
+                {
+                    var source = random.Next(4);
+                    if (source == 0) Array.Clear(log, sector, 512);
+                    // The first sector starts a page, also an older one. The others can be from anywhere.
+                    else Buffer.BlockCopy(wal, sector == 0 ? random.Next(frames) * WalChecksum.FrameSize : random.Next(wal.Length - 512), log, sector, 512);
+                }
+                log[0] = 1;
+                ForeignWal.IsEncrypted(new MemoryStream(log)).Should().Be(log.Skip(1).Take(511).All(x => x == 0) &&
+                    HeaderJournal.HasEncryptedPreamble(log), "run {0}", run);
+            }
+        }
     }
 }

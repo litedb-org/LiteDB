@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using LiteDB.Utils;
 using static LiteDB.Constants;
@@ -70,12 +71,9 @@ namespace LiteDB.Engine
         private ForeignWal.Content InspectWal(Stream log, Stream data, BufferSlice header, HeaderJournal footer)
         {
             var content = ForeignWal.Inspect(log, data, header, footer, out var pageID);
-            if (content == ForeignWal.Content.Ordinary && ForeignWal.IsContinued(log, header))
-            {
-                Reachability.Sometimes("refusal:foreign-wal");
-                throw this.KeepLog("its data file is an older copy than its log. Checkpoints have moved commits of the log to a " +
-                    "newer data file, and this one does not have them.");
-            }
+            // Recovery asks before it cuts something. The footer goes before that.
+            if (content == ForeignWal.Content.Ordinary && footer != null)
+                this.RefuseContinuedWal(log, ForeignWal.AcceptedSalts(header), ForeignWal.RetirementRoot(header));
             if (content != ForeignWal.Content.Ordinary && ForeignWal.RetirementRoot(header) != 0)
             {
                 Reachability.Sometimes("refusal:foreign-wal");
@@ -96,6 +94,27 @@ namespace LiteDB.Engine
             throw this.KeepLog("its log holds committed transactions that are not in this data file " +
                 $"(page {pageID} differs), and it does not continue this data file. The log is most likely from another " +
                 "database, or from another (older or newer) copy of this one.");
+        }
+
+        // What the header said before the log's commits were applied to it.
+        private List<byte[]> _openedSalts;
+        private long _openedRoot;
+
+        /// <summary>Called before recovery cuts the log, or reports it as damaged.</summary>
+        internal void RefuseContinuedWal()
+        {
+            if (_openedSalts == null || !this.HasLogContent()) return;
+            var log = this.RentLogToCheck();
+            try { this.RefuseContinuedWal(log.RawStream, _openedSalts, _openedRoot); }
+            finally { _logPool.Return(log); }
+        }
+
+        private void RefuseContinuedWal(Stream log, List<byte[]> salts, long root)
+        {
+            if (!ForeignWal.IsContinued(log, salts, root)) return;
+            Reachability.Sometimes("refusal:foreign-wal");
+            throw this.KeepLog("its data file is an older copy than its log. Checkpoints have moved commits of the log to a " +
+                "newer data file, and this one does not have them.");
         }
 
         /// <summary>
@@ -137,10 +156,7 @@ namespace LiteDB.Engine
         // The log file that appeared where this engine was about to create its own.
         private LiteException _foreignLogFile;
 
-        /// <summary>
-        /// The first use of the log's writer. An engine that owns the database alone found no log, or an empty one,
-        /// when it was opened: what is there now was put there since, and would be overwritten. Later uses do not look again.
-        /// </summary>
+        /// <summary>The first use of the log's writer: nothing is written to a log that was not there before.</summary>
         private Stream OpenWalWriter()
         {
             Stream writer;
@@ -157,18 +173,46 @@ namespace LiteDB.Engine
             using (UninterruptedLock.Enter(_walWriterCheck))
             {
                 if (_walWriterOpened) return writer;
-                if (!_sharedMode && ((ChecksummedWalFactory)_logFactory).IsFile && _logLength == -PAGE_SIZE && _checksums.JournalBytes == 0 &&
-                    ((ChecksummedWalStream)writer).RawStream.Length >= PAGE_SIZE)
-                {
-                    Reachability.Sometimes("refusal:foreign-wal");
-                    _foreignLogFile = new LiteException(LiteException.INVALID_DATABASE, "Cannot write to this database: {0} " +
-                        "was put beside it while it was open, and writing would overwrite that file. It was not changed. " +
-                        "Close the database, move that log file away, and open the database again.", this.LogDisplayName);
-                }
+                this.LookForForeignLog(writer);
                 _walWriterOpened = true;
             }
             return writer;
         }
+
+        /// <summary>
+        /// An engine that owns the database alone found no log or an empty one when it was opened, or its checkpoint emptied
+        /// the log: what is there now was put there since, for example by a database that has the name of the log, and
+        /// would be overwritten. The caller holds the writer, or is the only one that has it.
+        /// </summary>
+        private void LookForForeignLog(Stream writer)
+        {
+            if (_foreignLogFile != null || !this.OwnsEmptyLogFile || ((ChecksummedWalStream)writer).RawStream.Length < PAGE_SIZE) return;
+            Reachability.Sometimes("refusal:foreign-wal");
+            _foreignLogFile = this.ForeignLogFile("write to");
+        }
+
+        /// <summary>Before the first bytes go into an empty log. The caller holds the writer.</summary>
+        private void RequireOwnEmptyLog(Stream writer)
+        {
+            this.LookForForeignLog(writer);
+            if (_foreignLogFile != null) throw _foreignLogFile;
+        }
+
+        /// <summary>A rebuild moves the log at the path away. The caller has the database exclusively.</summary>
+        internal void RefuseForeignLogFile()
+        {
+            if (!this.OwnsEmptyLogFile || !this.HasLogContent()) return;
+            Reachability.Sometimes("refusal:foreign-wal");
+            throw this.ForeignLogFile("rebuild");
+        }
+
+        private bool OwnsEmptyLogFile => !_sharedMode && ((ChecksummedWalFactory)_logFactory).IsFile &&
+            _logLength == -PAGE_SIZE && _checksums.JournalBytes == 0;
+
+        private LiteException ForeignLogFile(string what) => new LiteException(LiteException.INVALID_DATABASE, "Cannot {0} this database: {1} " +
+            "was put beside it while it was open, and " + (what == "rebuild" ? "a rebuild would move that file away" :
+            "writing would overwrite that file") + ". It was not changed. " +
+            "Close the database, move that log file away, and open the database again.", what, this.LogDisplayName);
 
         private readonly object _walWriterCheck = new object();
         private volatile bool _walWriterOpened;

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using static LiteDB.Constants;
 
@@ -10,12 +11,15 @@ namespace LiteDB.Engine
         /// slots, and they were cleared or used again. That happens only after the header that names the record was synced,
         /// so this data file is an older copy. Its chain ends at the first of those slots, and recovery would cut
         /// every commit after it. A record that was never published leaves its slots as they were.
+        /// This reads every trailer, so only an open that is about to cut or refuse the log asks: a chain that verifies
+        /// to the end of the log has lost no commit to a cleared slot.
         /// </summary>
-        internal static bool IsContinued(Stream log, BufferSlice header)
+        /// <param name="accepted">The <see cref="AcceptedSalts"/> of the header that was opened.</param>
+        /// <param name="root">Its <see cref="RetirementRoot"/>.</param>
+        internal static bool IsContinued(Stream log, List<byte[]> accepted, long root)
         {
-            var accepted = AcceptedSalts(header);
             // Records are only appended, and the header names the last one.
-            var known = RetirementRoot(header) / PAGE_SIZE;
+            var known = root / PAGE_SIZE;
             var trailer = new byte[WalChecksum.MetadataSize];
             var frame = new byte[WalChecksum.FrameSize];
             var slot = new byte[WalChecksum.FrameSize];

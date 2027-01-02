@@ -45,7 +45,7 @@ namespace LiteDB.Client.Shared
             if (failures.Count == 0) return false;
             automatic &= checkpoint != null && failures.All(Flatten(new[] { checkpoint }).Contains);
             // Looked up now: once the locks are given back, another process may already use the log.
-            var report = new Report(settings.Filename, failures, automatic, automatic ? null : LogState(settings, logLeft), own.Any(IsInterrupt));
+            var report = new Report(settings, failures, automatic, automatic ? null : LogState(settings, logLeft), own.Any(IsInterrupt));
             Raise(new List<Report> { report });
             return !automatic;
         }
@@ -135,20 +135,23 @@ namespace LiteDB.Client.Shared
 
         internal sealed class Report
         {
-            private readonly string _filename;
+            private readonly EngineSettings _settings;
             private readonly List<Exception> _failures;
             private readonly bool _automatic;
             private readonly string _log;
             // The thread whose close step an interrupt ended. Only that thread may get it back.
             private readonly Thread _interrupted;
+            // Another thread may raise this report later, where nothing tells that a listener caused it.
+            private readonly bool _byListener;
 
-            internal Report(string filename, List<Exception> failures, bool automatic, string log, bool interrupted)
+            internal Report(EngineSettings settings, List<Exception> failures, bool automatic, string log, bool interrupted)
             {
-                _filename = filename;
+                _settings = settings;
                 _failures = failures;
                 _automatic = automatic;
                 _log = log;
                 _interrupted = interrupted ? Thread.CurrentThread : null;
+                _byListener = ListenerScope.Covers(settings, automatic);
             }
 
             /// <summary>Tell the listeners. True if this thread has to get an interrupt back.</summary>
@@ -157,8 +160,9 @@ namespace LiteDB.Client.Shared
                 Reachability.Sometimes("maintenance:close-failure-reported");
                 try
                 {
-                    if (_automatic) SharedDiagnostics.CheckpointFailed(_filename, _failures[0]);
-                    else SharedDiagnostics.CloseFailure(_filename, _failures, _log);
+                    if (_byListener) return ReferenceEquals(_interrupted, Thread.CurrentThread);
+                    if (_automatic) SharedDiagnostics.CheckpointFailed(_settings, _failures[0]);
+                    else SharedDiagnostics.CloseFailure(_settings, _failures, _log);
                 }
                 // Diagnostics are best effort: Dispose must still not throw.
                 catch (Exception) { }

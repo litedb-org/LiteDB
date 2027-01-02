@@ -67,6 +67,61 @@ namespace LiteDB.Tests.Regressions
             files.Values(connection).Should().Equal(Enumerable.Repeat(7, Documents), "the log's own data file still replays it");
         }
 
+#if NET8_0_OR_GREATER
+        [Theory]
+        [MemberData(nameof(Opens))]
+        public void Refusal_of_an_older_copy_leaves_the_rights_of_the_log(string password, string connection)
+        {
+            if (OperatingSystem.IsWindows()) return;
+            const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            var (_, older, data, wal) = Reclaimed(password);
+            using var files = new Pair(password);
+            foreach (var copy in new[] { older, data })
+            {
+                files.Install(copy, wal);
+                File.SetUnixFileMode(files.Filename, mode);
+                File.SetUnixFileMode(files.LogName, mode | UnixFileMode.OtherRead);
+                if (copy == older)
+                {
+                    files.RefusesTwice(connection);
+                    File.GetUnixFileMode(files.LogName).Should().Be(mode | UnixFileMode.OtherRead);
+                }
+                else
+                {
+                    using var db = files.Database(connection);
+                    db.GetCollection("docs").Count().Should().Be(Documents);
+                    // Two-file Shared reads through a read-only engine.
+                    if (connection != "read-only") db.GetCollection("other").Insert(new BsonDocument());
+                    // An accepted log loses the rights that the data file does not give.
+                    File.GetUnixFileMode(files.LogName).Should().Be(connection == "read-only" ? mode | UnixFileMode.OtherRead : mode);
+                }
+            }
+        }
+#endif
+
+        [Theory]
+        [MemberData(nameof(Passwords))]
+        public void Auto_rebuild_of_an_older_copy_beside_a_log_with_reclaimed_slots_is_refused(string password)
+        {
+            var (empty, older, _, wal) = Reclaimed(password);
+            using var files = new Pair(password);
+            foreach (var copy in new[] { empty, older })
+            {
+                files.Install(ConvertedWalFiles.Rewrite(copy, password, bytes =>
+                {
+                    bytes[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+                    PageChecksum.Write(new BufferSlice(bytes, 0, PAGE_SIZE));
+                }), wal);
+                for (var i = 0; i < 2; i++)
+                {
+                    FluentActions.Invoking(() => new LiteDatabase(new ConnectionString { Filename = files.Filename, Password = password, AutoRebuild = true })
+                        .Dispose()).Should().Throw<LiteException>().Which.Message.Should().Contain("its data file is an older copy than its log");
+                    files.AssertUnchanged();
+                    Directory.GetFiles(Path.GetDirectoryName(files.Filename)).Should().HaveCount(2);
+                }
+            }
+        }
+
         [Theory]
         [MemberData(nameof(Passwords))]
         public void Log_of_another_generation_beside_a_header_that_needs_its_own_log_is_named(string password)

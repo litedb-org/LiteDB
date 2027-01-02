@@ -99,6 +99,8 @@ namespace LiteDB.Engine
                     _readVersion = _walIndex.PinSnapshot(mode == LockMode.Write ? _transPages : null);
                     _pinReleased = 0;
                     collectionPageID = _header.GetCollectionPageID(_collectionName);
+                    // Waited for a commit or checkpoint that failed: neither map nor index can be trusted.
+                    _disk.ThrowIfStopped();
                 }
                 srv.Get(_collectionName, collectionPageID, addIfNotExists, ref _collectionPage);
                 if (_collectionPage != null) _localPages.Remove(_collectionPage.PageID);
