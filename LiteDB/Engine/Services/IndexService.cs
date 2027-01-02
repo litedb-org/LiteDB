@@ -29,11 +29,40 @@ namespace LiteDB.Engine
         public void Safepoint() => _snapshot.Safepoint();
 
         /// <summary>
-        /// The consumer of a scan can change the collection between two rows, and the scan sees it.
+        /// Set for a scan of a write snapshot over an index that can hold several nodes of one document. The consumer
+        /// may delete or re-key the returned document before the scan continues, which removes all its nodes here.
         /// </summary>
-        internal bool OnWriteSnapshot => _snapshot.Mode == LockMode.Write;
+        internal bool StepOverDocument { get; set; }
 
-        internal IndexScanPosition OpenScan(CollectionIndex index, int order, PageAddress next) => _snapshot.OpenScan(index, order, next);
+        /// <summary>
+        /// Address where a scan continues after it returned this node. Must be read before the node is returned: with
+        /// <see cref="StepOverDocument"/> it never belongs to the returned document, so changing that document keeps it valid.
+        /// Empty when the next key is past the end of the scan: IN seeks every value, so looking further is quadratic.
+        /// </summary>
+        internal PageAddress GetFollowing(IndexNode node, int order, Func<BsonValue, bool> isPastEnd = null)
+        {
+            var next = node.GetNextPrev(0, order);
+
+            if (!this.StepOverDocument) return next;
+
+            var counter = 0ul;
+
+            while (!next.IsEmpty)
+            {
+                ENSURE(counter++ < this.MaxTraversalItemsCount, "Detected loop in GetFollowing({0})", node.Position);
+
+                var other = this.GetNode(next);
+
+                if (isPastEnd != null && isPastEnd(other.Key)) return PageAddress.Empty;
+
+                // head/tail have no document
+                if (other.DataBlock != node.DataBlock) break;
+
+                next = other.GetNextPrev(0, order);
+            }
+
+            return next;
+        }
 
         /// <summary>
         /// Create a new index and returns head page address (skip list)
@@ -305,7 +334,6 @@ namespace LiteDB.Engine
                 }
             }
 
-            _snapshot.OnRemovingNode(node);
             node.Page.DeleteIndexNode(node.Position.Index);
 
             _snapshot.AddOrRemoveFreeIndexList(node.Page, ref index.FreeIndexPageList);
@@ -319,8 +347,6 @@ namespace LiteDB.Engine
             var slot = index.Slot;
             var pkIndex = _snapshot.CollectionPage.PK;
 
-            _snapshot.OnDroppingIndex(index);
-
             foreach(var pkNode in this.FindAll(pkIndex, Query.Ascending))
             {
                 var next = pkNode.NextNode;
@@ -332,7 +358,6 @@ namespace LiteDB.Engine
 
                     if (node.Slot == slot)
                     {
-                        _snapshot.OnDroppingNode(node.Position);
                         // delete node from page (mark as dirty)
                         node.Page.DeleteIndexNode(node.Position.Index);
                         _snapshot.AddOrRemoveFreeIndexList(node.Page, ref index.FreeIndexPageList);
@@ -373,30 +398,30 @@ namespace LiteDB.Engine
         public IEnumerable<IndexNode> FindAll(CollectionIndex index, int order, Func<BsonValue, bool> match = null)
         {
             var cur = order == Query.Ascending ? this.GetNode(index.Head) : this.GetNode(index.Tail);
-            using var scan = _snapshot.OpenScan(index, order, cur.GetNextPrev(0, order));
+            var next = cur.GetNextPrev(0, order);
             var counter = 0ul;
 
-            while (!scan.Next.IsEmpty)
+            while (!next.IsEmpty)
             {
                 // The consumer can change a document between two rows: the limit grows with the new pages, and the
                 // scan can pass the old nodes of a document that it returns later and then its new nodes.
                 ENSURE(counter++ < 2 * this.MaxTraversalItemsCount, "Detected loop in FindAll({0})", index.Name);
 
-                cur = this.GetNode(scan.Next);
+                cur = this.GetNode(next);
 
                 // stop if node is head/tail
                 if (cur.Key.IsMinValue || cur.Key.IsMaxValue) yield break;
 
-                // Callers may safepoint before resuming this iterator, so never
-                // read the yielded page-backed node after the suspension point.
-                scan.Next = cur.GetNextPrev(0, order);
-
                 if (match != null && !match(cur.Key))
                 {
+                    next = cur.GetNextPrev(0, order);
                     this.Safepoint();
                     continue;
                 }
 
+                // Callers may safepoint before resuming this iterator, so never
+                // read the yielded page-backed node after the suspension point.
+                next = this.GetFollowing(cur, order);
                 yield return cur;
             }
         }

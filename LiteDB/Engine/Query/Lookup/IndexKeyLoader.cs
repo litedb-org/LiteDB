@@ -70,8 +70,6 @@ namespace LiteDB.Engine
             return this.Load(_indexer.GetNode(rawId));
         }
 
-        public RemovedAddresses TrackRemovals() => _documentLookup.TrackRemovals();
-
         private static BsonValue ConvertDates(BsonValue value)
         {
             if (value.IsDateTime)

@@ -251,7 +251,15 @@ namespace LiteDB.Engine
 
                     LOG($"sort {sorter.Count} keys in {sorter.Containers.Count} containers", "SORT");
 
-                    foreach (var doc in this.LoadSorted(sorter.Sort().Skip(offset).Take(limit).Select(x => x.Value))) yield return doc;
+                    var result = sorter.Sort().Skip(offset).Take(limit);
+
+                    foreach (var keyValue in result)
+                    {
+                        var doc = _lookup.Load(keyValue.Value);
+
+                        yield return doc;
+                        _transaction.Safepoint();
+                    }
                 }
             }
             else
@@ -277,25 +285,16 @@ namespace LiteDB.Engine
 
                     LOG($"sort {sorter.Count} keys in {sorter.Containers.Count} containers", "SORT");
 
-                    foreach (var doc in this.LoadSorted(sorter.Sort().Skip(offset).Take(limit).Select(x => x.Value))) yield return doc;
+                    var result = sorter.Sort().Skip(offset).Take(limit);
+
+                    foreach (var keyValue in result)
+                    {
+                        var doc = _lookup.Load(keyValue.Value);
+
+                        yield return doc;
+                        _transaction.Safepoint();
+                    }
                 }
-            }
-        }
-
-        /// <summary>
-        /// Load the documents of a sorted result. Only their addresses were kept: skip those that the reader of the
-        /// result removed in the meantime.
-        /// </summary>
-        private IEnumerable<BsonDocument> LoadSorted(IEnumerable<PageAddress> addresses)
-        {
-            using var removed = _lookup.TrackRemovals();
-
-            foreach (var address in addresses)
-            {
-                if (removed != null && removed.Contains(address)) continue;
-
-                yield return _lookup.Load(address);
-                _transaction.Safepoint();
             }
         }
 
@@ -316,7 +315,11 @@ namespace LiteDB.Engine
 
                 LOG($"sort {sorter.Count} borrowed keys in {sorter.Containers.Count} containers", "SORT");
 
-                foreach (var doc in this.LoadSorted(sorter.Sort().Skip(offset).Take(limit).Select(x => x.Value))) yield return doc;
+                foreach (var keyValue in sorter.Sort().Skip(offset).Take(limit))
+                {
+                    yield return lookup.Load(keyValue.Value);
+                    _transaction.Safepoint();
+                }
             }
         }
 

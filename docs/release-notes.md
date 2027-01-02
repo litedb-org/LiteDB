@@ -672,20 +672,6 @@ using (var database = new LiteDatabase(stream))
 }
 ```
 
-## Changing documents while a query of the same transaction is open
-
-A transaction that has written to a collection reads its own changes there. Its loop over
-a query may now delete, update or replace any document of the collection, also one that the
-query has not reached. The query skips what is gone and returns every document that was not
-changed exactly once. In 5.0.21 this stopped the engine ("invalid segment position in index
-footer") or ended the loop early without an error. Whether a changed document ahead is
-returned depends on its place in the index. A document that was inserted after the query
-began is not returned, so a collection can be copied into itself
-(`rows.Insert(rows.FindAll().Select(copy))`), which stopped the engine in 5.0.21. Dropping
-the index of an open query makes the next read of that query throw, unless the query has
-sorted its result before. A vector search (`TopKNear`) has chosen its documents when it
-begins, and returns them as they were then, also those deleted meanwhile.
-
 ## Transaction and WAL cleanup
 
 Repeated safepoints reuse the transaction's existing unconfirmed WAL page

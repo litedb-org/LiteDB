@@ -60,7 +60,7 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Walk the range in one direction and keep only the next address, never a node, while the consumer changes the
-        /// collection. The passes of <see cref="Execute"/> return to a node that can be gone then.
+        /// returned document. The passes of <see cref="Execute"/> return to a node that this document can own too.
         /// </summary>
         private IEnumerable<IndexNode> ExecuteForward(IndexService indexer, CollectionIndex index,
             BsonValue start, BsonValue end, bool startEquals, bool endEquals)
@@ -87,15 +87,13 @@ namespace LiteDB.Engine
                 return diff == this.Order || (diff == 0 && !endEquals);
             }
 
-            using var scan = indexer.OpenScan(index, this.Order, next);
-
-            while (!scan.Next.IsEmpty)
+            while (!next.IsEmpty)
             {
-                var node = indexer.GetNode(scan.Next);
+                var node = indexer.GetNode(next);
 
                 if (node.Key.IsMinValue || node.Key.IsMaxValue || IsPastEnd(node.Key)) yield break;
 
-                scan.Next = node.GetNextPrev(0, this.Order);
+                next = indexer.GetFollowing(node, this.Order, IsPastEnd);
                 yield return node;
                 indexer.Safepoint();
             }
@@ -121,7 +119,7 @@ namespace LiteDB.Engine
 
             if (bounds > 0 || (bounds == 0 && !(_startEquals && _endEquals))) yield break;
 
-            if (indexer.OnWriteSnapshot)
+            if (indexer.StepOverDocument)
             {
                 foreach (var next in this.ExecuteForward(indexer, index, start, end, startEquals, endEquals)) yield return next;
 

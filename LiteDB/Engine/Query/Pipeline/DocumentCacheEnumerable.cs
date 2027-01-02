@@ -20,14 +20,12 @@ namespace LiteDB.Engine
         private readonly List<PageAddress> _cache = new List<PageAddress>();
         private readonly IDocumentLookup _lookup;
         private readonly Action _safepoint;
-        private readonly RemovedAddresses _removed;
         private readonly bool _drainOnDispose;
 
         public DocumentCacheEnumerable(IEnumerable<BsonDocument> source, IDocumentLookup lookup, Action safepoint = null, bool drainOnDispose = true)
         {
             _enumerator = source.GetEnumerator();
             _lookup = lookup;
-            _removed = lookup?.TrackRemovals();
             _safepoint = safepoint ?? (() => { });
             _drainOnDispose = drainOnDispose;
         }
@@ -46,7 +44,6 @@ namespace LiteDB.Engine
             var enumerator = _enumerator;
             _enumerator = null;
             _cache.Clear();
-            _removed?.Dispose();
 
             if (enumerator == null) return;
 
@@ -77,8 +74,6 @@ namespace LiteDB.Engine
             {
                 var rawId = _cache[index];
 
-                if (_removed != null && _removed.Contains(rawId)) continue;
-
                 yield return _lookup.Load(rawId);
                 _safepoint();
             }
@@ -107,9 +102,7 @@ namespace LiteDB.Engine
             for (; index < _cache.Count; index++)
             {
                 var rawId = _cache[index];
-
-                if (_removed != null && _removed.Contains(rawId)) continue;
-
+            
                 yield return _lookup.Load(rawId);
                 _safepoint();
             }
