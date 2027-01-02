@@ -154,7 +154,11 @@ namespace LiteDB.Tests.Issues
             var converted = File.ReadAllBytes(file.Filename);
             converted[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
             // A healthy index keeps its nodes
-            if (damage == null) Nodes(converted).Select(x => Segment(converted, x).ToArray()).Should().BeEquivalentTo(nodes.Select(x => Segment(bytes, x).ToArray()));
+            if (damage == null) Contents(converted, Nodes(converted)).Should().Equal(Contents(bytes, nodes));
+
+            // texts: an assertion on byte arrays has no native code in Native AOT
+            static string[] Contents(byte[] file, PageAddress[] nodes) =>
+                nodes.Select(x => Convert.ToBase64String(Segment(file, x).ToArray())).OrderBy(x => x, StringComparer.Ordinal).ToArray();
         }
 
         [Theory]

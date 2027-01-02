@@ -68,7 +68,7 @@ namespace LiteDB.Tests.Mapper
                 };
                 Assert.Throws<LiteException>(map);
 
-                NestedDocuments.StackBelowFirstThrow(() => Assert.Throws<LiteException>(map)).Should().BeLessThan(1024);
+                NestedDocuments.StackBelowFirstThrow(() => Assert.Throws<LiteException>(map)).Should().BeLessThan(NestedDocuments.StackOfRethrows(1024));
             });
         }
 

@@ -17,6 +17,9 @@
 #                               on Windows does not implement (PlatformNotSupportedException), so no Windows Native AOT
 #                               application can reach that path. Unix Native AOT legs run the Direct ones and pass, and
 #                               refuse the Shared ones at the Unix guard; the JIT suite covers every interrupted path.
+# runtime-thread-abort          The test aborts a running operation with ControlledExecution.Run, which Native AOT does
+#                               not implement (PlatformNotSupportedException). No Native AOT application can be aborted
+#                               this way; the JIT suite covers the cleanup.
 # unix-aot-guard-masked         Linux and macOS only (ignored on Windows). The test needs a Shared connection, which
 #                               Unix Native AOT refuses (the guard's PlatformNotSupportedException), but the failure
 #                               it reports does not carry that refusal: the refusal stays in a background task and the
@@ -176,3 +179,7 @@ unix-aot-guard-masked	LiteDB.Internals.SharedOneFileLiveDimensions_Tests.Remote_
 unix-aot-guard-masked	LiteDB.Internals.SharedOneFileLiveDimensions_Tests.Remote_live_stream_or_writer_is_never_resized_while_a_real_facade_attaches[3]
 # The Shared open is refused before the holder thread starts; cleanup then joins it (ThreadStateException).
 unix-aot-guard-masked	LiteDB.Internals.SharedLingerIdleCheckpoint_Tests.Truncation_prevented_by_a_bootstrap_holder_means_no_linger
+runtime-thread-abort	LiteDB.Tests.Engine.ThreadAbortCleanup_Tests.Aborted_insert_releases_its_locks_and_saves_nothing[0]
+runtime-thread-abort	LiteDB.Tests.Engine.ThreadAbortCleanup_Tests.Aborted_insert_releases_its_locks_and_saves_nothing[1]
+runtime-thread-abort	LiteDB.Tests.Engine.ThreadAbortCleanup_Tests.Aborted_shared_open_releases_the_mutex[0]
+runtime-thread-abort	LiteDB.Tests.Engine.ThreadAbortCleanup_Tests.Aborted_shared_open_releases_the_mutex[1]

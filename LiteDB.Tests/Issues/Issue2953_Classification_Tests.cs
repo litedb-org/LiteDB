@@ -396,7 +396,12 @@ namespace LiteDB.Tests.Issues
                 if (++_reads == _failure)
                 {
                     this.Failed = true;
-                    throw (Exception)Activator.CreateInstance(_type, Message);
+                    // no Activator: trimming removes the constructors
+                    throw _type == typeof(IOException) ? new IOException(Message)
+                        : _type == typeof(NotSupportedException) ? new NotSupportedException(Message)
+                        : _type == typeof(ArgumentException) ? new ArgumentException(Message)
+                        : _type == typeof(InvalidDataException) ? new InvalidDataException(Message)
+                        : (Exception)new InvalidOperationException("No such error: " + _type);
                 }
 
                 return base.Read(buffer, offset, count);

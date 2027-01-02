@@ -317,7 +317,10 @@ namespace LiteDB.Tests.Database
             using (var db = new LiteDatabase(settings))
             {
                 var storage = db.GetStorage<T>();
-                storage.FindAll().Select(x => x.Id).Should().BeEquivalentTo(ids);
+                // no BeEquivalentTo: it has no native code for these types in Native AOT
+                var found = storage.FindAll().Select(x => x.Id).ToList();
+                found.Count.Should().Be(ids.Length);
+                new HashSet<T>(found).SetEquals(ids).Should().BeTrue();
                 foreach (var id in ids)
                 {
                     storage.Exists(id).Should().BeTrue();

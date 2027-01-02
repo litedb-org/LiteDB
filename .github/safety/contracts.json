@@ -1190,6 +1190,7 @@
         "LiteDB/Engine/Query/**",
         "LiteDB/Engine/Sort/**",
         "LiteDB/Engine/Services/IndexService.cs",
+        "LiteDB/Engine/Services/IndexService.Find.cs",
         "LiteDB/Engine/Services/VectorIndexService*.cs",
         "LiteDB/Document/**",
         "LiteDB/Client/Mapper/**",

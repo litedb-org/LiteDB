@@ -262,9 +262,9 @@ namespace LiteDB.Tests.Engine
             NestedDocuments.RunWithStack(1024, () =>
             {
                 Assert.Throws(reported, () => find(2));
-                NestedDocuments.StackBelowFirstThrow(() => Assert.Throws(reported, () => find(2)), atLeast: 1).Should().BeLessThan(1024);
+                NestedDocuments.StackBelowFirstThrow(() => Assert.Throws(reported, () => find(2)), atLeast: 1).Should().BeLessThan(NestedDocuments.StackOfRethrows(1024));
                 find(1); // now the translation is cached: the value fails there first, and then a little deeper in the translator
-                NestedDocuments.StackBelowFirstThrow(() => Assert.Throws(reported, () => find(2))).Should().BeLessThan(3000);
+                NestedDocuments.StackBelowFirstThrow(() => Assert.Throws(reported, () => find(2))).Should().BeLessThan(NestedDocuments.StackOfRethrows(3000));
             });
         }
 
@@ -360,7 +360,7 @@ namespace LiteDB.Tests.Engine
         // a sort of the runtime wraps the error of its comparer once
         private static void Refuse(Action operation, int wrapped = 0, int within = 1024) =>
             NestedDocuments.StackBelowFirstThrow(() => Assert.Throws<LiteException>(operation).ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH), wrapped)
-                .Should().BeLessThan(within);
+                .Should().BeLessThan(NestedDocuments.StackOfRethrows(within));
 
         private static LiteDatabase Open(TempFile file, string connection, string options = "") =>
             new LiteDatabase("filename=" + file.Filename + ";connection=" + connection + options);
