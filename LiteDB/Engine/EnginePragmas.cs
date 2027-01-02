@@ -31,8 +31,10 @@ namespace LiteDB.Engine
         public const int P_LIMIT_SIZE = 101; // 101-108 (8 bytes)
         public const int P_INDEX_ORDER_VERSION = 165; // 165 (1 byte)
         // Raise this when stored keys no longer match what the engine computes. Revision 1 introduced the
-        // current key order; revision 2 changed keys of some index expressions (#3191).
-        internal const byte INDEX_ORDER_VERSION = 2;
+        // current key order; revision 2 changed keys of some index expressions (#3191);
+        // revision 3 made the keys of DateTime.MinValue and MaxValue independent of the time zone,
+        // and corrects date keys, and their order, that earlier revisions took from local times.
+        internal const byte INDEX_ORDER_VERSION = 3;
         internal const byte INDEX_ORDERED_VERSION = 1;
 
         // Every CompareOptions flag of every runtime, NumericOrdering of .NET 10 included
@@ -100,9 +102,11 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// False while indexes may hold keys that their expressions no longer compute. Queries then
-        /// use only indexes on plain member paths.
+        /// use only indexes on plain member paths, and of these only the ones that <see cref="DateKeys"/> finds current.
         /// </summary>
         internal bool ComputedKeysCurrent => IndexOrderVersion == INDEX_ORDER_VERSION;
+
+        internal IndexDateKeys DateKeys { get; }
 
         internal void CompleteIndexMigration()
         {
@@ -120,6 +124,7 @@ namespace LiteDB.Engine
         public EnginePragmas(HeaderPage headerPage)
         {
             _headerPage = headerPage;
+            this.DateKeys = new IndexDateKeys(this);
 
             _pragmas = new Dictionary<string, Pragma>(StringComparer.OrdinalIgnoreCase)
             {

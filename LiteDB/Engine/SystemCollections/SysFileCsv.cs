@@ -174,7 +174,7 @@ namespace LiteDB.Engine
                     writer.Write($"\"{value.AsGuid.ToString()}\"");
                     break;
                 case BsonType.DateTime:
-                    writer.Write($"\"{value.AsUtcDateTime.ToString("o")}\"");
+                    writer.Write($"\"{value.UtcInstant.ToString("o")}\"");
                     break;
                 default:
                     writer.Write(value.ToString());

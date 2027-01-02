@@ -27,6 +27,8 @@ namespace LiteDB.Engine
 
                 LOG($"upsert `{collection}`", "COMMAND");
 
+                _header.Pragmas.DateKeys.Examine(snapshot);
+
                 foreach (var doc in _state.CallerFailures.Track(docs))
                 {
                     _state.Validate();

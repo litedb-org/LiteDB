@@ -37,6 +37,8 @@ namespace LiteDB.Engine
 
                 LOG($"drop collection `{name}`", "COMMAND");
 
+                _header.Pragmas.DateKeys.Examine(snapshot);
+
                 // call drop collection service
                 snapshot.DropCollection(transaction.Safepoint);
 

@@ -76,9 +76,12 @@ Run `python3 scripts/test-index-migration-recovery.py` for real process-death an
 partial encrypted I/O recovery. Cross-runtime CI must exchange legacy fixtures
 between Windows/NLS and Linux/ICU; same-host tests do not cover that transition.
 A change to what an index expression computes needs a raised ordering revision as well:
-revision 2 regenerates only computed, multikey and computed vector indexes of revision 1
-files (#3191). Queries must not use these indexes while the revision is behind, and a
-revision 1 file whose rebuild fails must still open.
+files of revision 1 or 2 regenerate only computed, multikey and computed vector
+indexes (revision 2, #3191) and correct date keys and their order in indexes on member
+paths (revision 3). Queries must not use an index with outdated keys while the revision is behind
+(`IndexDateKeys`), writes must find an `_id` through `IndexDateKeys.FindPrimary` and call
+`IndexDateKeys.Examine` before they remove keys, and a
+revision 1 or 2 file whose rebuild fails must still open.
 See `docs/collation-runtime-compatibility.md` and `docs/vector-query-compatibility.md`.
 
 Format v10 introduced data-page and WAL checksums; v11/v12 retain their layout.

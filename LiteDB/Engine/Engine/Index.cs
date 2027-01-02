@@ -255,6 +255,8 @@ namespace LiteDB.Engine
                     return true;
                 }
 
+                _header.Pragmas.DateKeys.Examine(snapshot);
+
                 // delete all data pages + indexes pages
                 indexer.DropIndex(index);
 

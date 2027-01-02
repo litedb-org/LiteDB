@@ -28,6 +28,8 @@ namespace LiteDB.Engine
 
                 LOG($"update `{collection}`", "COMMAND");
 
+                _header.Pragmas.DateKeys.Examine(snapshot);
+
                 foreach (var doc in _state.CallerFailures.Track(docs))
                 {
                     _state.Validate();
@@ -111,7 +113,7 @@ namespace LiteDB.Engine
             }
             
             // find indexNode from pk index
-            var pkNode = indexer.Find(col.PK, id, false, LiteDB.Query.Ascending);
+            var pkNode = _header.Pragmas.DateKeys.FindPrimary(snapshot, indexer, id, single: true);
             
             // if not found document, no updates
             if (pkNode == null) return false;

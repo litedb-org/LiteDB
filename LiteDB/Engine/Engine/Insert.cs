@@ -70,6 +70,8 @@ namespace LiteDB.Engine
                 throw LiteException.InvalidDataType("_id", id);
             }
 
+            _header.Pragmas.DateKeys.EnsureNewId(snapshot, indexer, id);
+
             // the new row does not belong to the result of a query that is already open in this transaction
             snapshot.BeforeInsertOrDropIndex();
 

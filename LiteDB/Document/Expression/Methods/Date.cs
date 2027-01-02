@@ -146,7 +146,7 @@ namespace LiteDB
         {
             if (date.IsDateTime)
             {
-                return date.ToUtcDate();
+                return date.UtcInstant;
             }
 
             return BsonValue.Null;

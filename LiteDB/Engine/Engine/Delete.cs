@@ -10,7 +10,9 @@ namespace LiteDB.Engine
         /// <summary>
         /// Implements delete based on IDs enumerable
         /// </summary>
-        public int Delete(string collection, IEnumerable<BsonValue> ids)
+        public int Delete(string collection, IEnumerable<BsonValue> ids) => this.Delete(collection, ids, null);
+
+        private int Delete(string collection, IEnumerable<BsonValue> ids, BsonExpression predicate)
         {
             if (collection.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(collection));
             if (ids == null) throw new ArgumentNullException(nameof(ids));
@@ -28,14 +30,19 @@ namespace LiteDB.Engine
                 LOG($"delete `{collection}`", "COMMAND");
 
                 var count = 0;
-                var pk = collectionPage.PK;
 
-                foreach (var id in _state.CallerFailures.Track(ids))
+                _header.Pragmas.DateKeys.Examine(snapshot);
+
+                // With outdated keys an _id can stand for a later row of the query that still produces the ids.
+                var source = _state.CallerFailures.Track(ids);
+                if (this.ComputedIndexesOutdated) source = source.ToList();
+
+                foreach (var id in source)
                 {
                     // The source can have ended the transaction, and with it the snapshot.
                     transaction.Safepoint();
 
-                    var pkNode = indexer.Find(pk, id, false, LiteDB.Query.Ascending);
+                    var pkNode = _header.Pragmas.DateKeys.FindPrimary(snapshot, indexer, id, predicate);
 
                     // if pk not found, continue
                     if (pkNode == null) continue;
@@ -116,7 +123,7 @@ namespace LiteDB.Engine
                     }
                 }
 
-                return this.Delete(collection, getIds());
+                return this.Delete(collection, getIds(), predicate);
             }
         }
     }

@@ -121,7 +121,7 @@ impossible, for example for a database shipped on read-only media, add
 - Vector indexes on a plain field do not depend on key order and remain usable; one on a
   computed expression is answered by a scan.
 - Writable opens ignore the option and migrate as usual; files that need no
-  migration, or only a rebuild of computed indexes (6.0 prereleases), are unaffected.
+  migration, or only a rebuild of computed indexes and a correction of date keys (6.0 prereleases), are unaffected.
 
 ## Integration with pending parser and serializer changes
 

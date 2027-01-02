@@ -9,7 +9,7 @@ using Xunit;
 
 namespace LiteDB.Tests.Engine
 {
-    /// <summary>Index keys that depend on the local zone: DateTime.MinValue and MaxValue, and parts of dates.</summary>
+    /// <summary>Index keys of DateTime.MinValue and MaxValue, and of parts of dates, which depend on the local zone.</summary>
     public partial class RepeatedLocalHour_Tests
     {
         /// <summary>A key kept the ticks of MaxValue in the file, but lost those below a millisecond when it was read east of UTC.</summary>

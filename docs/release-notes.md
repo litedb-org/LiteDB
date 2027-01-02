@@ -16,12 +16,9 @@ duplicate. Migration now also repairs such keys that 5.0.21 left in a 5.x file. 
 such as `$.items[*]` lacks keys because of this, a file close to its `LIMIT_SIZE` can be refused. It
 stays unchanged, and the message names the `index migration limit size` that lets it open.
 
-**If you used a 6.0 prerelease** on a machine that is not in UTC, and dates are indexed or are part
-of a document `_id`, run `Rebuild()` once. Those files are not migrated again, and their
-indexes can contain wrong keys or a wrong order. `Rebuild()` does nothing for a database opened
-from a stream: close it, save the stream as a file (and a log stream that is not empty as the
-`-log` file next to it), run `Rebuild()` on that file, and use its content from then on. After
-the rebuild, do not open the file in an older prerelease.
+Files of 6.0 prereleases, which had these faults too, get their date keys corrected in the same way at their
+first writable open. Older prereleases cannot open the file afterwards. For a database opened from a stream, see
+[when the correction is postponed](collation-runtime-compatibility.md#files-of-revision-1-and-2-60-prereleases).
 
 Without `UtcDate`, documents are read with local dates, and local time cannot name every instant. So
 `DeleteMany` could delete, and `Update` could overwrite, the document of the other pass if the `_id` was
@@ -183,17 +180,18 @@ file; insufficient budgets leave legacy files unchanged. Computed-index pages ar
 a successful migration and allows retrying previously interrupted v11 migrations.
 
 Files from 6.0 prereleases that already use v11 or later rebuild their computed, multikey
-and computed vector indexes once, on the first writable open. `FIRST`, `LAST` and `MATCH`
+and computed vector indexes once, on the first writable open. The same open corrects wrong date keys and their order in
+all other indexes, which needs no room in the data file: see [dates](release-notes/3250-date-indexes.md). `FIRST`, `LAST` and `MATCH`
 now give null when they have no value, so an index over `DISTINCT`, `UNION` or `EXCEPT` of
 their results can hold outdated keys (#3191). An index over the whole document, such as
 `KEYS($)`, held the keys of empty documents for everything inserted before the index was
 created; files from 5.x and older prereleases get it repaired by the migration above. That
 migration still refuses a file, unchanged, when unique keys collide or a key is invalid, and
-these changes can cause that: drop the index with the version that wrote the file, or change the documents. Files without such an index only get a new
+these changes can cause that: drop the index with the version that wrote the file, or change the documents. Files that need neither only get a new
 revision in the header. Until the rebuild has happened, or when it cannot succeed, the file
-opens as usual and queries do not use these indexes; `$database.indexRebuildPending` tells.
+opens as usual and queries do not use indexes with wrong keys; `$database.indexRebuildPending` tells.
 That includes a database opened from a stream other than a `MemoryStream` without a stored log
-stream. [Reasons and remedies](collation-runtime-compatibility.md#files-of-revision-1-60-prereleases).
+stream. [Reasons and remedies](collation-runtime-compatibility.md#files-of-revision-1-and-2-60-prereleases).
 Earlier prereleases refuse the file afterwards with "Database index ordering/collation
 differs from this comparer or runtime"; open it with the newer version.
 
