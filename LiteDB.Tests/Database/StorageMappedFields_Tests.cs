@@ -198,8 +198,7 @@ namespace LiteDB.Tests.Database
             var writer = db.FileStorage.OpenWrite("file", "new");
             writer.Write(Bytes(9, 2), 0, 9);
             data.Armed = true;
-            Action flush = () => writer.Flush();
-            flush.Should().Throw<Exception>();
+            writer.Flush(); // the log keeps the commit, so the failed checkpoint is no error of the flush
             data.Armed.Should().BeFalse();
             Read(db).Should().Equal(Bytes(9, 2));
         }

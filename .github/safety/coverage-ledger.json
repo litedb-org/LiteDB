@@ -2911,6 +2911,79 @@
       "disposition": "strengthened",
       "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
       "reason": "The new Issue2953_* and Issue2854_* tests of damaged 5.x files take about as long as all other issue tests together (97 to 131 s and 130 s on Linux x64 .NET 8 with four busy cores). issues-damage is the old issues filter AND these two class prefixes; issues is the old filter AND NOT either, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier accounts for every partition."
+    },
+    {
+      "id": "v6-dev-join-delete-transform",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.PrimaryKeyDeleteRange_Tests.Read_transform_retains_query_callback_semantics"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "A delete by a key range removes exactly the documents that the same query returns.",
+      "reason": "ReadTransform is for documents that a query returns. Since #3254 a delete does not run it, so an error of the callback cannot stop a delete half way.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/PrimaryKeyDeleteRange_Tests.cs#Read_transform_is_for_returned_documents_and_not_for_a_delete"
+      ]
+    },
+    {
+      "id": "v6-dev-join-dropped-index",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.ScanChangesAhead_Tests.A_query_reports_that_its_index_was_dropped"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "A loop whose index is dropped returns every document once and never reads a reused page.",
+      "reason": "With the loop rules of #3195 the rows of the loop are chosen from its own state, so a dropped index no longer ends it with an error. The same queries now have to return all rows.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/ScanChangesAhead_Tests.cs#A_query_goes_on_when_its_index_is_dropped"
+      ]
+    },
+    {
+      "id": "v6-dev-join-caller-errors",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Issues.Issue2803_Tests.Damage_found_at_the_end_of_the_input_of_a_handle_stops_the_engine",
+        "LiteDB.Tests.Issues.Issue2803_Tests.Damage_found_at_the_end_of_the_input_still_stops_the_engine",
+        "LiteDB.Tests.Issues.Issue2803_Tests.Engine_that_a_failed_transform_stopped_names_the_first_error"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Damage of the database stops the engine, the first error is the one that the caller sees, and an error of the caller stops nothing.",
+      "reason": "Since #3254 an exception that the documents or the transform of the caller throw does not stop the engine. The tests now use damage that the engine itself finds, and check that the error of the caller is reported first.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue2803_Tests.HandleInput.cs#Damage_read_by_an_input_query_of_a_handle_stops_the_engine",
+        "LiteDB.Tests/Issues/Issue2803_Tests.Reads.cs#Damage_reported_at_the_end_of_the_input_is_attached_to_the_first_error",
+        "LiteDB.Tests/Issues/Issue2803_Tests.Order.cs#Engine_that_a_failed_release_stopped_names_that_and_not_the_transform"
+      ]
+    },
+    {
+      "id": "v6-dev-join-changing-scans",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Issues.Issue3197_Tests.Changing_scans_read_each_entry_once"
+      ],
+      "disposition": "relocated",
+      "invariant": "A scan that changes documents reads each index entry once, except where the next entry is needed to skip repeated documents.",
+      "reason": "The joined scan reads the following entry for multikey indexes only. The test has the version of dev, which counts the reads of both kinds.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue3197_Tests.cs#Only_changing_scans_of_multikey_indexes_read_the_following_entry"
+      ]
+    },
+    {
+      "id": "v6-dev-join-issue2803-assertions",
+      "kind": "assertions-reduced",
+      "subjects": [
+        "LiteDB.Tests/Issues/Issue2803_Tests.Clients.cs",
+        "LiteDB.Tests/Issues/Issue2803_Tests.CoordinatorMessages.cs",
+        "LiteDB.Tests/Issues/Issue2803_Tests.Files.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A failed upload never leaves a mixed file, and a refused message does not stop the coordinator.",
+      "reason": "Since #3254 a failed upload keeps the old file whole. One check of its complete content replaces the checks that the emptied record was refused. Another writer no longer waits for an intermediate record that does not exist any more.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue2803_Tests.Files.cs",
+        "LiteDB.Tests/Issues/Issue2803_Tests.Clients.cs",
+        "LiteDB.Tests/Database/StorageMappedFields_Tests.cs"
+      ]
     }
   ]
 }

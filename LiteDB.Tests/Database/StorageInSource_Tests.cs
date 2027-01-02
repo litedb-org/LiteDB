@@ -120,14 +120,13 @@ namespace LiteDB.Tests.Database
         {
             using var file = new TempFile();
             var settings = new EngineSettings { Filename = file.Filename };
-            LiteEngine opened = null;
-            using var engine = new SharedEngine(settings) { SimulateOpenEngine = () => opened = new LiteEngine(settings) };
+            using var engine = new SharedEngine(settings);
             using var db = new LiteDatabase(engine, disposeOnClose: false);
 
             IEnumerable<BsonDocument> source()
             {
                 yield return Doc(1);
-                opened.SimulateDiskReadFail = _ => throw new IOException("disk");
+                LiteDB.Tests.Engine.StoppedReads.Core(engine).SimulateDiskReadFail = _ => throw new IOException("disk");
                 try { db.FileStorage.Upload("file", "new.bin", new MemoryStream(Bytes(1))); }
                 catch (IOException)
                 {

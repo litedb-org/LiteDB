@@ -78,11 +78,11 @@ namespace LiteDB.Tests.Regressions
 
             Action refused = () =>
             {
-                using var db = Open(file, entry, shared, x => x.ReadOnly = true);
+                using var db = Open(file, entry, shared, x => { x.ReadOnly = true; x.LegacyIndexScan = false; });
                 db.GetCollection("rows").Count();
             };
             refused.Should().Throw<LiteException>().WithMessage("*requires migration*");
-            using (var db = Open(file, entry, shared, x => { x.ReadOnly = true; x.LegacyIndexScan = true; })) Verify(db, Count(entry));
+            using (var db = Open(file, entry, shared, x => x.ReadOnly = true)) Verify(db, Count(entry));
 
             File.ReadAllBytes(file.Filename).Should().Equal(data);
             if (log == null) return;
