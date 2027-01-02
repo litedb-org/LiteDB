@@ -97,6 +97,8 @@ namespace LiteDB.Tests
                 if (Environment.CurrentManagedThreadId != thread) return;
                 // files that are not there, and on .NET Framework the check for a low stack, are handled on the way
                 if (positions.Count == 0 && args.Exception is IOException || args.Exception is InsufficientExecutionStackException) return;
+                // so are the pages that no writer stored: a rebuild asks for them too, far above the refusal
+                if (positions.Count == 0 && args.Exception is LiteException lite && lite.ErrorCode == LiteException.INVALID_DATAFILE_STATE) return;
                 positions.Add(StackPosition());
             };
             AppDomain.CurrentDomain.FirstChanceException += thrown;
