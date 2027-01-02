@@ -26,13 +26,15 @@ namespace LiteDB.Engine
             // Works only with an os file, as in 5.x. An in-memory or temporary database ends with its engine: closing it loses it.
             if (!LiteDB.Client.Shared.NativeAdmission.IsFile(_settings)) return 0;
 
+            using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             if (_host != null)
             {
                 // A stopped or closed engine says why, before its disposed services do.
                 this.EnsureWriteAllowed();
                 return _host.Maintain(() => this.RebuildHost(options), _lifetime);
             }
-            if (_settings.ReadOnly) throw new IOException("Cannot rebuild a read-only database.");
+            // Also storage that turned out to be read-only when it was opened, such as a LogStream that cannot be written.
+            if (_settings.ReadOnly || _settings.ReadOnlyStorage) throw new IOException("Cannot rebuild a read-only database.");
             this.RequireAdmittedFile();
 
             // Every omitted option keeps its current value; conflicting options fail before the engine closes.
@@ -48,8 +50,18 @@ namespace LiteDB.Engine
             if (_locker.IsInTransaction) throw LiteException.AlreadyExistsTransaction();
             // A failure or a Dispose can end the engine during that wait: say so.
             var state = _state;
-            try { _locker.EnterExclusive(); }
+            var entered = false;
+            try
+            {
+                entered = _locker.EnterExclusive();
+                _disk.RefuseForeignLogFile();
+            }
             catch (Exception ex) when (state.ClosedCallError(ex) != null) { throw state.ClosedCallError(ex) ?? ex; }
+            catch
+            {
+                if (entered) _locker.ExitExclusive();
+                throw;
+            }
 
             var closeErrors = this.Close();
             // A failure that stopped the engine ends its transactions, so it can let this call through the wait.
@@ -57,16 +69,16 @@ namespace LiteDB.Engine
             state.ThrowIfStopped();
             state.FailedCloseSync = closeErrors.FirstOrDefault(NativeFileSync.IsFailedSync);
             if (_settings.SharedOneFile && (this.StorageUncertain || closeErrors.Count != 0))
+            {
+                this.ReportRefusedRebuild(closeErrors);
                 throw new AggregateException("Mapped rebuild refused after an unsuccessful storage close.", closeErrors);
-
-            // run build service
-            var rebuilder = new RebuildService(_settings);
+            }
 
             long diff;
             try
             {
                 // return how many bytes of diference from original/rebuild version
-                diff = rebuilder.Rebuild(options, collation);
+                diff = new RebuildService(_settings).Rebuild(options, collation);
             }
             catch (Exception ex)
             {
@@ -77,6 +89,8 @@ namespace LiteDB.Engine
                     _settings.Password = password;
                     _settings.Collation = collation;
                 }
+                // Still the old files: what closing them threw is not in this error.
+                else this.ReportClose(closeErrors);
                 throw;
             }
 

@@ -76,7 +76,7 @@ namespace LiteDB.Engine
         internal void ThrowIfHandleUnavailable() { _state.Validate(); _monitor.ValidateOwner(); }
 
         internal string[] GetTransactionCollectionNames() => AutoReadTransaction(transaction =>
-            _header.GetCollections().Select(x => x.Key).Concat(transaction.Snapshots.Where(x => x.CollectionPage != null).Select(x => x.CollectionName)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+            this.ReadCollections().Select(x => x.Key).Concat(transaction.Snapshots.Where(x => x.CollectionPage != null).Select(x => x.CollectionName)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
 
         private void ValidatePublicDispatch()
         {

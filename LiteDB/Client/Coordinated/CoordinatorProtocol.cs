@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using LiteDB.Client.Shared;
+using LiteDB.Engine;
 
 namespace LiteDB.Client.Coordinated
 {
@@ -20,6 +21,23 @@ namespace LiteDB.Client.Coordinated
     {
         /// <summary>Largest message a peer accepts. Settable only by tests.</summary>
         internal static int MaxMessageBytes { get; set; } = 64 * 1024 * 1024;
+
+        /// <summary>
+        /// Containers of a message around a document of the caller, with room to spare: the deepest document that a database
+        /// can read passes.
+        /// </summary>
+        private const int EnvelopeDepth = 8;
+
+        private const int MaxDepth = BufferReader.MAX_BSON_NESTING_DEPTH + EnvelopeDepth;
+
+        /// <summary>Whether a value has more than <paramref name="left"/> nested containers.</summary>
+        private static bool IsDeeper(BsonValue value, int left)
+        {
+            if (!value.IsDocument && !value.IsArray) return false;
+            if (left == 0) return true;
+            if (value.IsArray) return value.AsArray.Any(item => IsDeeper(item, left - 1));
+            return value.AsDocument.Values.Any(item => IsDeeper(item, left - 1));
+        }
 
         /// <summary>
         /// Longest Unix domain socket path, excluding the terminating NUL: sun_path is
@@ -62,14 +80,36 @@ namespace LiteDB.Client.Coordinated
         internal static string MutexName(string filename) =>
             "coord-" + SharedMutexNameFactory.CreateUsingSha1(filename);
 
-        internal static void Write(Stream stream, BsonDocument message)
+        internal static void Write(Stream stream, BsonDocument message) => Write(stream, Frame(message));
+
+        internal static void Write(Stream stream, byte[] frame)
         {
+            stream.Write(frame, 0, frame.Length);
+            stream.Flush();
+        }
+
+        /// <summary>Send an answer, or why it cannot be sent: a session never ends its process.</summary>
+        internal static void Reply(Stream stream, BsonDocument reply)
+        {
+            byte[] frame;
+            try { frame = Frame(reply); }
+            catch (Exception ex) { frame = Frame(Error(new LiteException(0, $"The coordinator's answer could not be sent ({ex.GetType().Name})."))); }
+            Write(stream, frame);
+        }
+
+        /// <summary>The bytes of a message. Fails before anything is sent, for example on text that is not valid UTF-16.</summary>
+        internal static byte[] Frame(BsonDocument message)
+        {
+            // The other side reads no deeper and no larger document. What is not sent fails alone.
+            if (IsDeeper(message, MaxDepth))
+                throw new LiteException(0, $"A message to or from the coordinator is nested more than {MaxDepth} levels deep.");
             var body = BsonSerializer.Serialize(message);
+            if (body.Length > Constants.MAX_DOCUMENT_SIZE)
+                throw new LiteException(0, $"A message to or from the coordinator has {body.Length} bytes, more than the limit of {Constants.MAX_DOCUMENT_SIZE}.");
             var frame = new byte[4 + body.Length];
             BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length);
             Buffer.BlockCopy(body, 0, frame, 4, body.Length);
-            stream.Write(frame, 0, frame.Length);
-            stream.Flush();
+            return frame;
         }
 
         /// <summary>Read one message. A closed pipe surfaces as <see cref="EndOfStreamException"/>.</summary>
@@ -84,7 +124,13 @@ namespace LiteDB.Client.Coordinated
                 throw new IOException($"Invalid coordinator message length {length}.");
             var body = new byte[length];
             ReadExactly(stream, body, token);
-            return BsonSerializer.Deserialize(body);
+            // As a lost connection: it is out of step, and the code of this error could stop the coordinator's engine.
+            try
+            {
+                using var reader = new BufferReader(body);
+                return reader.ReadDocument(containerDepth: 1 - EnvelopeDepth).GetValue();
+            }
+            catch (Exception ex) { throw new IOException("A message to or from the coordinator could not be read: " + ex.Message, ex); }
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, CancellationToken token)
@@ -134,9 +180,18 @@ namespace LiteDB.Client.Coordinated
             ? null
             : BsonExpression.Create(value["s"].AsString, value["p"].AsDocument);
 
+        private static bool IsVector(Query query) => query.HasVectorFilter || query.VectorFilter != null || query.VectorScore != null;
+
+        /// <summary>
+        /// What cannot be read over the pipe, or not as the caller means it: a vector query, and a file, whose relative name
+        /// belongs to the process that asks.
+        /// </summary>
+        internal static bool OnlyLocal(string collection, Query query) =>
+            IsVector(query) || collection.StartsWith("$file", StringComparison.OrdinalIgnoreCase);
+
         internal static BsonDocument QueryToBson(Query query)
         {
-            if (query.HasVectorFilter || query.VectorFilter != null || query.VectorScore != null)
+            if (IsVector(query))
                 throw new NotSupportedException("Vector queries inside a coordinated transaction are not supported by the experimental coordinator.");
             return new BsonDocument
             {

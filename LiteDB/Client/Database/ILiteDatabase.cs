@@ -150,7 +150,7 @@ namespace LiteDB
         long LimitSize { get; set; }
 
         /// <summary>
-        /// Get/Set in how many pages (8 Kb each page) log file will auto checkpoint (copy from log file to data file). Use 0 to manual-only checkpoint (and no checkpoint on dispose)
+        /// Get/Set in how many pages (8 Kb each page) log file will auto checkpoint (copy from log file to data file). Use 0 to manual-only checkpoint (and no checkpoint on dispose, except for a stream database without a log stream, whose commits would be lost)
         /// Default: 1000 pages
         /// </summary>
         int CheckpointSize { get; set; }

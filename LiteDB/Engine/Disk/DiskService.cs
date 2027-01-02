@@ -17,6 +17,7 @@ namespace LiteDB.Engine
         private readonly EngineState _state;
         private readonly bool _readOnly;
         private readonly bool _readOnlyStorage;
+        private readonly bool _callerData;
         private readonly ICoordinationSignals _signals;
         private readonly bool _sharedMode;
         private readonly Action<int> _durableCommitPublication;
@@ -67,6 +68,7 @@ namespace LiteDB.Engine
             _checkpointSyncs = settings.EffectiveCheckpointSyncs();
             _sharedDurability = settings.SharedDurability;
             LogIsVolatile = settings.LogIsVolatile;
+            _callerData = settings.DataStream != null;
             _logMayBuffer = settings.LogStream != null && !(settings.LogStream is MemoryStream);
             _signals = settings.CoordinationSignals;
             _sharedMode = settings.SharedMode;
@@ -76,6 +78,7 @@ namespace LiteDB.Engine
             {
                 _dataFactory = settings.CreateDataFactory();
                 _logFactory = new ChecksummedWalFactory(settings.CreateLogFactory(), _checksums);
+                _logDirectorySynced = !((ChecksummedWalFactory)_logFactory).IsFile;
 
                 _dataPool = new StreamPool(_dataFactory, false);
                 _logPool = new StreamPool(_logFactory, true);
@@ -101,12 +104,24 @@ namespace LiteDB.Engine
                             "Database '{0}' is empty and cannot be initialized in read-only mode.",
                             settings.Filename ?? _dataFactory.Name);
                     }
+                    if (!settings.RebuildCandidate) this.RefuseOrphanedWal();
                     LOG($"creating new database: '{Path.GetFileName(_dataFactory.Name)}'", "DISK");
 
                     using var structural = new StructuralScope(_signals);
-                    if (_dataFactory.Exists()) ResumeEncryptedCreation(_dataPool.Writer.Value);
-                    this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
-                        settings.CompactStorage == CompactStorageMode.Auto);
+                    var caller = settings.DataStream?.CanWrite == true ? settings.DataStream : null;
+                    var before = caller?.Length ?? 0; // more than 0 when an encrypted creation was interrupted
+                    try
+                    {
+                        if (_dataFactory.Exists()) ResumeEncryptedCreation(_dataPool.Writer.Value);
+                        this.Initialize(_dataPool.Writer.Value, settings.Collation, settings.InitialSize,
+                            settings.CompactStorage == CompactStorageMode.Auto);
+                    }
+                    catch when (caller != null)
+                    {
+                        // Part of a first page would never open again, and a salt page only with this password.
+                        try { if (caller.Length > before) caller.SetLength(before); } catch (Exception) { }
+                        throw;
+                    }
                     dataLength = _dataFactory.GetLength();
                 }
 
@@ -122,10 +137,6 @@ namespace LiteDB.Engine
 
                 _dataTrailingLength = dataLength % PAGE_SIZE;
                 _dataLength = dataLength - _dataTrailingLength - PAGE_SIZE;
-
-                // Unix: a log that 5.x left behind can be readable for more accounts than the data file.
-                if (settings.LogStream == null && _dataFactory is FileStreamFactory && !settings.ReadOnly && !_readOnlyStorage)
-                    LiteDB.Client.Shared.DatabaseFileRights.Narrow(FileHelper.GetLogFile(settings.Filename), settings.Filename);
 
                 if (_logFactory.Exists())
                 {
@@ -147,6 +158,16 @@ namespace LiteDB.Engine
                 TryDispose(_cache);
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Unix: a log that 5.x left behind can be readable for more accounts than the data file. Called once recovery
+        /// has accepted the log: a refused open leaves its rights as they are.
+        /// </summary>
+        internal void NarrowLogRights()
+        {
+            if (((ChecksummedWalFactory)_logFactory).Inner is FileStreamFactory log && _dataFactory is FileStreamFactory data && !_readOnly && !_readOnlyStorage)
+                LiteDB.Client.Shared.DatabaseFileRights.Narrow(log.Filename, data.Filename);
         }
 
         // A grouped confirmation is intentionally withheld from mapped readers until

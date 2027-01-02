@@ -14,7 +14,7 @@ namespace LiteDB.Engine
     /// <summary>
     /// [ThreadSafe]
     /// </summary>
-    internal class RebuildService
+    internal partial class RebuildService
     {
         /// <summary>
         /// Exception.Data key on a failed installation: which database the rollback left at the live path.
@@ -85,7 +85,20 @@ namespace LiteDB.Engine
 
         public long Rebuild(RebuildOptions options, Collation currentCollation = null)
         {
-            using var maintenance = _settings.SharedMaintenance?.Invoke();
+            var maintenance = _settings.SharedMaintenance?.Invoke();
+            Exception failure = null;
+            try { return this.RebuildFile(options, currentCollation); }
+            catch (Exception error) { failure = error; throw; }
+            finally
+            {
+                // The caller needs the rebuild's own error: it also says which file is live now (#2803).
+                try { maintenance?.Dispose(); }
+                catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+            }
+        }
+
+        private long RebuildFile(RebuildOptions options, Collation currentCollation)
+        {
             var backupFilename = FileHelper.GetSuffixFile(_settings.Filename, "-backup", true);
             var backupLogFilename = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_settings.Filename), "-backup", true);
             var tempFilename = FileHelper.GetSuffixFile(_settings.Filename, "-temp", true);
@@ -100,7 +113,9 @@ namespace LiteDB.Engine
                 throw;
             }
 
-            return this.Install(backupFilename, backupLogFilename, tempFilename);
+            var difference = this.Install(backupFilename, backupLogFilename, tempFilename);
+            this.EmptyCallerLog();
+            return difference;
         }
 
         /// <summary>
@@ -406,7 +421,7 @@ namespace LiteDB.Engine
                     TryRollback(() => RebuildRecovery.Complete(_settings.Filename, _settings.SharedOneFile, Math.Max(MoveTimeoutSeconds, Left())), rollbackErrors);
 
                 if (rollbackErrors.Count > 0)
-                    installException.Data[RollbackErrorsDataKey] = new AggregateException(rollbackErrors);
+                    installException.Attach(RollbackErrorsDataKey, new AggregateException(rollbackErrors));
                 throw;
             }
 
@@ -429,7 +444,7 @@ namespace LiteDB.Engine
             var cleanupErrors = new List<Exception>();
             TryRollback(() => DeleteReplacement(tempFilename), cleanupErrors);
             if (cleanupErrors.Count > 0)
-                failure.Data[RollbackErrorsDataKey] = new AggregateException(cleanupErrors);
+                failure.Attach(RollbackErrorsDataKey, new AggregateException(cleanupErrors));
         }
 
         private static void Move(string source, string target, int timeoutSeconds, bool undo = false) => FileHelper.Exec(timeoutSeconds, () =>

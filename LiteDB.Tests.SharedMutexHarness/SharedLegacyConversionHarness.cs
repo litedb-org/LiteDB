@@ -20,7 +20,10 @@ internal static class SharedLegacyConversionHarness
             Console.WriteLine("done");
             return true;
         }
-        if (mode != "legacy-conversion-cut") return false;
+        // The same cut in the other two writable modes: "-direct" and "-lease" (two-file Shared).
+        var direct = mode == "legacy-conversion-cut-direct";
+        var lease = mode == "legacy-conversion-cut-lease";
+        if (mode != "legacy-conversion-cut" && !direct && !lease) return false;
         var stage = args[4];
         var reached = 0;
         EngineState.SimulateProcessCrash = phase =>
@@ -30,8 +33,18 @@ internal static class SharedLegacyConversionHarness
             Console.Out.Flush();
             Thread.Sleep(Timeout.Infinite);
         };
+        if (direct)
+        {
+            using var engine = new LiteEngine(new EngineSettings { Filename = filename, Password = password });
+        }
+        else if (lease)
+        {
+            // This mode opens its engine with the first operation.
+            using var engine = new SharedEngine(new EngineSettings { Filename = filename, Password = password, SharedOneFile = false });
+            engine.Pragma("USER_VERSION");
+        }
         // No SharedOneFile choice: the selection an application gets by default.
-        using (var engine = new SharedEngine(new EngineSettings { Filename = filename, Password = password }))
+        else using (var engine = new SharedEngine(new EngineSettings { Filename = filename, Password = password }))
         {
             if (engine.MappedReaderTable == null) throw new InvalidOperationException("The default open did not select the one-file participant.");
         }

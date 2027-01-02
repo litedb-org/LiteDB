@@ -1,0 +1,34 @@
+{
+  "id": "Issue_2803_FailedRollbackHidesError",
+  "title": "A failed rollback hides why the statement failed",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/2803"
+  ],
+  "failingSince": "5.0.21",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "transaction",
+    "rollback"
+  ],
+  "supports": [
+    "linux",
+    "windows"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: the insert of a duplicate key reports only the failed rollback"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 1,
+      "logContains": "FIXED: the insert throws the duplicate key and carries the error of the failed rollback, the next call reports the full disk, and a reopen finds only the saved document"
+    }
+  }
+}

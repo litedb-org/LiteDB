@@ -50,6 +50,9 @@ class ReproMatrixTests(unittest.TestCase):
         active = [repro for repro in self.inventory() if repro["name"] not in retired]
         self.assertEqual({"Issue_2561_TransactionMonitor", "Issue_2722_MapperCloneAttributes",
                           "Issue_2949_LateGlobalMapper",
+                          "Issue_2821_FailedCheckpointAfterCommit",
+                          "Issue_3047_SilentFailedClose",
+                          "Issue_2803_FailedRollbackHidesError",
                           "Issue_3082_AllocationPublication",
                           "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore",
                           "Issue_3124_LinqLiftedNulls", "Issue_3124_LinqSignedZero",
@@ -64,7 +67,9 @@ class ReproMatrixTests(unittest.TestCase):
                           "Issue_3135_WarmAbandonedReader", "Issue_3135_OffThreadCursorRemoval",
                           "Issue_1958_FailedRebuildReopen",
                           "Issue_3146_SharedForeignResultReconcile", "Issue_3146_DefaultSharedConverts5xLog",
-                          "Issue_3124_ConvertedWalClearedMarker", "Issue_3213_SharedLostRelease"},
+                          "Issue_3124_ConvertedWalClearedMarker", "Issue_3213_SharedLostRelease",
+                          "Issue_2785_ForeignLogDeleted",
+                          "Issue_3242_StreamFullDisk", "Issue_3292_StreamCloseCheckpoint"},
                          {repro["name"] for repro in active})
         for tier in ("pr", "full"):
             with self.subTest(tier=tier):

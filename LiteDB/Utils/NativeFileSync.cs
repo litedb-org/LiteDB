@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using LiteDB.Engine;
 using LiteDB.Utils;
 
 namespace LiteDB
@@ -59,8 +60,9 @@ namespace LiteDB
             if (simulate != null)
             {
                 stream.Flush(true);
-                var injected = simulate(stream.Name);
-                if (injected != 0) throw new FileSyncException(stream.Name, injected, _bsd);
+                var file = SharedFileHandles.PathOf(stream);
+                var injected = simulate(file);
+                if (injected != 0) throw new FileSyncException(file, injected, _bsd);
                 return;
             }
 #endif
@@ -83,8 +85,9 @@ namespace LiteDB
 
             // Push managed buffers to the OS, then sync the descriptor ourselves.
             stream.Flush(false);
-            var errno = Sync(stream.SafeFileHandle, stream.Name, fsync, fcntl);
-            if (errno != 0) throw new FileSyncException(stream.Name, errno, _bsd);
+            var path = SharedFileHandles.PathOf(stream);
+            var errno = Sync(stream.SafeFileHandle, path, fsync, fcntl);
+            if (errno != 0) throw new FileSyncException(path, errno, _bsd);
         }
 
         private const string FailedSyncDataKey = "LiteDB.FailedSync";
@@ -265,7 +268,6 @@ namespace LiteDB
     internal sealed class FileSyncException : IOException
     {
         private const int EINVAL = 22;
-        private const int EROFS = 30;
         private const int ENOTSUP_BSD = 45;
         private const int EOPNOTSUPP_BSD = 102;
         private const int ENOTSUP_LINUX = 95;
@@ -276,7 +278,7 @@ namespace LiteDB
                 : $"Device sync of '{path}' failed (errno {errno}).", errno)
         {
             Errno = errno;
-            IsUnsupported = errno == EINVAL || errno == EROFS ||
+            IsUnsupported = errno == EINVAL ||
                 (bsd ? errno == ENOTSUP_BSD || errno == EOPNOTSUPP_BSD : errno == ENOTSUP_LINUX);
         }
 
@@ -292,7 +294,9 @@ namespace LiteDB
         internal int Errno { get; }
 
         /// <summary>
-        /// True when the answer means "this file cannot be synced" (#2242), not that a sync failed.
+        /// True when the answer means "this file cannot be synced" (#2242), not that a sync failed. EROFS is a failure:
+        /// LiteDB syncs what it has just written, so the system made the file system read-only after an error, and
+        /// drops what it had not stored.
         /// </summary>
         internal bool IsUnsupported { get; }
     }

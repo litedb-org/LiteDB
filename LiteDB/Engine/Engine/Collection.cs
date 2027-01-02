@@ -15,7 +15,15 @@ namespace LiteDB.Engine
         {
             this.ValidatePublicDispatch();
             _state.Validate();
-            return _header.GetCollections().Select(x => x.Key);
+            return this.ReadCollections().Select(x => x.Key);
+        }
+
+        /// <summary>The collection map, unless the engine stopped: then it can hold what a failed commit changed.</summary>
+        private IEnumerable<KeyValuePair<string, uint>> ReadCollections()
+        {
+            var collections = _header.GetCollections();
+            _state.ThrowIfStopped();
+            return collections;
         }
 
         /// <summary>

@@ -439,8 +439,19 @@ three of `internals`, `remaining-regressions` and `remaining` left (2-6 minutes 
 those hosts), so it would have needed at most about 29 minutes. A runner test checks
 that each workflow job running the partition suite runs it unsharded, or runs every
 shard exactly once with otherwise identical arguments, a limit of at most 40 minutes
-and the later shards set to run after a failure, and that the Windows and macOS
-jobs are sharded.
+and the later shards set to run after a failure, and that the jobs which run every
+partition are sharded.
+
+## Linux step shards
+
+The Linux x64 .NET 8 job took 39:48 of its 40 minutes in one green run of #3242 (head
+4fe76d12c) and exceeded the step limit in the next, CI
+[51900006194](https://github.com/litedb-org/LiteDB/actions/runs/51900006194), with no
+failed test: every partition ran about 5 % longer and `remaining-regressions` or
+`remaining` was still running. ARM64 .NET 8 took 40:38 as a whole job on #3232. The
+limit is kept. The x64 and ARM64 jobs and the test job of `publish-release.yml` now run
+the same two shards as Windows and macOS, each in a step of 40 minutes. By the step log
+of the run that timed out, shard 1 takes about 20 minutes and shard 2 about 21.
 
 ## Windows x86 engine complement split
 
@@ -621,3 +632,21 @@ still contains `Shared`; no `query` slice does. `vector-mutation-counts` and
 head: the runner's `-VerifyPartitions` reports 0 methods outside exactly one
 partition for both the old and the new tables, and a VSTest `/TestCaseFilter`
 listing of each new session equals the matcher's set plus the runtime guards.
+
+## Issues and regressions on the v6 stack (2027-01-02)
+
+The Windows x64 .NET 10 leg of run 53232204922 aborted `issues` at the 300 s limit:
+2,391 cases had passed in 4 m 56 s, the last ones at normal speed. The tests of several
+fixes had added up in one session. `remaining-regressions` took 229 s in the same leg.
+Sums of the TRX durations of that leg (one leg only; `issues` stopped before its end):
+
+| Session | Selects | Sum |
+| --- | --- | ---: |
+| `issues-errors` | Issue2803*, Issue3047* | about 130 s |
+| `issues-commit` | Issue3208*, Issue3289* | about 75 s |
+| `issues` (complement) | every other issue class | about 90 s |
+| `regressions-foreign-wal` | ForeignWal_Tests | 99 s |
+| `remaining-regressions` (complement) | every other regression class | 128 s |
+
+Each new slice is the old filter AND a list of class prefixes, and each complement the old
+filter AND NOT every prefix, so together they select exactly the old set.

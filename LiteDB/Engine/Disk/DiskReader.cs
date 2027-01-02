@@ -144,6 +144,9 @@ namespace LiteDB.Engine
             // A call that is just ending returned the streams already: they belong to the pools again.
             if (_disposed != 0) return;
             _abandoned = true;
+            Interlocked.MemoryBarrier();
+            // The call has just ended, and its streams are back in their pools: the closing checkpoint may rent them.
+            if (Volatile.Read(ref _disposed) != 0) return;
             this.CloseStreams();
         }
 
