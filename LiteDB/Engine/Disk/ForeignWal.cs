@@ -250,7 +250,10 @@ namespace LiteDB.Engine
             const int sector = 512;
             const int saltEnd = 1 + ENCRYPTION_SALT_SIZE;
             const int checkEnd = AesPreamble.CHECK_START + AesPreamble.CHECK_SIZE;
-            if (page[0] != 1 || DiskService.IsWalPagePrefix(new BufferSlice(page, 0, PAGE_SIZE))) return false;
+            if (page[0] != 1) return false;
+            // A salt can look like the start of a page header, but what follows it is zero. A page has its free position there.
+            var header = new BufferSlice(page, 0, PAGE_SIZE);
+            if (DiskService.IsWalPagePrefix(header) && header.ReadUInt16(BasePage.P_NEXT_FREE_POSITION) >= PAGE_HEADER_SIZE) return false;
             int Zeros(int from, int to) => page.Skip(from).Take(to - from).Count(x => x == 0);
             var unused = sector - saltEnd - AesPreamble.CHECK_SIZE;
             return Zeros(1, saltEnd) <= 3 && Zeros(AesPreamble.CHECK_START, checkEnd) <= 4 &&

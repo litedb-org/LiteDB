@@ -288,6 +288,24 @@ namespace LiteDB.Tests.Regressions
         }
 
         [Fact]
+        public void Every_salt_of_an_encrypted_log_with_damage_is_recognized()
+        {
+            var random = new Random(2785);
+            for (var run = 0; run < 5000; run++)
+            {
+                var log = new byte[2 * PAGE_SIZE];
+                random.NextBytes(log);
+                Array.Clear(log, 1 + ENCRYPTION_SALT_SIZE, PAGE_SIZE - 1 - ENCRYPTION_SALT_SIZE);
+                for (var i = AesPreamble.CHECK_START; i < AesPreamble.CHECK_START + AesPreamble.CHECK_SIZE; i++) log[i] = (byte)random.Next(256);
+                log[0] = 1;
+                // Some salts look like the start of a page header.
+                if (run % 2 == 0) log[BasePage.P_PAGE_TYPE] = (byte)random.Next(6);
+                log[random.Next(PAGE_SIZE - 100) + 100] ^= 1;
+                ForeignWal.IsEncrypted(new MemoryStream(log)).Should().BeTrue("run {0}", run);
+            }
+        }
+
+        [Fact]
         public void Torn_plain_page_with_the_first_byte_of_an_encrypted_log_is_not_one()
         {
             // Each sector of a page that a power loss tore holds the new bytes, zeros, or what was there before.

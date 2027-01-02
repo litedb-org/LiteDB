@@ -90,6 +90,8 @@ namespace LiteDB.Tests.Regressions
                 {
                     using var db = files.Database(connection);
                     db.GetCollection("docs").Count().Should().Be(Documents);
+                    // Two-file Shared reads through a read-only engine.
+                    if (connection != "read-only") db.GetCollection("other").Insert(new BsonDocument());
                     // An accepted log loses the rights that the data file does not give.
                     File.GetUnixFileMode(files.LogName).Should().Be(connection == "read-only" ? mode | UnixFileMode.OtherRead : mode);
                 }
