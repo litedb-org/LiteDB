@@ -145,6 +145,7 @@ namespace LiteDB.Engine
             if (!closed.ClosedByDispose) return;
 
             const string REOPEN = "Dispose every connection of this process to the database, then open it again. ";
+            const string REBUILT = "The database was rebuilt, but could not be opened again. " + REOPEN + "It has the password and collation of the rebuild. ";
             LiteException failure;
             if (rebuilt)
             {
@@ -152,16 +153,17 @@ namespace LiteDB.Engine
                 this.Close(error);
                 error.Data[RebuildService.LiveStateDataKey] = RebuildService.LiveStateReplacement;
                 failure = new LiteException(CodeOf(error), error,
-                    "The database was rebuilt, but could not be opened again. " + REOPEN + "{0}", error.Message);
+                    REBUILT + "{0}", error.Message);
             }
             else
             {
+                // The installation can fail after the replacement is live, or have to leave it there.
+                var replaced = error.Data[RebuildService.LiveStateDataKey] as string == RebuildService.LiveStateReplacement;
                 try
                 {
                     // The files read back complete from the cache, but nobody knows what the device has. Later commits
                     // would depend on it. A replacement that is live has syncs of its own, which succeeded.
-                    if (closed.FailedCloseSync is Exception unsynced &&
-                        error.Data[RebuildService.LiveStateDataKey] as string != RebuildService.LiveStateReplacement)
+                    if (closed.FailedCloseSync is Exception unsynced && !replaced)
                         throw new IOException("The files could not be synced before the rebuild. " + unsynced.Message, unsynced);
                     // The marker explains a missing or half-installed file better than the admission does.
                     RebuildRecovery.EnsureAvailable(_settings);
@@ -174,7 +176,7 @@ namespace LiteDB.Engine
                 {
                     this.Close(reopenError);
                     failure = new LiteException(CodeOf(reopenError), new AggregateException(error, reopenError),
-                        "Rebuild failed, and the database could not be opened again. " + REOPEN +
+                        (replaced ? REBUILT : "Rebuild failed, and the database could not be opened again. " + REOPEN) +
                         "Rebuild: {0} Reopen: {1}", error.Message, reopenError.Message);
                     // Wrapped: .NET Framework refuses an exception type here that is not serializable.
                     error.Data[RebuildService.ReopenErrorDataKey] = new AggregateException(reopenError);

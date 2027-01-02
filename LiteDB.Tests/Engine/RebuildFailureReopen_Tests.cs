@@ -182,7 +182,7 @@ namespace LiteDB.Tests.Engine
                 RebuildService.SimulateInstallFailure = null;
                 var reopen = ReopenError(error).Should().BeAssignableTo<LiteException>().Which;
                 var files = Snapshot();
-                AssertRefused(db, reopen.ErrorCode, "injected before-recovery-marker", reopen.Message);
+                AssertRefused(db, reopen.ErrorCode, "Rebuild failed", "injected before-recovery-marker", reopen.Message);
                 Action use = () => db.GetCollection("rows").Count();
                 use.Should().Throw<LiteException>().Which.InnerException.Should().BeOfType<AggregateException>()
                     .Which.InnerExceptions.Should().Equal(error, reopen);
@@ -240,9 +240,35 @@ namespace LiteDB.Tests.Engine
                     NativeAdmission.ReplacementStage = null;
                     RebuildService.SimulateInstallFailure = null;
                 }
-                AssertRefused(db, LiteException.ENGINE_DISPOSED, "injected after-temp-install", "Native replacement failed");
+                AssertRefused(db, LiteException.ENGINE_DISPOSED, "was rebuilt", "injected after-temp-install", "Native replacement failed");
             }
             AssertCold(null, 2);
+        }
+
+        [Fact]
+        public void Calls_after_a_failed_lock_move_say_that_the_database_was_rebuilt()
+        {
+            using (var db = Open("old", Direct))
+            {
+                Seed(db, wal: true);
+                var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
+                NativeAdmission.ReplacementStage = (filename, stage) =>
+                {
+                    if (filename == canonical && stage == "before-rekey") throw new IOException("injected rekey");
+                };
+                try
+                {
+                    Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new" });
+                    var error = rebuild.Should().Throw<IOException>().WithMessage("injected rekey").Which;
+                    error.Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateReplacement);
+                }
+                finally { NativeAdmission.ReplacementStage = null; }
+                AssertRefused(db, LiteException.ENGINE_DISPOSED, "was rebuilt", "password and collation of the rebuild",
+                    "injected rekey", "Native replacement failed");
+            }
+            Action old = () => AssertCold("old", 2);
+            old.Should().Throw<LiteException>().WithMessage("*password*");
+            AssertCold("new", 2);
         }
 
         [Fact]
