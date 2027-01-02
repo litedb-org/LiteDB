@@ -68,10 +68,10 @@ An idle participant closes, and its files are released, when any of these happen
 | Action | Outcome |
 | --- | --- |
 | Copy or back up `.db` alone | complete when the last connection to leave was writable; check `-log` when a read-only process may have been the last. With `DurableCommits=false`, the last writer's changes reach `.db` when the lingering participant is released: call `ReleaseIdle(file)` before copying, moving or deleting the `.db` file |
-| Check whether that is true | `-log` absent or empty means `.db` alone is complete. A non-empty `-log` means a checkpoint failed, did not run, or another process is still attached; the cause is on the `LiteDB.Shared` event source (event 1 `IdleCheckpointFailed`, event 2 `IdleCheckpointSkipped` with a reason). A caller that needs a hard guarantee calls `Checkpoint()`, which throws normally |
+| Check whether that is true | `-log` absent or empty means `.db` alone is complete. A non-empty `-log` means a checkpoint failed, did not run, or another process is still attached; the cause is on the `LiteDB.Shared` event source (event 1 `IdleCheckpointFailed`, event 2 `IdleCheckpointSkipped` with a reason; with linger off only a failed close is reported, as event 7 `CloseFailed`). To be certain, call `Checkpoint()` before `Dispose`, which throws when it fails, and still check `-log`: beside a reader or another writer it can keep content without a failure |
 | Copy `.db` and `-log` together | `-log` is empty or absent. Nothing changes the files later, unless another process committed in the meantime; then the idle process finishes that work within a tick. With `DurableCommits=false` call `ReleaseIdle(file)` before this copy too: `-log` can hold the last commits, and the release at the end of the interval moves them into `.db` and empties `-log`. A copy of `.db` made before that and of `-log` made after it misses them |
-| Overwrite in place, restore, template reset | works on Linux and macOS, also `File.Copy(..., overwrite: true)` and `File.Create`, which .NET refuses while another stream holds its lock on the file: an idle participant keeps no such lock ("What an idle participant holds" below); on Windows see `File.Delete` below. The next open sees the new content, encrypted or not: the replacement changes the identity, the length, the first 16 KiB or the modification and change time, so the stamp mismatches and the idle participant is dropped without touching storage. An external rewrite that keeps all of these is not seen ("What the stamp compares" below). With `DurableCommits=false` call `ReleaseIdle(file)` first: a lingering non-durable writer's `-log` holds commits not yet in `.db`, and the next open would replay them over a restore of the same WAL generation; after a killed holder, open the database once and call `Checkpoint()` before restoring |
-| Delete and recreate | the next open sees the new file |
+| Overwrite in place, restore, template reset | works on Linux and macOS, also `File.Copy(..., overwrite: true)` and `File.Create`, which .NET refuses while another stream holds its lock on the file: an idle participant keeps no such lock ("What an idle participant holds" below); on Windows see `File.Delete` below. The next open sees the new content, encrypted or not: the replacement changes the identity, the length, the first 16 KiB or the modification and change time, so the stamp mismatches and the idle participant is dropped without touching storage. An external rewrite that keeps all of these is not seen ("What the stamp compares" below). With `DurableCommits=false` call `ReleaseIdle(file)` first: a lingering non-durable writer's `-log` holds commits not yet in `.db`, and the next open would replay them over a restore of the same WAL generation, and is refused beside any other file ([D-44](v6-decisions.md)); after a killed holder, open the database once and call `Checkpoint()` before restoring |
+| Delete and recreate | the next open sees the new file. With `DurableCommits=false` call `ReleaseIdle(file)` first: beside a `-log` that still holds commits, the next open is refused ([D-44](v6-decisions.md)) |
 | Replace or delete while a connection is still open | that connection throws, see [replacing the file](shared-mode-safety.md#replacing-the-file-of-an-open-connection) |
 | Move or rename, also over another database, or move the folder (Linux, macOS) | the next open under the new name works at once in the process that lingered. While another process lingers on the file, the new name is refused for up to that process's interval: nothing at the new name leads to it. Call `ReleaseIdle` with the previous name or `ReleaseAllIdle()` there before the move, or set `shared linger=0` there; the message says so. On macOS FAT and exFAT volumes the refusal also applies in the same process |
 | Delete a stray `-log` | nothing is lost: it is empty (with `DurableCommits = false` it can hold synced commits until the participant is released: call `ReleaseIdle` first; after a killed holder, open the database once instead) |
@@ -460,14 +460,16 @@ mutex, and exclusive DMS when alone) is a try without a wait.
 
 **Failures.** The whole step is one `try`. Any exception means "not clean": the
 participant does not linger, the WAL stays authoritative and the next opener
-recovers it. A caller that needs a hard guarantee calls `Checkpoint()` itself,
-which throws normally. There is no setting to turn the idle checkpoint off;
+recovers it. A caller that has to know calls `Checkpoint()` itself, which throws
+when it fails, and checks `-log` after its `Dispose`. There is no setting to turn the idle checkpoint off;
 `CHECKPOINT = 0` disables it as it disables close checkpoints, and then nothing
 lingers while the WAL has content.
 
 **What is reported.** The exact signal is a non-empty `-log` after the last
 `Dispose`. The cause is one event per close on the `EventSource` named
-`LiteDB.Shared`, raised only with `SharedLinger > 0`:
+`LiteDB.Shared`, raised only with `SharedLinger > 0`. Event 7 `CloseFailed` can come as
+well, when a connection failed to close its own engine before
+([release notes](release-notes.md#a-failed-close-3047)):
 
 | Id | Event | Level | Payload | When |
 | --- | --- | --- | --- | --- |

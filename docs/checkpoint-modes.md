@@ -144,7 +144,10 @@ reordered unsynced writes, with successful syncs honored. Two things differ:
   header (its write was lost while other pages landed) or already the final
   header, damage looks like an unfinished barrier or a newer generation: the WAL
   is recovered to its verified prefix and `$database.recoveryInvalidWalTail`
-  reports the discarded tail. This is the `corrupt-input` model combined with
+  reports the discarded tail. Beside the final header, the open is refused instead
+  when more pages of the WAL are missing in the data file than frames are damaged or
+  blank, or when one of them is from a commit after sequence `Q`
+  ([logs of another generation](page-and-wal-checksums.md#logs-of-another-generation)). This is the `corrupt-input` model combined with
   lost writes, not power loss alone.
 - **Older pre-release v6 builds.** Headers with `Q != 0` are unknown to engines
   built before this change. Steady-state mode-2 files open normally there (the
@@ -181,7 +184,7 @@ padding they depend on never reach the device:
 | During copy, torn header, footer not durable | Open fails: the header cannot be recovered |
 | During copy, `DurableCommits=false` | Copied pages of commits whose frames were never synced: a partially applied transaction, undetected |
 | During copy, durable commits | WAL frames were synced by their commits; torn data pages are redone |
-| After the data sync | Same as mode 2 |
+| After the data sync | As mode 2, except that the WAL was never synced. If only parts of it reached the device and the data file is complete, the next open can refuse the pair as [logs of another generation](page-and-wal-checksums.md#logs-of-another-generation): more pages can then differ than one torn commit explains |
 
 Mode 1 matches the checkpoint ordering of LiteDB 5.0.21. Use it only where the
 file can be restored or rebuilt. It is never chosen implicitly.

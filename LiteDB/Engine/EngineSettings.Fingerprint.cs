@@ -101,6 +101,7 @@ namespace LiteDB.Engine
                 this.NativeAdmitted,
                 this.NativeAdmissionOff,
                 this.RebuildCandidate,
+                this.ExistingFileOnly,
 #if DEBUG || TESTING
                 this.CheckpointDrainMilliseconds,
 #endif
@@ -117,7 +118,7 @@ namespace LiteDB.Engine
             nameof(SharedOneFileOverride), nameof(SharedOneFile), nameof(SharedTruncateWithPeersOverride), nameof(SharedTruncateWithPeers),
             nameof(SharedMemorySize), nameof(SharedProcessCapacity), nameof(SharedGenerationCapacity), nameof(SharedReadSnapshot),
             nameof(CloseCheckpointPages), nameof(CheckpointEachCommit), nameof(SharedWriterTenure), nameof(BypassDirectHost), nameof(SharedMode),
-            nameof(NativeAdmitted), nameof(NativeAdmissionOff), nameof(RebuildCandidate),
+            nameof(NativeAdmitted), nameof(NativeAdmissionOff), nameof(RebuildCandidate), nameof(ExistingFileOnly),
 #if DEBUG || TESTING
             nameof(CheckpointDrainMilliseconds),
 #endif

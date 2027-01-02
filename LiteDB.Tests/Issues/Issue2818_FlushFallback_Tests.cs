@@ -13,7 +13,8 @@ namespace LiteDB.Tests.Issues
         // Windows reports HRESULT_FROM_WIN32(code); Unix runtimes report the raw errno.
         private static readonly bool _isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         private static readonly int _invalidFunction = _isWindows ? unchecked((int)0x80070001) : 22; // EINVAL
-        private static readonly int _notSupported = _isWindows ? unchecked((int)0x80070032) : 30; // EROFS
+        private static readonly int _notSupported = _isWindows ? unchecked((int)0x80070032) : RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? 45 : 95; // ENOTSUP
+        private static readonly int _readOnly = _isWindows ? unchecked((int)0x80070013) : 30; // EROFS
         private static readonly int _diskFull = _isWindows ? unchecked((int)0x80070070) : 28; // ENOSPC
 
         /// <summary>
@@ -118,6 +119,14 @@ namespace LiteDB.Tests.Issues
 
         [Fact]
         public void Commit_still_stops_the_engine_when_the_durable_flush_fails_with_disk_full()
+            => FailedDurableFlushStops(new IOException("There is not enough space on the disk.", _diskFull));
+
+        /// <summary>The system stopped writing after an error: this is no storage that cannot sync.</summary>
+        [Fact]
+        public void Commit_still_stops_the_engine_when_the_durable_flush_finds_the_storage_read_only()
+            => FailedDurableFlushStops(new IOException("The media is write protected.", _readOnly));
+
+        private static void FailedDurableFlushStops(IOException failure)
         {
             using var dataFile = new TempFile();
             using var logFile = new TempFile();
@@ -129,7 +138,7 @@ namespace LiteDB.Tests.Issues
             var rows = db.GetCollection("rows");
             rows.Insert(new BsonDocument { ["_id"] = 1 });
             var plainBefore = log.PlainFlushes;
-            log.DurableFailure = new IOException("There is not enough space on the disk.", _diskFull);
+            log.DurableFailure = failure;
 
             Action write = () => rows.Insert(new BsonDocument { ["_id"] = 2 });
             Action nextWrite = () => rows.Insert(new BsonDocument { ["_id"] = 3 });

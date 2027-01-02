@@ -24,7 +24,9 @@ payloads; copying still verifies each frame's checksum.
    together with the preceding WAL before writing any data pages.
 2. Copy committed WAL pages to data and sync data.
 3. Publish and sync the new generation salt in the data header.
-4. Truncate the WAL. A surviving old WAL cannot match the new salt.
+4. Truncate the WAL. A surviving old WAL cannot match the new salt. The next open
+   checks that its commits are in the data file and then removes it together with its
+   footer ([logs of another generation](page-and-wal-checksums.md#logs-of-another-generation)).
 
 If a crash tears the header in steps 2 or 3, opening validates the footer and uses
 its intact header to bootstrap ordinary WAL recovery. A writable open writes and

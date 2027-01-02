@@ -404,8 +404,9 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
                 OwnershipAssertions.BeforeTicketWait(_header, _disk.WalWriterLock, _snapshots.Count + _cursorSnapshots.Count);
 #endif
-                _disk.CompleteCommitTicket(_transPages.CommitTicket);
-                _disk.PublishDurableCommit(_walIndex.CurrentReadVersion);
+                var unsaved = _disk.CompleteCommitTicket(_transPages.CommitTicket);
+                if (_transPages.UnsavedCommit == 0) _transPages.UnsavedCommit = unsaved;
+                _disk.PublishCompletedCommit(_walIndex.CurrentReadVersion);
             }
 
             // Only a durably committed transaction counts and reports vectors its deletes could not
@@ -431,24 +432,6 @@ namespace LiteDB.Engine
                 _snapshots.Clear();
                 _cursorSnapshots.Clear();
             }
-        }
-        internal void PersistAndConfirm()
-        {
-            // persist all dirty page as commit mode (mark last page as IsConfirm)
-            var count = this.PersistDirtyPages(true);
-
-            // update wal-index (if any page was added into log disk)
-            if (count > 0)
-            {
-#if DEBUG || TESTING
-                _disk.TestCrashPoint("wal-before-index-confirmation");
-#endif
-                _walIndex.ConfirmTransaction(_transPages.TransactionID, _transPages.DirtyPages.Values, _headerPosition);
-#if DEBUG || TESTING
-                _disk.TestCrashPoint("wal-after-index-confirmation");
-#endif
-            }
-            _header.Allocations.Complete(_transPages);
         }
 
         /// <summary>

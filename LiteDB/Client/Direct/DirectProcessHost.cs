@@ -225,6 +225,7 @@ namespace LiteDB.Client.Direct
             // the header and dispose a sibling), and elect the final closer atomically once
             // the last reserved cleanup completes. Final teardown therefore never runs inside
             // an outer facade's rollback callback, which still holds its reservation.
+            using var reports = CloseReports.Defer();
             using (UninterruptedLock.Enter(_lifecycle))
             {
                 bool final;
@@ -247,7 +248,10 @@ namespace LiteDB.Client.Direct
                 }
                 if (final)
                 {
-                    this.CloseFinal(owner);
+                    // From a callback of this thread's own maintenance, which still uses the files: the locks stay until
+                    // it ends, or the next owner's commits would be overwritten.
+                    if (_maintaining) (_closeAfterMaintenance, _nestedOwner) = (true, owner);
+                    else this.CloseFinal(owner);
                     return;
                 }
             }
@@ -327,6 +331,41 @@ namespace LiteDB.Client.Direct
             }
         }
 
+        // The last facade's Dispose came from a callback of the maintenance. Under the lifecycle monitor.
+        private volatile bool _closeAfterMaintenance;
+        private TransactionMonitor _nestedOwner;
+
+        /// <summary>This thread runs the maintenance, or closes this host.</summary>
+        internal bool MaintainedHere => Monitor.IsEntered(_lifecycle);
+
+        /// <summary>
+        /// For a further Dispose of the last facade, from another thread: it returns when the files are released, which
+        /// a Dispose inside the maintenance left to the end of that. Not in a callback of a stream, which that can need.
+        /// A callback of the maintenance that waits for such a Dispose waits for itself.
+        /// </summary>
+        internal void WaitForNestedClose()
+        {
+            if (_closeAfterMaintenance) using (UninterruptedLock.Enter(_lifecycle)) { }
+        }
+
+        /// <summary>Inside maintenance, which keeps every other thread's final release out.</summary>
+        internal void RequireOpen()
+        {
+            if (_closed) throw LiteException.EngineDisposed();
+        }
+
+        /// <summary>
+        /// Inside maintenance, before a rebuild and before the core opens its files again: the file at the path
+        /// is the one this process holds its locks on. It is not after a move, a delete or a replacement from
+        /// outside, or when the locks could not be moved to the rebuilt file.
+        /// </summary>
+        internal void RequireAdmittedFile()
+        {
+            this.RequireOpen();
+            _admission.EnsureValid();
+            if (!_admission.HoldsFileAtPath()) throw _admission.FileReplaced("Direct");
+        }
+
         /// <summary>
         /// The Dispose of this facade begins: no maintenance call of it starts any more, and a Rebuild that waits for
         /// its transactions is refused, because <see cref="Release(DirectFacadeLifetime)"/> waits for that call.
@@ -353,6 +392,8 @@ namespace LiteDB.Client.Direct
             OwnershipAssertions.RequireNotHeld(Gate, "Maintenance path admission must precede the host registry.");
             OwnershipAssertions.RequireNotHeld(_lifecycle, "Maintenance path admission must precede lifecycle admission.");
 #endif
+            // A Dispose from a callback inside the work leaves the final close to this thread, under these locks.
+            using var reports = CloseReports.Defer();
             using var path = NativeAdmission.EnterPathIfSupported(Settings.Filename);
             lock (_lifecycle)
             {
@@ -378,6 +419,7 @@ namespace LiteDB.Client.Direct
                     {
                         _maintaining = false;
                     }
+                    if (_closeAfterMaintenance) this.CloseFinal(_nestedOwner);
                 }
             }
         }

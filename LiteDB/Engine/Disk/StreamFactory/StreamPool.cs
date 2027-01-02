@@ -167,6 +167,16 @@ namespace LiteDB.Engine
             if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(StreamPool));
         }
 
+        /// <summary>
+        /// Close the readers that wait in the pool: their buffers can still have what the file held before it was cut.
+        /// </summary>
+        internal void DropReaders()
+        {
+            var errors = new List<Exception>();
+            this.DrainReaders(errors);
+            if (errors.Count > 0) throw new AggregateException(errors);
+        }
+
         private void DrainReaders(ICollection<Exception> errors)
         {
             while (this.TryTake(out var stream))

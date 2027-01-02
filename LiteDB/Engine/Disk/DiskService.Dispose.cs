@@ -31,6 +31,9 @@ namespace LiteDB.Engine
                 catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException || ex is ObjectDisposedException) { }
                 delete = sole != null;
             }
+            // Without an answer the log stays: an empty one does no harm.
+            Func<bool> isOwnLog = () => false;
+            if (delete) TryAction(() => isOwnLog = this.IdentifyOwnLog(), errors);
             TryAction(() => _dataPool.Dispose(), errors);
             TryAction(() => _logPool.Dispose(), errors);
 #if DEBUG || TESTING
@@ -38,13 +41,34 @@ namespace LiteDB.Engine
 #endif
             if (delete) TryAction(() =>
             {
-                if (_state == null) _logFactory.Delete();
-                else _state.DeleteEmptyLog(_logFactory.Delete);
+                if (_state == null) this.DeleteEmptyLog(isOwnLog);
+                else _state.DeleteEmptyLog(() => this.DeleteEmptyLog(isOwnLog));
             }, errors);
             if (sole != null) TryAction(() => sole.Dispose(), errors);
             TryAction(() => _cache.Dispose(), errors);
 
             if (errors.Count > 0) throw new AggregateException(errors);
+        }
+
+        // On Unix, another log can have taken the name of the one this engine had open: look at what goes, also when it
+        // is empty. The process that has it open would write its next commits to a file without a name.
+        private void DeleteEmptyLog(Func<bool> isOwnLog)
+        {
+            // Nothing to delete for streams, and their log is closed by now.
+            if (_logPool.OpensByPath && isOwnLog() && !this.HasLogContent()) _logFactory.Delete();
+        }
+
+        /// <summary>
+        /// Called while the files are open. Returns a check for the path, later: whether it still names the log that this
+        /// engine opened or, if it opened none, the data file. A platform without file identities always says yes.
+        /// </summary>
+        private Func<bool> IdentifyOwnLog()
+        {
+            var log = _logPool.Writer.IsValueCreated;
+            var pool = log ? _logPool : _dataPool;
+            if (!((log ? ((ChecksummedWalFactory)_logFactory).Inner : _dataFactory) is FileStreamFactory file) || !pool.Writer.IsValueCreated) return () => true;
+            var identity = file.ReadIdentity(pool.Writer.Value);
+            return () => identity == null || file.IsAtPath(identity);
         }
 
         /// <summary>

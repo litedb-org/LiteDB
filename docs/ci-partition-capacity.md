@@ -632,3 +632,21 @@ still contains `Shared`; no `query` slice does. `vector-mutation-counts` and
 head: the runner's `-VerifyPartitions` reports 0 methods outside exactly one
 partition for both the old and the new tables, and a VSTest `/TestCaseFilter`
 listing of each new session equals the matcher's set plus the runtime guards.
+
+## Issues and regressions on the v6 stack (2027-01-02)
+
+The Windows x64 .NET 10 leg of run 53232204922 aborted `issues` at the 300 s limit:
+2,391 cases had passed in 4 m 56 s, the last ones at normal speed. The tests of several
+fixes had added up in one session. `remaining-regressions` took 229 s in the same leg.
+Sums of the TRX durations of that leg (one leg only; `issues` stopped before its end):
+
+| Session | Selects | Sum |
+| --- | --- | ---: |
+| `issues-errors` | Issue2803*, Issue3047* | about 130 s |
+| `issues-commit` | Issue3208*, Issue3289* | about 75 s |
+| `issues` (complement) | every other issue class | about 90 s |
+| `regressions-foreign-wal` | ForeignWal_Tests | 99 s |
+| `remaining-regressions` (complement) | every other regression class | 128 s |
+
+Each new slice is the old filter AND a list of class prefixes, and each complement the old
+filter AND NOT every prefix, so together they select exactly the old set.

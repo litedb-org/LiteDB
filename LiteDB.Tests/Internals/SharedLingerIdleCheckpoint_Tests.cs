@@ -114,10 +114,10 @@ namespace LiteDB.Internals
             EngineState.SimulateProcessCrash = null;
             reached.Should().Be(1);
             stages.Should().Equal("due", "entered", "failed");
-            // The engine reports an I/O failure as such and anything else as a LiteException; both carry the cause.
+            // The failure itself, not what the end of the checkpoint makes of it in the stopped engine (#2803).
             var raised = events.For(Filename).Should().ContainSingle().Subject;
             raised.Name.Should().Be("IdleCheckpointFailed");
-            raised.Type.Should().Be(type == typeof(IOException) ? typeof(IOException).FullName : typeof(LiteException).FullName);
+            raised.Type.Should().Be(type.FullName);
             raised.Message.Should().Contain("injected idle checkpoint failure");
             events.Skips(Filename).Should().BeEmpty("a failure is one event; the declined close after it is not reported again");
             LogEmpty.Should().BeFalse("a non-empty WAL after the last Dispose is the signal");

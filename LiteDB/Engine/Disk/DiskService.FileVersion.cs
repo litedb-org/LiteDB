@@ -27,13 +27,24 @@ namespace LiteDB.Engine
             if (!ChecksumsEnabled) throw new InvalidOperationException("Enable checksums before promoting index storage.");
             var writer = this.WalWriter;
             _signals?.StructuralBegin();
+            Exception failure = null;
             try
             {
                 this.WriteFileVersion(writer, version, checkpointStops);
             }
+            catch (Exception error)
+            {
+                failure = error;
+                throw;
+            }
             finally
             {
-                _signals?.StructuralEnd(-1);
+                try { _signals?.StructuralEnd(-1); }
+                // The failure stopped the engine, so this refuses too, usually with an error that wraps it (#2803).
+                catch (Exception cleanup) when (failure != null)
+                {
+                    if (!ReferenceEquals(cleanup.InnerException, failure)) failure.Attach(SecondaryFailure.SharedRelease, cleanup);
+                }
             }
         }
 
@@ -44,6 +55,8 @@ namespace LiteDB.Engine
             using (UninterruptedLock.Enter(writer))
             {
                 _state.ThrowIfStopped();
+                // The header is saved in the log first.
+                this.RequireOwnEmptyLog(writer);
                 var stream = _dataPool.Writer.Value;
                 using (UninterruptedLock.Enter(stream))
                 {

@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 
 namespace LiteDB.Engine
 {
@@ -20,7 +21,7 @@ namespace LiteDB.Engine
         /// The log file holds something recovery may need: WAL frames, an outstanding header journal, a
         /// legacy header backup (a conversion's, after its drain emptied the WAL).
         /// </summary>
-        private bool LogHoldsAnything()
+        internal bool LogHoldsAnything()
         {
             var raw = _writer.IsValueCreated ? (_writer.Value as ChecksummedWalStream)?.RawStream ?? _writer.Value : null;
             return this.GetFileLength(FileOrigin.Log) > 0 || _checksums.JournalBytes != 0 || (raw?.Length ?? 0) > 0;
@@ -36,6 +37,22 @@ namespace LiteDB.Engine
             if (!_state.Stopped) WriteFailure.InFile(error, FileOrigin.Log);
             return false;
         }
+
+        /// <summary>
+        /// A commit failed: nothing may be written after it. Returns whether the caller must finish the stop
+        /// once it has released its locks.
+        /// </summary>
+        internal bool BeginStopAfterCommitFailure(Exception error)
+        {
+            if (error is IOException) this.RecordWriteFailure("A commit", error);
+            return _state.BeginStop(error);
+        }
+
+        /// <summary>
+        /// The engine stopped while the caller waited for a lock: what it has just read from memory can be what a
+        /// failed commit or checkpoint left there. An engine that a Dispose closes passes.
+        /// </summary>
+        internal void ThrowIfStopped() => _state.ThrowIfStopped();
 
         /// <summary>
         /// A transaction that a Dispose cut off could not be rolled back: as for any other failed

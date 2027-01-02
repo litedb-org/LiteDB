@@ -226,14 +226,15 @@ namespace LiteDB
                 lease = this.TryRegisterLease(engine.ReadVersion);
                 if (lease == null) return null;
             }
-            catch
+            catch (Exception error)
             {
-                try { engine.Dispose(); }
-                finally { this.ReleaseSnapshotUse(use); }
+                this.EndSnapshotRead(null, engine, null, use, ReadEnd.Release, error);
                 throw;
             }
             var snapshot = new CachedSharedSnapshot(engine, lease, status) { Readers = 1 };
             var installed = false;
+            Exception failure = null;
+            BufferedDataReader partial = null;
             try
             {
                 using (UninterruptedLock.Enter(_snapshotGate))
@@ -249,19 +250,23 @@ namespace LiteDB
                     _readCache.StartExpiry();
                     installed = true;
                 }
-                return this.ReadCached(collection, query, snapshot);
+                var result = this.ReadCached(collection, query, snapshot);
+                partial = result as BufferedDataReader;
+                return result;
             }
-            catch
+            catch (Exception error)
             {
+                failure = error;
                 if (!installed)
                 {
                     using (UninterruptedLock.Enter(_snapshotGate))
                         if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
-                    snapshot.Close();
+                    try { snapshot.Close(); }
+                    catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
                 }
                 throw;
             }
-            finally { this.ReleaseSnapshotUse(use); }
+            finally { this.EndSnapshotRead(null, null, null, use, ReadEnd.Release, failure, partial); }
         }
 
         private void RecordCachedWork(long ticks)
@@ -273,6 +278,7 @@ namespace LiteDB
         {
             IBsonDataReader reader = null;
             Thread local = null;
+            BufferedDataReader buffered = null;
             var released = false;
             try
             {
@@ -280,7 +286,7 @@ namespace LiteDB
                 CoordinationStage?.Invoke("admitted");
 #endif
                 reader = snapshot.Engine.Query(collection, query);
-                var buffered = TryBuffer(reader, out var prefix);
+                buffered = this.TryBuffer(reader, out var prefix);
                 if (buffered != null)
                 {
                     reader.Dispose();
@@ -300,25 +306,31 @@ namespace LiteDB
 #endif
                 }
                 var result = new SharedDataReader(continued, () => this.ReleaseCached(snapshot, local),
-                    ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
+                    ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles, calls: _callFailure);
                 // The escaping result now owns disposal; a lease finalizer must
                 // not unregister it before the cursor releases its pages.
                 GC.SuppressFinalize(snapshot.Lease);
                 return result;
             }
-            catch
+            catch (Exception error)
             {
-                try { reader?.Dispose(); }
-                finally
+                try
                 {
-                    using (UninterruptedLock.Enter(_snapshotGate))
+                    try { reader?.Dispose(); }
+                    finally
                     {
-                        snapshot.Retired = true;
-                        if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
+                        using (UninterruptedLock.Enter(_snapshotGate))
+                        {
+                            snapshot.Retired = true;
+                            if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
+                        }
+                        if (!released) this.ReleaseCached(snapshot, local);
                     }
-                    if (!released) this.ReleaseCached(snapshot, local);
                 }
-                throw;
+                catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
+                // The rows and what ended them are the result: this is only the end behind it.
+                if (buffered?.TakeEnd(error) != true) throw;
+                return buffered;
             }
             finally { if (workStarted != 0) this.RecordCachedWork(Stopwatch.GetTimestamp() - workStarted); }
         }

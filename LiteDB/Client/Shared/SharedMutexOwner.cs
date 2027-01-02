@@ -303,6 +303,7 @@ namespace LiteDB.Client.Shared
             }
             if (direct)
             {
+                using var reports = CloseReports.Defer();
                 try { _ownerExited(); }
                 catch (Exception) { /* The next open recovers. */ }
                 UninterruptedLock.Release(_gate);

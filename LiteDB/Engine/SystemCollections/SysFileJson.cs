@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -47,11 +48,12 @@ namespace LiteDB.Engine
             var index = 0;
             FileStream fs = null;
             StreamWriter writer = null;
+            Exception failure = null;
             JsonWriter json = null;
 
             try
             {
-                foreach (var doc in source)
+                source.Consume(SecondaryFailure.QueryRelease, doc =>
                 {
                     if (index++ == 0)
                     {
@@ -71,7 +73,7 @@ namespace LiteDB.Engine
                     }
 
                     json.Serialize(doc);
-                }
+                });
 
                 if (index > 0)
                 {
@@ -80,10 +82,14 @@ namespace LiteDB.Engine
                     writer.Flush();
                 }
             }
+            catch (Exception ex)
+            {
+                failure = ex;
+                throw;
+            }
             finally
             {
-                if (writer != null) writer.Dispose();
-                if (fs != null) fs.Dispose();
+                CloseOutput(writer, fs, failure);
             }
 
             return index;

@@ -48,6 +48,7 @@ namespace LiteDB.Engine
             using (UninterruptedLock.Enter(_calls)) { call.Exit(); _calls.Remove(call); Monitor.PulseAll(_calls); }
         }
         internal bool Running { get { using (UninterruptedLock.Enter(_calls)) return _calls.Count != 0; } }
+        internal bool Refused { get { using (UninterruptedLock.Enter(_calls)) return _closing; } }
         internal void Refuse() { using (UninterruptedLock.Enter(_calls)) _closing = true; }
         internal void Drain()
         {
