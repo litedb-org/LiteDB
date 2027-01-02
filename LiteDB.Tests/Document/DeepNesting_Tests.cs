@@ -422,7 +422,7 @@ namespace LiteDB.Tests.Document
         }
 
         /// <summary>{x:{x:{...}},after:7} written without the recursive serializer.</summary>
-        private static byte[] Encode(int depth, bool array, bool scalarLeaf = false)
+        internal static byte[] Encode(int depth, bool array, bool scalarLeaf = false)
         {
             const int tail = 11; // type, "after\0", int32
             var leaf = scalarLeaf ? 7 : 0; // type, "x\0", int32

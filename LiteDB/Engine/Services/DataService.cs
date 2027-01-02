@@ -27,8 +27,28 @@ namespace LiteDB.Engine
 
         private Func<SchemaCatalog> _readSchemas;
 
+        /// <summary>Schema catalog of the collection, loaded only when a compact document needs it.</summary>
+        internal Func<SchemaCatalog> ReadSchemas => _readSchemas ??= () =>
+        {
+            this.IsReadingPage = true;
+            var schemas = _snapshot.Schemas;
+            this.IsReadingPage = false;
+            return schemas;
+        };
+
+        /// <summary>
+        /// Whether pages are being read for a document. It stays true when that fails, which tells the failure from a
+        /// value that cannot be decoded: the exceptions can be the same.
+        /// </summary>
+        internal bool IsReadingPage { get; private set; }
+
+        internal string CollectionName => _snapshot.CollectionName;
+
         internal Result<BsonDocument> ReadDocument(BufferReader reader, HashSet<string> fields, bool utcDate, PageAddress address) =>
-            DocumentStorageCodec.Read(reader, fields, _readSchemas ??= () => _snapshot.Schemas, utcDate, _snapshot.CollectionName, address);
+            DocumentStorageCodec.Read(reader, fields, this.ReadSchemas, utcDate, this.CollectionName, address);
+
+        internal void ReadMapped(BufferReader reader, MappedValues values, bool utcDate, PageAddress address) =>
+            DocumentStorageCodec.ReadMapped(reader, values, this.ReadSchemas, utcDate, this.CollectionName, address);
 
         /// <summary>Read the document at this address. Bytes that no writer produces are reported as damage.</summary>
         internal BufferReader OpenReader(PageAddress address, bool utcDate = false)
@@ -43,7 +63,7 @@ namespace LiteDB.Engine
         /// </summary>
         public PageAddress Insert(BsonDocument doc)
         {
-            var plan = DocumentStorageCodec.PrepareWrite(doc, _snapshot);
+            using var plan = DocumentStorageCodec.PrepareWrite(doc, _snapshot);
             var bytesLeft = plan.EncodedLength;
             _snapshot.CheckVectorVersion(doc);
 
@@ -94,7 +114,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void Update(CollectionPage col, PageAddress blockAddress, BsonDocument doc)
         {
-            var plan = DocumentStorageCodec.PrepareWrite(doc, _snapshot);
+            using var plan = DocumentStorageCodec.PrepareWrite(doc, _snapshot);
             var bytesLeft = plan.EncodedLength;
             _snapshot.CheckVectorVersion(doc);
 
@@ -190,13 +210,13 @@ namespace LiteDB.Engine
 
                 var dataPage = _snapshot.GetPage<DataPage>(address.PageID);
 
-                var block = dataPage.GetBlock(address.Index);
+                var buffer = dataPage.ReadBlock(address.Index, out var extend, out var nextBlock);
 
-                EnsureChain(block, counter == 1);
+                EnsureChain(dataPage, address, extend, counter == 1);
 
-                yield return block.Buffer;
+                yield return buffer;
 
-                address = block.NextBlock;
+                address = nextBlock;
             }
         }
 
@@ -211,17 +231,19 @@ namespace LiteDB.Engine
                 return false;
             }
 
+            this.IsReadingPage = true;
+
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
             if (counter++ >= maxItemsCount) ENSURE(false, "Detected loop in data Read({0})", address);
 
             var dataPage = _snapshot.GetPage<DataPage>(address.PageID);
-            var block = dataPage.GetBlock(address.Index);
 
-            EnsureChain(block, counter == 1);
+            buffer = dataPage.ReadBlock(address.Index, out var extend, out var nextBlock);
+            EnsureChain(dataPage, address, extend, counter == 1);
+            address = nextBlock;
 
-            buffer = block.Buffer;
-            address = block.NextBlock;
+            this.IsReadingPage = false;
             return true;
         }
 
@@ -233,9 +255,9 @@ namespace LiteDB.Engine
         /// <summary>
         /// A damaged link can lead into another document: only its first block has no extend flag
         /// </summary>
-        private static void EnsureChain(DataBlock block, bool isFirst)
+        private static void EnsureChain(DataPage page, PageAddress address, bool extend, bool isFirst)
         {
-            if (block.Extend == isFirst) ENSURE(false, "data block {0} is {1} block of a document", block.Position, isFirst ? "not the first" : "the first");
+            if (extend == isFirst) ENSURE(false, "data block {0} is {1} block of a document", new PageAddress(page.PageID, address.Index), isFirst ? "not the first" : "the first");
         }
 
         /// <summary>
@@ -255,7 +277,7 @@ namespace LiteDB.Engine
                 var page = _snapshot.GetPage<DataPage>(blockAddress.PageID);
                 var block = page.GetBlock(blockAddress.Index);
 
-                EnsureChain(block, isFirst);
+                EnsureChain(page, blockAddress, block.Extend, isFirst);
                 isFirst = false;
 
                 // delete block inside page

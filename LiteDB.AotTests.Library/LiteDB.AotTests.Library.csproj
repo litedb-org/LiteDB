@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk"
+         TreatAsLocalProperty="PublishAot;PublishSingleFile;PublishTrimmed;SelfContained">
+  <!-- Models in another project, whose non-public members the compiler does not show. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- Not the default for this framework. A reference assembly does not tell whether there is a setter, so the runtime has to. -->
+    <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
+    <!-- For the application that is published with it. netstandard2.0 does not know them. -->
+    <PublishAot>false</PublishAot>
+    <PublishSingleFile>false</PublishSingleFile>
+    <PublishTrimmed>false</PublishTrimmed>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+</Project>

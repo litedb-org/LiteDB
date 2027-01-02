@@ -131,6 +131,37 @@ internal static class PropertyTypeAnalyzer
             : ScalarConversionKind.None;
     }
 
+    public static string GetScalarTypeName(ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments.Length: 1 } nullableType)
+        {
+            type = nullableType.TypeArguments[0];
+        }
+
+        return SymbolNameFormatter.GetTypeName(type);
+    }
+
+    /// <summary>
+    /// The kind of a generic collection, by what the runtime mapper creates for it: a list, a set or a dictionary.
+    /// Null for every other type.
+    /// </summary>
+    public static PropertyKind? GetCollectionKind(INamedTypeSymbol type)
+    {
+        if (!type.IsGenericType || type.ContainingType is not null ||
+            type.ContainingNamespace.ToDisplayString() != "System.Collections.Generic")
+        {
+            return null;
+        }
+
+        return type.MetadataName switch
+        {
+            "List`1" or "IList`1" or "ICollection`1" or "IEnumerable`1" or "IReadOnlyList`1" or "IReadOnlyCollection`1" => PropertyKind.List,
+            "HashSet`1" or "ISet`1" => PropertyKind.Set,
+            "Dictionary`2" or "IDictionary`2" => PropertyKind.Dictionary,
+            _ => null
+        };
+    }
+
     private static bool IsStringObjectDictionary(INamedTypeSymbol type)
     {
         var definition = type.OriginalDefinition;

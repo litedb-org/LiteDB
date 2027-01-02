@@ -47,6 +47,7 @@ namespace LiteDB.Tests.Expressions
         private static readonly string[] _excluded =
         {
             "BsonExpressionMethods.IIF",
+            "BsonExpressionMethods.NOT_CAPTURED", // only reports an error
             "BsonExpressionOperators.PARAMETER_PATH", "BsonExpressionOperators.MEMBER_PATH",
             "BsonExpressionOperators.ARRAY_INDEX", "BsonExpressionOperators.ARRAY_FILTER",
             "BsonExpressionOperators.DOCUMENT_INIT", "BsonExpressionOperators.ARRAY_INIT",

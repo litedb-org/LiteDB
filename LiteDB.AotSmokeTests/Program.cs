@@ -236,6 +236,22 @@ namespace LiteDB.AotSmokeTests
                 "The source-generated Native AOT typed delete failed.");
             Console.WriteLine("        Passed: generated typed update, count, and delete.");
 
+            Console.WriteLine("  [3.2t] Roll back and commit generated records through a transaction handle.");
+            foreach (var commit in new[] { false, true })
+            {
+                using var transaction = database.BeginTransaction();
+                var pending = transaction.GetGeneratedCollection<AotSimpleRecord>("aot_simple");
+                pending.Insert(new AotSimpleRecord { Name = "pending", Score = 7 });
+                Require(pending.FindOne("Score = 7")?.Name == "pending" && simple.Count() == 0,
+                    "The source-generated Native AOT transaction did not read its own pending record, or did not isolate it.");
+                if (commit) transaction.Commit();
+                else transaction.Rollback();
+                Report(commit ? "count after commit" : "count after rollback", simple.Count());
+            }
+            Require(simple.FindAll().Single().Name == "pending" && simple.DeleteAll() == 1,
+                "The source-generated Native AOT transaction did not commit its record.");
+            Console.WriteLine("        Passed: generated records in a transaction handle.");
+
             mapper.SerializeNullValues = true;
 
             Console.WriteLine("  [3.2a] Persist a null string through the generated scalar map.");

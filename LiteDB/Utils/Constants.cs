@@ -156,17 +156,33 @@ namespace LiteDB
         [DebuggerHidden]
         public static void ENSURE(bool conditional, string format, params object[] args)
         {
-            if (conditional == false)
+            if (conditional == false) FailEnsure(format, args);
+        }
+
+        // Typed arguments: a passing check allocates no argument array and boxes nothing.
+        [DebuggerHidden]
+        public static void ENSURE<T0>(bool conditional, string format, T0 arg0)
+        {
+            if (conditional == false) FailEnsure(format, new object[] { arg0 });
+        }
+
+        [DebuggerHidden]
+        public static void ENSURE<T0, T1>(bool conditional, string format, T0 arg0, T1 arg1)
+        {
+            if (conditional == false) FailEnsure(format, new object[] { arg0, arg1 });
+        }
+
+        [DebuggerHidden]
+        private static void FailEnsure(string format, object[] args)
+        {
+            if (Debugger.IsAttached)
             {
-                if (Debugger.IsAttached)
-                {
-                    Debugger.Break();
-                }
-
-                var message = string.Format(CultureInfo.InvariantCulture, format, args);
-
-                throw LiteException.InvalidDatafileState(message);
+                Debugger.Break();
             }
+
+            var message = string.Format(CultureInfo.InvariantCulture, format, args);
+
+            throw LiteException.InvalidDatafileState(message);
         }
 
         /// <summary>

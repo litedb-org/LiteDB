@@ -38,6 +38,21 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// Read the content and the links of a data block, without creating a DataBlock
+        /// </summary>
+        internal BufferSlice ReadBlock(byte index, out bool extend, out PageAddress nextBlock)
+        {
+            base.Locate(index, out var position, out var length);
+
+            if (length < DataBlock.P_BUFFER) ENSURE(false, "data block {0} has only {1} bytes", new PageAddress(this.PageID, index), length);
+
+            extend = _buffer.ReadBool(position + DataBlock.P_EXTEND);
+            nextBlock = _buffer.ReadPageAddress(position + DataBlock.P_NEXT_BLOCK);
+
+            return base.OwnedSlice(position + DataBlock.P_BUFFER, length - DataBlock.P_BUFFER);
+        }
+
+        /// <summary>
         /// Insert new DataBlock. Use extend to indicate document sequence (document are large than PAGE_SIZE)
         /// </summary>
         public DataBlock InsertBlock(int bytesLength, bool extend)

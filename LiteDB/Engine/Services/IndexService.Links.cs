@@ -14,16 +14,28 @@ namespace LiteDB.Engine
             return node;
         }
 
+        /// <summary>The same without decoding its key, which the caller compares or checks.</summary>
+        private IndexNodeCursor GetLinkedCursor(PageAddress address)
+        {
+            var cursor = this.GetCursor(address);
+
+            ENSURE(!cursor.IsEmpty, "index link must point to a node, but it is empty");
+
+            return cursor;
+        }
+
         /// <summary>
         /// Get the node before the first key in this order. A damaged address can lead to another node of the index, and
         /// a scan from there silently leaves out all keys before it.
         /// </summary>
-        internal IndexNode GetEdge(CollectionIndex index, int order)
+        internal IndexNode GetEdge(CollectionIndex index, int order) => new IndexNode(this.GetEdgeCursor(index, order));
+
+        private IndexNodeCursor GetEdgeCursor(CollectionIndex index, int order)
         {
             var ascending = order == Query.Ascending;
-            var node = this.GetLinkedNode(ascending ? index.Head : index.Tail);
+            var node = this.GetLinkedCursor(ascending ? index.Head : index.Tail);
 
-            if (node.Slot != index.Slot || !(ascending ? node.Key.IsMinValue : node.Key.IsMaxValue))
+            if (node.ReadSlot() != index.Slot || node.ReadKeyType() != (ascending ? BsonType.MinValue : BsonType.MaxValue))
             {
                 ENSURE(false, "index '{0}' starts at node {1}, which is not one of its ends", index.Name, node.Position);
             }
@@ -52,16 +64,16 @@ namespace LiteDB.Engine
                 ENSURE(false, "index node {0} is not the end of index '{1}', but has its key", node.Position, index.Name);
             }
 
-            EnsureNothingBehind(index, node, order);
+            EnsureNothingBehind(index, node.Cursor, order);
         }
 
         /// <summary>
         /// The first releases of 5.0 put the keys behind the end when they run on a newer .NET version. No scan finds
         /// these documents, but a rebuild does.
         /// </summary>
-        private static void EnsureNothingBehind(CollectionIndex index, IndexNode end, int order)
+        private static void EnsureNothingBehind(CollectionIndex index, IndexNodeCursor end, int order)
         {
-            var behind = end.GetNextPrev(0, order);
+            var behind = end.ReadLink(0, order);
 
             if (!behind.IsEmpty) ENSURE(false, "index '{0}' has node {1} behind its end {2}", index.Name, behind, end.Position);
         }

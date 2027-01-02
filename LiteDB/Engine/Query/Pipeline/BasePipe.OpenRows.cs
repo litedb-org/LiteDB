@@ -17,18 +17,19 @@ namespace LiteDB.Engine
         internal OpenRows OpenRows { get; set; }
 
         /// <summary>
-        /// Load the documents of a result that is known already, but not loaded
+        /// Load the rows of a result that is known already, but not loaded. What the query returns for a document can be a
+        /// mapped row instead.
         /// </summary>
-        protected IEnumerable<BsonDocument> LoadSorted(IEnumerable<PageAddress> rawIds)
+        protected IEnumerable<BsonDocument> LoadSorted(IEnumerable<PageAddress> rawIds, Func<PageAddress, BsonDocument> load)
         {
             // a RawId of an index-only query is an index node, which another change can delete: follow it like a scan
             if (this.OpenRows != null && !(_lookup is IndexLookup))
-                return this.OpenRows.FollowAddresses(rawIds, _lookup.Load, this.StillMatches, this.IncludedChanged);
+                return this.OpenRows.FollowAddresses(rawIds, load, this.StillMatches, this.IncludedChanged);
 
             var rows = rawIds.Where(x => !this.IncludedChanged() || this.StillMatches(this.GetDataBlock(x)));
 
             if (this.OpenRows != null)
-                return this.OpenRows.Follow(rows, this.GetDataBlock, _lookup.Load, this.LoadDataBlock, this.StillMatches, this.IncludedChanged);
+                return this.OpenRows.Follow(rows, this.GetDataBlock, load, this.LoadDataBlock, this.StillMatches, this.IncludedChanged);
 
             return Load();
 
@@ -36,7 +37,7 @@ namespace LiteDB.Engine
             {
                 foreach (var rawId in rows)
                 {
-                    yield return _lookup.Load(rawId);
+                    yield return load(rawId);
                     _transaction.Safepoint();
                 }
             }
@@ -46,9 +47,23 @@ namespace LiteDB.Engine
             this.LoadDocument(nodes) :
             this.OpenRows.Follow(nodes, GetAddress, _lookup.Load, this.LoadDataBlock, this.StillMatches, this.IncludedChanged);
 
+        /// <summary>
+        /// Load what the query returns for each node, which is a mapped row and not a document for a generated collection
+        /// </summary>
+        protected IEnumerable<BsonDocument> FollowResults(IEnumerable<IndexNode> nodes, DatafileLookup lookup) => this.OpenRows == null ?
+            this.LoadResults(nodes, lookup) :
+            this.OpenRows.Follow(nodes, GetAddress, node => lookup.LoadResult(node.DataBlock), lookup.LoadResult, this.StillMatches, this.IncludedChanged);
+
         protected IEnumerable<PageAddress> FollowAddresses(IEnumerable<IndexNode> nodes) => this.OpenRows == null ?
             nodes.Select(x => x.DataBlock) :
             this.OpenRows.Follow(nodes, GetAddress, GetAddress, x => x, this.StillMatches, this.IncludedChanged);
+
+        /// <summary>
+        /// Return mapped rows that were filtered. A lookup reuses its row, so rows that are read ahead are loaded again.
+        /// </summary>
+        protected IEnumerable<BsonDocument> FollowMappedRows(IEnumerable<BsonDocument> rows, DatafileLookup lookup) => this.OpenRows == null ?
+            rows :
+            this.OpenRows.Follow(rows, x => x.RawId, x => x, lookup.LoadResult, this.StillMatches, this.IncludedChanged);
 
         protected IEnumerable<BsonDocument> FollowDocuments(IEnumerable<BsonDocument> documents) => this.OpenRows == null ?
             documents :

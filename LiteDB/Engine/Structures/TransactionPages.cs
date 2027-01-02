@@ -43,7 +43,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Contains all dirty pages already persist in LOG file (used in all snapshots). Store in [uint, PagePosition] to reuse same method in save pages into log and get saved page positions on log
         /// </summary>
-        public Dictionary<uint, PagePosition> DirtyPages { get; } = new Dictionary<uint, PagePosition>();
+        public PageTable<PagePosition> DirtyPages { get; } = new PageTable<PagePosition>();
 
         /// <summary>
         /// Handle created pages during transaction (for rollback) - Is a list because order is important

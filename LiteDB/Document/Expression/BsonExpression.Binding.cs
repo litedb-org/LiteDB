@@ -31,32 +31,28 @@ namespace LiteDB
                 Parameters = parameters, Left = Left?.BindCore(parameters), Right = Right?.BindCore(parameters),
                 UseSource = UseSource, Expression = Expression, IsScalar = IsScalar, IsANY = IsANY,
                 RequiresExactSort = RequiresExactSort,
-                Fields = new HashSet<string>(Fields, StringComparer.OrdinalIgnoreCase),
+                Fields = ShareFields(),
                 // Grouping fills these renamed @key parameters on the bound copy.
                 GroupKeyAliases = GroupKeyAliases == null ? null : new HashSet<string>(GroupKeyAliases, GroupKeyAliases.Comparer),
-                _funcScalar = _funcScalar, _funcEnumerable = _funcEnumerable
+                _function = _function
             };
         }
 
         // A copy of an expression must run the original function. Compiling a copy
         // with the same Source would publish a wrapper under the text that it itself calls.
-        internal void TakeFunction(BsonExpression original)
-        {
-            _funcScalar = original._funcScalar;
-            _funcEnumerable = original._funcEnumerable;
-        }
+        // Copies of a deferred function share it, so one of them compiles for all.
+        internal void ShareFunction(BsonExpression original) => _function = original._function;
 
 #if DEBUG || TESTING
         internal bool HasFunctionOf(BsonExpression other) =>
-            (_funcScalar != null || _funcEnumerable != null) &&
-            ReferenceEquals(_funcScalar, other._funcScalar) && ReferenceEquals(_funcEnumerable, other._funcEnumerable);
+            _function != null && ReferenceEquals(_function, other._function);
 #endif
 
         // Compose already compiled expressions in a new construction context. The
         // delegate accepts parameter values at execution time, including nested lambdas.
         internal Expression Invoke(ExpressionContext context)
         {
-            var function = IsScalar ? (Delegate)_funcScalar : _funcEnumerable;
+            var function = _function is DeferredScalar deferred ? (BsonExpressionScalarDelegate)deferred.Execute : _function;
             return System.Linq.Expressions.Expression.Invoke(System.Linq.Expressions.Expression.Constant(function),
                 context.Source, context.Root, context.Current, context.Collation, context.Parameters);
         }

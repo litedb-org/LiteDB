@@ -33,7 +33,12 @@ namespace LiteDB.Engine
             var nodeSource = nodes;
             var borrowed = false;
             var datafile = _lookup as DatafileLookup;
+            var mapped = datafile != null && query.ReturnsMappedRows;
             var fullDocumentFilter = datafile != null && FullDocumentScanStrategy.CanUse(query);
+            var mappedFilter = mapped && fullDocumentFilter ? MappedFilter.TryCreate(query.BorrowedFilter, query.MappedFields) : null;
+            if (mapped) fullDocumentFilter = mappedFilter != null;
+
+            if (mapped) datafile.ReturnMappedRows(query.MappedFields);
 
             // When the index already determines membership and ordering, skip
             // nodes before loading document payloads. Other plans must paginate
@@ -110,7 +115,9 @@ namespace LiteDB.Engine
                 // rows are final here unless documents are still filtered or sorted
                 var followNodes = query.OrderBy == null && (paginateNodes || borrowed);
 
-                source = fullDocumentFilter ? this.FilterFullDocuments(nodeSource, datafile, query.BorrowedFilter, query.Filters) :
+                source = mappedFilter != null ? this.FilterMappedRows(nodeSource, datafile, mappedFilter, query.BorrowedFilter, query.Filters) :
+                    mapped ? this.FollowResults(nodeSource, datafile) :
+                    fullDocumentFilter ? this.FilterFullDocuments(nodeSource, datafile, query.BorrowedFilter, query.Filters) :
                     followNodes ? this.FollowNodes(nodeSource) :
                     this.LoadDocument(nodeSource);
 
@@ -139,9 +146,12 @@ namespace LiteDB.Engine
                     // pipe: apply limit (no orderby)
                     if (!borrowed && !paginateNodes && query.Limit < int.MaxValue) source = source.Take(query.Limit);
 
-                    if (!followNodes) source = this.FollowDocuments(source);
+                    if (!followNodes) source = mapped ? this.FollowMappedRows(source, datafile) : this.FollowDocuments(source);
                 }
             }
+
+            // a mapped row has no elements to include, score or select from
+            if (mapped) return source;
 
             // do includes in result after filter
             foreach (var path in query.IncludeAfter)

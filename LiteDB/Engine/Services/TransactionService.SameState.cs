@@ -1,5 +1,3 @@
-using System;
-using System.Linq;
 using LiteDB.Utils;
 
 namespace LiteDB.Engine
@@ -24,8 +22,7 @@ namespace LiteDB.Engine
                 if (IsSameState(current, state)) return this.CreateSnapshot(LockMode.Read, collection, false);
 
                 // Not in place of the current snapshot: other queries of this transaction go on with that one.
-                var earlier = _cursorSnapshots.FirstOrDefault(x => x.Mode == LockMode.Read && x.ReadVersion == state.ReadVersion &&
-                    string.Equals(x.CollectionName, collection, StringComparison.OrdinalIgnoreCase));
+                var earlier = _snapshots.FindRetained(collection, state.ReadVersion);
                 if (earlier != null) return earlier;
             }
 
@@ -36,8 +33,8 @@ namespace LiteDB.Engine
             // Other threads list the snapshots for $transactions and $snapshots.
             using (UninterruptedLock.Enter(_snapshots))
             {
-                if (current == null) _snapshots[collection] = snapshot;
-                else _cursorSnapshots.Add(snapshot);
+                if (current == null) _snapshots.Set(collection, snapshot);
+                else _snapshots.Retain(snapshot);
             }
 
             return snapshot;

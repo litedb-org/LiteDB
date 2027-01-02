@@ -25,10 +25,7 @@ namespace LiteDB.Engine
                 return null;
             }
 
-            var indexes = _snapshot.CollectionPage.GetCollectionIndexes()
-                .Where(x => x.IndexType == 0 && !x.ReadsParameters && this.HasCurrentKeys(x) && !this.HoldsOtherDateParts(x) &&
-                    !_query.Includes.Any(include => IncludeChangesIndex(include, x.BsonExpr)))
-                .ToArray();
+            var indexes = this.GetScalarIndexes();
 
             // Date keys can be outdated until the file is migrated. Only the index that the query would use is
             // examined, so that a damaged one cannot break queries that do not need it.
@@ -50,10 +47,7 @@ namespace LiteDB.Engine
 
         private IndexCost ChooseIndex(CollectionIndex[] indexes, HashSet<string> fields)
         {
-            // if query contains a single field used, give preferred if this index exists
-            var preferred = fields.Count == 1 && !IsIncludedRootField(fields.First()) ? GetFieldIndexExpression(fields.First()) : null;
-
-            // otherwise, check for lowest index cost
+            // check for lowest index cost
             IndexCost lowest = this.ChooseDisjunctionIndex(indexes);
             var combined = this.ChooseConstraintIndex(indexes, out var covered);
             if (combined != null && (lowest == null || combined.Cost <= lowest.Cost)) lowest = combined;
@@ -69,7 +63,7 @@ namespace LiteDB.Engine
                 var holdsMore = index == null && expr.IsANY && expr.Right.IsValue;
                 if (holdsMore)
                 {
-                    index = indexes.FirstOrDefault(x => IndexExpressionIdentity.HoldsMore(x.Expression, expr.Left));
+                    index = FindWiderIndex(indexes, expr.Left);
                     value = expr.Right;
                 }
                 if (index == null) continue;
@@ -90,14 +84,17 @@ namespace LiteDB.Engine
             }
 
             // if no index found, try use same index in orderby/groupby/preferred
-            if (lowest == null && (_query.OrderBy.Count > 0 || _query.GroupBy != null || preferred != null))
+            if (lowest == null)
             {
+                // if query contains a single field used, give preferred if this index exists
+                var single = fields.Count == 1 ? fields.OnlyItem() : null;
+                var preferred = single != null && !IsIncludedRootField(single) ? GetFieldIndexExpression(single) : null;
                 var orderByExpr = _query.OrderBy.Count > 0 ? _query.OrderBy[0].Expression : null;
                 var index =
                     this.FindStoredIndex(indexes, _query.GroupBy) ??
                     this.FindStoredIndex(indexes, orderByExpr) ??
-                    indexes.FirstOrDefault(x => IndexExpressionIdentity.HoldsMore(x.Expression, orderByExpr)) ??
-                    indexes.FirstOrDefault(x => preferred != null && string.Equals(x.Expression, preferred, StringComparison.OrdinalIgnoreCase));
+                    FindWiderIndex(indexes, orderByExpr) ??
+                    FindPreferredIndex(indexes, preferred);
 
                 if (index != null)
                 {
@@ -169,6 +166,48 @@ namespace LiteDB.Engine
             var zone = TimeZoneInfo.Local;
 
             return zone.BaseUtcOffset == TimeSpan.Zero && zone.GetAdjustmentRules().Length == 0;
+        }
+
+        /// <summary>
+        /// Get indexes this query may use, in collection page order: that order decides between equal costs
+        /// </summary>
+        private CollectionIndex[] GetScalarIndexes()
+        {
+            var stored = _snapshot.CollectionPage.GetCollectionIndexes();
+            var indexes = new CollectionIndex[stored.Count];
+            stored.CopyTo(indexes, 0);
+
+            var count = 0;
+            foreach (var index in indexes)
+            {
+                if (index.IndexType == 0 && !index.ReadsParameters && this.HasCurrentKeys(index) && !this.HoldsOtherDateParts(index) &&
+                    !this.IsChangedByInclude(index)) indexes[count++] = index;
+            }
+
+            if (count < indexes.Length) Array.Resize(ref indexes, count);
+            return indexes;
+        }
+
+        private bool IsChangedByInclude(CollectionIndex index)
+        {
+            foreach (var include in _query.Includes)
+                if (IncludeChangesIndex(include, index.BsonExpr)) return true;
+            return false;
+        }
+
+        private static CollectionIndex FindWiderIndex(CollectionIndex[] indexes, BsonExpression expression)
+        {
+            foreach (var index in indexes)
+                if (IndexExpressionIdentity.HoldsMore(index.Expression, expression)) return index;
+            return null;
+        }
+
+        private static CollectionIndex FindPreferredIndex(CollectionIndex[] indexes, string preferred)
+        {
+            if (preferred == null) return null;
+            foreach (var index in indexes)
+                if (string.Equals(index.Expression, preferred, StringComparison.OrdinalIgnoreCase)) return index;
+            return null;
         }
 
         private bool HasCurrentDates(CollectionIndex index) => _dateKeys == null || _dateKeys.IsCurrent(_snapshot, index);

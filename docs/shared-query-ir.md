@@ -63,6 +63,10 @@ var predicate = template.Bind(new BsonDocument
 var results = people.Query().Where(predicate).ToList();
 ```
 
+A comparison, `AND` or `OR` is compiled when it is first executed, and its copies share
+the result. A query answered from an index usually compiles nothing, even with a literal
+value it has never seen.
+
 LINQ parameters retain their current `p0`, `p1`, ... naming and mapper
 serialization behavior. SQL templates use their supplied parameter names.
 Nested MAP/FILTER/SORT and array-index expressions receive the current execution's

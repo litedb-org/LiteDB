@@ -22,6 +22,7 @@ namespace LiteDB.Engine
         private readonly string _collection;
         private readonly Query _query;
         private readonly Func<TransactionService, IEnumerable<BsonDocument>> _source;
+        private readonly MappedFields _mappedFields;
 
         public QueryExecutor(
             LiteEngine engine,
@@ -32,7 +33,8 @@ namespace LiteDB.Engine
             EnginePragmas pragmas,
             string collection,
             Query query,
-            Func<TransactionService, IEnumerable<BsonDocument>> source)
+            Func<TransactionService, IEnumerable<BsonDocument>> source,
+            MappedFields mappedFields = null)
         {
             _engine = engine;
             _state = state;
@@ -49,6 +51,9 @@ namespace LiteDB.Engine
 
             // source will be != null when query will run over external data source, like system collections or files (not user collection)
             _source = source;
+
+            // only the caller of this query maps rows; a target collection and a read transform need documents
+            _mappedFields = source == null && query.Into == null && !state.TransformsReads ? mappedFields : null;
         }
 
         public BsonDataReader ExecuteQuery()
@@ -232,6 +237,7 @@ namespace LiteDB.Engine
                 var optimizer = new QueryOptimization(snapshot, _query, _source?.Invoke(transaction), _pragmas.Collation, _pragmas.IndexesOrdered, _pragmas.ComputedKeysCurrent, _pragmas.UtcDate, _pragmas.DateKeys);
 
                 var queryPlan = optimizer.ProcessQuery();
+                queryPlan.MappedFields = _mappedFields;
 
                 // if execution is just to get explan plan, return as single document result
                 if (executionPlan)

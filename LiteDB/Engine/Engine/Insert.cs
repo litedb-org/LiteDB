@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using LiteDB.Utils;
 using static LiteDB.Constants;
 
@@ -83,8 +82,16 @@ namespace LiteDB.Engine
             IndexNode last = null;
 
             // for each index, insert new IndexNode
-            foreach (var index in snapshot.CollectionPage.GetCollectionIndexes().Where(x => x.IndexType == 0))
+            foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
             {
+                if (index.IndexType != 0) continue;
+
+                if (index.TryGetSingleKey(doc, _header.Pragmas.Collation, out var singleKey))
+                {
+                    last = indexer.AddNode(index, singleKey, dataBlock, last);
+                    continue;
+                }
+
                 // for each index, get all keys (supports multi-key) - gets distinct values only
                 // if index are unique, get single key only
                 var keys = index.GetKeys(doc, _header.Pragmas.Collation);

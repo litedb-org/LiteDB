@@ -5,5 +5,6 @@ internal enum DiagnosticKind
     None,
     InvalidModel,
     InvalidProperty,
-    MappingConflict
+    MappingConflict,
+    IncompleteMapping
 }

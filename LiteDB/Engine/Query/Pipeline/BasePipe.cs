@@ -42,6 +42,19 @@ namespace LiteDB.Engine
             }
         }
 
+        // load what the query returns, which is not a document for a generated collection
+        protected IEnumerable<BsonDocument> LoadResults(IEnumerable<IndexNode> nodes, DatafileLookup lookup)
+        {
+            foreach (var node in nodes)
+            {
+                ENSURE(node.DataBlock != PageAddress.Empty, "data block must be a valid block address");
+
+                yield return lookup.LoadResult(node.DataBlock);
+
+                _transaction.Safepoint();
+            }
+        }
+
         /// <summary>
         /// INCLUDE: Do include in result document according path expression - Works only with DocumentLookup
         /// </summary>
@@ -256,7 +269,7 @@ namespace LiteDB.Engine
 
                     var result = sorter.Sort().Skip(offset).Take(limit);
 
-                    foreach (var doc in this.LoadSorted(result.Select(x => x.Value))) yield return doc;
+                    foreach (var doc in this.LoadSorted(result.Select(x => x.Value), _lookup.Load)) yield return doc;
                 }
             }
             else
@@ -284,7 +297,7 @@ namespace LiteDB.Engine
 
                     var result = sorter.Sort().Skip(offset).Take(limit);
 
-                    foreach (var doc in this.LoadSorted(result.Select(x => x.Value))) yield return doc;
+                    foreach (var doc in this.LoadSorted(result.Select(x => x.Value), _lookup.Load)) yield return doc;
                 }
             }
         }
@@ -308,7 +321,7 @@ namespace LiteDB.Engine
 
                 var result = sorter.Sort().Skip(offset).Take(limit).Select(x => x.Value);
 
-                foreach (var doc in this.LoadSorted(result)) yield return doc;
+                foreach (var doc in this.LoadSorted(result, lookup.LoadResult)) yield return doc;
             }
         }
 

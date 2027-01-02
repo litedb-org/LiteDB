@@ -36,10 +36,7 @@ namespace LiteDB.Engine
 
             this.Write(bytesCount);
 
-            foreach (var el in value.GetElements())
-            {
-                this.WriteElement(el.Key, el.Value);
-            }
+            this.WriteElements(value);
 
             this.Write((byte)0x00);
 

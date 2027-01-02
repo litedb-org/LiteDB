@@ -10,6 +10,9 @@ Its original six-platform evidence is
 [run 40422881629](https://github.com/JKamsker/LiteDB/actions/runs/40422881629).
 There is no benchmark dependency in the solution or production library.
 
+For report-only timings by document size, API and number of concurrent callers,
+see the [speed report](Speed/README.md). It is separate from this gate.
+
 ## Running on CI
 
 The optional **Phase 1 benchmark gate** workflow runs on `workflow_dispatch`, or

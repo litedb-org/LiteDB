@@ -167,7 +167,7 @@ namespace LiteDB.Tests.Engine
                     var nodes = indexer.FindAll(pk, Query.Ascending).ToArray();
                     // the pages that a search for one of the first rows can read
                     var needed = nodes.Take(8).Concat(new[] { indexer.GetNode(pk.Head) })
-                        .SelectMany(n => n.Next.Select(next => next.PageID).Concat(new[] { n.Position.PageID })).ToArray();
+                        .SelectMany(n => Enumerable.Range(0, n.Levels).Select(level => n.Next[level].PageID).Concat(new[] { n.Position.PageID })).ToArray();
                     // and not the last one, which has room for an insert
                     var others = nodes.Select(n => n.Position.PageID).Except(needed).Except(new[] { pk.Tail.PageID }).ToArray();
                     return others[others.Length / 2];

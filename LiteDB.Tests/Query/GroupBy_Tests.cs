@@ -38,6 +38,19 @@ namespace LiteDB.Tests.QueryTest
 
         [Fact]
         [Trait("Area", "GroupBy")]
+        public void Having_reads_a_field_that_nothing_else_selects()
+        {
+            using var db = new LiteDatabase(":memory:");
+            db.GetCollection("c").Insert(Enumerable.Range(1, 6)
+                .Select(i => new BsonDocument { ["_id"] = i, ["A"] = i % 2, ["B"] = i }));
+
+            // B adds up to 9 for the odd rows and to 12 for the even ones.
+            using var reader = db.Execute("SELECT @key FROM c GROUP BY A HAVING SUM(*.B) > 9");
+            reader.ToEnumerable().Select(x => x.AsDocument.Values.Single().AsInt32).Should().Equal(0);
+        }
+
+        [Fact]
+        [Trait("Area", "GroupBy")]
         public void GroupBy_Respects_Collation_For_Key_Equality()
         {
             using var dataStream = new MemoryStream();

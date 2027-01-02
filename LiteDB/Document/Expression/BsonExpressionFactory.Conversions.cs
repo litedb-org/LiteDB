@@ -35,7 +35,7 @@ namespace LiteDB
                 IsImmutable = expr.IsImmutable, IsVolatile = expr.IsVolatile,
                 UseSource = expr.UseSource,
                 IsScalar = false,
-                Fields = expr.Fields,
+                Fields = expr.ShareFields(),
                 Expression = Expression.Call(_itemsMethod, expr.Expression),
                 Source = src,
                 ExactSource = expr.Type == BsonExpressionType.Path || !expr.IsSourceExact ?
@@ -58,7 +58,7 @@ namespace LiteDB
                 IsImmutable = expr.IsImmutable, IsVolatile = expr.IsVolatile,
                 UseSource = expr.UseSource,
                 IsScalar = true,
-                Fields = expr.Fields,
+                Fields = expr.ShareFields(),
                 Expression = Expression.Call(_arrayMethod, expr.Expression),
                 Source = "ARRAY(" + expr.Source + ")",
                 ExactSource = expr.IsSourceExact ? null : "ARRAY(" + expr.ExactSource + ")"
@@ -89,7 +89,7 @@ namespace LiteDB
                 IsVolatile = left.IsVolatile || right.IsVolatile,
                 UseSource = left.UseSource || right.UseSource,
                 IsScalar = left.IsScalar && right.IsScalar,
-                Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(left.Fields).AddRange(right.Fields),
+                Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(left.UsedFields).AddRange(right.UsedFields),
                 Expression = Expression.Call(_booleanValueMethod, expr),
                 Left = left,
                 Right = right,
@@ -118,7 +118,7 @@ namespace LiteDB
                 IsVolatile = test.IsVolatile || ifTrue.IsVolatile || ifFalse.IsVolatile,
                 UseSource = test.UseSource || ifTrue.UseSource || ifFalse.UseSource,
                 IsScalar = test.IsScalar && ifTrue.IsScalar && ifFalse.IsScalar,
-                Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(test.Fields).AddRange(ifTrue.Fields).AddRange(ifFalse.Fields),
+                Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(test.UsedFields).AddRange(ifTrue.UsedFields).AddRange(ifFalse.UsedFields),
                 Expression = expr,
                 Source = BsonExpressionFormatter.Call("IIF", new[] { test, ifTrue, ifFalse }),
                 ExactSource = IsExact(test, ifTrue) && ifFalse.IsSourceExact ? null :

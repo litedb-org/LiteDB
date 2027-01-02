@@ -152,6 +152,12 @@ namespace LiteDB.Engine
             {
                 if (index.Name == "_id" || index.IndexType != 0) continue;
 
+                if (index.TryGetSingleKey(doc, _header.Pragmas.Collation, out var singleKey))
+                {
+                    newKeys.Add(index.Slot, singleKey, PageAddress.Empty, index.Name);
+                    continue;
+                }
+
                 foreach (var key in index.GetKeys(doc, _header.Pragmas.Collation))
                 {
                     newKeys.Add(index.Slot, key, PageAddress.Empty, index.Name);

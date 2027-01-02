@@ -37,16 +37,7 @@ namespace LiteDB.Engine
         /// </summary>
         public IndexNode GetIndexNode(byte index)
         {
-            var segment = base.Get(index);
-
-            try
-            {
-                return new IndexNode(this, index, segment);
-            }
-            catch (System.Exception ex) when (StorageDamage.IsDecodeFailure(ex))
-            {
-                throw StorageDamage.Report(ex, $"index node {index} on page {this.PageID}");
-            }
+            return new IndexNode(new IndexNodeCursor(this, index));
         }
 
         /// <summary>

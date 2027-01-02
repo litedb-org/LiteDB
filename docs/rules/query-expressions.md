@@ -74,8 +74,7 @@ A reader may load only the root fields an expression names. `$` in `Fields` mean
 document, not a field of that name: pass `FieldsToRead`, never `Fields`, to a document read.
 
 The delegate cache is keyed by `ExactSource`. A delegate may only call functions of
-expressions whose `ExactSource` is a part of its own, never one with the same text:
-`AND`/`OR` look their text up again on first execution and would find the caller. An
+expressions whose `ExactSource` is a part of its own, never one with the same text. An
 expression copied from a compiled one, with or without parentheses added, therefore takes
 over its function instead of being compiled again. The text of a rebuilt expression must
 parse back to the same meaning and evaluation order: keep the parentheses of an `OR`
@@ -94,6 +93,25 @@ an expression to a string). A factory that builds `Source` from children must bu
 builds operands without the parentheses that a parser would need; `OperatorPrecedence`
 tells the factory to write them into `ExactSource`. Code that joins the texts of whole
 expressions with an operator, as `Query.And` does, must ask `BindsWeaker` for each of them.
+
+## When delegates are compiled
+
+Literal queries bring a new text with every value, and the planner answers most
+of them from an index. Constants, and arrays and documents of constants, are never
+compiled. Comparisons, `AND` and `OR` compile on their first execution; everything
+else compiles when it is created. `$database.cache.compiledExpressions` therefore
+counts only what was compiled.
+
+- Pending compilation owns the tree, its context, the text and the delegate mode,
+  never a `BsonExpression`: templates in caches share it, and a `BsonExpression`
+  keeps one caller's parameters alive.
+- It compiles its own tree and does not look the text up in the delegate cache
+  again. An optimized predicate that calls its operand can share its text, and
+  executing the delegate found there would recurse forever.
+- An expression rebuilt from an existing one takes over its function. Compiling a
+  wrapper under the same text makes the wrapper call itself.
+- Remember only a successful compilation. Raise type errors while building the
+  tree, not while compiling it, so the caller sees them at the same point.
 
 ## SQL aliases
 

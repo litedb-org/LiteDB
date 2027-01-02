@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using LiteDB.Vector;
 
 namespace LiteDB
 {
@@ -11,7 +12,12 @@ namespace LiteDB
         private readonly LiteTransaction Owner;
         private readonly ILiteCollection<T> Inner;
         internal TransactionCollection(LiteTransaction owner, ILiteCollection<T> inner) { Owner = owner; Inner = inner; }
-        internal TResult Vector<TResult>(Func<LiteCollection<T>, TResult> action) => Owner.Run(() => action((LiteCollection<T>)Inner));
+        internal TResult Vector<TResult>(Func<LiteCollection<T>, TResult> action)
+        {
+            // Outside the operation: refusing another kind of collection leaves the handle usable.
+            var inner = LiteCollectionVectorExtensions.Unwrap(Inner);
+            return Owner.Run(() => action(inner));
+        }
         public string Name => Owner.Run(() => Inner.Name);
         public BsonAutoId AutoId => Owner.Run(() => Inner.AutoId);
         public EntityMapper EntityMapper => Owner.Run(() => Inner.EntityMapper);

@@ -82,7 +82,7 @@ namespace LiteDB.Engine
             var required = new HashSet<string>(fields, StringComparer.OrdinalIgnoreCase);
             // An empty set reads the whole document.
             if (this.Field.FieldsToRead == null) required.Clear();
-            else if (required.Count > 0) required.UnionWith(this.Field.Fields);
+            else if (required.Count > 0) required.UnionWith(this.Field.FieldsToRead);
             _lookup = new DatafileLookup(data, utcDate, required);
         }
 

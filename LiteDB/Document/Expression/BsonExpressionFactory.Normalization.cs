@@ -35,7 +35,7 @@ namespace LiteDB
         {
             var result = group ? Group(original) : Copy(original);
             result.Expression = original.Invoke(context);
-            result.TakeFunction(original);
+            result.ShareFunction(original);
             if (!group) result.OperatorPrecedence = original.OperatorPrecedence;
             return result;
         }

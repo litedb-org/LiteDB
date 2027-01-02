@@ -27,7 +27,7 @@ namespace LiteDB.Engine
         {
             if (_disposed || _mode == LockMode.Read) return 0;
 
-            var count = UnsynchronizedCopy.Of(_localPages.Values).Count(x => x.OwnsBuffer && x.IsDirty);
+            var count = UnsynchronizedCopy.Of<BasePage>(_localPages.Values).Count(x => x.OwnsBuffer && x.IsDirty);
 
             return _collectionPage != null && _collectionPage.OwnsBuffer && _collectionPage.IsDirty ? count + 1 : count;
         }

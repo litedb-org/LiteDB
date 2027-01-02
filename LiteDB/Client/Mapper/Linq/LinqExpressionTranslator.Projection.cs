@@ -31,7 +31,7 @@ namespace LiteDB
             foreach (var binding in node.Bindings)
             {
                 if (!(binding is MemberAssignment assignment)) throw Unsupported(node, binding.Member.Name);
-                var name = ResolveMember(assignment.Member, node.Type, out var member);
+                var name = ResolveMember(assignment.Member, node.Type, isNested: false, out var member);
                 var value = TryDbRef(assignment.Expression, member, false) ?? Translate(assignment.Expression);
                 members.Add(new KeyValuePair<string, BsonExpression>(name, value));
             }

@@ -19,9 +19,28 @@ namespace LiteDB
         /// </summary>
         internal static bool UseSingleArgumentDelegates { get; set; } = IsDynamicCodeSupported() == false;
 
+#if DEBUG || TESTING
+        /// <summary>
+        /// Test hook: how many expressions this thread compiled.
+        /// </summary>
+        [ThreadStatic]
+        internal static int Compilations;
+#endif
+
         public static BsonExpressionScalarDelegate CompileScalar(Expression body, ExpressionContext context)
         {
-            if (UseSingleArgumentDelegates == false)
+            return CompileScalar(body, context, UseSingleArgumentDelegates);
+        }
+
+        /// <summary>
+        /// Compile with the mode that was in effect when the expression was created.
+        /// </summary>
+        public static BsonExpressionScalarDelegate CompileScalar(Expression body, ExpressionContext context, bool singleArgument)
+        {
+#if DEBUG || TESTING
+            Compilations++;
+#endif
+            if (singleArgument == false)
             {
                 return Expression.Lambda<BsonExpressionScalarDelegate>(body, context.Source, context.Root, context.Current, context.Collation, context.Parameters).Compile();
             }
@@ -33,6 +52,9 @@ namespace LiteDB
 
         public static BsonExpressionEnumerableDelegate CompileEnumerable(Expression body, ExpressionContext context)
         {
+#if DEBUG || TESTING
+            Compilations++;
+#endif
             if (UseSingleArgumentDelegates == false)
             {
                 return Expression.Lambda<BsonExpressionEnumerableDelegate>(body, context.Source, context.Root, context.Current, context.Collation, context.Parameters).Compile();

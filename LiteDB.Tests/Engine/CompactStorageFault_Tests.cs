@@ -17,11 +17,8 @@ namespace LiteDB.Tests.Engine
             var failure = new IOException("Injected read failure");
             IEnumerable<BufferSlice> blocks()
             {
-                var head = new byte[20];
-                BitConverter.GetBytes(CompactDocumentWriter.Magic).CopyTo(head, 0);
-                head[4] = 1; // version
-                BitConverter.GetBytes(1000).CopyTo(head, 6); // the length, most of it in the next block
-                yield return new BufferSlice(head, 0, head.Length);
+                // the rest of the document is in the next block
+                yield return new BufferSlice(PayloadBuilder.Document(x => x.Type(BsonType.Int32).Int32(1)), 0, 24);
                 throw failure;
             }
             using var reader = new BufferReader(blocks());

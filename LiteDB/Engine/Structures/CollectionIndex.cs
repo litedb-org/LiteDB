@@ -30,7 +30,8 @@ namespace LiteDB.Engine
         public string Expression { get; }
 
         /// <summary>
-        /// Get BsonExpression from Expression
+        /// Get BsonExpression from Expression. The instance can be shared with other index
+        /// definitions of the same expression, so it must only be read and executed.
         /// </summary>
         public BsonExpression BsonExpr
         {
@@ -69,6 +70,12 @@ namespace LiteDB.Engine
             this.BsonExpr.GetIndexKeys(this.AsStored(doc), collation);
 
         /// <summary>
+        /// Get the only key of such a document, if the expression always gives one
+        /// </summary>
+        public bool TryGetSingleKey(BsonDocument doc, Collation collation, out BsonValue key) =>
+            this.BsonExpr.TryGetSingleIndexKey(this.AsStored(doc), collation, out key);
+
+        /// <summary>
         /// A document that a caller is about to write, as this index has to read it. The result must be what the stored
         /// document gives when the index is built again, so an expression that computes with dates gets local ones, as if
         /// they had been read from the file. The caller's own can be UTC, or a local time that summer time skips.
@@ -85,7 +92,7 @@ namespace LiteDB.Engine
         {
             try
             {
-                return BsonExpression.Create(expression, BsonExpression.IndexParameters);
+                return BsonExpression.CreateShared(expression);
             }
             catch (Exception ex) when (ex is LiteException { StackExhausted: false } || StorageDamage.IsDecodeFailure(ex))
             {

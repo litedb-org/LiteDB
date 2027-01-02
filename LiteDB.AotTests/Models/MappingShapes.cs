@@ -109,6 +109,7 @@ namespace LiteDB.AotTests.Shapes
 
     public abstract class CustomerBase { public int InheritedTypeNameIdId { get; set; } public string Name { get; set; } }
     [BsonSourceGenerated] public sealed class InheritedTypeNameId : CustomerBase { public int Age { get; set; } }
+    [BsonSourceGenerated] public sealed class HoldsInheritedTypeNameId { public int Id { get; set; } public InheritedTypeNameId Value { get; set; } public List<IdOfNearestBase> Values { get; set; } }
 
     public abstract class MiddleBase : PersonBase { public int MiddleBaseId { get; set; } }
     [BsonSourceGenerated] public sealed class IdOfNearestBase : MiddleBase { public string Text { get; set; } }

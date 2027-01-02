@@ -28,7 +28,7 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
                     _disk.TestCrashPoint("wal-before-index-confirmation");
 #endif
-                    _walIndex.ConfirmTransaction(_transPages.TransactionID, _transPages.DirtyPages.Values, _headerPosition);
+                    _walIndex.ConfirmTransaction(_transPages.TransactionID, _transPages.DirtyPages, _headerPosition);
 #if DEBUG || TESTING
                     _disk.TestCrashPoint("wal-after-index-confirmation");
 #endif
