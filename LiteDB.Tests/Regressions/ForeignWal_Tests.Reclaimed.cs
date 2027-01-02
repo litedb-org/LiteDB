@@ -67,6 +67,36 @@ namespace LiteDB.Tests.Regressions
             files.Values(connection).Should().Equal(Enumerable.Repeat(7, Documents), "the log's own data file still replays it");
         }
 
+#if NET8_0_OR_GREATER
+        [Theory]
+        [MemberData(nameof(Opens))]
+        public void Refusal_of_an_older_copy_leaves_the_rights_of_the_log(string password, string connection)
+        {
+            if (OperatingSystem.IsWindows()) return;
+            const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            var (_, older, data, wal) = Reclaimed(password);
+            using var files = new Pair(password);
+            foreach (var copy in new[] { older, data })
+            {
+                files.Install(copy, wal);
+                File.SetUnixFileMode(files.Filename, mode);
+                File.SetUnixFileMode(files.LogName, mode | UnixFileMode.OtherRead);
+                if (copy == older)
+                {
+                    files.RefusesTwice(connection);
+                    File.GetUnixFileMode(files.LogName).Should().Be(mode | UnixFileMode.OtherRead);
+                }
+                else
+                {
+                    using var db = files.Database(connection);
+                    db.GetCollection("docs").Count().Should().Be(Documents);
+                    // An accepted log loses the rights that the data file does not give.
+                    File.GetUnixFileMode(files.LogName).Should().Be(connection == "read-only" ? mode | UnixFileMode.OtherRead : mode);
+                }
+            }
+        }
+#endif
+
         [Theory]
         [MemberData(nameof(Passwords))]
         public void Auto_rebuild_of_an_older_copy_beside_a_log_with_reclaimed_slots_is_refused(string password)

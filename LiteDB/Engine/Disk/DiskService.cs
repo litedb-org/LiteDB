@@ -136,10 +136,6 @@ namespace LiteDB.Engine
                 _dataTrailingLength = dataLength % PAGE_SIZE;
                 _dataLength = dataLength - _dataTrailingLength - PAGE_SIZE;
 
-                // Unix: a log that 5.x left behind can be readable for more accounts than the data file.
-                if (settings.LogStream == null && _dataFactory is FileStreamFactory && !settings.ReadOnly && !_readOnlyStorage)
-                    LiteDB.Client.Shared.DatabaseFileRights.Narrow(FileHelper.GetLogFile(settings.Filename), settings.Filename);
-
                 if (_logFactory.Exists())
                 {
                     var logLength = _logFactory.GetLength();
@@ -160,6 +156,16 @@ namespace LiteDB.Engine
                 TryDispose(_cache);
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Unix: a log that 5.x left behind can be readable for more accounts than the data file. Called once recovery
+        /// has accepted the log: a refused open leaves its rights as they are.
+        /// </summary>
+        internal void NarrowLogRights()
+        {
+            if (((ChecksummedWalFactory)_logFactory).Inner is FileStreamFactory log && _dataFactory is FileStreamFactory data && !_readOnly && !_readOnlyStorage)
+                LiteDB.Client.Shared.DatabaseFileRights.Narrow(log.Filename, data.Filename);
         }
 
         // A grouped confirmation is intentionally withheld from mapped readers until

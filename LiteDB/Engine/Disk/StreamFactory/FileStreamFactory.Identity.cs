@@ -5,6 +5,8 @@ namespace LiteDB.Engine
 {
     internal partial class FileStreamFactory
     {
+        internal string Filename => _filename;
+
         /// <summary>The identity of the file that this stream of the engine has open, or null if it cannot be told.</summary>
         internal string ReadIdentity(Stream stream)
         {
