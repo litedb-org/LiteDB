@@ -108,7 +108,7 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
-        public void Read_transform_retains_query_callback_semantics()
+        public void Read_transform_is_for_returned_documents_and_not_for_a_delete()
         {
             var calls = 0;
             using var engine = new LiteEngine(new EngineSettings
@@ -119,8 +119,10 @@ namespace LiteDB.Tests.Engine
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             db.GetCollection("docs").Insert(Enumerable.Range(1, 10).Select(n => Document(n, 0)));
             db.GetCollection("docs").DeleteMany("_id <= 5").Should().Be(5);
-            calls.Should().BeGreaterThan(0);
+            calls.Should().Be(0);
             db.GetCollection("docs").Count().Should().Be(5);
+            db.GetCollection("docs").FindAll().Count().Should().Be(5);
+            calls.Should().Be(5);
         }
 
         [Theory]

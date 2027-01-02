@@ -58,8 +58,8 @@ namespace LiteDB.Tests.Engine
 #endif
 
         /// <summary>
-        /// Public API only: another thread reads the transaction's streamed result and its
-        /// ReadTransform stops the core. The facade transaction must stay with its owner thread,
+        /// Public API only: another thread reads the transaction's streamed result, which
+        /// stops the core. The facade transaction must stay with its owner thread,
         /// whose next completion ends it, instead of being ended on the reading thread.
         /// </summary>
 #if NET8_0_OR_GREATER
@@ -77,25 +77,13 @@ namespace LiteDB.Tests.Engine
 #endif
             using var file = new TempFile();
             if (!oneFile) SharedAbandonedReader_Tests.Seed(file.Filename);
-            Thread stopper = null;
-            // One delegate: every facade of a physical database must use the same transform.
-            Func<string, BsonValue, BsonValue> stopping = (_, row) =>
-            {
-                if (ReferenceEquals(Thread.CurrentThread, Volatile.Read(ref stopper))) throw new IOException("read stopped the core");
-                return row;
-            };
-            EngineSettings Settings(bool transform)
-            {
 #if NET8_0_OR_GREATER
-                var settings = oneFile ? files.Settings : new EngineSettings { Filename = file.Filename, SharedOneFile = false };
+            EngineSettings Settings() => oneFile ? files.Settings : new EngineSettings { Filename = file.Filename, SharedOneFile = false };
 #else
-                var settings = new EngineSettings { Filename = file.Filename, SharedOneFile = false };
+            EngineSettings Settings() => new EngineSettings { Filename = file.Filename, SharedOneFile = false };
 #endif
-                if (transform) settings.ReadTransform = stopping;
-                return settings;
-            }
 
-            var engine = new SharedEngine(Settings(transform: true));
+            var engine = new SharedEngine(Settings());
             try
             {
                 engine.BeginTrans().Should().BeTrue();
@@ -105,8 +93,7 @@ namespace LiteDB.Tests.Engine
                 reader.Read().Should().BeTrue();
 
                 Exception read = null;
-                var thread = new Thread(() => read = Record.Exception(() => reader.Read())) { IsBackground = true };
-                Volatile.Write(ref stopper, thread);
+                var thread = new Thread(() => read = StoppedReads.Stop(engine, reader)) { IsBackground = true };
                 thread.Start();
                 thread.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
                 read.Should().BeOfType<IOException>("the off-thread read must actually stop the core");
@@ -117,12 +104,11 @@ namespace LiteDB.Tests.Engine
                 engine.Rollback().Should().BeFalse("terminal cleanup is repeatable");
                 reader.Dispose();
                 AssertReleased(engine, oneFile);
-                // A peer facade of the same physical database must use the same settings.
-                AssertPeerWrites(Settings(transform: true));
+                AssertPeerWrites(Settings());
                 AssertOwnerContinues(engine);
             }
             finally { engine.Dispose(); }
-            VerifyFinal(Settings(transform: false), committed: false, disposed: false);
+            VerifyFinal(Settings(), committed: false, disposed: false);
         }
 
         private static void Run(EngineSettings settings, Window window, Actor actor)

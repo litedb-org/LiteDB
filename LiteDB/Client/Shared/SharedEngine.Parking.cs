@@ -58,6 +58,8 @@ namespace LiteDB
                 // 6.2 rules 1 and 2: one-file mapped Shared with linger on, no caller stream or callback.
                 if (_settings.SharedLinger <= 0 || !_settings.SharedOneFile || !this.CanScope) return Refused("settings");
                 if (_constructedValues == null || !_constructedValues.Equals(_settings.ConnectionValues())) return Refused("settings-changed");
+                // Another database tries again to rebuild the indexes, for example after the colliding one was dropped.
+                if (_settings.ComputedIndexRebuildPostponed) return Refused("rebuild-postponed");
                 if (!(_readers is SharedMemoryReaders mapped) || mapped.Table == null) return Refused("no-participant");
                 SharedMutexPin pin;
                 using (UninterruptedLock.Enter(_useLock))

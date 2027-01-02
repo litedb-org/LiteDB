@@ -9,7 +9,7 @@ using Xunit;
 namespace LiteDB.Tests.Engine
 {
     /// <summary>
-    /// A read whose ReadTransform stops the core discards the owner's explicit transaction. The
+    /// A read that stops the core discards the owner's explicit transaction. The
     /// owner's Commit must throw that stop's failure in every order: whether the read ran on the
     /// owner thread or another one, and whether the owner disposed the result (which ends the
     /// facade transaction on the owner thread) before or after its Commit. A Commit returning
@@ -53,13 +53,7 @@ namespace LiteDB.Tests.Engine
         {
             using var file = new TempFile();
             SharedAbandonedReader_Tests.Seed(file.Filename);
-            Thread stopper = null;
-            Func<string, BsonValue, BsonValue> stopping = (_, row) =>
-            {
-                if (ReferenceEquals(Thread.CurrentThread, Volatile.Read(ref stopper))) throw new IOException("read stopped the core");
-                return row;
-            };
-            var settings = new EngineSettings { Filename = file.Filename, SharedOneFile = oneFile, ReadTransform = stopping };
+            var settings = new EngineSettings { Filename = file.Filename, SharedOneFile = oneFile };
             var engine = new SharedEngine(settings);
             try
             {
@@ -72,17 +66,14 @@ namespace LiteDB.Tests.Engine
                 Exception read = null;
                 if (offThread)
                 {
-                    var thread = new Thread(() => read = Record.Exception(() => reader.Read())) { IsBackground = true };
-                    Volatile.Write(ref stopper, thread);
+                    var thread = new Thread(() => read = StoppedReads.Stop(engine, reader)) { IsBackground = true };
                     thread.Start();
                     thread.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
                 }
                 else
                 {
-                    Volatile.Write(ref stopper, Thread.CurrentThread);
-                    read = Record.Exception(() => reader.Read());
+                    read = StoppedReads.Stop(engine, reader);
                 }
-                Volatile.Write(ref stopper, null);
                 read.Should().BeOfType<IOException>("the read must actually stop the core");
 
                 if (disposeFirst) reader.Dispose();
@@ -124,20 +115,12 @@ namespace LiteDB.Tests.Engine
         {
             using var file = new TempFile();
             SharedAbandonedReader_Tests.Seed(file.Filename);
-            Thread stopper = null;
-            Func<string, BsonValue, BsonValue> stopping = (_, row) =>
-            {
-                if (ReferenceEquals(Thread.CurrentThread, Volatile.Read(ref stopper))) throw new IOException("read stopped the core");
-                return row;
-            };
-            using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename, SharedOneFile = false, ReadTransform = stopping });
+            using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename, SharedOneFile = false });
             engine.BeginTrans().Should().BeTrue();
             engine.Insert("other", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
             var reader = engine.Query("docs", new Query());
             reader.Read().Should().BeTrue();
-            Volatile.Write(ref stopper, Thread.CurrentThread);
-            Record.Exception(() => reader.Read()).Should().BeOfType<IOException>();
-            Volatile.Write(ref stopper, null);
+            StoppedReads.Stop(engine, reader).Should().BeOfType<IOException>();
             reader.Dispose();
 
             Exception foreign = null;
@@ -158,21 +141,13 @@ namespace LiteDB.Tests.Engine
 
         private static (SharedEngine Engine, IBsonDataReader Reader) Stopped(TempFile file, bool oneFile, out EngineSettings settings)
         {
-            Thread stopper = null;
-            Func<string, BsonValue, BsonValue> stopping = (_, row) =>
-            {
-                if (ReferenceEquals(Thread.CurrentThread, Volatile.Read(ref stopper))) throw new IOException("read stopped the core");
-                return row;
-            };
-            settings = new EngineSettings { Filename = file.Filename, SharedOneFile = oneFile, ReadTransform = stopping };
+            settings = new EngineSettings { Filename = file.Filename, SharedOneFile = oneFile };
             var engine = new SharedEngine(settings);
             engine.BeginTrans().Should().BeTrue();
             engine.Insert("other", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
             var reader = engine.Query("docs", new Query());
             reader.Read().Should().BeTrue();
-            Volatile.Write(ref stopper, Thread.CurrentThread);
-            Record.Exception(() => reader.Read()).Should().BeOfType<IOException>();
-            Volatile.Write(ref stopper, null);
+            StoppedReads.Stop(engine, reader).Should().BeOfType<IOException>();
             reader.Dispose();
             return (engine, reader);
         }
@@ -189,14 +164,7 @@ namespace LiteDB.Tests.Engine
         {
             using var file = new TempFile();
             SharedAbandonedReader_Tests.Seed(file.Filename);
-            Thread stopper = null;
-            Func<string, BsonValue, BsonValue> stopping = (_, row) =>
-            {
-                if (ReferenceEquals(Thread.CurrentThread, Volatile.Read(ref stopper)))
-                    throw new IOException("read stopped the core on " + Thread.CurrentThread.Name);
-                return row;
-            };
-            var settings = new EngineSettings { Filename = file.Filename, SharedOneFile = oneFile, ReadTransform = stopping };
+            var settings = new EngineSettings { Filename = file.Filename, SharedOneFile = oneFile };
             var engine = new SharedEngine(settings);
             var wait = TimeSpan.FromSeconds(30);
             using var aStopped = new ManualResetEventSlim();
@@ -215,9 +183,7 @@ namespace LiteDB.Tests.Engine
                 var reader = engine.Query("docs", new Query());
                 reader.Should().BeOfType<SharedDataReader>("the result must stream beyond the buffering budget");
                 reader.Read().Should().BeTrue();
-                Volatile.Write(ref stopper, Thread.CurrentThread);
-                Record.Exception(() => reader.Read()).Should().BeOfType<IOException>("the read must actually stop the core");
-                Volatile.Write(ref stopper, null);
+                StoppedReads.Stop(engine, reader, StoppedReads.Message + " on " + Thread.CurrentThread.Name).Should().BeOfType<IOException>("the read must actually stop the core");
                 reader.Dispose();
             }
 

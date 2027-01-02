@@ -46,7 +46,8 @@ namespace LiteDB.Engine
             return error;
         }
 
-        private const string SyncDataKey = "LiteDB.FailedSync";
+        // Not the mark of NativeFileSync.IsFailedSync, which leaves out a full disk and storage that cannot sync.
+        private const string SyncDataKey = "LiteDB.SyncStep";
 
         /// <summary>Exception filter that marks a failed sync and never catches it.</summary>
         internal static bool MarkSync(Exception error)

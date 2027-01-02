@@ -150,6 +150,8 @@ namespace LiteDB.Engine
             // The requested admission mode acts only through NativeAdmissionOff: on native storage the opt-in
             // changes nothing, and elsewhere a default opener is refused before it could reuse anything (D-28b).
             nameof(Admission),
+            // What this connection found out about the file; no caller sets it.
+            nameof(ComputedIndexRebuildPostponed),
         };
     }
 

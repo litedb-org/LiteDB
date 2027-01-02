@@ -162,8 +162,8 @@ namespace LiteDB.Tests.Engine
             File.SetAttributes(file.Filename, FileAttributes.ReadOnly);
             try
             {
-                // An administrator can write anyway; then the rebuild succeeds.
-                using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = ConnectionType.Shared });
+                // A Shared connection that may write is refused for such a file, unless an administrator opens it.
+                using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = ConnectionType.Shared, ReadOnly = true });
                 for (var i = 0; i < 3; i++) Verify(db);
             }
             finally { File.SetAttributes(file.Filename, FileAttributes.Normal); }

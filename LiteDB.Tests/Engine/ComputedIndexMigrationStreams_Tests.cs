@@ -102,7 +102,7 @@ namespace LiteDB.Tests.Engine
             using (var db = Open(data, null, password))
             {
                 Verify(db);
-                Pending(db).Should().BeTrue();
+                Pending(db).Should().BeFalse("the log has it until the checkpoint of the close, which is refused");
             }
             data.Failures.Should().BeGreaterThan(0);
             using (var db = Open(data, null, password))

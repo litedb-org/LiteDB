@@ -35,7 +35,8 @@ namespace LiteDB.Engine
                 var plan = this.PreflightIndexMigration(limitSize, computedOnly: true);
                 _committingComputedRebuild = true;
                 this.CommitIndexMigration(limitSize, plan);
-                _committingComputedRebuild = false;
+                // A checkpoint that failed after the commit has stopped the engine; the open throws that next.
+                _committingComputedRebuild = _state.Stopped;
             }
             // A read that fails here is postponed too, like a damaged page: the operation that needs the data
             // reads it again and reports the failure.
@@ -98,11 +99,11 @@ namespace LiteDB.Engine
         {
             if (!_committingComputedRebuild) return false;
             _committingComputedRebuild = false;
-            // The log writer wraps what is not an IOException.
+            // The log writer wraps what is not an IOException, and a stopped engine wraps what stopped it.
             var cause = ex is IOException && ex.InnerException != null ? ex.InnerException : ex;
             if (WriteFailure.IsSync(ex) || WriteFailure.IsSync(cause)) return false;
             return ex is LiteException || cause is NotSupportedException ||
-                WriteFailure.IsDiskFull(ex) || WriteFailure.IsNotPermitted(ex) || WriteFailure.IsNotPermitted(cause);
+                WriteFailure.IsDiskFull(ex) || WriteFailure.IsDiskFull(cause) || WriteFailure.IsNotPermitted(ex) || WriteFailure.IsNotPermitted(cause);
         }
 
         private void PostponeComputedRebuild(Exception reason)

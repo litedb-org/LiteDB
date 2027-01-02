@@ -164,7 +164,7 @@ namespace LiteDB.Tests.Engine
             NativeFileSync.SimulateErrno = name => Path.GetFileName(name) == data && failed++ == 0 ? (Windows ? 19 : 30) : 0;
             try
             {
-                using var shared = new SharedEngine(new EngineSettings { Filename = file.Filename });
+                using var shared = new SharedEngine(new EngineSettings { Filename = file.Filename, SharedOneFile = false });
                 using var db = new LiteDatabase(shared, disposeOnClose: false);
                 var error = Record.Exception(() => db.GetCollection("rows").Count("$.Name = 'n2'"));
                 failed.Should().BeGreaterThan(0);
@@ -182,7 +182,7 @@ namespace LiteDB.Tests.Engine
         public void A_shared_connection_reads_from_a_read_only_volume()
         {
             using var file = Create();
-            using var shared = new SharedEngine(new EngineSettings { Filename = file.Filename });
+            using var shared = new SharedEngine(new EngineSettings { Filename = file.Filename, SharedOneFile = false });
             shared.CoordinationStage = stage => { if (stage == "opening") throw Error(Windows ? 19 : 30); };
             using var db = new LiteDatabase(shared, disposeOnClose: false);
             for (var i = 0; i < 3; i++) Verify(db);

@@ -186,6 +186,8 @@ namespace LiteDB.Client.Shared
                             table.HandleTimeout = core.HandleTimeout;
                             if (writable)
                             {
+                                // This open has tried the rebuild; the connection does not try it again.
+                                settings.ComputedIndexRebuildPostponed |= core.ComputedIndexesOutdated;
                                 core.SyncSharedRecovery();
                                 table.Opened(core.ReadVersion);
                             }
