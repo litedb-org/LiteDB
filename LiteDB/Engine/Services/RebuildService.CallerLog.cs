@@ -95,12 +95,13 @@ namespace LiteDB.Engine
                 // One that cannot be written has no commits: RequireWritableCallerLog.
                 if (!log.CanWrite || log.Length == 0) return;
                 log.SetLength(0);
-                log.FlushToDisk();
+                try { log.FlushToDisk(); }
+                catch (Exception ex) when (DiskService.IsDurableFlushUnsupported(ex)) { }
             }
             catch (Exception ex)
             {
                 var error = new IOException("The database was rebuilt, but its LogStream could not be emptied. The data file has every " +
-                    "commit: open it with an empty log stream. " + ex.Message, ex);
+                    "commit that could be read, and the '-log-backup' file keeps the log: open the database with an empty log stream. " + ex.Message, ex);
                 error.Data[LiveStateDataKey] = LiveStateReplacement;
                 throw error;
             }
