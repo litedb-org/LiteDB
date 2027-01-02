@@ -155,8 +155,8 @@ namespace LiteDB.Tests.Engine
         public void A_damaged_page_of_the_primary_key_does_not_hide_the_others()
         {
             using var file = new TempFile();
-            CreatePending(file.Filename, x => { }, Enumerable.Range(1, 4000).Select(i => (Row(Minute(i), 0, i), Row(Minute(i), 0, i)))
-                .Prepend((Row(OldKey(DateTime.MinValue, -3), 0, 0), Row(DateTime.MinValue, 0, 0))).ToArray());
+            CreatePending(file.Filename, x => { }, new[] { (Row(OldKey(DateTime.MinValue, -3), 0, 0), Row(DateTime.MinValue, 0, 0)) }
+                .Concat(Enumerable.Range(1, 4000).Select(i => (Row(Minute(i), 0, i), Row(Minute(i), 0, i)))).ToArray());
             uint page;
             using (var engine = new LiteEngine(file.Filename))
                 page = InTransaction(engine, x =>
@@ -192,6 +192,33 @@ namespace LiteDB.Tests.Engine
             rows.Invoking(x => x.Insert(Row(Minute(5), 1, 0))).Should().Throw<LiteException>().Where(x => x.ErrorCode == LiteException.INDEX_DUPLICATE_KEY);
             rows.Upsert(Row(Minute(4), 1, 4)).Should().BeFalse();
             db.GetCollection("other").Insert(Row(DateTime.MinValue, 1, 0));
+        }
+
+        /// <summary>The primary key of a new collection can begin where the damaged one of a dropped collection began.</summary>
+        [Fact]
+        public void A_new_collection_can_use_the_pages_of_a_damaged_primary_key()
+        {
+            using var file = new TempFile();
+            CreatePending(file.Filename, x => { }, Enumerable.Range(1, 9).Select(i => (Row(Minute(i), 0, i), Row(Minute(i), 0, i))).ToArray());
+            using (var engine = new LiteEngine(file.Filename))
+                InTransaction(engine, x =>
+                {
+                    // a seek goes round in circles, but the chain of all nodes is whole
+                    var snapshot = x.CreateSnapshot(LockMode.Write, "rows", false);
+                    var head = new IndexService(snapshot, Collation.Binary, uint.MaxValue).GetNode(snapshot.CollectionPage.PK.Head);
+                    for (byte level = 1; level < head.Levels; level++) head.SetNext(level, head.Position);
+                    return true;
+                });
+            OrderedIndexFixtures.SetRevision(file.Filename, null, 2);
+
+            using var db = new LiteDatabase(file.Filename);
+            OrderedIndexFixtures.Pending(db).Should().BeTrue();
+            db.DropCollection("rows").Should().BeTrue();
+            foreach (var name in new[] { "a", "b", "c", "d" })
+            {
+                db.GetCollection(name).Insert(Enumerable.Range(1, 9).Select(i => Row(Minute(i), 0, i))).Should().Be(9);
+                db.GetCollection(name).FindById(Minute(5))["n"].AsInt32.Should().Be(5);
+            }
         }
 
         /// <summary>Wrong contents under a right checksum, which the decoder refuses.</summary>

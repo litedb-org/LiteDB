@@ -59,7 +59,7 @@ namespace LiteDB.Tests.Engine
             using var file = new TempFile();
             CreateOutdated(file.Filename, 2, x => x.EnsureIndex("rows", RowsByT, "$.t", true),
                 Enumerable.Range(1, 20).Select(i => (Row(i, i, i), Row(i, i, i)))
-                    .Append((Row(21, OldKey(DateTime.MaxValue, 5), 21), Row(21, DateTime.MaxValue, 21))).ToArray());
+                    .Concat(new[] { (Row(21, OldKey(DateTime.MaxValue, 5), 21), Row(21, DateTime.MaxValue, 21)) }).ToArray());
             using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, ComputedIndexRebuildPostponed = true }))
                 InTransaction(engine, transaction =>
                 {

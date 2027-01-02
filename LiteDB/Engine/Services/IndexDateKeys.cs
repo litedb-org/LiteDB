@@ -198,8 +198,17 @@ namespace LiteDB.Engine
         {
             if (_pragmas.ComputedKeysCurrent) return;
             if (this.FindPrimary(snapshot, indexer, id) != null) throw LiteException.IndexDuplicateKey("_id", id);
-            if (HasDate(id) && this.GetState(snapshot, snapshot.CollectionPage.PK).IsDamaged)
-                throw LiteException.UncheckedDateId(snapshot.CollectionName);
+            if (!HasDate(id)) return;
+
+            var pk = snapshot.CollectionPage.PK;
+            var state = this.GetState(snapshot, pk);
+            if (!state.IsDamaged) return;
+
+            // It can be the state of a dropped primary key that began on the same page
+            var current = this.Check(snapshot, pk);
+            if (current.IsDamaged) throw LiteException.UncheckedDateId(snapshot.CollectionName);
+            _states.TryUpdate((pk.Head, true), current, state);
+            if (this.FindPrimary(snapshot, indexer, id) != null) throw LiteException.IndexDuplicateKey("_id", id);
         }
 
         /// <summary>
