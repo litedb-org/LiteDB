@@ -95,12 +95,15 @@ namespace LiteDB.Internals
         public void Add_and_delete_allocate_only_their_nodes(BsonType type)
         {
             using var walk = new IndexWalkFixture(Enumerable.Range(0, 2000).Select(i => Key(type, i * 2)));
-            var values = Enumerable.Range(0, Rounds).Select(i => Key(type, i * 39 * 2 + 1)).ToArray();
+            // A node has a random number of levels and each level reads one neighbour's key: with only 50 nodes the
+            // mean for strings varies from 720 to 970 bytes.
+            const int nodes = 1900;
+            var values = Enumerable.Range(0, nodes).Select(i => Key(type, i * 2 + 1)).ToArray();
 
             // Creating a page is not part of the walk.
             walk.EnsureRoom(Key(type, 5000));
 
-            this.PerCall("add and delete " + type, Rounds, () =>
+            this.PerCall("add and delete " + type, nodes, () =>
             {
                 foreach (var value in values) walk.Indexer.DeleteAll(walk.Add(value).Position);
             }).Should().BeLessThan(900);
