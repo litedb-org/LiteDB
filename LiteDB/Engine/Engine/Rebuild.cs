@@ -37,7 +37,16 @@ namespace LiteDB.Engine
             if (_locker.IsInTransaction) throw LiteException.AlreadyExistsTransaction();
             _locker.EnterExclusive();
 
-            this.Close();
+            var closeErrors = this.Close();
+            if (closeErrors.Count > 0)
+            {
+                if (closeErrors.Count == 1)
+                {
+                    ExceptionDispatchInfo.Capture(closeErrors[0]).Throw();
+                }
+
+                throw new AggregateException(closeErrors);
+            }
 
             // run build service
             var rebuilder = new RebuildService(_settings);
