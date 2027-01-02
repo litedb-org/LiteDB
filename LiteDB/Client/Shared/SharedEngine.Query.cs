@@ -69,6 +69,7 @@ namespace LiteDB
                     // migration, format promotion, auto-rebuild): proceed as before.
                     lock (_useLock)
                     {
+                        ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
                         try { this.OpenEngine(recoveredAbandonedOwner); admitted = true; }
                         catch (Exception ex) when (WriteFailure.IsNotPermitted(ex) && !WriteFailure.IsSync(ex) && !_settings.ReadOnly && !_settings.ComputedIndexRebuildPostponed)
                         {
@@ -78,7 +79,8 @@ namespace LiteDB
                             if (readOnly == null) { _settings.ComputedIndexRebuildPostponed = false; _owner.Exit(); throw; }
                             LiteDB.Engine.LiteEngine.WarnComputedRebuildPostponed(ex);
                         }
-                        catch { _owner.Exit(); throw; }
+                        catch (Exception ex) { failure = ExceptionDispatchInfo.Capture(ex); _owner.Exit(); }
+                        failure?.Throw();
                         if (admitted) _databaseUsers++;
                     }
                     if (!admitted) return this.QuerySnapshot(collection, query, readOnly);
@@ -145,7 +147,7 @@ namespace LiteDB
                 settings.SharedReadSnapshot = true;
                 settings.CoordinationSignals = null;
                 snapshot = new LiteEngine(settings);
-                var reader = snapshot.Query(collection, query);
+                var reader = this.ReadSnapshot(snapshot, collection, query);
                 var ownedSnapshot = snapshot;
                 var ownedLease = lease;
                 var owner = this.AddLocalReader();
@@ -182,6 +184,7 @@ namespace LiteDB
         /// </summary>
         private IBsonDataReader QueryUnderMutex(string collection, Query query, SharedMutexPin use)
         {
+            ExceptionDispatchInfo failure; // thrown after the catch block, see NestingGuard
             try
             {
                 var reader = _engine.Query(collection, query);
@@ -190,11 +193,14 @@ namespace LiteDB
                 var generation = use == null ? _owner.Generation : -1;
                 return this.RetainingReader(reader, () => this.CloseDatabase(use, hold: true, generation), use, generation);
             }
-            catch
+            catch (Exception ex)
             {
+                failure = ExceptionDispatchInfo.Capture(ex);
                 this.CloseDatabase(use);
-                throw;
             }
+
+            failure.Throw();
+            return null;
         }
 
         private IDisposable TryRegisterLease() => this.TryRegisterLease(_engine.ReadVersion);
@@ -267,7 +273,7 @@ namespace LiteDB
                         return this.QueryCore(collection, query);
                     }
                 }
-                reader = snapshot.Query(collection, query);
+                reader = this.ReadSnapshot(snapshot, collection, query);
 
                 List<BsonValue> prefix = null;
                 // A stateful user callback must not see a discarded prefix; with one the
@@ -352,6 +358,9 @@ namespace LiteDB
         /// </summary>
         private LiteEngine TryOpenSnapshot(bool recoveredAbandonedOwner)
         {
+            // The writable engine repeats a read that failed on damage before it does anything else
+            if (this.HasDamagedReads) return null;
+
             LiteEngine snapshot;
             try
             {

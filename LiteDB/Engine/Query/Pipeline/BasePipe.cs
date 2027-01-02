@@ -150,6 +150,7 @@ namespace LiteDB.Engine
         /// </summary>
         private BsonDocument ScanPrimaryKey(IndexService indexer, CollectionIndex index, IDocumentLookup lookup, BsonValue refId)
         {
+            indexer.EnsureEndsAtTail(index);
             foreach (var node in indexer.FindAll(index, Query.Ascending))
             {
                 var document = lookup.Load(node);

@@ -1,0 +1,11 @@
+{
+  "repro": "Issue_3283_FileRecordAndContentOfTwoVersions",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Database/StorageTransactionState_Tests.cs#A_file_changed_after_its_record_was_read_keeps_its_old_content",
+    "LiteDB.Tests/Database/StorageTransactionState_Tests.cs#A_write_after_the_change_does_not_mix_the_versions"
+  ]
+}

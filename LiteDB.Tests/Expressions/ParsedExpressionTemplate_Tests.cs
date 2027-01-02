@@ -78,7 +78,7 @@ namespace LiteDB.Tests.Expressions
                 var expression = BsonExpression.Create(source, (BsonDocument)null);
                 Assert.Null(expression.Parameters);
                 Action execute = () => expression.Execute(new BsonDocument { ["Values"] = new BsonArray(1) }).ToArray();
-                execute.Should().Throw<NullReferenceException>();
+                execute.Should().Throw<LiteException>().WithMessage("*'@missing' has no value*");
             }
         }
 

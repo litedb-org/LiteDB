@@ -179,8 +179,10 @@ not a reservation of physical disk space for database, WAL, or temporary sorting
 
 Header bytes 92–95 contain a 32-bit compatibility fingerprint covering comparison
 options, culture, runtime sort-version/ID, comparison probes, and BSON ordering
-revisions. Ordinal comparison has a runtime-independent fingerprint. Unknown
-nonzero fingerprints are rejected before trailing-page repair or query/write
+revisions. They hold a fingerprint only in files with an ordering revision (byte 165):
+5.0.0 to 5.0.5 stored `LIMIT_SIZE` there and later 5.x releases left it. With revision
+zero the bytes are ignored, because those indexes are migrated or scanned in any case.
+Ordinal comparison has a runtime-independent fingerprint. Unknown nonzero fingerprints are rejected before trailing-page repair or query/write
 access, including fingerprints recovered from WAL. They are not silently adopted
 as part of automatic legacy migration. The fingerprint is not an integrity check.
 

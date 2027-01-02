@@ -81,7 +81,8 @@ namespace LiteDB.Internals
             open.Should().Throw<PageChecksumException>("a failed open must preserve the evidence for subsequent opens");
             var errors = new List<FileReaderError>();
             using var reader = new FileReaderV8(settings, errors);
-            reader.Open();
+            Action rebuild = () => reader.Open();
+            rebuild.Should().Throw<PageChecksumException>("a rebuild without the redo would install a database without the documents");
             errors.Should().Contain(x => x.Exception is PageChecksumException);
             recoveryData.ToArray().Should().Equal(beforeData);
             recoveryLog.ToArray().Should().Equal(beforeLog);

@@ -50,6 +50,18 @@ namespace LiteDB.Engine
 
             this.ReadStorageMetadata();
 
+            try
+            {
+                this.ReadIndexes();
+            }
+            catch (Exception ex) when (StorageDamage.IsDecodeFailure(ex))
+            {
+                throw StorageDamage.Report(ex, $"index list on collection page {this.PageID}");
+            }
+        }
+
+        private void ReadIndexes()
+        {
             // create new buffer area to store BsonDocument indexes
             var area = _buffer.Slice(PAGE_HEADER_SIZE, PAGE_SIZE - PAGE_HEADER_SIZE);
 
@@ -76,7 +88,7 @@ namespace LiteDB.Engine
                 // Released v5 engines wrote only ordinary indexes (IndexType 0) and never cleared the
                 // bytes after the index list, so a dropped index leaves a stale tail there. Every
                 // writer of a vector index (IndexType 1) stores its section right after the list.
-                if (_indexes.Values.Any(x => x.IndexType == 1)) this.ReadVectorSection(r);
+                if (_indexes.Values.Any(IsVectorIndex)) this.ReadVectorSection(r);
             }
         }
 
@@ -122,7 +134,16 @@ namespace LiteDB.Engine
         /// <summary>
         /// Get PK index
         /// </summary>
-        public CollectionIndex PK { get { return _indexes["_id"]; } }
+        public CollectionIndex PK
+        {
+            get
+            {
+                // Every release creates it with this expression
+                if (_indexes.TryGetValue("_id", out var index) && index.Unique && index.IndexType == 0 && index.Expression == "$._id") return index;
+
+                throw LiteException.InvalidDatafileState($"collection page {this.PageID} has no primary key index");
+            }
+        }
 
         /// <summary>
         /// Get index from index name (index name is case sensitive) - returns null if not found
@@ -150,6 +171,8 @@ namespace LiteDB.Engine
         /// </summary>
         public CollectionIndex[] GetCollectionIndexesSlots()
         {
+            ENSURE(_indexes.Count > 0, "collection page {0} has no index", this.PageID);
+
             var indexes = new CollectionIndex[_indexes.Max(x => x.Value.Slot) + 1];
 
             foreach (var index in _indexes.Values)
@@ -191,6 +214,27 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// The 5.x releases counted on after slot 255 and gave slot 0 of the primary key to a second index.
+        /// </summary>
+        internal byte GetFreeSlot()
+        {
+            if (_indexes.Count == 0) return 0;
+
+            var last = _indexes.Max(x => x.Value.Slot);
+
+            if (last < byte.MaxValue) return (byte)(last + 1);
+
+            var used = new HashSet<byte>(_indexes.Values.Select(x => x.Slot));
+
+            return (byte)Enumerable.Range(0, byte.MaxValue).First(x => !used.Contains((byte)x));
+        }
+
+        /// <summary>The indexes that have the slot of the primary key too.</summary>
+        internal CollectionIndex[] GetIndexesInPrimarySlot() => _indexes.TryGetValue("_id", out var primary) ?
+            _indexes.Values.Where(x => x.Slot == primary.Slot && x != primary).ToArray() :
+            Array.Empty<CollectionIndex>();
+
+        /// <summary>
         /// Insert new index inside this collection page
         /// </summary>
         public CollectionIndex InsertCollectionIndex(string name, string expr, bool unique)
@@ -202,9 +246,9 @@ namespace LiteDB.Engine
 
             var totalLength = this.GetSerializedLength(CollectionIndex.GetLength(name, expr), 0);
 
-            if (_indexes.Count == 255 || totalLength >= P_INDEXES_COUNT) throw new LiteException(0, $"This collection has no more space for new indexes");
+            if (_indexes.Count == 255 || totalLength > P_INDEXES_COUNT) throw new LiteException(0, $"This collection has no more space for new indexes");
 
-            var slot = (byte)(_indexes.Count == 0 ? 0 : (_indexes.Max(x => x.Value.Slot) + 1));
+            var slot = this.GetFreeSlot();
 
             var index = new CollectionIndex(slot, 0, name, expr, unique);
 
@@ -224,9 +268,9 @@ namespace LiteDB.Engine
 
             var totalLength = this.GetSerializedLength(CollectionIndex.GetLength(name, expr), GetVectorMetadataLength(name));
 
-            if (_indexes.Count == 255 || totalLength >= P_INDEXES_COUNT) throw new LiteException(0, $"This collection has no more space for new indexes");
+            if (_indexes.Count == 255 || totalLength > P_INDEXES_COUNT) throw new LiteException(0, $"This collection has no more space for new indexes");
 
-            var slot = (byte)(_indexes.Count == 0 ? 0 : (_indexes.Max(x => x.Value.Slot) + 1));
+            var slot = this.GetFreeSlot();
 
             var index = new CollectionIndex(slot, 1, name, expr, false);
             var metadata = new VectorIndexMetadata(slot, dimensions, metric);

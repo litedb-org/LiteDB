@@ -531,6 +531,44 @@
         "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
         "LiteDB.Tests/Issues/Issue3190_Tests.cs#Vector_keys_written_by_a_prerelease_stay_usable"
       ]
+    },
+    {
+      "id": "early-v5-fixture",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all existing entries keep their path and SHA-256.",
+      "reason": "Adds EarlyV5Files.zip, written by the published 5.0.0, 5.0.4, 5.0.5 and 5.0.21 packages (tools/EarlyV5Fixture), and moves the pin to an artifacts commit that contains the previous pin b344af8a1.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Regressions/EarlyV5Files_Tests.cs#Writable_open_migrates_the_file_with_every_document"
+      ]
+    },
+    {
+      "id": "early-v5-corpus-activated",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/ReleaseCompatibility/pending-activation.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every released database is opened, compared and written by the current engine.",
+      "reason": "The twelve 5.0.0 to 5.0.5 databases were expected to be refused. They now pass the same checks as all others, so no fixture is pending.",
+      "coveredBy": [
+        "scripts/test-release-compatibility.py"
+      ]
+    },
+    {
+      "id": "ci-split-issues-damage-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "The new Issue2953_* and Issue2854_* tests of damaged 5.x files take about as long as all other issue tests together (97 to 131 s and 130 s on Linux x64 .NET 8 with four busy cores). issues-damage is the old issues filter AND these two class prefixes; issues is the old filter AND NOT either, so together they select exactly the old set (docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier accounts for every partition."
     }
   ]
 }

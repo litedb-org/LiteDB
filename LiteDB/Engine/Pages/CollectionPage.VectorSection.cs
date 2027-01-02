@@ -11,6 +11,9 @@ namespace LiteDB.Engine
         private string[] _damagedVectorIndexes;
         private string _vectorMetadataFault;
 
+        // The primary key is never one: with that type its entry is damaged, which PK reports
+        private static bool IsVectorIndex(CollectionIndex index) => index.IndexType == 1 && index.Name != "_id";
+
         /// <summary>
         /// Keep the vector section only when it names exactly this page's vector indexes. A release
         /// without vector support (5.0.21) that rewrote the index list of a file a vector prerelease
@@ -21,7 +24,7 @@ namespace LiteDB.Engine
         private void ReadVectorSection(BufferReader r)
         {
             var section = new Dictionary<string, VectorIndexMetadata>(StringComparer.Ordinal);
-            var vectorIndexes = _indexes.Values.Where(x => x.IndexType == 1).ToArray();
+            var vectorIndexes = _indexes.Values.Where(IsVectorIndex).ToArray();
             try
             {
                 var count = r.ReadByte();

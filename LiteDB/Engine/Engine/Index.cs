@@ -93,7 +93,7 @@ namespace LiteDB.Engine
                 // read all objects (read from PK index)
                 foreach (var pkNode in new IndexAll("_id", LiteDB.Query.Ascending).Run(collectionPage, indexer))
                 {
-                    using (var reader = new BufferReader(data.Read(pkNode.DataBlock), utcDate))
+                    using (var reader = data.OpenReader(pkNode.DataBlock, utcDate))
                     {
                         var doc = data.ReadDocument(reader, expression.FieldsToRead, utcDate, pkNode.DataBlock).GetValue();
 
@@ -201,7 +201,7 @@ namespace LiteDB.Engine
                 {
                     _state.Validate();
 
-                    using (var reader = new BufferReader(data.Read(pkNode.DataBlock)))
+                    using (var reader = data.OpenReader(pkNode.DataBlock))
                     {
                         var doc = data.ReadDocument(reader, expression.FieldsToRead, false, pkNode.DataBlock).GetValue();
                         vectorService.Upsert(tuple.Index, tuple.Metadata, doc, pkNode.DataBlock);

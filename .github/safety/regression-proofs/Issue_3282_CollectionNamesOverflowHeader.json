@@ -1,0 +1,11 @@
+{
+  "repro": "Issue_3282_CollectionNamesOverflowHeader",
+  "knownBad": {
+    "kind": "package",
+    "version": "6.0.0-prerelease.355"
+  },
+  "permanentGuard": [
+    "LiteDB.Tests/Engine/Issue3282_CollectionSpace_Tests.cs#A_transaction_with_too_many_names_is_refused_before_its_commit",
+    "LiteDB.Tests/Engine/Issue3282_CollectionSpace_Tests.cs#Names_of_another_open_transaction_count_until_it_ends"
+  ]
+}

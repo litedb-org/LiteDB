@@ -47,6 +47,7 @@ namespace LiteDB.Engine
             }
 
             _state = TransactionState.Aborted;
+            _header.ReleaseReservedCollections(_transPages);
             _disk.ForgetWalTransaction(_transPages.TransactionID);
         }
 

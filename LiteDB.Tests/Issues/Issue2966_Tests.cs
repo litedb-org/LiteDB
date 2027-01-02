@@ -81,7 +81,7 @@ namespace LiteDB.Tests.Issues
                 0, 0, 0, 0,
                 0
             };
-            using var reader = new BufferReader(bytes) { AllowZeroLengthDocument = true };
+            using var reader = new BufferReader(bytes);
 
             Action read = () => reader.ReadDocument().GetValue();
             read.Should().Throw<LiteException>();

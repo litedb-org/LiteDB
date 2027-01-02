@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IO;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -113,15 +114,18 @@ namespace LiteDB
                 // Don't create a new engine while a transaction is running.
                 if (!_transactionRunning && _engine == null)
                 {
+                    ExceptionDispatchInfo failure = null; // thrown after the catch block, see NestingGuard
                     try
                     {
                         this.OpenEngine(recoveredAbandonedOwner, writing: writing);
                     }
-                    catch
+                    catch (Exception ex)
                     {
+                        failure = ExceptionDispatchInfo.Capture(ex);
                         this.EndWriterPressure(); _owner.Exit();
-                        throw;
                     }
+
+                    failure?.Throw();
                 }
 #if DEBUG || TESTING
                 this.BeforeCountingUser?.Invoke();
@@ -434,7 +438,11 @@ namespace LiteDB
             _owner.ReleaseAll();
             // Operations left a WAL below the close threshold: checkpoint it now, so
             // the data file alone is the database again once every connection closed.
-            if (!closed) this.CheckpointOnDispose();
+            // Both steps share one time limit.
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            if (!closed) this.CheckpointOnDispose(waited);
+            // Last: a checkpoint can replace the marked header by the one of the log
+            this.ConfirmDamageOnDispose(waited);
             _handles?.Dispose();
             // Leased readers may outlive the connection; the slot file closes after the last.
             _readers.Dispose();

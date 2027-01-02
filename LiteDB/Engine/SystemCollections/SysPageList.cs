@@ -30,8 +30,11 @@ namespace LiteDB.Engine
 
             _collections = _header.GetCollections().ToDictionary(x => x.Value, x => x.Key);
 
+            // As in $dump, a page that the file does not have gives no rows
+            if (pageID != null && (uint)pageID.AsInt32 > _header.LastPageID) yield break;
+
             var result = pageID != null ?
-                this.GetList((uint)pageID.AsInt32, null, snapshot) :
+                this.GetList((uint)pageID.AsInt32, null, snapshot, isLinked: false) :
                 this.GetAllList(transaction, snapshot);
 
             foreach (var page in result)
@@ -81,11 +84,23 @@ namespace LiteDB.Engine
             }
         }
 
-        private IEnumerable<BsonDocument> GetList(uint pageID, string indexName, Snapshot snapshot, bool emptyOnly = false)
+        private IEnumerable<BsonDocument> GetList(uint pageID, string indexName, Snapshot snapshot, bool emptyOnly = false, bool isLinked = true)
         {
+            // The caller can ask for a page that no transaction wrote, but no list starts there
+            if (!isLinked && snapshot.IsUnwrittenPage(pageID)) yield break;
+
+            var visited = new HashSet<uint>();
+
             // A page this snapshot cannot see (a start page given by the caller) lists nothing.
             while (pageID != uint.MaxValue && snapshot.HasPage(pageID))
             {
+                if (!visited.Add(pageID))
+                {
+                    // The caller's writes between two rows move pages to the head of a list
+                    if (snapshot.CanChange) yield break;
+                    ENSURE(false, "Detected loop in the page list at page {0}", pageID);
+                }
+
                 var (document, type, next) = snapshot.ViewPage(pageID, page =>
                 {
                     _collections.TryGetValue(page.ColID, out var collection);

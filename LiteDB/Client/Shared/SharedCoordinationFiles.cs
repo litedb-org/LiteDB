@@ -88,6 +88,8 @@ namespace LiteDB.Client.Shared
         private static bool CanRetireMarker(string path, out bool present)
         {
             present = false;
+            // Mostly it is not there. A connection closed by an error should not throw on top of it.
+            if (!SharedCoordinationRevocation.ExistsOrUnknown(path)) return true;
             try
             {
                 using (var marker = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))

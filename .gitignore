@@ -231,3 +231,6 @@ repro-summary.json
 
 # Python bytecode from running the CI policy scripts locally
 __pycache__/
+
+# Output of local fuzz and test runs
+artifacts_temp/

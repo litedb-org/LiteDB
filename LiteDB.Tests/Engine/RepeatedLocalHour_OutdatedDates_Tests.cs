@@ -51,6 +51,43 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+        /// <summary>5.x could give an index the slot of the primary key, and 6.0 prereleases left it there.</summary>
+        [Fact]
+        public void An_index_in_the_slot_of_the_primary_key_is_corrected()
+        {
+            using var local = new LocalZone("UTC");
+            using var file = new TempFile();
+            CreateOutdated(file.Filename, 2, x => x.EnsureIndex("rows", RowsByT, "$.t", true),
+                Enumerable.Range(1, 20).Select(i => (Row(i, i, i), Row(i, i, i)))
+                    .Append((Row(21, OldKey(DateTime.MaxValue, 5), 21), Row(21, DateTime.MaxValue, 21))).ToArray());
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, ComputedIndexRebuildPostponed = true }))
+                InTransaction(engine, transaction =>
+                {
+                    var snapshot = transaction.CreateSnapshot(LockMode.Write, "rows", false);
+                    var indexer = new IndexService(snapshot, Collation.Binary, uint.MaxValue);
+                    var index = snapshot.CollectionPage.GetCollectionIndex(RowsByT);
+                    foreach (var node in indexer.FindAll(index, Query.Ascending).ToArray()) node.SetSlot(0);
+                    indexer.ChangeSlot(index, 0);
+                    snapshot.CollectionPage.GetIndexesInPrimarySlot().Should().HaveCount(1);
+                    return true;
+                });
+
+            for (var open = 0; open < 2; open++)
+            {
+                using var db = new LiteDatabase(file.Filename);
+                OrderedIndexFixtures.Pending(db).Should().BeFalse();
+                var rows = db.GetCollection("rows");
+                CountByIndex(rows, RowsByT, "$.t = @0", DateTime.MaxValue).Should().Be(1);
+                rows.Invoking(x => x.Insert(Row(22, DateTime.MaxValue, 22))).Should().Throw<LiteException>().Where(x => x.ErrorCode == LiteException.INDEX_DUPLICATE_KEY);
+                rows.Update(Row(21, 30, 21)).Should().BeTrue();
+                CountByIndex(rows, RowsByT, "$.t = @0", DateTime.MaxValue).Should().Be(0);
+                rows.Update(Row(21, DateTime.MaxValue, 21)).Should().BeTrue();
+                rows.Delete(5 + open).Should().BeTrue();
+                rows.Count("$.t = @0", 5 + open).Should().Be(0);
+                rows.Count().Should().Be(20 - open);
+            }
+        }
+
         /// <summary>
         /// EnsureIndex of 6.0 prereleases gave both passes of a repeated hour the same key where .NET cannot tell them
         /// apart. All indexes of a document with a wrong key are in order afterwards, not only the one of MaxValue.

@@ -23,7 +23,9 @@ namespace LiteDB.Engine
         public const int P_COLLATION_LCID = 80; // 80-83 (4 bytes)
         public const int P_COLLATION_SORT = 84; // 84-87 (4 bytes)
         public const int P_TIMEOUT = 88; // 88-91 (4 bytes)
-        public const int P_COLLATION_STAMP = 92; // 92-95 (4 bytes)
+        // 92-95 (4 bytes). Releases 5.0.0 to 5.0.5 stored LIMIT_SIZE here and later 5.x releases left it behind,
+        // so these bytes are a stamp only in files with an index order revision.
+        public const int P_COLLATION_STAMP = 92;
         public const int P_UTC_DATE = 96; // 96-96 (1 byte)
         public const int P_CHECKPOINT = 97; // 97-100 (4 bytes)
         public const int P_LIMIT_SIZE = 101; // 101-108 (8 bytes)
@@ -34,6 +36,10 @@ namespace LiteDB.Engine
         // and corrects date keys, and their order, that earlier revisions took from local times.
         internal const byte INDEX_ORDER_VERSION = 3;
         internal const byte INDEX_ORDERED_VERSION = 1;
+
+        // Every CompareOptions flag of every runtime, NumericOrdering of .NET 10 included
+        private const int KNOWN_COMPARE_OPTIONS = 0x7000003F;
+        private const CompareOptions NUMERIC_ORDERING = (CompareOptions)0x20;
 
         // Longest wait that the locks accept, in seconds: they count milliseconds in an int.
         private const int MAX_TIMEOUT = int.MaxValue / 1000;
@@ -46,6 +52,7 @@ namespace LiteDB.Engine
 
         internal static long StoredLimitSize(BufferSlice buffer)
         {
+            // Zero: the file never stored a limit here (releases 5.0.0 to 5.0.5).
             var limit = buffer.ReadInt64(P_LIMIT_SIZE);
             return limit == 0 ? long.MaxValue : Math.Max(limit, 4 * PAGE_SIZE);
         }
@@ -137,10 +144,22 @@ namespace LiteDB.Engine
                     Set = (v) => this.Collation = new Collation(v.AsString),
                     Read = (b) =>
                     {
-                        try { this.Collation = new Collation(b.ReadInt32(P_COLLATION_LCID), (CompareOptions)b.ReadInt32(P_COLLATION_SORT)); }
+                        try
+                        {
+                            var sort = b.ReadInt32(P_COLLATION_SORT);
+                            if (!IsValid((CompareOptions)sort)) throw new ArgumentException($"Invalid compare options {sort}");
+                            this.Collation = new Collation(b.ReadInt32(P_COLLATION_LCID), (CompareOptions)sort);
+                            EnsureSupported(this.Collation);
+                        }
                         catch (CultureNotFoundException ex)
                         {
                             throw new LiteException(0, ex, "Database collation is unavailable in this globalization runtime. Rebuild in the original environment using Ordinal collation.");
+                        }
+                        catch (ArgumentException ex)
+                        {
+                            // No release writes this value, and nothing else in the file tells the collation
+                            var damage = StorageDamage.Report(ex, "collation in the file header (open with AutoRebuild and the original Collation to recover the file)");
+                            throw HeaderPage.RecoverableDamage(damage, null);
                         }
                     },
                     Validate = (v, h) => { throw new LiteException(0, "Pragma COLLATION is read only. Use Rebuild options."); },
@@ -199,6 +218,27 @@ namespace LiteDB.Engine
             _isDirty = true;
         }
 
+        /// <summary>CompareInfo refuses an ordinal option together with any other one.</summary>
+        private static bool IsValid(CompareOptions sort) =>
+            ((int)sort & ~KNOWN_COMPARE_OPTIONS) == 0 &&
+            (sort == CompareOptions.Ordinal || !sort.HasFlag(CompareOptions.Ordinal)) &&
+            (sort == CompareOptions.OrdinalIgnoreCase || !sort.HasFlag(CompareOptions.OrdinalIgnoreCase));
+
+        /// <summary>.NET 10 can write an option that older runtimes refuse in every comparison.</summary>
+        private static void EnsureSupported(Collation collation)
+        {
+            if (!collation.SortOptions.HasFlag(NUMERIC_ORDERING)) return;
+
+            try
+            {
+                collation.Compare("1", "2");
+            }
+            catch (ArgumentException ex)
+            {
+                throw new LiteException(0, ex, "Database collation '{0}' is unavailable in this .NET runtime. Open the file with .NET 10 or later.", collation);
+            }
+        }
+
         public EnginePragmas(BufferSlice buffer, HeaderPage headerPage)
             : this(headerPage)
         {
@@ -207,8 +247,10 @@ namespace LiteDB.Engine
                 pragma.Read(buffer);
             }
 
-            this.CollationStamp = buffer.ReadUInt32(P_COLLATION_STAMP);
             this.IndexOrderVersion = buffer[HeaderPage.P_FILE_VERSION] >= HeaderPage.INDEX_FILE_VERSION ? buffer.ReadByte(P_INDEX_ORDER_VERSION) : (byte)0;
+            // Every writer of stamps also writes a revision. Without one (legacy files, and files whose index
+            // migration was interrupted) the indexes are not trusted anyway: they are migrated or scanned.
+            this.CollationStamp = this.IndexOrderVersion == 0 ? 0 : buffer.ReadUInt32(P_COLLATION_STAMP);
             _newFile = false;
             _isDirty = false;
         }

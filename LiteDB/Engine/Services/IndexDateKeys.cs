@@ -268,7 +268,7 @@ namespace LiteDB.Engine
         {
             try
             {
-                using (var reader = new BufferReader(data.Read(block), utcDate))
+                using (var reader = data.OpenReader(block, utcDate))
                     return data.ReadDocument(reader, null, utcDate, block).GetValue();
             }
             catch (Exception ex) when (IsDamage(ex))

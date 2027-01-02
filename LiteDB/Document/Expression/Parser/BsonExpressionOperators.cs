@@ -220,7 +220,7 @@ namespace LiteDB
         #region Path Navigation
 
         /// <summary>
-        /// Returns value from root document (used in parameter). Returns same document if name are empty
+        /// Returns the value of a parameter. Returns same document if name are empty. Only an index expression reads a parameter without a value as null
         /// </summary>
         public static BsonValue PARAMETER_PATH(BsonDocument doc, string name)
         {
@@ -229,14 +229,14 @@ namespace LiteDB
                 return doc;
             }
 
-            if (doc.TryGetValue(name, out BsonValue item))
+            if (doc != null && doc.TryGetValue(name, out BsonValue item))
             {
                 return item;
             }
-            else
-            {
-                return BsonValue.Null;
-            }
+
+            if (ReferenceEquals(doc, BsonExpression.IndexParameters)) return BsonValue.Null;
+
+            throw LiteException.ParameterWithoutValue(name);
         }
 
         /// <summary>

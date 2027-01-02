@@ -122,6 +122,12 @@ namespace LiteDB.Client.Shared
             }
         }
 
+        /// <summary>Whether this is the lease file that this connection still holds.</summary>
+        internal bool Holds(string leasePath)
+        {
+            lock (_gate) return !_closed && string.Equals(_lease.Name, leasePath, StringComparison.Ordinal);
+        }
+
         internal System.IO.FileStream[] LeaseFiles => new FileStream[] { _content, _lease };
 
         private int _publishedCount;

@@ -20,7 +20,7 @@ namespace LiteDB.Engine
 
         public override IEnumerable<IndexNode> Execute(IndexService indexer, CollectionIndex index)
         {
-            var edge = indexer.GetNode(this.Order == Query.Ascending ? index.Head : index.Tail);
+            var edge = indexer.GetEdge(index, this.Order);
             var next = edge.GetNextPrev(0, this.Order);
             var counter = 0ul;
             while (!next.IsEmpty)

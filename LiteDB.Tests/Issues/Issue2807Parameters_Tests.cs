@@ -56,7 +56,7 @@ namespace LiteDB.Tests.Issues
         public void Field_parameters_stay_unbound_even_when_their_name_matches_the_helper_prefix()
         {
             var expression = Query.Parameterized.EQ("@__queryValue0", 42);
-            expression.ExecuteScalar(new BsonDocument()).AsBoolean.Should().BeFalse();
+            expression.Invoking(x => x.ExecuteScalar(new BsonDocument())).Should().Throw<LiteException>().WithMessage("*'@__queryValue0' has no value*");
             expression.Parameters.ContainsKey("__queryValue0").Should().BeFalse();
         }
 

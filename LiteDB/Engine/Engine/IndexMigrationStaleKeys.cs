@@ -24,11 +24,13 @@ namespace LiteDB.Engine
         /// <param name="datesOnly">The file is of revision 1 or later: only dates can be wrong.</param>
         private void ReorderMemberPathIndexes(Snapshot snapshot, IndexService indexer, bool datesOnly)
         {
-            var stale = this.FindStaleMemberPathKeys(snapshot, indexer, null, datesOnly);
+            var stale = this.FindStaleMemberPathKeys(snapshot, indexer, null, datesOnly, out _);
             this.RepairStaleMemberPathDocuments(snapshot, indexer, stale);
             foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
             {
-                if (stale.Indexes.Contains(index.Name)) this.ReorderIndex(snapshot, indexer, index);
+                if (stale.Indexes.Contains(index.Name) ||
+                    !datesOnly && index.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(index.BsonExpr))
+                    this.ReorderIndex(snapshot, indexer, index);
             }
         }
 
@@ -51,43 +53,66 @@ namespace LiteDB.Engine
         /// If the right keys have the size of the stored ones, as with a wrong date,
         /// they are corrected in place and need no space.
         /// </summary>
-        private StaleKeys FindStaleMemberPathKeys(Snapshot snapshot, IndexService indexer, IndexMigrationCapacity capacity, bool datesOnly)
+        private StaleKeys FindStaleMemberPathKeys(Snapshot snapshot, IndexService indexer, IndexMigrationCapacity capacity, bool datesOnly,
+            out long listedNodes)
         {
             var collation = _header.Pragmas.Collation;
             var memberPaths = snapshot.CollectionPage.GetCollectionIndexes()
                 .Where(x => x.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(x.BsonExpr) &&
                     (!datesOnly || IndexDateKeys.MayHaveDates(indexer, x)))
+                .Except(snapshot.CollectionPage.GetIndexesInPrimarySlot()) // these are always built again
                 .ToArray();
             var stale = new StaleKeys();
-            if (memberPaths.Length == 0) return stale;
+            listedNodes = 0;
+            if (datesOnly && memberPaths.Length == 0) return stale;
+            var primarySlot = snapshot.CollectionPage.PK.Slot;
             var slots = new HashSet<byte>(memberPaths.Select(x => x.Slot));
+            var owners = snapshot.CollectionPage.GetCollectionIndexesSlots();
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
             long repairBytes = 0;
+            var listed = 0L;
 
             foreach (var primary in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
                 // Read the nodes before any safepoint can release these nodes.
                 var position = primary.Position;
-                var stored = indexer.GetNodeList(position).Where(x => slots.Contains(x.Slot)).ToArray();
+                var dataBlock = primary.DataBlock;
+                var stored = indexer.GetNodeList(position)
+                    .Where(x =>
+                    {
+                        if (IndexService.GetOwner(owners, x).IndexType == 0) listed++;
+                        return slots.Contains(x.Slot) && (x.Slot != primarySlot || x.Position == position);
+                    })
+                    .ToArray();
                 if (stored.Any(x => datesOnly ? IndexDateKeys.HasDate(x.Key) : MayHoldStaleKey(x.Key)))
                 {
                     BsonDocument document;
-                    using (var reader = new BufferReader(data.Read(primary.DataBlock), true))
-                        document = data.ReadDocument(reader, null, true, primary.DataBlock).GetValue();
+                    using (var reader = data.OpenReader(dataBlock, utcDate: true))
+                        document = data.ReadDocument(reader, null, true, dataBlock).GetValue();
                     var keys = memberPaths.Select(index => new KeyValuePair<CollectionIndex, BsonValue[]>(
                         index, index.BsonExpr.GetIndexKeys(document, collation).ToArray())).ToArray();
                     var changed = new List<KeyValuePair<PageAddress, BsonValue>>();
                     if (keys.All(x => TryMatchKeys(stored.Where(s => s.Slot == x.Key.Slot).ToArray(), x.Value, collation, changed)))
                     {
+                        if (changed.Count > 0)
+                        {
+                            // Never write a key into a damaged node
+                            foreach (var node in stored) node.EnsureLength();
+                        }
                         stale.SameLength.AddRange(changed);
                         foreach (var item in changed)
                             stale.Indexes.Add(memberPaths.First(x => x.Slot == stored.First(n => n.Position.Equals(item.Key)).Slot).Name);
                     }
                     else
                     {
+                        // The key can also differ because its node is damaged: never repair around links that are wrong
+                        foreach (var node in indexer.GetNodeList(position)) node.EnsureLength();
+
                         foreach (var key in keys.SelectMany(x => x.Value))
                         {
-                            if (key.IsMinValue || key.IsMaxValue || IndexNode.GetKeyLength(key, true) > MAX_INDEX_KEY_LENGTH)
+                            if (!IndexNode.IsPossibleKey(key)) ENSURE(false, "document at {0} has {1} in an indexed field", dataBlock, key);
+
+                            if (!IndexNode.IsValidKey(key))
                             {
                                 Reachability.Sometimes("refusal:index-migration-invalid-key");
                                 throw LiteException.InvalidIndexKey("Invalid key while migrating collection " + snapshot.CollectionName);
@@ -103,6 +128,7 @@ namespace LiteDB.Engine
             stale.Indexes.UnionWith(memberPaths
                 .Where(x => everyIndex || !stale.Indexes.Contains(x.Name) && !IndexDateKeys.IsInOrder(snapshot, indexer, x, collation))
                 .Select(x => x.Name).ToArray());
+            listedNodes = listed;
             capacity?.AddOrdinaryIndex(repairBytes, 0);
             return stale;
         }
@@ -161,7 +187,7 @@ namespace LiteDB.Engine
             foreach (var dataBlock in blocks)
             {
                 BsonDocument document;
-                using (var reader = new BufferReader(data.Read(dataBlock), true))
+                using (var reader = data.OpenReader(dataBlock, utcDate: true))
                     document = data.ReadDocument(reader, null, true, dataBlock).GetValue();
                 var last = indexer.AddNode(col.PK, document["_id"], dataBlock, null);
                 foreach (var name in memberPaths)

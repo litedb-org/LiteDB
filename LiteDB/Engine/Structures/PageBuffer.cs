@@ -85,9 +85,12 @@ namespace LiteDB.Engine
         /// </summary>
         internal static Action<int> FinalizedInUse;
 
+        // The garbage collector can take longer than the test that installed the hook.
+        private readonly Action<int> _finalizedInUse = FinalizedInUse;
+
         ~PageBuffer()
         {
-            var hook = FinalizedInUse;
+            var hook = _finalizedInUse ?? FinalizedInUse;
             if (hook != null)
             {
                 if (this.ShareCounter != 0) hook(this.ShareCounter);
