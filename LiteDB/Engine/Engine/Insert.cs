@@ -73,7 +73,6 @@ namespace LiteDB.Engine
 
             // storage in data pages - returns dataBlock address
             var dataBlock = data.Insert(doc);
-            snapshot.OnAddedDocument(dataBlock);
 
             IndexNode last = null;
 
