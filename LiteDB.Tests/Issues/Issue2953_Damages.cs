@@ -27,7 +27,8 @@ namespace LiteDB.Tests.Issues
             "document's index nodes: loop", "document's index nodes: data page", "secondary index link: data page",
             "index page: type", "index page: page ID", "index page: other collection", "index page: no collection",
             "index page: page format", "collection page: index expression", "document link: another document",
-            "node link: another document", "collection page: end of a secondary index"
+            "node link: another document", "collection page: end of a secondary index",
+            "collection page: empty end of a secondary index"
         };
 
         internal static readonly Dictionary<string, Func<DamagedLegacyFile, int[]>> All = new Dictionary<string, Func<DamagedLegacyFile, int[]>>
@@ -181,6 +182,8 @@ namespace LiteDB.Tests.Issues
             ["collection page: start of the primary key"] = f => IndexEnd(f, "_id", index => index.Head),
             ["collection page: end of the primary key"] = f => IndexEnd(f, "_id", index => index.Tail),
             ["collection page: end of a secondary index"] = f => IndexEnd(f, "name", index => index.Tail),
+            ["collection page: empty end of the primary key"] = f => IndexEnd(f, "_id", index => index.Tail, PageAddress.Empty),
+            ["collection page: empty end of a secondary index"] = f => IndexEnd(f, "name", index => index.Tail, PageAddress.Empty),
 
             // the file header
             ["header: page type"] = f => Header(f, header => header[BasePage.P_PAGE_TYPE] = (byte)PageType.Data),
@@ -250,12 +253,12 @@ namespace LiteDB.Tests.Issues
             return Nothing;
         }
 
-        private static int[] IndexEnd(DamagedLegacyFile file, string name, Func<CollectionIndex, PageAddress> end)
+        private static int[] IndexEnd(DamagedLegacyFile file, string name, Func<CollectionIndex, PageAddress> end, PageAddress? target = null)
         {
-            // Its address in the collection page becomes the one of a node inside of the index
+            // Its address in the collection page becomes the target, or the one of a node inside of the index
             var page = file.Page(file.CollectionPageID(Rows));
             var address = end(file.Collection(Rows).GetCollectionIndex(name));
-            var node = file.Nodes(Rows, name).ElementAt(30).Position;
+            var node = target ?? file.Nodes(Rows, name).ElementAt(30).Position;
             var position = DamagedLegacyFile.Find(page, name);
             while (page.ReadPageAddress(position) != address) position++;
             page.Write(node, position);

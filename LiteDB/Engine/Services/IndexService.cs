@@ -405,7 +405,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal void EnsureEndsAtTail(CollectionIndex index)
         {
-            if (!this.GetNode(index.Tail).Next[0].IsEmpty) throw LiteException.EntriesBehindIndexEnd(_snapshot.CollectionName, index.Name);
+            if (!this.GetLinkedNode(index.Tail).Next[0].IsEmpty) throw LiteException.EntriesBehindIndexEnd(_snapshot.CollectionName, index.Name);
         }
 
         #region Find
