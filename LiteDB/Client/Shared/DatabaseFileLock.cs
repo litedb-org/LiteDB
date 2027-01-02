@@ -108,6 +108,9 @@ namespace LiteDB.Client.Shared
             return DatabaseLockFile.Open(Path, LockKey, readOnly, create);
         }
 
+        /// <summary>The identity of the open file now; <see cref="Identity"/> is the one it had when it was opened.</summary>
+        internal string CurrentIdentity => DatabaseFileIdentity.Read(_handle, singleLink: false);
+
         /// <summary>D-33: this admission's database file is the one <paramref name="held"/> has open (<see cref="SameFile"/>).</summary>
         internal bool SameDatabase(DatabaseFileLock held) => SameFile(_handle, held._handle);
 

@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using FluentAssertions;
 using LiteDB.Client.Shared;
+using LiteDB.Engine;
 using LiteDB.Internals;
 using Xunit;
 
@@ -54,6 +55,14 @@ namespace LiteDB.Tests.Engine
                 writer.Rebuild();
                 using (var join = new LiteDatabase(Filename)) join.GetCollection("docs").Count().Should().Be(1);
                 await MvccProcess.Run("direct-host-direct-refused", Filename, null);
+                // Also when the installation failed, with the original put back or with the new file left in place (#1958).
+                foreach (var phases in new[] { new[] { "after-temp-install" }, new[] { "after-temp-install", "before-source-rollback" } })
+                {
+                    FailedRebuild(writer, phases);
+                    writer.GetCollection("docs").Count().Should().Be(1);
+                    using (var join = new LiteDatabase(Filename)) join.GetCollection("docs").Count().Should().Be(1);
+                    await MvccProcess.Run("direct-host-direct-refused", Filename, null);
+                }
             }
             // D-24: read-only Direct processes coexist; a writer is refused next to them.
             using (var reader = new LiteDatabase(new ConnectionString { Filename = Filename, ReadOnly = true }))
@@ -64,6 +73,20 @@ namespace LiteDB.Tests.Engine
                 reader.GetCollection("docs").Count().Should().Be(1);
             }
             await MvccProcess.Run("direct-host-direct-open", Filename, null);
+        }
+
+        internal static void FailedRebuild(LiteDatabase db, params string[] phases)
+        {
+            RebuildService.SimulateInstallFailure = phase =>
+            {
+                if (phases.Contains(phase)) throw new IOException("injected " + phase);
+            };
+            try
+            {
+                var error = ((Action)(() => db.Rebuild())).Should().Throw<IOException>().WithMessage("injected after-temp-install").Which;
+                error.Data.Contains(RebuildService.ReopenErrorDataKey).Should().BeFalse("" + error.Data[RebuildService.ReopenErrorDataKey]);
+            }
+            finally { RebuildService.SimulateInstallFailure = null; }
         }
 
         // D-27 on a real platform without the native lock ABI (glibc 2.27 on 32-bit ARM, the abi-less leg of the

@@ -36,6 +36,15 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>A rebuild opens the engine again, perhaps in several tries: what an earlier close left is not this one's.</summary>
+        private void ForgetEarlierClose()
+        {
+            _closeCheckpointFailure = null;
+            _stopErrors = null;
+            _logLeft = false;
+            Interlocked.Exchange(ref _stopTeardown, 0);
+        }
+
         /// <summary>A write of another thread failed after this close began: it ran no checkpoint, like after an earlier failure.</summary>
         private void NoteLateStop(List<Exception> errors)
         {
@@ -45,7 +54,9 @@ namespace LiteDB.Engine
         /// <summary>The state a close report needs, taken when nothing but the files is left to close.</summary>
         private void NoteLogBeforeClose()
         {
-            try { _logLeft = _disk != null && (_disk.LogIsVolatile ? _disk.GetFileLength(FileOrigin.Log) > 0 : _disk.LogHoldsAnything()); }
+            // An open after a rebuild can fail before it has a disk service: _disk is still the closed one then.
+            var disk = _disk == null ? null : _state?.Disk;
+            try { _logLeft = disk != null && (disk.LogIsVolatile ? disk.GetFileLength(FileOrigin.Log) > 0 : disk.LogHoldsAnything()); }
             catch (Exception) { _logLeft = true; }
         }
 

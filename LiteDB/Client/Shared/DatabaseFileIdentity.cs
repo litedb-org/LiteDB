@@ -74,6 +74,16 @@ namespace LiteDB.Client.Shared
 
         internal static string Read(SafeFileHandle handle, bool singleLink = true)
         {
+            var identity = ReadIdentity(handle, singleLink);
+#if DEBUG || TESTING
+            return ChangedIdentity?.Invoke(identity) ?? identity;
+#else
+            return identity;
+#endif
+        }
+
+        private static string ReadIdentity(SafeFileHandle handle, bool singleLink)
+        {
             if (Windows)
             {
                 if (!GetFileInformationByHandle(handle, out var info)) throw DatabaseFileLock.Error("File identity");
@@ -266,6 +276,8 @@ namespace LiteDB.Client.Shared
         internal static Func<string, bool> IgnoredLocks;
         /// <summary>Test hook: true makes Windows report no path name for that path, as an ImDisk volume does.</summary>
         internal static Func<string, bool> NoFinalPath;
+        /// <summary>Test hook: a non-null result replaces a file's identity, as a rename on FAT can change it.</summary>
+        internal static Func<string, string> ChangedIdentity;
         /// <summary>Test observer: CanonicalPath found no file, and has not looked for a dangling link yet.</summary>
         internal static Action<string> PathMissing;
 

@@ -14,6 +14,7 @@ namespace LiteDB.Engine
         public IEnumerable<string> GetCollectionNames()
         {
             this.ValidatePublicDispatch();
+            _state.Validate();
             return this.ReadCollections().Select(x => x.Key);
         }
 
