@@ -31,6 +31,7 @@ The generators were rebuilt from the recorded commands of the session that made 
 Later fixtures were written by the committed generator itself and are described there and in the
 README of the artifacts directory, not in the sections below: `tools/VectorFreePagesFixture` wrote
 `VectorFreePages_6_0_0_prerelease_355.zip` and `tools/VectorKeysFixture` wrote `VectorKeys_6_0_0_prerelease_355.zip`.
+`tools/EarlyV5Fixture` wrote `EarlyV5Files.zip` with the 5.0.0, 5.0.4, 5.0.5 and 5.0.21 packages.
 
 ## Producers
 

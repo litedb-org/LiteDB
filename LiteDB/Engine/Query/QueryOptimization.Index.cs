@@ -19,7 +19,11 @@ namespace LiteDB.Engine
         {
             // A LegacyIndexScan keeps the old comparer's skip lists: scan the primary
             // key's level-zero chain and filter/sort every term in memory instead.
-            if (!_indexesOrdered) return null;
+            if (!_indexesOrdered)
+            {
+                new IndexService(_snapshot, _collation, uint.MaxValue).EnsureEndsAtTail(_snapshot.CollectionPage.PK);
+                return null;
+            }
 
             var indexes = _snapshot.CollectionPage.GetCollectionIndexes()
                 .Where(x => x.IndexType == 0 && !x.ReadsParameters && this.HasCurrentKeys(x) && !this.HoldsOtherDateParts(x) &&
