@@ -17,6 +17,7 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <DefineConstants>$(DefineConstants);TESTING</DefineConstants>
     <PublishAot>true</PublishAot>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!--
     The tests deliberately call the runtime-mapping APIs that carry RequiresUnreferencedCode, and the assertion
     library is not trim-annotated. Diagnostics in test code are expected here; LiteDB's own diagnostics are

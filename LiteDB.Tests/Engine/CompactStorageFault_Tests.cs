@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FluentAssertions;
@@ -9,6 +10,24 @@ namespace LiteDB.Tests.Engine
 {
     public class CompactStorageFault_Tests
     {
+        /// <summary>A read of the disk that fails inside a document is no damage of the document.</summary>
+        [Fact]
+        public void A_failed_read_inside_a_compact_document_is_not_reported_as_damage()
+        {
+            var failure = new IOException("Injected read failure");
+            IEnumerable<BufferSlice> blocks()
+            {
+                var head = new byte[20];
+                BitConverter.GetBytes(CompactDocumentWriter.Magic).CopyTo(head, 0);
+                head[4] = 1; // version
+                BitConverter.GetBytes(1000).CopyTo(head, 6); // the length, most of it in the next block
+                yield return new BufferSlice(head, 0, head.Length);
+                throw failure;
+            }
+            using var reader = new BufferReader(blocks());
+            Record.Exception(() => DocumentStorageCodec.Read(reader)).Should().BeSameAs(failure);
+        }
+
         [Theory]
         [InlineData(null)]
         [InlineData("password")]
