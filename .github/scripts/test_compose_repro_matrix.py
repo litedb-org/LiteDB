@@ -66,6 +66,7 @@ class ReproMatrixTests(unittest.TestCase):
                           "SharedSymlinkedTmpfsCoordination",
                           "Issue_3135_WarmAbandonedReader", "Issue_3135_OffThreadCursorRemoval",
                           "Issue_1958_FailedRebuildReopen",
+                          "Issue_2549_StreamRebuildIgnoresPassword",
                           "Issue_3146_SharedForeignResultReconcile", "Issue_3146_DefaultSharedConverts5xLog",
                           "Issue_3124_ConvertedWalClearedMarker", "Issue_3213_SharedLostRelease",
                           "Issue_2785_ForeignLogDeleted",

@@ -23,8 +23,8 @@ namespace LiteDB.Engine
         {
             this.ValidatePublicDispatch();
             this.RefuseHandleMaintenance();
-            // Works only with an os file, as in 5.x. An in-memory or temporary database ends with its engine: closing it loses it.
-            if (!LiteDB.Client.Shared.NativeAdmission.IsFile(_settings)) return 0;
+            // Works only with a file of its own. An in-memory or temporary database ends with its engine: closing it loses it.
+            if (!LiteDB.Client.Shared.NativeAdmission.IsFile(_settings)) return this.SkipRebuild(options);
 
             using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             if (_host != null)
@@ -74,9 +74,20 @@ namespace LiteDB.Engine
                 throw new AggregateException("Mapped rebuild refused after an unsuccessful storage close.", closeErrors);
             }
 
+            // The checkpoint of the close can stop with the journal of the data file's header in the log. A log file is
+            // moved away with it, but in a caller's stream it would refuse every open of the replacement.
+            if (_settings.LogStream != null && closeErrors.Count != 0)
+            {
+                this.ReportRefusedRebuild(closeErrors);
+                throw new AggregateException("Rebuild cannot go on: the database with this LogStream did not close cleanly. " +
+                    "The rebuild did not start, and the data file and the stream together still have every commit.", closeErrors);
+            }
+
             long diff;
             try
             {
+                this.PrepareCallerStreams(password);
+
                 // return how many bytes of diference from original/rebuild version
                 diff = new RebuildService(_settings).Rebuild(options, collation);
             }
@@ -159,7 +170,8 @@ namespace LiteDB.Engine
             if (!closed.ClosedByDispose) return;
 
             const string REOPEN = "Dispose every connection of this process to the database, then open it again. ";
-            const string REBUILT = "The database was rebuilt, but could not be opened again. " + REOPEN + "It has the password and collation of the rebuild. ";
+            const string REBUILT = "The database was rebuilt, but could not be opened again. " + REOPEN + "It has the password and collation of the rebuild. " +
+                "If its LogStream still holds commits, open it with an empty one: the data file has them all. ";
             LiteException failure;
             var callerLog = error.Data[RebuildService.CallerLogErrorDataKey] as string;
             if (rebuilt || callerLog != null)
@@ -220,6 +232,36 @@ namespace LiteDB.Engine
             finally { _settings.ExistingFileOnly = false; }
         }
 
+        /// <summary>
+        /// The engine's own log file is moved away and its sort file ends with it, but a caller's streams stay. What they
+        /// hold was encrypted with the old password, so another one needs them empty. A log that still has commits
+        /// is emptied after the installation: until the replacement is live, the original needs them. The engine is closed
+        /// here, and nothing is installed yet: after a failure the caller of the rebuild opens the original again.
+        /// </summary>
+        private void PrepareCallerStreams(string password)
+        {
+            RebuildService.RequireFreeLogName(_settings);
+            if (password == _settings.Password) return;
+            if (_settings.LogStream != null && _settings.SharedLogIsEmpty()) Empty(_settings.LogStream, nameof(EngineSettings.LogStream));
+            Empty(_settings.TempStream, nameof(EngineSettings.TempStream));
+        }
+
+        private static void Empty(Stream stream, string name)
+        {
+            if (stream == null) return;
+            try
+            {
+                if (stream.Length == 0) return;
+                stream.SetLength(0);
+                stream.FlushToDisk();
+            }
+            catch (Exception error)
+            {
+                throw new IOException($"Rebuild cannot empty the {name} of this database, which a new password needs. " +
+                    $"No file was changed. {error.Message}", error);
+            }
+        }
+
         // Callers match on codes such as REBUILD_INCOMPLETE.
         private static int CodeOf(Exception error) => error is LiteException lite ? lite.ErrorCode : LiteException.ENGINE_DISPOSED;
 
@@ -232,6 +274,28 @@ namespace LiteDB.Engine
             this.RefuseHandleMaintenance();
             using var dispatch = TransactionContext.Dispatch(this);
             return this.Rebuild(null);
+        }
+
+        /// <summary>
+        /// A database without a file is never rebuilt and answers 0, as 5.0.18 to 5.0.21 did for a caller's stream. A request for a
+        /// change that only a rebuild makes is refused: the caller of a password change would take readable data for
+        /// encrypted. Naming a document storage always asks for a change: the documents may be stored in either way.
+        /// </summary>
+        private long SkipRebuild(RebuildOptions options)
+        {
+            _state.Validate();
+            if (options == null) return 0;
+
+            var change =
+                options.ResolvePassword(_settings.Password) != _settings.Password ? "password" :
+                options.Collation != null && options.Collation.ToString() != this.Pragma(Pragmas.COLLATION).AsString ? "collation" :
+                options.CompactStorage.HasValue ? "document storage" :
+                null;
+            if (change == null) return 0;
+
+            throw new NotSupportedException(
+                $"Rebuild cannot change the {change} of a database in a stream, ':memory:' or ':temp:', and nothing was changed. " +
+                "Copy the documents into a new database that is created with the settings you want.");
         }
 
         /// <summary>

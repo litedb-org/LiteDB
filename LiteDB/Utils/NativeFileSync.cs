@@ -178,7 +178,7 @@ namespace LiteDB
 #endif
 
         /// <summary>
-        /// Make the entries of <paramref name="directory"/> durable (Unix: fsync of the directory).
+        /// Make the entries of <paramref name="directory"/> durable (Unix: the same sync as for a file).
         /// Syncing a file does not persist a newly created name there. Windows needs nothing: the
         /// file's FlushFileBuffers commits NTFS metadata, including the creation. Without a C
         /// library the sync cannot run, which is reported like storage that cannot sync.
@@ -204,7 +204,9 @@ namespace LiteDB
             if (opened != 0) throw new FileSyncException(directory, opened, _bsd);
             try
             {
-                var failure = Retry(directory, () => fsync(descriptor));
+                NativeLibc.FcntlCall fcntl = null;
+                if (_macOS) NativeLibc.TryGet(out _, out fcntl);
+                var failure = Sync(descriptor, directory, fsync, fcntl);
                 if (failure != 0) throw new FileSyncException(directory, failure, _bsd);
             }
             finally { close(descriptor); }
@@ -216,21 +218,25 @@ namespace LiteDB
             try
             {
                 handle.DangerousAddRef(ref added);
-                var fd = handle.DangerousGetHandle().ToInt32();
-                if (_macOS)
-                {
-                    // Fall back to fsync only where F_FULLFSYNC is unsupported (some file
-                    // systems and handles). A genuine device error must not be hidden by an
-                    // fsync that may only reach the drive's write cache.
-                    var full = Retry(path, () => fcntl(fd, F_FULLFSYNC));
-                    if (full != ENOTSUP_BSD && full != EOPNOTSUPP_BSD && full != EINVAL && full != ENOTTY) return full;
-                }
-                return Retry(path, () => fsync(fd));
+                return Sync(handle.DangerousGetHandle().ToInt32(), path, fsync, fcntl);
             }
             finally
             {
                 if (added) handle.DangerousRelease();
             }
+        }
+
+        private static int Sync(int descriptor, string path, NativeLibc.FsyncCall fsync, NativeLibc.FcntlCall fcntl)
+        {
+            if (_macOS && fcntl != null)
+            {
+                // Fall back to fsync only where F_FULLFSYNC is unsupported (some file
+                // systems and handles). A genuine device error must not be hidden by an
+                // fsync that may only reach the drive's write cache.
+                var full = Retry(path, () => fcntl(descriptor, F_FULLFSYNC));
+                if (full != ENOTSUP_BSD && full != EOPNOTSUPP_BSD && full != EINVAL && full != ENOTTY) return full;
+            }
+            return Retry(path, () => fsync(descriptor));
         }
 
         // Runs a native call that returns -1 and sets errno on failure. Returns 0 on success, else the
@@ -268,6 +274,8 @@ namespace LiteDB
     internal sealed class FileSyncException : IOException
     {
         private const int EINVAL = 22;
+        private const int ENFILE = 23;
+        private const int EMFILE = 24;
         private const int ENOTSUP_BSD = 45;
         private const int EOPNOTSUPP_BSD = 102;
         private const int ENOTSUP_LINUX = 95;
@@ -278,6 +286,7 @@ namespace LiteDB
                 : $"Device sync of '{path}' failed (errno {errno}).", errno)
         {
             Errno = errno;
+            IsOutOfDescriptors = errno == ENFILE || errno == EMFILE;
             IsUnsupported = errno == EINVAL ||
                 (bsd ? errno == ENOTSUP_BSD || errno == EOPNOTSUPP_BSD : errno == ENOTSUP_LINUX);
         }
@@ -292,6 +301,9 @@ namespace LiteDB
             new FileSyncException($"Cannot sync '{path}': no C library could be bound.");
 
         internal int Errno { get; }
+
+        /// <summary>The system or the process had no free descriptor to open the directory with.</summary>
+        internal bool IsOutOfDescriptors { get; }
 
         /// <summary>
         /// True when the answer means "this file cannot be synced" (#2242), not that a sync failed. EROFS is a failure:

@@ -1,0 +1,28 @@
+{
+  "id": "Issue_2549_StreamRebuildIgnoresPassword",
+  "title": "Rebuild with a password on a stream database reports success and leaves the data readable",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/2549"
+  ],
+  "failingSince": "5.0.18",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED:"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED:"
+    }
+  }
+}

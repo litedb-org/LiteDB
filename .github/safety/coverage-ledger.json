@@ -2740,9 +2740,9 @@
       "reason": "The evidence row names the test that replaces it. The marker of a rebuild that failed before its first rename guarded an untouched database, and the connection and every later open were refused until someone deleted it by hand (#1958). It is deleted now. The new test also covers one that cannot be deleted, which still blocks with the former assertions.",
       "coveredBy": [
         "LiteDB.Tests/Engine/RebuildRecoveryMarker_Tests.cs#Marker_flush_failure_leaves_the_original_pair_untouched_and_takes_the_marker_away"
-      ]
-    },
-    {
+        ]
+      },
+      {
       "id": "issue2785-5x-layout-without-three-page-kinds",
       "kind": "test-removed",
       "subjects": [

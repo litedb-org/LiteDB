@@ -107,6 +107,7 @@ namespace LiteDB.Engine
                     if (!settings.RebuildCandidate) this.RefuseOrphanedWal();
                     LOG($"creating new database: '{Path.GetFileName(_dataFactory.Name)}'", "DISK");
 
+                    ValidateInitialSize(settings);
                     using var structural = new StructuralScope(_signals);
                     var caller = settings.DataStream?.CanWrite == true ? settings.DataStream : null;
                     var before = caller?.Length ?? 0; // more than 0 when an encrypted creation was interrupted
