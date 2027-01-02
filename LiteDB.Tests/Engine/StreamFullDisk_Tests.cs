@@ -96,7 +96,7 @@ namespace LiteDB.Tests.Engine
             }
         }
 
-        /// <summary>Without a checkpoint per commit (EngineSettings) the close writes everything, and reports nothing.</summary>
+        /// <summary>Without a checkpoint per commit (EngineSettings) the close writes everything, and throws nothing.</summary>
         [Theory]
         [InlineData(false)]
         [InlineData(true)]

@@ -377,6 +377,25 @@ namespace LiteDB.Tests.Issues
             events.All.Should().ContainSingle(e => e.Message == Failure).Which.Log.Should().Be(log);
         }
 
+        /// <summary>CHECKPOINT = 0 leaves a log file by choice, but nobody chooses to lose a log that is only in memory (#3292).</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Log_in_memory_that_an_earlier_failure_left_is_reported(bool checkpointOff)
+        {
+            using var events = new CloseEvents("");
+            var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
+            var db = new LiteDatabase(engine);
+            if (checkpointOff) db.CheckpointSize = 0;
+            db.GetCollection("rows").Insert(Row(1));
+            var failure = "stopped " + Guid.NewGuid().ToString("N");
+            engine.SimulateDataWriteFail = page => throw new IOException(failure);
+            Action checkpoint = () => db.Checkpoint();
+            checkpoint.Should().Throw<IOException>();
+            db.Dispose();
+            events.All.Should().ContainSingle(e => e.Message.Contains(failure)).Which.Log.Should().Be("lost");
+        }
+
         /// <summary>The report itself must not fail on a log it cannot read.</summary>
         [Fact]
         public void Unreadable_log_is_reported_as_unknown()

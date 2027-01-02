@@ -912,7 +912,8 @@ too, silently in `Dispose`). The copy now gets its space first. When that fails,
 the stream keeps its last complete checkpoint, and the commit that ran the copy throws.
 Commits that returned while a reader or another transaction was open, and with
 `EngineSettings.DataStream` or a `MemoryStream` all commits since the last checkpoint,
-may not be in it yet: they are lost, and `Dispose` does not report it. A stream that
+may not be in it yet: they are lost. `Dispose` does not throw then, but raises the event
+[`CloseFailed`](#litedbshared-diagnostic-events). A stream that
 cannot shrink (`SetLength` throws `NotSupportedException`) can keep a part of a page at
 its end; the next open accepts it. `Dispose` checkpoints such a database also when its
 `CHECKPOINT` pragma is 0, which through 5.0.21 lost every commit since the last
